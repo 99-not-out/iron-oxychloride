@@ -1,7 +1,54 @@
-;;;; rt-values.lisp -- iterators, structural clone/equality/ordering, and
-;;;; Debug formatting driven by type descriptors.
+;;;; rt-values.lisp -- what is known at run time about each struct and enum,
+;;;; iterators, structural clone/equality/ordering, and Debug formatting driven
+;;;; by type descriptors.
 
 (in-package :clrust)
+
+;;; ------------------------------------------------------------------
+;;; What the compiler knows about a struct or enum.  Stored on the plist of
+;;; the Lisp symbol naming the type: (get 'point 'adt).
+
+;;; Every struct and enum variant compiled from Rust includes RUST-OBJECT, so
+;;; that Rust values print as Rust at the Lisp REPL.
+(defstruct (rust-object (:constructor nil) (:copier nil) (:predicate nil)))
+
+(declaim (ftype (function () nil) missing-field))
+(defun missing-field () (error "uninitialized field of a Rust struct"))
+
+(defstruct adt
+  name                                  ; Rust name, "Point"
+  sym                                   ; Lisp type name, POINT
+  kind                                  ; :struct or :enum
+  style                                 ; structs: :named, :tuple or :unit
+  fields                                ; structs: list of FIELD
+  variants                              ; enums: list of VARIANT
+  copy-p                                ; #[derive(Copy)]
+  derives                               ; names of the traits in #[derive(...)]
+  ctor                                  ; internal positional constructor
+  shape                                 ; for spotting redefinitions
+  (methods (make-hash-table :test 'equal))   ; name -> FSIG
+  (consts (make-hash-table :test 'equal)))   ; name -> GVAR
+
+(defstruct field name type accessor index)
+
+(defstruct variant
+  name style fields
+  sym                                   ; struct type for variants with data
+  ctor                                  ; positional constructor
+  keyword                               ; unit variants are keywords
+  disc                                  ; discriminant, for `as` casts
+  index
+  default)                              ; marked #[default]
+
+(defun find-adt (sym) (get sym 'adt))
+
+;;; A type's own implementations of the standard traits are on the same
+;;; symbol; REGISTER-IMPL, in rt-format.lisp, puts them there.
+
+(declaim (inline impl-of))
+(defun impl-of (object key)
+  "OBJECT's own implementation for KEY, when it is a Rust struct that has one."
+  (getf (get (type-of object) 'rust-impls) key))
 
 ;;; ------------------------------------------------------------------
 ;;; Iterators: a pair of closures.  NEXT returns the next item or %DONE.

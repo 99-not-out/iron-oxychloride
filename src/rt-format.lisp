@@ -7,44 +7,6 @@
 (in-package :clrust)
 
 ;;; ------------------------------------------------------------------
-;;; What the compiler knows about a struct or enum.  Stored on the plist of
-;;; the Lisp symbol naming the type: (get 'point 'adt).
-
-;;; Every struct and enum variant compiled from Rust includes RUST-OBJECT, so
-;;; that Rust values print as Rust at the Lisp REPL.
-(defstruct (rust-object (:constructor nil) (:copier nil) (:predicate nil)))
-
-(declaim (ftype (function () nil) missing-field))
-(defun missing-field () (error "uninitialized field of a Rust struct"))
-
-(defstruct adt
-  name                                  ; Rust name, "Point"
-  sym                                   ; Lisp type name, POINT
-  kind                                  ; :struct or :enum
-  style                                 ; structs: :named, :tuple or :unit
-  fields                                ; structs: list of FIELD
-  variants                              ; enums: list of VARIANT
-  copy-p                                ; #[derive(Copy)]
-  derives                               ; names of the traits in #[derive(...)]
-  ctor                                  ; internal positional constructor
-  shape                                 ; for spotting redefinitions
-  (methods (make-hash-table :test 'equal))   ; name -> FSIG
-  (consts (make-hash-table :test 'equal)))   ; name -> GVAR
-
-(defstruct field name type accessor index)
-
-(defstruct variant
-  name style fields
-  sym                                   ; struct type for variants with data
-  ctor                                  ; positional constructor
-  keyword                               ; unit variants are keywords
-  disc                                  ; discriminant, for `as` casts
-  index
-  default)                              ; marked #[default]
-
-(defun find-adt (sym) (get sym 'adt))
-
-;;; ------------------------------------------------------------------
 ;;; Trait objects.  A `dyn Shape` that is a struct is the struct itself:
 ;;; CLOS dispatches on its class.  Any other value (an integer, a Vec, an
 ;;; enum...) says nothing about which Rust type it is, so it travels in a
@@ -99,7 +61,8 @@ Rust type TYPE: where a DYN-BOX of that type is sent."
 
 ;;; ------------------------------------------------------------------
 ;;; Standard traits implemented by hand.  The structural operations of the
-;;; runtime (equality, ordering, cloning, formatting) ask here first:
+;;; runtime (equality, ordering, cloning, formatting) ask for them first,
+;;; with IMPL-OF from rt-values.lisp:
 ;;; (get 'version 'rust-impls) => (:eq version.partial-eq.eq :cmp ...).
 
 (defun register-impl (type-sym key function)
@@ -112,11 +75,6 @@ Rust type TYPE: where a DYN-BOX of that type is sent."
         (dolist (v (adt-variants adt))
           (when (variant-sym v) (put (variant-sym v))))))
     type-sym))
-
-(declaim (inline impl-of))
-(defun impl-of (object key)
-  "OBJECT's own implementation for KEY, when it is a Rust struct that has one."
-  (getf (get (type-of object) 'rust-impls) key))
 
 (defun error-source (object)
   "Error::source for a `dyn Error`: what its type's own impl says, else None."
