@@ -1,4 +1,5 @@
-// Idioms from the first chapters of any Rust book.
+// What a first Rust program does: a small calculator, comparisons, a struct
+// with methods, slices, strings and bytes, sorting and counting.
 use std::cmp::Ordering;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -113,54 +114,66 @@ fn evaluate(src: &str) -> Result<f64, CalcError> {
     }
 }
 
-fn guess(secret: u32, attempt: u32) -> &'static str {
-    match attempt.cmp(&secret) {
-        Ordering::Less => "too small",
-        Ordering::Greater => "too big",
-        Ordering::Equal => "you win",
+fn trend(before: u32, after: u32) -> &'static str {
+    match after.cmp(&before) {
+        Ordering::Less => "falling",
+        Ordering::Equal => "steady",
+        Ordering::Greater => "rising",
     }
 }
 
-struct Rectangle {
-    width: u32,
-    height: u32,
+// a stretch of a number line, from `start` up to but not including `end`
+struct Span {
+    start: u32,
+    end: u32,
 }
 
-impl Rectangle {
-    fn square(size: u32) -> Self {
-        Self { width: size, height: size }
+impl Span {
+    fn at(point: u32) -> Self {
+        Self { start: point, end: point + 1 }
     }
-    fn area(&self) -> u32 {
-        self.width * self.height
+    fn width(&self) -> u32 {
+        self.end - self.start
     }
-    fn can_hold(&self, other: &Rectangle) -> bool {
-        self.width > other.width && self.height > other.height
+    fn covers(&self, other: &Span) -> bool {
+        self.start <= other.start && other.end <= self.end
     }
-    fn grow(&mut self, by: u32) -> &mut Self {
-        self.width += by;
-        self.height += by;
+    fn stretch(&mut self, by: u32) -> &mut Self {
+        self.end += by;
         self
     }
 }
 
-fn largest(list: &[i32]) -> i32 {
-    let mut largest = list[0];
+// the gap between the smallest and the largest
+fn spread(list: &[i32]) -> i32 {
+    let (mut low, mut high) = (list[0], list[0]);
     for &item in list {
-        if item > largest {
-            largest = item;
+        if item < low {
+            low = item;
+        } else if item > high {
+            high = item;
         }
     }
-    largest
+    high - low
 }
 
-fn first_word(s: &str) -> &str {
-    let bytes = s.as_bytes();
-    for (i, &item) in bytes.iter().enumerate() {
-        if item == b' ' {
-            return &s[0..i];
+// the last part of a path, found one byte at a time
+fn file_name(path: &str) -> &str {
+    let bytes = path.as_bytes();
+    let mut start = 0;
+    for (i, &byte) in bytes.iter().enumerate() {
+        if byte == b'/' {
+            start = i + 1;
         }
     }
-    &s[..]
+    &path[start..]
+}
+
+fn without_extension(name: &str) -> &str {
+    match name.rfind('.') {
+        Some(dot) if dot > 0 => &name[0..dot],
+        _ => &name[..],
+    }
 }
 
 fn fahrenheit(celsius: f64) -> f64 {
@@ -184,23 +197,24 @@ fn main() {
             Err(e) => println!("{} -> {:?}", src, e),
         }
     }
-    for attempt in [10, 90, 42] {
-        println!("{}: {}", attempt, guess(42, attempt));
+    for after in [10, 90, 42] {
+        println!("{}: {}", after, trend(42, after));
     }
     println!("{:?} {:?} {:?}", 1.cmp(&2), "b".cmp("a"), 3.5f64.partial_cmp(&3.5));
     println!("{:?} {}", Ordering::Less.reverse(), 2.cmp(&2) == Ordering::Equal);
     println!("{:?} {:?}", 1.cmp(&1).then(2.cmp(&1)), (1, "z").cmp(&(1, "a")));
     println!("{} {}", 7.max(3), "apple".min("banana"));
 
-    let mut r = Rectangle { width: 30, height: 50 };
-    let sq = Rectangle::square(20);
-    println!("{} {} {}", r.area(), r.can_hold(&sq), sq.can_hold(&r));
-    r.grow(5).grow(5);
-    println!("{}x{}", r.width, r.height);
+    let mut week = Span { start: 30, end: 37 };
+    let day = Span::at(33);
+    println!("{} {} {}", week.width(), week.covers(&day), day.covers(&week));
+    week.stretch(7).stretch(7);
+    println!("{}..{}", week.start, week.end);
 
-    println!("{} {}", largest(&[34, 50, 25, 100, 65]), largest(&vec![-3, -1, -7]));
-    let sentence = String::from("hello brave new world");
-    println!("{:?} {:?}", first_word(&sentence), first_word("single"));
+    println!("{} {}", spread(&[34, 50, 25, 100, 65]), spread(&vec![-3, -1, -7]));
+    let path = String::from("home/ada/notes.tar.gz");
+    println!("{:?} {:?} {:?}", file_name(&path), file_name("single"), file_name("dir/"));
+    println!("{:?} {:?} {:?}", without_extension(file_name(&path)), without_extension(".hidden"), without_extension("plain"));
     println!("{:.1} {:.1}", fahrenheit(100.0), fahrenheit(-40.0));
     println!("{:?}", (0..12).map(nth_fib).collect::<Vec<u64>>());
 

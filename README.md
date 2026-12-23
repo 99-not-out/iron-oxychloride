@@ -408,3 +408,33 @@ src/driver, repl, cli, emacs    loading, the prompt, the command line, SLIME's e
 emacs/clrust.el, emacs/init.el  the minor mode, and the demo configuration
 examples/                       demo.rs, live.rs, interop.rs, macros.lisp, solids.rs + solids.lisp
 ```
+
+## Licence
+
+clrust is released into the public domain under the
+[Unlicense](https://unlicense.org/), with no warranty: see [COPYING](COPYING).
+
+That follows SBCL, which it is built on. SBCL's `COPYING` says its changes
+"have been released into the public domain in jurisdictions where this is
+possible, or under the FreeBSD licence where not", with BSD-style and MIT
+notices on a few subsystems that have to be kept; its
+[history page](https://www.sbcl.org/history.html) tells how that came about.
+None of SBCL's code is in this repository. A program made with `clrust build`
+is a different matter: it is a saved SBCL image, so it contains SBCL, and
+SBCL's `COPYING` applies to it. Keep that file with the program, since it
+holds the notices SBCL asks to be retained (those of MIT, Symbolics, Xerox
+and Gerd Moellmann).
+
+Rust is licensed differently, under the MIT licence or Apache 2.0 at your
+option, and nothing here conflicts with that, because none of Rust's code is
+here either: clrust is written from scratch in Common Lisp. What it shares
+with Rust is what it must in order to run the same programs: the names and
+signatures of the parts of the standard library it supports, and the wording
+of panics and error messages. The tests and examples were written for this
+project. Rust by Example, which the conformance score is measured against, is
+not included: `conformance/run.py` downloads it into `build/`, where it stays
+under its own licence (also MIT or Apache 2.0).
+
+clrust is an independent project, not affiliated with or endorsed by the Rust
+Project or the Rust Foundation. "Rust" appears here only to name the language
+it compiles.

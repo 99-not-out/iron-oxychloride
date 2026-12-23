@@ -4,7 +4,7 @@
 (asdf:defsystem "clrust"
   :description "A Rust front end for Common Lisp: each fn becomes a DEFUN."
   :version "0.1.0"
-  :license "MIT"
+  :license "Unlicense"
   :serial t
   :pathname "src/"
   :components ((:file "package")

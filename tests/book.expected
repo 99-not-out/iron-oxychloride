@@ -7,17 +7,18 @@
 (1 + 2 -> Unbalanced
 3 $ 4 -> BadChar('$')
 1.5.2 + 1 -> BadNumber("1.5.2")
-10: too small
-90: too big
-42: you win
+10: falling
+90: rising
+42: steady
 Less Greater Some(Equal)
 Greater true
 Greater Greater
 7 apple
-1500 true false
-40x60
-100 -1
-"hello" "single"
+7 true false
+30..51
+75 6
+"notes.tar.gz" "single" ""
+"notes.tar" ".hidden" "plain"
 212.0 -40.0
 [0, 1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89]
 1. alice   93.00
