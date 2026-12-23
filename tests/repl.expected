@@ -210,6 +210,10 @@ rust> rust> warning: `Pin` was redefined with a different shape; values made fro
   --> 1:18
 ; struct Pin  =>  RUST-USER::PIN
 rust> Lisp error: that value was made from an earlier definition of its struct or enum, which has been redefined with a different shape since. Make the value again.
+rust> ; fn berth() -> u8  =>  #'RUST-USER::BERTH
+rust> rust> 1 : u8
+rust> rust> rust> 6 : i32
+rust> true : bool
 rust> struct Both<T>  =>  BOTH<&STR>, BOTH<CHAR>, BOTH<I32>, BOTH<U8>
     fn Both::show(&self) -> String
         fn Both<i32>::show(&self) -> String  =>  #'BOTH<I32>.SHOW
@@ -245,6 +249,7 @@ impl Weigh for Both<char>
 impl Weigh for Both<u8>
     fn <Both<u8> as Weigh>::grams(&self) -> u32  =>  a method of #'WEIGH.GRAMS
 fn add(a: u32, b: u32) -> u32  =>  #'ADD
+fn berth() -> u8  =>  #'BERTH
 fn blank<T: Default>() -> T
     fn blank::<String>() -> String  =>  #'BLANK<STRING>
     fn blank::<u8>() -> u8  =>  #'BLANK<U8>
@@ -254,6 +259,7 @@ fn tally<T: PartialEq>(items: &[T], wanted: T) -> usize
     fn tally::<bool>(items: &[bool], wanted: bool) -> usize  =>  #'TALLY<BOOL>
     fn tally::<i32>(items: &[i32], wanted: i32) -> usize  =>  #'TALLY<I32>
 let b: Both<i32>
+let keel: i32
 let n: u8
 let name: &str
 let o: Option<i32>

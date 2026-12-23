@@ -472,6 +472,72 @@ fn heavy() -> f64 { Tagged::new(\"kg\", 2.5).grams() + tagged().grams() }
        '(#(3 3) #(2.5d0 2.5d0) #(#\q #\q)))
 
 ;;; ------------------------------------------------------------------
+;;; What #[cfg] is asked of, and what env::args() yields, are Lisp variables
+
+(defun rustc-cfg ()
+  "What `rustc --print cfg` says of this machine, in the shape of rust:*cfg*;
+NIL when there is no rustc to ask."
+  (ignore-errors
+   (let ((text (with-output-to-string (out)
+                 (sb-ext:run-program "rustc" '("--print" "cfg") :search t :output out :error nil))))
+     (with-input-from-string (in text)
+       (loop for line = (read-line in nil)
+             while line
+             collect (let ((split (position #\= line)))
+                       (if split
+                           (cons (subseq line 0 split) (string-trim "\"" (subseq line (1+ split))))
+                           line)))))))
+
+(defun cfg-answers (cfg)
+  "What CFG says to the questions a program is likely to ask."
+  (flet ((flag (name) (and (member name cfg :test #'equal) t)))
+    (append (loop for name in '("target_os" "target_family" "target_arch" "target_endian"
+                                "target_pointer_width" "target_vendor" "target_env")
+                  collect (cons name (sort (loop for entry in cfg
+                                                 when (and (consp entry) (equal (car entry) name))
+                                                   collect (cdr entry))
+                                           #'string<)))
+            (list (list "unix" (flag "unix")) (list "windows" (flag "windows"))))))
+
+(check "rust:*cfg* says of this machine what rustc says"
+       (let ((theirs (rustc-cfg)))
+         (if theirs
+             (set-difference (cfg-answers rust:*cfg*) (cfg-answers theirs) :test #'equal)
+             nil))
+       nil)
+(check "a condition is asked of rust:*cfg*, as it is bound when the Rust is compiled"
+       (list (rust:eval "cfg!(feature = \"loud\")")
+             (let ((rust:*cfg* (cons '("feature" . "loud") rust:*cfg*)))
+               (rust:eval "cfg!(all(feature = \"loud\", not(feature = \"quiet\")))")))
+       '(nil t))
+(check "and so is what gets defined"
+       (flet ((rig (cfg)
+                (let ((rust:*cfg* cfg))
+                  (rust:eval "#[cfg(rigged)] fn rig() -> u8 { 1 }  #[cfg(not(rigged))] fn rig() -> u8 { 2 }"
+                             :package :clrust-interop-test))
+                (funcall (find-symbol "RIG" :clrust-interop-test))))
+         (list (rig (cons "rigged" rust:*cfg*)) (rig rust:*cfg*)))
+       '(1 2))
+(check "debug_assertions is rust:*overflow-checks*"
+       (list (rust:eval "cfg!(debug_assertions)")
+             (let ((rust:*overflow-checks* nil)) (rust:eval "cfg!(debug_assertions)")))
+       '(t nil))
+
+(check "env::args() yields rust:*args*"
+       (let ((rust:*args* '("prog" "haul" "two words")))
+         (rust:eval "std::env::args().collect::<Vec<String>>()"))
+       #("prog" "haul" "two words"))
+(check "which a Rust function called from Lisp sees"
+       (progn (rust:eval "fn typed() -> usize { std::env::args().skip(1).map(|a| a.len()).sum() }"
+                         :package :clrust-interop-test)
+              (let ((rust:*args* '("prog" "ab" "cde")))
+                (funcall (find-symbol "TYPED" :clrust-interop-test))))
+       5)
+(check "unbound, it is this process's own command line"
+       (rust:eval "std::env::args().count()")
+       (length sb-ext:*posix-argv*))
+
+;;; ------------------------------------------------------------------
 ;;; The API
 
 (check "RUST:EVAL returns the value and its Rust type"

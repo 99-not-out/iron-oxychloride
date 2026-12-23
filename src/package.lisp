@@ -18,6 +18,8 @@
    #:define-rust-macro                  ; defmacro as a proc-macro system
    #:*crate-package*
    #:*overflow-checks*
+   #:*cfg*                              ; what #[cfg(...)] is asked of: this machine, to begin with
+   #:*args*                             ; what std::env::args() yields
    #:*debug-codegen*
    ;; --- conditions
    #:rust-panic

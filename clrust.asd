@@ -12,6 +12,7 @@
                (:file "runtime")
                (:file "rt-values")
                (:file "rt-format")
+               (:file "cfg")
                (:file "parser")
                (:file "parse-expr")
                (:file "types")

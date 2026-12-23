@@ -310,24 +310,156 @@ lo..=hi, lo..hi or lo.. ; NIL otherwise. LO is NIL for ..=hi."
 ;;; ------------------------------------------------------------------
 ;;; Items
 
+(defun attribute-start-p ()
+  (and (at-punct "#") (or (tok-is (la) :punct "[")
+                          (and (tok-is (la) :punct "!") (tok-is (la 2) :punct "[")))))
+
+(defun attribute-words (&rest stops)
+  "The words of an attribute, up to (and not past) the first of the
+punctuation STOPS that stands outside any brackets."
+  (let ((depth 0) (words '()))
+    (loop
+      (let* ((tok (cur))
+             (punct (and (eq (tok-kind tok) :punct) (tok-val tok))))
+        (cond ((tok-is tok :eof) (rust-error tok "unterminated attribute"))
+              ((and punct (zerop depth) (member punct stops :test #'string=))
+               (return (nreverse words)))
+              ((and punct (member punct '("(" "[" "{") :test #'string=)) (incf depth))
+              ((and punct (member punct '(")" "]" "}") :test #'string=)) (decf depth))
+              ((member (tok-kind tok) '(:ident :str :kw)) (push (tok-val tok) words)))
+        (next)))))
+
+(defun parse-cfg-condition ()
+  "What stands inside #[cfg(...)] and cfg!(...): a name, name = \"value\",
+not(..), all(.., ..) or any(.., ..). CFG-HOLDS-P answers it."
+  (let* ((tok (next)) (name (tok-val tok)))
+    (unless (member (tok-kind tok) '(:ident :kw))
+      (rust-error tok "expected a cfg condition, found ~A" (describe-tok tok)))
+    (cond ((accept-punct "(")
+           (let ((parts (comma-list (")") (parse-cfg-condition))))
+             (cond ((string= name "not")
+                    (unless (= (length parts) 1)
+                      (rust-error tok "`not(..)` takes one condition, not ~D" (length parts)))
+                    (list :not (first parts)))
+                   ((string= name "all") (cons :all parts))
+                   ((string= name "any") (cons :any parts))
+                   (t (rust-error tok "`~A(..)` is not a cfg condition: there are `not`, `all` and `any`"
+                                  name)))))
+          ((accept-punct "=")
+           (let ((value (next)))
+             (unless (tok-is value :str)
+               (rust-error value "expected a string after `~A =`, found ~A" name (describe-tok value)))
+             (list :is name (tok-val value))))
+          ((string= name "true") (list :lit t))
+          ((string= name "false") (list :lit nil))
+          (t (list :flag name)))))
+
 (defun parse-attributes ()
   "Parse any #[...] attributes; each becomes a list of the words inside,
-e.g. #[derive(Debug, Clone)] => (\"derive\" \"Debug\" \"Clone\")."
+e.g. #[derive(Debug, Clone)] => (\"derive\" \"Debug\" \"Clone\").
+
+A #[cfg(...)] is answered here and now. One that holds leaves nothing behind;
+one that does not leaves (\"cfg-off\"), and whoever asked for the attributes
+then leaves out what they stand on (see CFG-OFF-P). #[cfg_attr(condition, ...)]
+leaves the attributes it stands for when the condition holds."
   (let ((attrs '()))
-    (loop while (and (at-punct "#") (or (tok-is (la) :punct "[")
-                                        (and (tok-is (la) :punct "!") (tok-is (la 2) :punct "["))))
+    (loop while (attribute-start-p)
           do (next)
-             (accept-punct "!")
-             (expect-punct "[")
-             (let ((depth 1) (words '()))
-               (loop
-                 (let ((tok (next)))
-                   (cond ((tok-is tok :eof) (rust-error tok "unterminated attribute"))
-                         ((tok-is tok :punct "[") (incf depth))
-                         ((tok-is tok :punct "]") (when (zerop (decf depth)) (return)))
-                         ((member (tok-kind tok) '(:ident :str :kw)) (push (tok-val tok) words)))))
-               (push (nreverse words) attrs)))
+             (let ((inner (accept-punct "!")))
+               (expect-punct "[")
+               (cond ((and (at-ident "cfg") (tok-is (la) :punct "("))
+                      (next)
+                      (next)
+                      (let ((holds (cfg-holds-p (parse-cfg-condition))))
+                        (accept-punct ",")
+                        (expect-punct ")")
+                        ;; #![cfg(...)] is about the whole crate, and that is here regardless
+                        (unless (or holds inner) (push (list "cfg-off") attrs))))
+                     ((and (at-ident "cfg_attr") (tok-is (la) :punct "("))
+                      (next)
+                      (next)
+                      (let ((holds (cfg-holds-p (parse-cfg-condition))))
+                        (loop while (and (accept-punct ",") (not (at-punct ")")))
+                              do (let ((words (attribute-words "," ")")))
+                                   (when (and holds words) (push words attrs))))
+                        (expect-punct ")")))
+                     (t (push (attribute-words "]") attrs)))
+               (expect-punct "]")))
     (nreverse attrs)))
+
+(defun cfg-off-p (attrs)
+  "Did a #[cfg(...)] among ATTRS not hold?"
+  (and (attr-named attrs "cfg-off") t))
+
+(defun skip-balanced ()
+  "Skip one token, and with an opening bracket everything up to its partner."
+  (let* ((tok (next))
+         (close (and (eq (tok-kind tok) :punct)
+                     (cdr (assoc (tok-val tok) '(("(" . ")") ("[" . "]") ("{" . "}"))
+                                 :test #'string=)))))
+    (when close
+      (loop until (or (at-punct close) (tok-is (cur) :eof))
+            do (skip-balanced))
+      (expect-punct close))))
+
+(defun configured-out-ending ()
+  "How the item or statement at the cursor ends: :SEMICOLON, :BRACES (with its
+first `{ ... }`, unless a `;` comes sooner) or :IF (braces, then any `else`)."
+  (let ((i 0))
+    (flet ((at (kind &rest values)
+             (let ((tok (la i)))
+               (and (eq (tok-kind tok) kind)
+                    (or (null values) (member (tok-val tok) values :test #'equal))))))
+      ;; what may come before the word that says what this is
+      (loop
+        (cond ((at :kw "pub")
+               (incf i)
+               (when (at :punct "(")    ; pub(crate), pub(in some::path)
+                 (loop until (or (at :punct ")") (at :eof)) do (incf i))
+                 (incf i)))
+              ((at :ident "async" "default" "auto") (incf i))
+              (t (return))))
+      (cond ((at :kw "let" "use" "type" "static") :semicolon)
+            ((at :kw "const")           ; a constant; but `const fn`, and `const { .. }`
+             (incf i)
+             (if (or (at :kw "fn" "unsafe" "extern") (at :ident "async") (at :punct "{"))
+                 :braces
+                 :semicolon))
+            ((at :kw "if") :if)
+            ((or (at :kw "fn" "struct" "enum" "trait" "impl" "mod" "extern" "unsafe"
+                         "match" "while" "for" "loop")
+                 (at :punct "{")
+                 (at :lifetime))        ; 'outer: loop { .. }
+             :braces)
+            ((at :ident "union" "macro_rules")
+             (incf i)
+             (if (or (at :ident) (at :punct "!")) :braces :semicolon))
+            (t :semicolon)))))
+
+(defun skip-configured-out ()
+  "Skip the item or statement that a #[cfg] leaves out. It has to be Rust's
+grammar and nothing more, and that covers things this parser has never heard
+of: so brackets are matched, and nothing else about it is looked at."
+  (labels ((to-semicolon ()
+             ;; a `}` here closes the block around a last expression with no `;`
+             (loop until (or (at-punct "}") (tok-is (cur) :eof))
+                   do (when (accept-punct ";") (return))
+                      (skip-balanced)))
+           (through-braces ()
+             ;; true once a `{ ... }` has gone by, false when a `;` comes first
+             (loop
+               (cond ((or (at-punct "}") (tok-is (cur) :eof)) (return nil))
+                     ((accept-punct ";") (return nil))
+                     ((at-punct "{") (skip-balanced) (return t))
+                     (t (skip-balanced))))))
+    (let ((block (ecase (configured-out-ending)
+                   (:semicolon (to-semicolon) nil)
+                   (:braces (through-braces))
+                   (:if (loop while (and (through-braces) (accept-kw "else")))
+                        t))))
+      ;; match x { .. }.len(); goes on after its braces
+      (when (and block (or (at-punct ".") (at-punct "?")))
+        (to-semicolon)))))
 
 (defun attr-named (attrs name)
   (find name attrs :key #'first :test #'equal))
@@ -396,16 +528,22 @@ of (segments alias glob-p). `use a::{b, c as d, e::*};` is three of them."
             (t (rust-error (cur) "expected a path in this `use`, found ~A" (describe-tok (cur))))))))
 
 (defun item-start-p ()
+  "Is the cursor at an item, attributes aside? (ATTRIBUTE-START-P asks about those.)"
   (or (some-kw '("fn" "struct" "enum" "impl" "const" "static" "extern" "use" "mod" "trait" "type" "pub"))
       (and (at-ident "macro_rules") (tok-is (la) :punct "!"))
-      (and (at-kw "unsafe") (or (tok-is (la) :kw "fn") (tok-is (la) :kw "impl") (tok-is (la) :kw "extern")))
-      (and (at-punct "#") (or (tok-is (la) :punct "[") (tok-is (la) :punct "!")))))
+      (and (at-kw "unsafe") (or (tok-is (la) :kw "fn") (tok-is (la) :kw "impl") (tok-is (la) :kw "extern")))))
 
 (defun some-kw (kws) (cl:some #'at-kw kws))
 
-(defun parse-item ()
-  (let* ((attrs (parse-attributes))
-         (tok (cur))
+(defun parse-item (&optional (attrs (parse-attributes)))
+  "One item, with the attributes in front of it. NIL for an item that a
+#[cfg] leaves out."
+  (if (cfg-off-p attrs)
+      (progn (skip-configured-out) nil)
+      (parse-item-1 attrs)))
+
+(defun parse-item-1 (attrs)
+  (let* ((tok (cur))
          (pub (when (accept-kw "pub")
                 (when (accept-punct "(")  ; pub(crate)
                   (loop until (accept-punct ")") do (next)))
@@ -504,21 +642,28 @@ a trait, where the body is optional."
                   :generics generics :where where)))))
 
 (defun parse-field-list ()
-  "After `{`: name: Type, ...  => ((name type pub) ...)"
-  (comma-list ("}")
-    (parse-attributes)
-    (let ((pub (and (accept-kw "pub") (progn (when (accept-punct "(") (loop until (accept-punct ")") do (next))) t)))
-          (name (expect-ident)))
-      (expect-punct ":")
-      (list name (parse-type) pub))))
+  "After `{`: name: Type, ...  => ((name type pub) ...), less any field that
+a #[cfg] leaves out."
+  (remove nil
+          (comma-list ("}")
+            (let* ((attrs (parse-attributes))
+                   (pub (and (accept-kw "pub")
+                             (progn (when (accept-punct "(") (loop until (accept-punct ")") do (next))) t)))
+                   (name (expect-ident)))
+              (expect-punct ":")
+              (let ((ty (parse-type)))
+                (and (not (cfg-off-p attrs)) (list name ty pub)))))))
 
 (defun parse-tuple-fields ()
-  "After `(`: Type, ... => ((\"0\" type pub) ...)"
+  "After `(`: Type, ... => ((\"0\" type pub) ...), numbered as they are left
+once a #[cfg] has had its say."
   (let ((i -1))
-    (comma-list (")")
-      (parse-attributes)
-      (let ((pub (and (accept-kw "pub") t)))
-        (list (princ-to-string (incf i)) (parse-type) pub)))))
+    (remove nil
+            (comma-list (")")
+              (let* ((attrs (parse-attributes))
+                     (pub (and (accept-kw "pub") t))
+                     (ty (parse-type)))
+                (and (not (cfg-off-p attrs)) (list (princ-to-string (incf i)) ty pub)))))))
 
 (defun parse-struct (attrs pub)
   (expect-kw "struct")
@@ -544,19 +689,22 @@ a trait, where the body is optional."
          (where (parse-where)))
     (expect-punct "{")
     (let ((variants
-            (comma-list ("}")
-              (let* ((vattrs (parse-attributes))
-                     (vname (expect-ident)))
-                (append
-                 (cond ((accept-punct "(")
-                        (list :name vname :style :tuple :fields (parse-tuple-fields)))
-                       ((accept-punct "{")
-                        (list :name vname :style :named :fields (parse-field-list)))
-                       ((accept-punct "=")
-                        (list :name vname :style :unit :fields nil :disc (parse-expr)))
-                       (t (list :name vname :style :unit :fields nil)))
-                 ;; #[default] marks the variant that #[derive(Default)] makes
-                 (list :attrs vattrs))))))
+            (remove nil
+                    (comma-list ("}")
+                      (let* ((vattrs (parse-attributes))
+                             (vname (expect-ident))
+                             (variant
+                               (append
+                                (cond ((accept-punct "(")
+                                       (list :name vname :style :tuple :fields (parse-tuple-fields)))
+                                      ((accept-punct "{")
+                                       (list :name vname :style :named :fields (parse-field-list)))
+                                      ((accept-punct "=")
+                                       (list :name vname :style :unit :fields nil :disc (parse-expr)))
+                                      (t (list :name vname :style :unit :fields nil)))
+                                ;; #[default] marks the variant that #[derive(Default)] makes
+                                (list :attrs vattrs))))
+                        (and (not (cfg-off-p vattrs)) variant))))))
       (list :enum :name name :variants variants :pub pub :attrs attrs
                   :generics generics :where where))))
 
@@ -585,16 +733,19 @@ a trait, where the body is optional."
       (loop until (accept-punct "}")
             do (let* ((attrs (parse-attributes))
                       (itok (cur))
-                      (pub (and (accept-kw "pub")
+                      (off (cfg-off-p attrs))
+                      (pub (and (not off)
+                                (accept-kw "pub")
                                 (progn (when (accept-punct "(") (loop until (accept-punct ")") do (next))) t))))
-                 (accept-kw "unsafe")
-                 (push (mark itok
-                             (cond ((at-kw "fn") (parse-fn attrs pub))
-                                   ((accept-kw "const") (parse-const-tail :const attrs pub nil))
-                                   ((and trait (accept-kw "type")) (parse-associated-type))
-                                   (t (rust-error itok "expected `fn`~:[ or `const`~;, `const` or `type`~] in impl block, found ~A"
-                                                  trait (describe-tok itok)))))
-                       items)))
+                 (cond (off (skip-configured-out))
+                       (t (accept-kw "unsafe")
+                          (push (mark itok
+                                      (cond ((at-kw "fn") (parse-fn attrs pub))
+                                            ((accept-kw "const") (parse-const-tail :const attrs pub nil))
+                                            ((and trait (accept-kw "type")) (parse-associated-type))
+                                            (t (rust-error itok "expected `fn`~:[ or `const`~;, `const` or `type`~] in impl block, found ~A"
+                                                           trait (describe-tok itok)))))
+                                items)))))
       (list :impl :type ty :trait trait :items (nreverse items)
                   :generics generics :where where))))
 
@@ -622,15 +773,16 @@ a trait, where the body is optional."
     (expect-punct "{")
     (loop until (accept-punct "}")
           do (let ((member-attrs (parse-attributes)) (itok (cur)))
-               (accept-kw "unsafe")
-               (push (mark itok
-                           (cond ((at-kw "fn") (parse-fn member-attrs nil :signature-only :maybe))
-                                 ((accept-kw "const")
-                                  (parse-const-tail :const member-attrs nil nil :value-optional t))
-                                 ((accept-kw "type") (parse-associated-type))
-                                 (t (rust-error itok "expected `fn`, `const` or `type` in a trait, found ~A"
-                                                (describe-tok itok)))))
-                     items)))
+               (cond ((cfg-off-p member-attrs) (skip-configured-out))
+                     (t (accept-kw "unsafe")
+                        (push (mark itok
+                                    (cond ((at-kw "fn") (parse-fn member-attrs nil :signature-only :maybe))
+                                          ((accept-kw "const")
+                                           (parse-const-tail :const member-attrs nil nil :value-optional t))
+                                          ((accept-kw "type") (parse-associated-type))
+                                          (t (rust-error itok "expected `fn`, `const` or `type` in a trait, found ~A"
+                                                         (describe-tok itok)))))
+                              items)))))
     (list :trait :name name :params params :supers supers :items (nreverse items)
                  :pub pub :attrs attrs)))
 
@@ -654,8 +806,9 @@ a trait, where the body is optional."
     (let ((fns '()))
       (loop until (accept-punct "}")
             do (let ((attrs (parse-attributes)) (tok (cur)))
-                 (accept-kw "pub")
-                 (push (mark tok (parse-fn attrs nil :signature-only t)) fns)))
+                 (cond ((cfg-off-p attrs) (skip-configured-out))
+                       (t (accept-kw "pub")
+                          (push (mark tok (parse-fn attrs nil :signature-only t)) fns)))))
       (list :extern-lisp :fns (nreverse fns)))))
 
 ;;; ------------------------------------------------------------------
@@ -668,7 +821,10 @@ a trait, where the body is optional."
 (defun parse-program (src)
   "Parse SRC as a sequence of items. Returns a list of item nodes."
   (call-with-tokens src
-    (lambda () (loop until (tok-is (cur) :eof) collect (parse-item)))))
+    (lambda ()
+      (loop until (tok-is (cur) :eof)
+            append (let ((item (parse-item)))
+                     (and item (list item)))))))
 
 (defun parse-repl-input (src)
   "Parse SRC as REPL input: any mix of items and statements, with an optional
@@ -676,9 +832,17 @@ trailing expression. Returns (values items statements tail-expression)."
   (call-with-tokens src
     (lambda ()
       (let ((items '()) (stmts '()) (tail nil))
-        (loop until (tok-is (cur) :eof)
-              do (cond ((item-start-p) (push (parse-item) items))
-                       (t (multiple-value-bind (stmt is-tail) (parse-statement t)
-                            (cond (is-tail (setf tail stmt))
-                                  (stmt (push stmt stmts)))))))
+        (flet ((statement ()
+                 (multiple-value-bind (stmt is-tail) (parse-statement t)
+                   (cond (is-tail (setf tail stmt))
+                         (stmt (push stmt stmts))))))
+          (loop until (tok-is (cur) :eof)
+                do (cond ((attribute-start-p)
+                          ;; in front of an item or of a statement: a #[cfg] may leave either out
+                          (let ((attrs (parse-attributes)))
+                            (cond ((cfg-off-p attrs) (skip-configured-out))
+                                  ((item-start-p) (push (parse-item attrs) items))
+                                  (t (statement)))))
+                         ((item-start-p) (push (parse-item) items))
+                         (t (statement)))))
         (values (nreverse items) (nreverse stmts) tail)))))

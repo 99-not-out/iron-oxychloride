@@ -1,6 +1,6 @@
 # Conformance
 
-**Rust by Example: 171 of 253 programs run identically (68%).**
+**Rust by Example: 207 of 253 programs run identically (82%).**
 
 A program is a Rust code block of [Rust by Example](https://github.com/rust-lang/rust-by-example) at commit `dcc14f9`; a block with no
 `fn main` gets one, as rustdoc would give it. It counts when rustc (1.100.1) compiles it and it
@@ -12,7 +12,11 @@ Where rustc points at a line and the book has FIXME, TODO or Error beside it, th
 commented out first; 14 programs count that way.
 
 75 of the 253 print nothing. For those, passing only means that clrust accepts the program
-and it ends quietly; 43 of them do.
+and it ends quietly; 65 of them do.
+
+16 of the 253 are the book's inline assembly, each inside `#[cfg(target_arch = "x86_64")]`.
+This was measured on `aarch64-apple-darwin`, where rustc leaves that code out, and so does clrust:
+all 16 pass by doing nothing. On x86-64 they would fail, because clrust has no `asm!`.
 
 `conformance/run.py` measures all this and rewrites this page. `results.tsv` has the verdict
 on each program, and `conformance/run.py trait/` runs part of the book and shows what went
@@ -24,9 +28,8 @@ Each failing program is listed once, under the first thing clrust complains abou
 
 | Programs | Stopped by |
 |---:|---|
-| 32 | Something missing from the standard library: `Path::new` (3), `cfg!` (3), `BufRead` (2), `Command::new` (2), `File` (2), `Result::is_ok` (2), `env::args` (2), `mem::drop` (2), `mem::size_of_val` (2), `read_to_string` (2), `HashMap`, `HashSet`, `IntoIter`, `Rc`, `get_or_insert_with`, `get_or_insert`, `std::mem::size_of_val`, `to_int_unchecked`, `transpose`, `try!` |
-| 17 | An attribute on a block, `#[cfg(...)] { ... }` (the book guards its inline assembly this way) |
-| 15 | Modules and other crates |
+| 19 | Something missing from the standard library: `Command::new` (3), `Path::new` (3), `BufRead` (2), `File` (2), `mem::size_of_val` (2), `read_to_string` (2), `HashMap`, `HashSet`, `Path`, `Rc`, `std::mem::size_of_val` |
+| 9 | Modules and other crates |
 | 7 | `macro_rules!` |
 | 4 | Unsafe Rust: raw pointers, unions, C functions |
 | 2 | `Drop`: nothing here knows when a value goes out of scope |
@@ -40,15 +43,15 @@ Each failing program is listed once, under the first thing clrust complains abou
 
 | Chapter | Identical | Programs | |
 |---|---:|---:|---:|
-| attribute | 3 | 4 | 75% |
-| cargo | 0 | 1 | 0% |
+| attribute | 4 | 4 | 100% |
+| cargo | 1 | 1 | 100% |
 | conversion | 8 | 8 | 100% |
 | crates | 1 | 1 | 100% |
 | custom_types | 8 | 8 | 100% |
-| error | 25 | 34 | 74% |
+| error | 33 | 34 | 97% |
 | expression | 3 | 3 | 100% |
 | flow_control | 28 | 28 | 100% |
-| fn | 17 | 19 | 89% |
+| fn | 19 | 19 | 100% |
 | generics | 17 | 17 | 100% |
 | hello | 10 | 11 | 91% |
 | macros | 0 | 7 | 0% |
@@ -57,11 +60,11 @@ Each failing program is listed once, under the first thing clrust complains abou
 | primitives | 3 | 4 | 75% |
 | scope | 19 | 20 | 95% |
 | std | 5 | 13 | 38% |
-| std_misc | 0 | 13 | 0% |
-| testing | 2 | 8 | 25% |
-| trait | 10 | 15 | 67% |
-| types | 2 | 4 | 50% |
-| unsafe | 0 | 19 | 0% |
+| std_misc | 1 | 13 | 8% |
+| testing | 7 | 8 | 88% |
+| trait | 11 | 15 | 73% |
+| types | 3 | 4 | 75% |
+| unsafe | 16 | 19 | 84% |
 | variable_bindings | 6 | 6 | 100% |
 
 ## History
@@ -74,6 +77,7 @@ changes that were not yet committed.
 | 2026-12-23 | `7dcd1a8` | 121 | 253 | 48% | First measurement |
 | 2026-12-23 | `7dcd1a8+` | 150 | 253 | 59% | Traits; Box<dyn Error> and ? through From; type aliases with parameters; use Enum::* |
 | 2026-12-23 | `909a885+` | 171 | 253 | 68% | Generics: a Lisp function, struct or impl for each set of types; trait methods with type parameters |
+| 2026-12-23 | `d0f94cf+` | 207 | 253 | 82% | cfg, cfg! and cfg_attr answered for this machine; try!; Option insert, get_or_insert and transpose; methods of built-in types as functions; the iterators by name; mem::drop; to_int_unchecked; env::args |
 
 ## Left out
 

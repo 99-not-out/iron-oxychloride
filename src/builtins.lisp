@@ -222,7 +222,7 @@ dividing by zero gives NaN rather than an error."
   "Round half away from zero, as Rust does."
   (if (minusp x) (- (ffloor (+ (- x) 1/2))) (ffloor (+ x 1/2))))
 
-(defun float-method (ty name)
+(defun float-method (ty name &optional targs)
   (flet ((unary (fn) (make-bm :value nil ty (lambda (a) `(,fn ,a))))
          (coerced (fn) (make-bm :value nil ty
                                 (lambda (a) `(float (,fn ,a) ,(float-zero ty)))))
@@ -260,7 +260,14 @@ dividing by zero gives NaN rather than an error."
       ("is_finite" (builtin :value nil :bool (a)
                      `(let ((x ,a)) (not (or (sb-ext:float-nan-p x) (sb-ext:float-infinity-p x))))))
       ("is_sign_negative" (builtin :value nil :bool (a) `(minusp (float-sign ,a))))
-      ("is_sign_positive" (builtin :value nil :bool (a) `(plusp (float-sign ,a)))))))
+      ("is_sign_positive" (builtin :value nil :bool (a) `(plusp (float-sign ,a))))
+      ("to_int_unchecked"
+       ;; which integer: f.to_int_unchecked::<u8>(), or what the result is used as
+       (let ((int (if targs (prune (first targs)) (fresh :int))))
+         (and (or (tv-p int) (int-type-p int))
+              (builtin :value nil int (a)
+                `(float-to-int-unchecked ,a ,(int-bits (final-int int))
+                                         ,(int-signed-p (final-int int))))))))))
 
 ;;; ------------------------------------------------------------------
 ;;; char
@@ -510,6 +517,34 @@ dividing by zero gives NaN rather than an error."
         (some (if container (some-value o) (locative (some-value o))))
         :none)))
 
+(defun option-insert (place value container)
+  "Option::insert: put VALUE into the option at PLACE, whatever was there, and
+give back the `&mut` to it: the value itself when it is a CONTAINER."
+  (let ((o (some value)))
+    (setf (loc-value place) o)
+    (if container value (locative (some-value o)))))
+
+(defun option-get-or-insert (place make container)
+  "Option::get_or_insert_with: when the option at PLACE is empty, fill it with
+what MAKE returns. Either way, give back the `&mut` to what is in it."
+  (let ((o (loc-value place)))
+    (when (eq o :none)
+      (setf o (some (funcall make))
+            (loc-value place) o))
+    (if container (some-value o) (locative (some-value o)))))
+
+(defun option-transpose (o)
+  "Option<Result<T, E>> to Result<Option<T>, E>."
+  (cond ((eq o :none) (ok :none))
+        ((ok-p (some-value o)) (ok (some (ok-value (some-value o)))))
+        (t (some-value o))))
+
+(defun result-transpose (r)
+  "Result<Option<T>, E> to Option<Result<T, E>>."
+  (cond ((err-p r) (some r))
+        ((eq (ok-value r) :none) :none)
+        (t (some (ok (some-value (ok-value r)))))))
+
 (defun option-method (ty name)
   (let* ((inner (second ty)) (u (fresh)) (e (fresh)))
     (string-case name
@@ -558,6 +593,17 @@ dividing by zero gives NaN rather than an error."
                  `(let ((o ,o) (e ,error)) (if (some-p o) (ok (some-value o)) (err e)))))
       ("take" (rt :mut nil ty 'option-take))
       ("replace" (rt :mut (list inner) ty 'option-replace))
+      ("insert" (builtin :mut (list inner) (list :ref t inner) (o value)
+                  `(option-insert ,o ,value ,(container-type-p inner))))
+      ("get_or_insert" (builtin :mut (list inner) (list :ref t inner) (o value)
+                         `(let* ((place ,o) (value ,value))
+                            (option-get-or-insert place (lambda () value) ,(container-type-p inner)))))
+      ("get_or_insert_with" (builtin :mut (list (list :fn nil inner)) (list :ref t inner) (o make)
+                              `(option-get-or-insert ,o ,make ,(container-type-p inner))))
+      ("transpose" (let ((result (prune inner)))
+                     (and (eq (type-head result) :result)
+                          (rt :value nil (list :result (list :option (second result)) (third result))
+                              'option-transpose))))
       ("as_ref" (builtin :ref nil (list :option (list :ref nil inner)) (o) o))
       ("as_mut" (builtin :mut nil (list :option (list :ref t inner)) (o)
                   `(option-as-mut ,o ,(container-type-p inner))))
@@ -594,7 +640,11 @@ dividing by zero gives NaN rather than an error."
         ("and_then" (builtin :value (list (list :fn (list okt) (list :result u errt)))
                         (list :result u errt) (r f)
                       `(let ((r ,r)) (if (ok-p r) (funcall ,f (ok-value r)) r))))
-        ("as_ref" (builtin :ref nil (list :result (list :ref nil okt) (list :ref nil errt)) (r) r))))))
+        ("as_ref" (builtin :ref nil (list :result (list :ref nil okt) (list :ref nil errt)) (r) r))
+        ("transpose" (let ((option (prune okt)))
+                       (and (eq (type-head option) :option)
+                            (rt :value nil (list :option (list :result (second option) errt))
+                                'result-transpose))))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Iterators
@@ -785,7 +835,7 @@ dividing by zero gives NaN rather than an error."
   "The built-in method NAME on the (already auto-dereferenced) type TY, or NIL."
   (let ((ty (prune ty)))
     (cond ((integral-type-p ty) (int-method ty name))
-          ((numeric-type-p ty) (float-method ty name))
+          ((numeric-type-p ty) (float-method ty name targs))
           ((eq ty :char) (char-method name))
           ((member ty '(:str :string)) (string-method ty name targs expected))
           ((eq ty :formatter) (formatter-method name))
@@ -845,7 +895,11 @@ Box::new, std::mem::swap... Returns a BM whose SELF is NIL."
                          (if (container-type-p a)
                              `(let ((p ,place)) (prog1 (clone-value p) (assign-into p ,(default-form a))))
                              `(let ((p ,place))
-                                (prog1 (loc-value p) (setf (loc-value p) ,(default-form a))))))))))
+                                (prog1 (loc-value p) (setf (loc-value p) ,(default-form a))))))))
+           ("drop" (fn (list a) :unit (lambda (x) `(progn ,x nil))))))
+        ((equal head "env")
+         (string-case last
+           ("args" (fn nil (list :iter :string) (lambda () '(list-iter (program-args)))))))
         ((equal head "process")
          (string-case last
            ("exit" (fn (list :i32) :never (lambda (code) `(sb-ext:exit :code ,code :abort t))))))
@@ -889,7 +943,25 @@ Box::new, std::mem::swap... Returns a BM whose SELF is NIL."
        (and prim (or (numeric-type-p prim) (eq prim :char))
             (let ((method (find-builtin-method prim last nil nil)))
               (and method (eq (bm-self method) :value) (not (functionp (bm-ret method)))
-                   (fn (cons prim (bm-params method)) (bm-ret method) (bm-emit method)))))))))
+                   (fn (cons prim (bm-params method)) (bm-ret method) (bm-emit method)))))
+       ;; and of the other built-in types: .partition(Result::is_ok), .map(str::trim).
+       ;; The function's first parameter is what the method calls `self`.
+       (let* ((owner (cond ((equal head "Option") (list :option (fresh)))
+                           ((equal head "Result") (list :result (fresh) (fresh)))
+                           ((equal head "Vec") (list :vec (fresh)))
+                           ((equal head "String") :string)
+                           ((equal head "str") :str)))
+              (method (and owner (find-builtin-method owner last nil nil))))
+         (and method
+              (not (functionp (bm-ret method)))
+              (notany (lambda (p) (member (type-head p) '(:peeled :into-iter :range-bounds)))
+                      (bm-params method))
+              (fn (cons (ecase (bm-self method)
+                          (:value owner)
+                          (:ref (list :ref nil owner))
+                          (:mut (list :ref t owner)))
+                        (bm-params method))
+                  (bm-ret method) (bm-emit method))))))))
 
 (defun builtin-const (segs)
   "i32::MAX, f64::EPSILON, std::f64::consts::PI ... => (values type value) or NIL."

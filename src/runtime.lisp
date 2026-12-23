@@ -222,6 +222,27 @@
         ((sb-ext:float-infinity-p x) (saturate (if (plusp x) (ash 1 200) (- (ash 1 200))) bits signed))
         (t (saturate (truncate x) bits signed))))
 
+(defun float-to-int-unchecked (x bits signed)
+  "f.to_int_unchecked(): the whole part of X, when an integer of BITS bits
+holds it. When none does, or X is NaN, Rust promises nothing at all. What
+comes back then is what the code rustc makes gives on this kind of machine:
+the answer of its float-to-integer instruction, cut down to BITS."
+  (let ((whole (and (not (sb-ext:float-nan-p x)) (not (sb-ext:float-infinity-p x))
+                    (truncate x))))
+    (cond ((and whole (= whole (wrap-int whole bits signed))) whole)
+          ((member :x86-64 *features*)
+           ;; cvttss2si: to a signed 32 or 64 bits, and the lowest of those
+           ;; for anything that does not fit
+           (let ((wide (if (or (<= bits 16) (and signed (= bits 32))) 32 (max 64 bits))))
+             (wrap-int (if (and whole (= whole (wrap-int whole wide t)))
+                           whole
+                           (- (ash 1 (1- wide))))
+                       bits signed)))
+          (t
+           ;; fcvtzu, fcvtzs: to 32 or 64 bits, stopping at the ends, 0 for NaN
+           (let ((wide (if (<= bits 32) 32 (max 64 bits))))
+             (wrap-int (float-to-int x wide signed) bits signed))))))
+
 ;;; ------------------------------------------------------------------
 ;;; Strings.  A Rust `String` is an adjustable Lisp string with a fill
 ;;; pointer; a `&str` is any Lisp string.
@@ -235,6 +256,17 @@
                                           :fill-pointer (length s))))
     (replace r s)
     r))
+
+(defvar *args* nil
+  "What std::env::args() yields: a list of strings, the program's name and
+then its arguments. NIL means the command line of this Lisp process, which is
+right for an executable that `clrust build` made; `clrust run FILE ARGS...`
+binds it to FILE and ARGS. Bind it yourself to call a Rust function that
+reads its arguments.")
+
+(defun program-args ()
+  "The arguments, as the Strings that std::env::args() hands out."
+  (mapcar #'to-string (or *args* sb-ext:*posix-argv*)))
 
 (defmacro with-rust-floats (&body body)
   "Run BODY with IEEE semantics, as Rust has them: float operations never

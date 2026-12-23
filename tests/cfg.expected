@@ -1,0 +1,21 @@
+kept kept
+40
+7 / gauge at 7
+Probe { depth: 3, armed: true }
+0 9 Loud(2)
+Reading(512) Reading(0) Flood
+["statement", "block"] 12 5
+true false
+true false
+true
+true
+true
+1 of unix, windows
+1 operating system
+1 architecture
+1 byte order
+1 pointer width
+true true false
+false false false
+in a condition
+exit: 0

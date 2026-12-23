@@ -8,7 +8,9 @@
 # 1. Every tests/*.rs, and examples/demo.rs, solids.rs and ring.rs, is run through clrust and
 #    compared with what the same program prints when real Rust compiles it. A .expected
 #    file is rustc's stdout plus a line "exit: N"; a .panic file is the message
-#    rustc's program panicked with, which ours has to match as well.
+#    rustc's program panicked with, which ours has to match as well. A .args file
+#    holds the arguments the program is run with, one to a line. A program whose
+#    first line is `// edition:2015` is compiled as that edition of Rust.
 # 2. tests/interop.lisp checks what rustc cannot: calls between Lisp and Rust,
 #    restarts, macros, redefinition.
 # 3. tests/repl.in is fed to the rust> prompt and compared with tests/repl.expected.
@@ -33,18 +35,25 @@ same_panic() {
 regenerate=
 if [ "$1" = "--rustc" ]; then regenerate=1; shift; fi
 
-if [ -n "$1" ]; then
-  sources="$here/tests/$1.rs"
-  [ -f "$sources" ] || sources="$here/examples/$1.rs"
+only="$1"
+if [ -n "$only" ]; then
+  sources="$here/tests/$only.rs"
+  [ -f "$sources" ] || sources="$here/examples/$only.rs"
 else
   sources="$(ls "$here"/tests/*.rs) $here/examples/demo.rs $here/examples/solids.rs $here/examples/ring.rs"
 fi
 
 for src in $sources; do
   name="$(basename "$src" .rs)"
+  # the program's own arguments become this script's, to keep each one whole
+  set --
+  if [ -f "$here/tests/$name.args" ]; then
+    while IFS= read -r arg; do set -- "$@" "$arg"; done < "$here/tests/$name.args"
+  fi
   if [ -n "$regenerate" ]; then
-    if rustc --edition 2021 -A warnings -o "$tmp/$name" "$src" 2> "$tmp/$name.rustc"; then
-      "$tmp/$name" > "$tmp/$name.out" 2> "$tmp/$name.stderr"
+    edition="$(sed -n '1s|^// edition:||p' "$src")"
+    if rustc --edition "${edition:-2021}" -A warnings -o "$tmp/$name" "$src" 2> "$tmp/$name.rustc"; then
+      "$tmp/$name" "$@" > "$tmp/$name.out" 2> "$tmp/$name.stderr"
       echo "exit: $?" >> "$tmp/$name.out"
       cp "$tmp/$name.out" "$here/tests/$name.expected"
       rm -f "$here/tests/$name.panic"
@@ -57,7 +66,7 @@ for src in $sources; do
     fi
   fi
   [ -f "$here/tests/$name.expected" ] || { echo "SKIP $name (no .expected)"; continue; }
-  "$here/bin/clrust" run "$src" > "$tmp/$name.got" 2> "$tmp/$name.err"
+  "$here/bin/clrust" run "$src" "$@" > "$tmp/$name.got" 2> "$tmp/$name.err"
   echo "exit: $?" >> "$tmp/$name.got"
   if ! diff -u "$here/tests/$name.expected" "$tmp/$name.got" > "$tmp/$name.diff"; then
     echo "FAIL $name"; head -40 "$tmp/$name.diff"; head -12 "$tmp/$name.err"; fail=$((fail + 1))
@@ -71,7 +80,7 @@ for src in $sources; do
   fi
 done
 
-if [ -z "$1" ]; then
+if [ -z "$only" ]; then
   if "${SBCL:-sbcl}" --noinform --non-interactive --load "$here/tests/interop.lisp" \
        > "$tmp/interop.out" 2>&1; then
     grep "^ok" "$tmp/interop.out"; pass=$((pass + 1))

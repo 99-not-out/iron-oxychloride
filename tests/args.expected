@@ -1,0 +1,11 @@
+false
+5 after the program's name
+1: [raise]
+2: [32]
+3: [two words]
+4: [--release]
+5: [-o]
+raised to 42
+Some("two words") None
+6
+exit: 0

@@ -183,10 +183,13 @@ something with type parameters means every function made from it:
 `:dis <Ring<T> as Average>::average`. One of them is `tally::<i32>`, as Rust
 writes it, or `tally<i32>`, as Lisp does.
 
-Other commands: `clrust run FILE.rs`, `clrust repl FILE.rs ...`,
+Other commands: `clrust run FILE.rs ARGS...`, `clrust repl FILE.rs ...`,
 `clrust expand FILE.rs` (print the generated Lisp), `clrust eval 'RUST'`, and
-`clrust build`. `--release` makes integer overflow wrap instead of panicking,
-as `rustc -O` does. A program that panics exits with status 101, as in Rust.
+`clrust build`. What follows the file in `clrust run FILE.rs ...`, or in
+`clrust FILE.rs ...`, belongs to the program: `std::env::args()` yields the
+file's name and then those. `--release` makes integer overflow wrap instead
+of panicking, as `rustc -O` does; to run a file that way, put it before the
+file's name. A program that panics exits with status 101, as in Rust.
 
 ## From Lisp
 
@@ -242,6 +245,8 @@ A macro receives its arguments as syntax trees and returns one:
 | closures, `impl Fn`, `Box<dyn Fn>` | functions; pass `#'1+` where Rust wants an `impl Fn(i32) -> i32` |
 | `&mut i32` | a locative: `(bump (rust:locative x))` |
 | `std::cmp::Ordering` | `:less`, `:equal`, `:greater` |
+| `#[cfg(unix)]`, `cfg!(...)` | asked of the list `rust:*cfg*` when the Rust is compiled; see [below](#cfg-is-answered-by-lisp) |
+| `std::env::args()` | the strings in `rust:*args*`; while that is `nil`, the command line of the Lisp process |
 
 Rust functions declare their parameter types, so a Lisp caller that passes
 the wrong thing gets SBCL's type error at the call.
@@ -405,6 +410,58 @@ What follows from this:
   `Into<f64>`. The body is another matter: see
   [what is missing](#what-is-missing).
 
+### `#[cfg]` is answered by Lisp
+
+```rust
+#[cfg(feature = "metric")]
+fn unit() -> &'static str { "m" }
+
+#[cfg(not(feature = "metric"))]
+fn unit() -> &'static str { "ft" }
+
+fn sounding(depth: u32) -> String {
+    format!("{} {}, {}", depth, unit(), if cfg!(unix) { "on Unix" } else { "elsewhere" })
+}
+```
+
+`#[cfg(...)]`, `#[cfg_attr(...)]` and `cfg!(...)` are answered while the Rust
+is being compiled, from the list `rust:*cfg*`:
+
+```lisp
+rust:*cfg*
+;; => ("unix" ("target_family" . "unix") ("target_os" . "macos")
+;;     ("target_arch" . "aarch64") ("target_vendor" . "apple") ("target_env" . "")
+;;     ("target_pointer_width" . "64") ("target_endian" . "little")
+;;     ("panic" . "unwind"))
+
+(rust:load "units.rs")
+(sounding 12)                          ; => "12 ft, on Unix"
+
+(let ((rust:*cfg* (cons '("feature" . "metric") rust:*cfg*)))
+  (rust:load "units.rs"))
+(sounding 12)                          ; => "12 m, on Unix"
+```
+
+A string in the list is a name that is set, `unix`; a pair is a name with a
+value, `target_os = "macos"`. The list starts out describing the machine this
+Lisp runs on, worked out from `*features*`; the tests compare it with what
+`rustc --print cfg` says. Nothing else is set: `test` is not, so a
+`#[cfg(test)]` module is left out, as it is by rustc outside `cargo test`, and
+no `feature` is until you add one. `debug_assertions` is the one name that is
+not in the list. It is `rust:*overflow-checks*`, so `--release` turns it off,
+as `rustc -O` does.
+
+`rust:load`, `rust:eval` and the prompt ask the list when they are called.
+`rust:rust` is a macro, so it asks when its form is compiled: bind
+`rust:*cfg*` around `compile-file`, not around the form.
+
+An item, a member or a statement that a `#[cfg]` leaves out is skipped by its
+brackets, without being parsed. It only has to be Rust as far as its tokens
+go, so a file can carry a module, a `union`, or inline assembly for another
+machine, as long as the condition on it does not hold here. A field, a
+variant or a match arm that is left out is parsed before it is dropped, so it
+has to be Rust that clrust knows: a field of type `*mut u8` is still an error.
+
 ## From Rust
 
 ```rust
@@ -443,8 +500,10 @@ Rust's guarantees stop at what this version implements:
   a `dyn` type or for a closure. `Drop` is refused, because nothing here knows
   when a value goes out of scope. `Iterator` can be implemented by structs
   only. A trait's method is not a value: write `|s| s.volume()`, not
-  `Solid::volume`. `f.debug_struct()` and the other `Formatter` builders are
-  not there; `write!` is.
+  `Solid::volume`. (A method of a built-in type is one under the type's name,
+  `Result::is_ok` or `str::trim`, but not under a trait's:
+  `ToString::to_string`.) `f.debug_struct()` and the other `Formatter`
+  builders are not there; `write!` is.
 - `#[derive]`: `PartialOrd`, `Ord`, `Default` and `Copy` do what they say.
   `{:?}`, `.clone()` and `==` work on every struct and enum, whether or not
   it derives `Debug`, `Clone` and `PartialEq`.
@@ -457,7 +516,19 @@ Rust's guarantees stop at what this version implements:
   ignored, since nothing lives in a module.
 - The standard library is a subset: the common methods of integers, floats,
   `char`, `str`/`String`, slices/`Vec`, `Option`, `Result`, `Ordering` and
-  iterators. A missing one is a compile error naming the method.
+  iterators, with `swap`, `replace`, `take` and `drop` from `std::mem`, and
+  `std::env::args`. A missing one is a compile error naming the method.
+- **`#[cfg]` is honoured where it is usually written:** on an item, a member
+  of an impl or a trait, a field, a variant, a match arm, a field of a struct
+  literal, and a statement or block. On a parameter, a type parameter, an
+  element of an array or an argument of a call it is a syntax error.
+  `#![cfg(...)]` at the top of a file is ignored. `rust:*cfg*` has the names
+  listed [above](#cfg-is-answered-by-lisp) and no others: not
+  `target_feature`, nor `target_has_atomic`.
+- `f.to_int_unchecked()` on a number that does not fit is undefined in Rust.
+  Here it gives what rustc's code gives on the same kind of machine. On ARM64
+  the conformance run compares that with rustc. For x86-64 it is written from
+  the definition of the instruction, and has not been run.
 - A panic message has no `file:line:col`. The message text matches rustc's.
 - Redefining a struct with a different shape leaves old instances obsolete
   (the compiler warns), and its trait methods have to be compiled again, as
@@ -474,23 +545,25 @@ Everything Lisp does to Rust values is unchecked: Lisp can put a string in a
 ## Tests
 
 ```sh
-tests/run.sh           # 34 checks
+tests/run.sh           # 41 checks
 tests/run.sh --rustc   # first regenerate the expected output with rustc
 tests/emacs.sh         # 41 checks through a real SLIME session, in batch
 ```
 
 `tests/*.rs`, `examples/demo.rs`, `examples/solids.rs` and `examples/ring.rs`
 are valid Rust. Each is compiled by rustc and by clrust, and the two must
-agree on standard output, exit status and panic message. `tests/interop.lisp`
+agree on standard output, exit status and panic message. A `tests/NAME.args`
+holds the arguments a program is run with, one to a line. `tests/interop.lisp`
 covers what rustc cannot: calls in both directions, restarts, macros,
-redefinition, traits as generic functions, and generics as Lisp sees them.
+redefinition, traits as generic functions, generics as Lisp sees them, and
+what `rust:*cfg*` and `rust:*args*` decide.
 `tests/repl.in` is a transcript of the prompt. `tests/compiled.lisp` is Rust
 inside a Lisp file, which is compiled to a fasl in one Lisp and loaded into
 another.
 
 ## Conformance
 
-<!-- conformance -->Rust by Example: 171 of 253 programs run identically (68%)<!-- /conformance -->.
+<!-- conformance -->Rust by Example: 207 of 253 programs run identically (82%)<!-- /conformance -->.
 
 ```sh
 conformance/run.py          # score the whole book, rewrite conformance/README.md
@@ -501,9 +574,11 @@ Every Rust code block of [Rust by Example](https://github.com/rust-lang/rust-by-
 that rustc compiles into a repeatable program is run through clrust as well,
 and passes if the output, exit status and panic message are the same.
 [conformance/README.md](conformance/README.md) has the score by chapter, what
-stops each failing program, and the history of the score. The line above is
-rewritten by the script. It needs rustc, git and python3, and fetches the
-book into `build/` on its first run.
+stops each failing program, and the history of the score. It also says how
+many of the programs print nothing. Away from x86-64, as here, those include
+the book's 16 programs of inline assembly: rustc leaves that code out, and so
+does clrust. The line above is rewritten by the script. It needs rustc, git
+and python3, and fetches the book into `build/` on its first run.
 
 ## Layout
 
@@ -511,6 +586,7 @@ book into `build/` on its first run.
 bin/clrust, bin/clrust-emacs    entry points
 conformance/                    the score against Rust by Example
 src/lexer, parser, parse-expr   Rust source to s-expressions
+src/cfg                         what #[cfg] asks: rust:*cfg*, from Lisp's *features*
 src/types, typeck, check-*      type inference and checking
 src/traits                      traits, impls, trait objects, conversions
 src/generics                    type parameters: a function, struct or impl for each set of types

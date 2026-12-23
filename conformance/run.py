@@ -365,7 +365,23 @@ def percent(n, m):
     return "%d%%" % round(100.0 * n / m) if m else "-"
 
 
-def write_outputs(rows, quiet, repaired, rustc_version, note):
+def assembly_note(counted, host):
+    """The book's inline assembly is all for x86-64. Anywhere else rustc leaves it out, and a
+    program that passes by doing nothing should be seen to."""
+    guarded = [status for program, status, _ in counted
+               if "asm!" in program.code and 'cfg(target_arch = "x86_64")' in program.code]
+    if not guarded or host.startswith("x86_64"):
+        return []
+    passed = sum(status == "pass" for status in guarded)
+    return ["%d of the %d are the book's inline assembly, each inside `#[cfg(target_arch = \"x86_64\")]`."
+            % (len(guarded), len(counted)),
+            "This was measured on `%s`, where rustc leaves that code out, and so does clrust:"
+            % (host or "a machine of another kind"),
+            "%s pass by doing nothing. On x86-64 they would fail, because clrust has no `asm!`."
+            % ("all %d" % passed if passed == len(guarded) else "%d of them" % passed), ""]
+
+
+def write_outputs(rows, quiet, repaired, rustc_version, note, host=""):
     """rows: (program, status, reason); quiet: ids of the counted programs that print nothing."""
     counted = [r for r in rows if r[1] in ("pass", "fail")]
     n, m = sum(r[1] == "pass" for r in counted), len(counted)
@@ -417,6 +433,7 @@ def write_outputs(rows, quiet, repaired, rustc_version, note):
            "%d of the %d print nothing. For those, passing only means that clrust accepts the program"
            % (len(quiet), m),
            "and it ends quietly; %d of them do." % quiet_passed, "",
+           *assembly_note(counted, host),
            "`conformance/run.py` measures all this and rewrites this page. `results.tsv` has the verdict",
            "on each program, and `conformance/run.py trait/` runs part of the book and shows what went",
            "wrong in each failure.", "",
@@ -519,7 +536,9 @@ def main():
     quiet = {program.id for program, status, _, _, want in done
              if status != "skip" and want["exit"] == 0 and not base64.b64decode(want["stdout"]).strip()}
     repaired = sum(1 for d in done if d[1] != "skip" and d[4].get("repaired"))
-    headline, ranked = write_outputs(rows, quiet, repaired, rustc_version, args.note)
+    verbose = subprocess.run(["rustc", "-vV"], capture_output=True, text=True).stdout
+    host = next((line[6:].strip() for line in verbose.splitlines() if line.startswith("host: ")), "")
+    headline, ranked = write_outputs(rows, quiet, repaired, rustc_version, args.note, host)
     print(headline)
     for name, details in ranked:
         print("%5d  %s" % (len(details), name))

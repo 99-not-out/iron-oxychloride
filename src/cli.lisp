@@ -5,8 +5,9 @@
 (defparameter *usage* "clrust -- Rust, compiled to Common Lisp
 
   clrust                        start the rust> prompt
-  clrust FILE.rs                compile FILE.rs and run its main
-  clrust run FILE.rs            the same
+  clrust FILE.rs [ARGS...]      compile FILE.rs and run its main; std::env::args()
+                                yields FILE.rs, then ARGS
+  clrust run FILE.rs [ARGS...]  the same
   clrust repl FILE.rs ...       load files, then start the prompt
   clrust build FILE.rs [-o OUT] [--compress]
                                 make a standalone executable
@@ -14,14 +15,35 @@
   clrust eval 'RUST'            evaluate statements or an expression
 
   --release                     integer overflow wraps instead of panicking
+                                (to run a file so, it goes before the file's name)
 ")
 
 (defun cli-arguments ()
   (let ((tail (member "--end-toplevel-options" sb-ext:*posix-argv* :test #'string=)))
     (if tail (rest tail) (rest sb-ext:*posix-argv*))))
 
-(defun cli-run (file)
-  (call-with-exit-code (lambda () (run file))))
+(defun cli-run (file &optional arguments)
+  (let ((*args* (cons file arguments)))
+    (call-with-exit-code (lambda () (run file)))))
+
+(defparameter *cli-flags* '("--release" "--compress"))
+(defparameter *cli-commands* '("repl" "run" "build" "expand" "eval" "help" "-h" "--help"))
+
+(defun split-command-line (args)
+  "ARGS as (values clrust's program's). What follows the file in `clrust run
+FILE ...`, or in `clrust FILE ...`, is for the program in that file, flags and
+all; everything else is for clrust."
+  (flet ((word-from (start)             ; where the first thing that is not a flag is
+           (position-if-not (lambda (a) (member a *cli-flags* :test #'string=)) args
+                            :start (min start (length args)))))
+    (let* ((command (word-from 0))
+           (file (cond ((null command) nil)
+                       ((string= (nth command args) "run") (word-from (1+ command)))
+                       ((member (nth command args) *cli-commands* :test #'string=) nil)
+                       (t command))))
+      (if file
+          (values (subseq args 0 (1+ file)) (subseq args (1+ file)))
+          (values args nil)))))
 
 (defun cli-build (args release compress)
   (let* ((o (position "-o" args :test #'string=))
@@ -32,12 +54,15 @@
     (build-here file (namestring (merge-pathnames (or output (pathname-name file))))
                 :release release :compress compress)))
 
-(defun cli (&optional (args (cli-arguments)))
+(defun cli (&optional (command-line (cli-arguments)))
   "The entry point of the clrust command."
-  (let* ((flags '("--release" "--compress"))
-         (release (find "--release" args :test #'string=))
+  (multiple-value-bind (args program-args) (split-command-line command-line)
+    (cli-1 args program-args)))
+
+(defun cli-1 (args program-args)
+  (let* ((release (find "--release" args :test #'string=))
          (compress (find "--compress" args :test #'string=))
-         (args (remove-if (lambda (a) (member a flags :test #'string=)) args))
+         (args (remove-if (lambda (a) (member a *cli-flags* :test #'string=)) args))
          (command (first args))
          (*overflow-checks* (not release))
          (code
@@ -58,7 +83,7 @@
              (t
               (sb-ext:disable-debugger)
               (string-case command
-                ("run" (cli-run (second args)))
+                ("run" (cli-run (second args) program-args))
                 ("build" (call-with-exit-code (lambda () (cli-build (rest args) release compress))))
                 ("expand" (call-with-exit-code
                            (lambda () (expand (read-file (second args))) 0)
@@ -66,7 +91,7 @@
                 ("eval" (call-with-exit-code
                          (lambda () (repl-evaluate (format nil "~{~A~^ ~}" (rest args))) 0)))
                 (t (if (probe-file command)
-                       (cli-run command)
+                       (cli-run command program-args)
                        (progn (format *error-output* "clrust: unknown command `~A`~%~%~A"
                                       command *usage*)
                               2))))))))

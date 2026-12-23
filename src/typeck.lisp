@@ -90,6 +90,12 @@ are bound in BODY, which returns the node's type."
 ;;; ------------------------------------------------------------------
 ;;; Coercion: what an expression of one type may quietly become
 
+(defun ref-depth (ty)
+  "How many references deep TY is: 2 for `&&T`."
+  (loop for inner = (prune ty) then (prune (third inner))
+        while (ref-type-p inner)
+        count t))
+
 (defun coerce-to (node actual expected)
   "Require the expression NODE, of type ACTUAL, to fit where EXPECTED is
 wanted. A coercion that changes how the value is represented is noted in
@@ -99,6 +105,12 @@ NODE's info under :COERCE, for GEN to carry out."
           ((and (ref-type-p a) (ref-type-p x))
            (let ((am (second a)) (xm (second x))
                  (ai (prune (third a))) (xi (prune (third x))))
+             ;; &&T -> &T: a reference to a shared reference does where the
+             ;; reference itself is wanted, and at run time is the same thing
+             (unless (or (tv-p xi) (member (type-head xi) '(:dyn :iter)))
+               (loop while (and (ref-type-p ai) (not (second ai))
+                                (> (ref-depth ai) (ref-depth xi)))
+                     do (setf ai (prune (third ai)))))
              (cond ((and xm (not am)) (type-mismatch node x a))
                    ((and (eq xi :str) (eq ai :string)))             ; &String -> &str
                    ((and (eq (type-head xi) :slice)                 ; &Vec<T> -> &[T]
@@ -301,6 +313,14 @@ as long as its parameters, with NIL where there is no default."
                  (when ty (push (cons name ty) env))))
       (nreverse types))))
 
+(defun iterator-item (ty name syn)
+  "What TY yields, given that it stands inside NAME<..>, one of the standard
+library's own names for an iterator: std::iter::Rev<I>, Chain<A, B>, ..."
+  (let ((item (fresh)))
+    (unless (unify ty (list :iter item))
+      (rust-error syn "`~A<..>` is made from an iterator, and `~A` is not one" name (type-string ty)))
+    item))
+
 (defun resolve-type (syn)
   (ecase (car syn)
     (:t-ref (list :ref (second syn) (resolve-type (third syn))))
@@ -376,6 +396,23 @@ as long as its parameters, with NIL where there is no default."
                ("Box" (arity 1) (list :box (arg 0)))
                ("Formatter" (arity 0) :formatter)
                ("Error" (and (equal head "fmt") :fmt-error))
+               ;; the iterators by their own names: std::vec::IntoIter<T>, std::iter::Rev<I> ...
+               ("IntoIter" (arity 1) (list :iter (arg 0)))
+               ("Iter" (arity 1) (list :iter (list :ref nil (arg 0))))
+               ("Chars" (arity 0) (list :iter :char))
+               (("Cycle" "Rev" "Skip" "Take" "StepBy" "Peekable")
+                (arity 1)
+                (list :iter (iterator-item (arg 0) name syn)))
+               ("Enumerate" (arity 1) (list :iter (list :tuple :usize (iterator-item (arg 0) name syn))))
+               ("Chain"
+                (arity 2)
+                (let ((item (iterator-item (arg 0) name syn)))
+                  (unless (unify item (iterator-item (arg 1) name syn))
+                    (rust-error syn "the two iterators of `Chain<~A, ~A>` yield different things"
+                                (type-string (arg 0)) (type-string (arg 1))))
+                  (list :iter item)))
+               ("Zip" (arity 2) (list :iter (list :tuple (iterator-item (arg 0) name syn)
+                                                  (iterator-item (arg 1) name syn))))
                ("Self" (or *self-type* (rust-error syn "`Self` is only available inside an impl or a trait"))))
              (and (not std-path) (alias-type name args syn))
              (let ((adt (if std-path (gethash name *builtin-types*) (find-type-def name))))

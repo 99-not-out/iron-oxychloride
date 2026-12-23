@@ -1,0 +1,6 @@
+Ok(140)
+Err(Unmarked)
+Err(Heavy(120))
+Ok("2 loads, 140 kg")
+Err(Refused { at_berth: 4, why: Heavy(180) })
+exit: 0

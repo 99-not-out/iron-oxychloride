@@ -141,4 +141,23 @@ fn main() {
     println!("{:?} {:?}", u8::from_str_radix("zz", 36), i8::from_str_radix("80", 16));
     println!("{:?} {:?}", "12".parse::<i32>().map(|n| n * 2), "".parse::<i32>().map_err(|e| e.to_string()));
     println!("{:?}", 2.0f64.total_cmp(&-0.0));
+
+    // a reference to a reference goes where a reference is wanted
+    let load = 40u32;
+    let once = &load;
+    let twice = &once;
+    let heavy = |w: &u32| *w > 41;
+    println!("{} {} {}", pallet(twice), pallet(&&&load), heavy(twice));
+    let loads = vec![39u32, 40, 41];
+    println!("{} {}", loads.iter().filter(|l| pallet(l) > 41).count(), loads.iter().filter(|l| heavy(l)).count());
+    let labels = vec![String::from("ab"), String::from("cde")];
+    println!("{:?}", labels.iter().filter(|l| width(l) > 2).collect::<Vec<_>>());
+}
+
+fn pallet(weight: &u32) -> u32 {
+    *weight + 2
+}
+
+fn width(label: &str) -> usize {
+    label.len()
 }

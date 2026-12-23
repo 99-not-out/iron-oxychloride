@@ -3,11 +3,11 @@
 attribute#1	pass	
 attribute#2	pass	
 attribute#3	skip	rustc does not compile it
-attribute/cfg#1	fail	error: cannot find macro `cfg!` in this scope
+attribute/cfg#1	pass	
 attribute/cfg/custom#1	skip	rustc does not compile it
 attribute/crate#1	skip	is a library, with nothing to run
 attribute/unused#1	pass	
-cargo/test#1	fail	error: modules are not supported yet; keep everything in one crate
+cargo/test#1	pass	
 compatibility/raw_identifiers#1	skip	rustc does not compile it
 compatibility/raw_identifiers#2	skip	rustc does not compile it
 conversion/from_into#1	pass	
@@ -28,19 +28,19 @@ custom_types/enum/c_like#1	pass
 custom_types/enum/enum_use#1	pass	
 custom_types/enum/testcase_linked_list#1	pass	
 custom_types/structs#1	pass	
-error/abort_unwind#1	fail	error: cannot find macro `cfg!` in this scope
-error/abort_unwind#2	fail	prints something different
+error/abort_unwind#1	pass	
+error/abort_unwind#2	pass	
 error/iter_result#1	pass	
 error/iter_result#2	pass	
 error/iter_result#3	pass	
 error/iter_result#4	fail	error: mismatched types: expected `Result<Vec<_>, _>`, found `Vec<Result<i32, ParseIntError>>`
-error/iter_result#5	fail	error: cannot find `Result::is_ok` in this scope
-error/iter_result#6	fail	error: cannot find `Result::is_ok` in this scope
+error/iter_result#5	pass	
+error/iter_result#6	pass	
 error/multiple_error_types#1	pass	
 error/multiple_error_types/boxing_errors#1	pass	
 error/multiple_error_types/define_error_type#1	pass	
 error/multiple_error_types/option_result#1	pass	
-error/multiple_error_types/option_result#2	fail	error: no method named `transpose` found for type `Option<Result<i32, ParseIntError>>`
+error/multiple_error_types/option_result#2	pass	
 error/multiple_error_types/reenter_question_mark#1	skip	rustc does not compile it
 error/multiple_error_types/reenter_question_mark#2	pass	
 error/multiple_error_types/wrap_error#1	pass	
@@ -48,8 +48,8 @@ error/option_unwrap#1	pass
 error/option_unwrap/and_then#1	pass	
 error/option_unwrap/defaults#1	pass	
 error/option_unwrap/defaults#2	pass	
-error/option_unwrap/defaults#3	fail	error: no method named `get_or_insert` found for type `Option<Fruit>`
-error/option_unwrap/defaults#4	fail	error: no method named `get_or_insert_with` found for type `Option<Fruit>`
+error/option_unwrap/defaults#3	pass	
+error/option_unwrap/defaults#4	pass	
 error/option_unwrap/map#1	pass	
 error/option_unwrap/question_mark#1	pass	
 error/option_unwrap/question_mark#2	pass	
@@ -59,7 +59,7 @@ error/result#2	pass
 error/result#3	pass	
 error/result/early_returns#1	pass	
 error/result/enter_question_mark#1	pass	
-error/result/enter_question_mark#2	fail	error: cannot find macro `try!` in this scope
+error/result/enter_question_mark#2	pass	
 error/result/result_alias#1	pass	
 error/result/result_map#1	pass	
 error/result/result_map#2	pass	
@@ -101,7 +101,7 @@ fn/closures#1	skip	rustc does not compile it
 fn/closures#2	pass	
 fn/closures/anonymity#1	pass	
 fn/closures/anonymity#2	pass	
-fn/closures/capture#1	fail	error: cannot find function `mem::drop` in this scope
+fn/closures/capture#1	pass	
 fn/closures/capture#2	pass	
 fn/closures/closure_examples/iter_any#1	pass	
 fn/closures/closure_examples/iter_any#2	pass	
@@ -109,7 +109,7 @@ fn/closures/closure_examples/iter_find#1	pass
 fn/closures/closure_examples/iter_find#2	pass	
 fn/closures/closure_examples/iter_find#3	pass	
 fn/closures/input_functions#1	pass	
-fn/closures/input_parameters#1	fail	error: cannot find function `mem::drop` in this scope
+fn/closures/input_parameters#1	pass	
 fn/closures/output_parameters#1	pass	
 fn/diverging#1	pass	
 fn/diverging#2	pass	
@@ -217,8 +217,8 @@ std/str#2	pass
 std/str#3	pass	
 std/str#4	fail	error: expected `;`, found string "this is a byte string"
 std/vec#1	pass	
-std_misc/arg#1	fail	error: cannot find function `env::args` in this scope
-std_misc/arg/matching#1	fail	error: cannot find function `env::args` in this scope
+std_misc/arg#1	fail	prints something different
+std_misc/arg/matching#1	pass	
 std_misc/channels#1	skip	starts threads, so the order of what it prints is not fixed
 std_misc/ffi#1	fail	error: only `extern "Lisp"` blocks are supported (there is no C here, only Lisp)
 std_misc/file/create#1	fail	error: cannot find function `Path::new` in this scope
@@ -226,25 +226,25 @@ std_misc/file/open#1	fail	error: cannot find function `Path::new` in this scope
 std_misc/file/read_lines#1	fail	error: cannot find function `read_to_string` in this scope
 std_misc/file/read_lines#2	fail	error: cannot find function `read_to_string` in this scope
 std_misc/file/read_lines#3	fail	error: cannot find type `File` in this scope
-std_misc/fs#1	fail	error: expected an item (fn, struct, enum, impl, ...), found `{`
+std_misc/fs#1	fail	error: cannot find type `Path` in this scope
 std_misc/fs#2	skip	rustc does not compile it
 std_misc/path#1	fail	error: cannot find function `Path::new` in this scope
 std_misc/process#1	fail	error: cannot find function `Command::new` in this scope
-std_misc/process/pipe#1	fail	error: cannot find macro `cfg!` in this scope
+std_misc/process/pipe#1	fail	error: cannot find function `Command::new` in this scope
 std_misc/process/wait#1	fail	error: cannot find function `Command::new` in this scope
 std_misc/threads#1	skip	starts threads, so the order of what it prints is not fixed
 std_misc/threads/testcase_mapreduce#1	skip	starts threads, so the order of what it prints is not fixed
-testing/dev_dependencies#1	fail	error: modules are not supported yet; keep everything in one crate
+testing/dev_dependencies#1	pass	
 testing/doc_testing#1	skip	rustc does not compile it
 testing/doc_testing#2	skip	rustc does not compile it
 testing/integration_testing#1	pass	
 testing/integration_testing#2	fail	error: cannot find function `adder::add` in this scope
 testing/integration_testing#3	pass	
 testing/integration_testing#4	skip	rustc does not compile it
-testing/unit_testing#1	fail	error: modules are not supported yet; keep everything in one crate
-testing/unit_testing#2	fail	error: modules are not supported yet; keep everything in one crate
-testing/unit_testing#3	fail	error: modules are not supported yet; keep everything in one crate
-testing/unit_testing#4	fail	error: modules are not supported yet; keep everything in one crate
+testing/unit_testing#1	pass	
+testing/unit_testing#2	pass	
+testing/unit_testing#3	pass	
+testing/unit_testing#4	pass	
 trait#1	pass	
 trait/clone#1	pass	
 trait/derive#1	pass	
@@ -254,35 +254,35 @@ trait/drop#2	fail	error: cannot find type `File` in this scope
 trait/dyn#1	pass	
 trait/impl_trait#1	fail	error: cannot find trait `BufRead` in this scope
 trait/impl_trait#2	fail	error: cannot find trait `BufRead` in this scope
-trait/impl_trait#3	fail	error: cannot find type `IntoIter` in this scope
+trait/impl_trait#3	pass	
 trait/impl_trait#4	pass	
 trait/impl_trait#5	pass	
 trait/iter#1	pass	
 trait/ops#1	pass	
 trait/supertraits#1	pass	
 types/alias#1	pass	
-types/cast#1	fail	error: no method named `to_int_unchecked` found for type `f32`
+types/cast#1	pass	
 types/inference#1	pass	
 types/literals#1	fail	error: cannot find function `std::mem::size_of_val` in this scope
 unsafe#1	fail	error: raw pointers are not supported; this is a garbage-collected Rust
 unsafe#2	fail	error: no method named `as_ptr` found for type `Vec<{integer}>`
 unsafe#3	fail	error: expected an item (fn, struct, enum, impl, ...), found `union`
-unsafe/asm#1	fail	error: expected an item (fn, struct, enum, impl, ...), found `{`
-unsafe/asm#10	fail	error: expected an expression, found keyword `in`
-unsafe/asm#11	fail	error: expected an item (fn, struct, enum, impl, ...), found `{`
-unsafe/asm#12	fail	error: expected an item (fn, struct, enum, impl, ...), found `{`
-unsafe/asm#13	fail	error: expected an item (fn, struct, enum, impl, ...), found `{`
-unsafe/asm#14	fail	error: expected an item (fn, struct, enum, impl, ...), found `{`
-unsafe/asm#15	fail	error: expected an item (fn, struct, enum, impl, ...), found `{`
-unsafe/asm#16	fail	error: expected an item (fn, struct, enum, impl, ...), found `{`
-unsafe/asm#2	fail	error: expected an item (fn, struct, enum, impl, ...), found `{`
-unsafe/asm#3	fail	error: expected an item (fn, struct, enum, impl, ...), found `{`
-unsafe/asm#4	fail	error: expected an item (fn, struct, enum, impl, ...), found `{`
-unsafe/asm#5	fail	error: expected an item (fn, struct, enum, impl, ...), found `{`
-unsafe/asm#6	fail	error: expected an item (fn, struct, enum, impl, ...), found `{`
-unsafe/asm#7	fail	error: expected an item (fn, struct, enum, impl, ...), found `{`
-unsafe/asm#8	fail	error: expected an item (fn, struct, enum, impl, ...), found `{`
-unsafe/asm#9	fail	error: expected an item (fn, struct, enum, impl, ...), found `{`
+unsafe/asm#1	pass	
+unsafe/asm#10	pass	
+unsafe/asm#11	pass	
+unsafe/asm#12	pass	
+unsafe/asm#13	pass	
+unsafe/asm#14	pass	
+unsafe/asm#15	pass	
+unsafe/asm#16	pass	
+unsafe/asm#2	pass	
+unsafe/asm#3	pass	
+unsafe/asm#4	pass	
+unsafe/asm#5	pass	
+unsafe/asm#6	pass	
+unsafe/asm#7	pass	
+unsafe/asm#8	pass	
+unsafe/asm#9	pass	
 variable_bindings#1	pass	
 variable_bindings/declare#1	pass	
 variable_bindings/freeze#1	pass	

@@ -37,4 +37,7 @@ Jell, wrld h
 Err(ParseIntError { kind: PosOverflow }) Err(ParseIntError { kind: PosOverflow })
 Ok(24) Err("cannot parse integer from empty string")
 Greater
+42 42 false
+2 0
+["cde"]
 exit: 0

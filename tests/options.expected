@@ -1,0 +1,18 @@
+Ok(Some(12))
+Ok(None)
+Err(ParseIntError { kind: InvalidDigit })
+Some(Ok(-4)) None Some(Err("fog"))
+Quay(3)
+Some(Quay(4))
+Quay(9)
+Some(Quay(9))
+Quay(9)
+Some(Quay(9)) true
+Some(15)
+Some(16)
+Some(42)
+Some(1) Some(12)
+Some(Tug { name: "Marit", lines: 6 }) after 1 call(s)
+Some("tows")
+Some(Tug { name: "Odd", lines: 4 }) Some(42)
+exit: 0

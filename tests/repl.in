@@ -111,6 +111,13 @@ tally(&[true, false, true], true)
 let pin = Pin { at: 1 };
 #[derive(Debug)] struct Pin { at: u8, depth: u8 }
 pin
+#[cfg(unix)] fn berth() -> u8 { 1 }
+#[cfg(not(unix))] fn berth() -> u8 { 2 }
+berth()
+#[cfg(not(unix))] let keel = 5;
+#[cfg(unix)] let keel = 6;
+keel
+cfg!(any(unix, windows))
 :env
 :nonsense
 :quit
