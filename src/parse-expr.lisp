@@ -157,12 +157,24 @@
     ((at-punct "{") (parse-block))
     ((or (at-punct "|") (at-punct "||")) (parse-closure))
     ((accept-punct "<")
-     ;; <Type as Trait>::name, a path that says which impl it means
+     ;; <Type as Trait>::name, a path that says which impl it means;
+     ;; <Type as Trait>::name::<T>, when the function has type parameters too
      (let* ((ty (parse-type))
             (trait (and (accept-kw "as") (parse-type))))
        (expect-close-angle)
        (expect-punct "::")
-       (list :qpath ty trait (expect-ident))))
+       (let ((name (expect-ident))
+             (targs nil))
+         (when (and (at-punct "::") (equal (tok-val (la)) "<") (eq (tok-kind (la)) :punct))
+           (next)
+           (next)
+           (setf targs (remove nil (loop until (at-punct ">")
+                                         collect (if (tok-is (cur) :lifetime)
+                                                     (progn (next) nil)
+                                                     (parse-type))
+                                         while (accept-punct ","))))
+           (expect-close-angle))
+         (list :qpath ty trait name targs))))
     (t (rust-error tok "expected an expression, found ~A" (describe-tok tok)))))
 
 (defun parse-keyword-expr (tok)
@@ -248,13 +260,22 @@
       (list :closure (nreverse params) ret body))))
 
 (defun parse-path-expr (tok)
-  (let ((segs (list (expect-ident))) (targs nil))
+  "A path is (:path segments type-arguments [type-arguments-of-the-type]):
+`largest::<i32>` has the first kind, `Pair::<i32>::new` the second."
+  (let ((segs (list (expect-ident))) (targs nil) (type-targs nil))
     (loop while (at-punct "::")
           do (next)
              (cond ((accept-punct "<")
-                    (setf targs (loop collect (parse-type) while (accept-punct ",")))
+                    (setf targs (loop until (at-punct ">")
+                                      collect (if (tok-is (cur) :lifetime)
+                                                  (progn (next) nil)
+                                                  (parse-type))
+                                      while (accept-punct ",")))
+                    (setf targs (remove nil targs))
                     (expect-close-angle))
-                   (t (push (expect-ident) segs))))
+                   (t (when targs       ; those belonged to the type before this name
+                        (setf type-targs targs targs nil))
+                      (push (expect-ident) segs))))
     (setf segs (nreverse segs))
     (cond
       ;; macro invocation: name!(...)
@@ -279,7 +300,8 @@
                                                   (mark ftok (list :path (list name) nil))))
                                    fields))))
                   (unless (at-punct "}") (expect-punct ",")))
-         (list :struct-lit segs (nreverse fields) base)))
+         (list :struct-lit segs (nreverse fields) base targs)))
+      (type-targs (list :path segs targs type-targs))
       (t (list :path segs targs)))))
 
 (defun parse-macro-call (name tok)

@@ -27,9 +27,16 @@
   ctor                                  ; internal positional constructor
   shape                                 ; for spotting redefinitions
   (methods (make-hash-table :test 'equal))   ; name -> FSIG
-  (consts (make-hash-table :test 'equal)))   ; name -> GVAR
+  (consts (make-hash-table :test 'equal))    ; name -> GVAR
+  ;; `struct Pair<T>` is only ever a definition: each `Pair<i32>` is a struct
+  ;; of its own, made from it. See generics.lisp.
+  params                                ; a generic definition: its type parameters
+  instance-of                           ; one made from a definition: (pair :i32), the
+                                        ; definition's symbol and the type arguments
+  view)                                 ; true while the type arguments are being inferred
 
-(defstruct field name type accessor index)
+(defstruct field name type accessor index
+  view)                                 ; in a view: (adt) or (adt variant), whose it is
 
 (defstruct variant
   name style fields
@@ -38,9 +45,24 @@
   keyword                               ; unit variants are keywords
   disc                                  ; discriminant, for `as` casts
   index
-  default)                              ; marked #[default]
+  default                               ; marked #[default]
+  view)                                 ; in a view: the adt it belongs to
 
 (defun find-adt (sym) (get sym 'adt))
+
+(defun type-adt (type)
+  "The struct or enum that the type descriptor TYPE names: (:adt point), or
+\(:adt pair :i32) for the `Pair<i32>` made from a generic `Pair<T>`."
+  (if (cddr type)
+      (let ((made (get (second type) 'adt-instances)))
+        (and made (gethash (cddr type) made)))
+      (get (second type) 'adt)))
+
+(defun type-impl (type key)
+  "The implementation for KEY that the struct or enum named by the type
+descriptor TYPE has of its own: see REGISTER-IMPL."
+  (let ((adt (type-adt type)))
+    (getf (get (if adt (adt-sym adt) (second type)) 'rust-impls) key)))
 
 ;;; A type's own implementations of the standard traits are on the same
 ;;; symbol; REGISTER-IMPL, in rt-format.lisp, puts them there.

@@ -79,8 +79,7 @@ Rust type TYPE: where a DYN-BOX of that type is sent."
 (defun error-source (object)
   "Error::source for a `dyn Error`: what its type's own impl says, else None."
   (let* ((type (dyn-type object))
-         (impl (and (consp type) (eq (car type) :adt)
-                    (getf (get (second type) 'rust-impls) :source))))
+         (impl (and (consp type) (eq (car type) :adt) (type-impl type :source))))
     (if impl (funcall impl (dyn-value object)) :none)))
 
 ;;; ------------------------------------------------------------------
@@ -333,8 +332,8 @@ binary value half-to-even."
              (write-items stream indent "Err(" ")" (list (debug-item (err-value value) (third type))))))
         (:dyn (write-debug (dyn-value value) (dyn-type value) stream indent))
         (:adt
-         (let ((adt (find-adt (second type)))
-               (custom (getf (get (second type) 'rust-impls) :debug)))
+         (let ((adt (type-adt type))
+               (custom (type-impl type :debug)))
            (cond (custom
                   (funcall custom value (make-formatter stream (and indent '(:alternate t)))))
                  ((null adt) (format stream "~S" value))
@@ -387,10 +386,10 @@ impl have one. SPEC is what the braces asked for, as in {:>8}: a plist."
           ((member (car type) '(:ref :box))
            (display-string value (if (eq (car type) :ref) (third type) (second type)) spec))
           ((eq (car type) :dyn) (display-string (dyn-value value) (dyn-type value) spec))
-          ((and (eq (car type) :adt) (getf (get (second type) 'rust-impls) :display))
+          ((and (eq (car type) :adt) (type-impl type :display))
            ;; an `impl Display` of yours: it sees the spec, and decides what to do with it
            (with-output-to-string (s)
-             (funcall (getf (get (second type) 'rust-impls) :display) value (make-formatter s spec))))
+             (funcall (type-impl type :display) value (make-formatter s spec))))
           (t (laid-out (debug-string value type))))))
 
 (defmethod print-object ((object rust-object) stream)
@@ -411,26 +410,37 @@ impl have one. SPEC is what the braces asked for, as in {:>8}: a plist."
 (defun register-adt (description)
   "Install the ADT described by DESCRIPTION; returns the ADT. Re-registering
 an identical description keeps the existing one (and its methods)."
-  (destructuring-bind (&key name sym kind style copy derives ctor fields variants) description
-    (let ((old (get sym 'adt)))
-      (if (and old (equal (adt-shape old) description))
-          old
-          (flet ((make-fields (specs)
-                   (loop for (fname ftype accessor) in specs
-                         for i from 0
-                         collect (make-field :name fname :type ftype :accessor accessor :index i))))
-            (let ((adt (make-adt :name name :sym sym :kind kind :style style :copy-p copy
-                                 :derives derives :ctor ctor :shape description
-                                 :fields (make-fields fields))))
-              (setf (adt-variants adt)
-                    (loop for v in variants
-                          for i from 0
-                          collect (destructuring-bind (&key name style sym ctor keyword disc default fields) v
-                                    (when sym (setf (get sym 'variant-of) adt))
-                                    ;; a unit variant is a bare keyword: note whose it may be
-                                    (when keyword (pushnew (adt-sym adt) (get keyword 'rust-enums)))
-                                    (make-variant :name name :style style :sym sym :ctor ctor
-                                                  :keyword keyword :disc disc :index i :default default
-                                                  :fields (make-fields fields)))))
-              (setf (get sym 'adt) adt)
-              adt))))))
+  (destructuring-bind (&key name sym kind style copy derives ctor fields variants params instance-of)
+      description
+    (let* ((old (get sym 'adt))
+           (adt
+             (if (and old (equal (adt-shape old) description))
+                 old
+                 (flet ((make-fields (specs)
+                          (loop for (fname ftype accessor) in specs
+                                for i from 0
+                                collect (make-field :name fname :type ftype :accessor accessor :index i))))
+                   (let ((adt (make-adt :name name :sym sym :kind kind :style style :copy-p copy
+                                        :derives derives :ctor ctor :shape description
+                                        :params params :instance-of instance-of
+                                        :fields (make-fields fields))))
+                     (setf (adt-variants adt)
+                           (loop for v in variants
+                                 for i from 0
+                                 collect (destructuring-bind (&key name style sym ctor keyword disc default fields) v
+                                           (when sym (setf (get sym 'variant-of) adt))
+                                           ;; a unit variant is a bare keyword: note whose it may be
+                                           (when keyword (pushnew (adt-sym adt) (get keyword 'rust-enums)))
+                                           (make-variant :name name :style style :sym sym :ctor ctor
+                                                         :keyword keyword :disc disc :index i :default default
+                                                         :fields (make-fields fields)))))
+                     (setf (get sym 'adt) adt)
+                     adt)))))
+      (when instance-of
+        ;; `Pair<i32>`: found from the generic `Pair` and its type arguments as well
+        (let ((definition (first instance-of)))
+          (setf (gethash (rest instance-of)
+                         (or (get definition 'adt-instances)
+                             (setf (get definition 'adt-instances) (make-hash-table :test 'equal))))
+                adt)))
+      adt)))

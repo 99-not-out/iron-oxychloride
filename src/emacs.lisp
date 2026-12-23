@@ -25,6 +25,18 @@
   '("fn" "struct" "enum" "impl" "extern" "mod" "trait" "unsafe" "if" "for" "while" "loop" "match")
   "Keywords that begin a form whose closing brace ends it.")
 
+(defun skip-angles (toks i)
+  "TOKS[I] is the `<` of some type parameters; the index just past their `>`."
+  (let ((depth 0))
+    (loop for k from i below (length toks)
+          for tok = (aref toks k)
+          do (cond ((eq (tok-kind tok) :eof) (return k))
+                   ((punct-p tok "<") (incf depth))
+                   ((punct-p tok ">") (decf depth))
+                   ((punct-p tok ">>") (decf depth 2)))
+             (when (<= depth 0) (return (1+ k)))
+          finally (return (length toks)))))
+
 (defun skip-brackets (toks i)
   "TOKS[I] opens a bracket; the index just past its partner."
   (let ((depth 0))
@@ -106,7 +118,8 @@ else the last."
 (defun function-at (source position)
   "The Rust name of the function whose definition POSITION is inside: \"add\",
 \"Point::norm1\" in an impl block, \"<Circle as Shape>::area\" in the impl of a
-trait. NIL if there is none."
+trait, \"<Tin<T> as Shape>::area\" in `impl<T> Shape for Tin<T>`. NIL if there
+is none."
   (let ((form (form-at source position)))
     (when form
       (let* ((text (subseq source (first form) (second form)))
@@ -122,12 +135,22 @@ trait. NIL if there is none."
           (cond ((kw-p head-tok "fn") (name-after head))
                 ((kw-p head-tok "impl")
                  (let* ((brace (position-if (lambda (tok) (punct-p tok "{")) toks :start head))
-                        (for (and brace (position-if (lambda (tok) (kw-p tok "for")) toks
-                                                     :start head :end brace)))
-                        (owner (if (and for (< (1+ head) for) (< (1+ for) brace))
-                                   ;; impl Shape for Circle
-                                   (format nil "<~A as ~A>" (span (1+ for) brace) (span (1+ head) for))
-                                   (name-after head)))
+                        ;; impl<T: Clone> ...: the header proper starts after that
+                        (start (if (and (< (1+ head) (length toks)) (punct-p (aref toks (1+ head)) "<"))
+                                   (skip-angles toks (1+ head))
+                                   (1+ head)))
+                        (stop (and brace
+                                   (or (position-if (lambda (tok) (kw-p tok "where")) toks
+                                                    :start head :end brace)
+                                       brace)))
+                        (for (and stop (<= start stop)
+                                  (position-if (lambda (tok) (kw-p tok "for")) toks
+                                               :start start :end stop)))
+                        (owner (cond ((null stop) nil)
+                                     ((and for (< start for) (< (1+ for) stop))
+                                      ;; impl Shape for Circle
+                                      (format nil "<~A as ~A>" (span (1+ for) stop) (span start for)))
+                                     (t (name-after (1- start)))))
                         (best nil) (depth 0))
                    (loop for k from head below (length toks)
                          for tok = (aref toks k)
@@ -227,34 +250,42 @@ them in VAR, as text that is empty or ends in a newline."
                   start end))))))
 
 (defun emacs-function-at (source position &key package)
-  "Which function is the cursor in? => (:ok RUST-NAME LISP-NAME) or (:ok nil)."
+  "Which function is the cursor in? => (:ok RUST-NAME LISP-NAMES NOTE), or
+\(:ok nil) if it is in none. LISP-NAMES are the Lisp functions it is: one, or
+for something generic one for each set of types it has been used with. NOTE
+says why there are none, when that is not simply that it is not compiled."
   (for-emacs (:package package)
     (let* ((name (function-at source position))
-           (sym (and name (lookup-item name))))
-      (if sym
-          (list :ok name (let ((*package* *crate-package*)) (string-downcase (prin1-to-string sym))))
-          (list :ok name nil)))))
+           (syms (and name (function-names (item-functions name)))))
+      (list :ok name
+            (let ((*package* *crate-package*))
+              (loop for sym in syms collect (string-downcase (prin1-to-string sym))))
+            (and name (null syms) (generic-item-message name))))))
 
 (defun emacs-lookup (name package)
-  (multiple-value-bind (sym class) (lookup-item name)
-    (if sym
-        (values sym class)
-        (error "Nothing called `~A` is defined in ~A. Compile it first (C-c C-c)."
-               name (package-name package)))))
+  "The Lisp functions behind the Rust name NAME: see ITEM-FUNCTIONS.
+Something generic has one for each set of types in use."
+  (or (item-functions name)
+      (error "~A" (or (generic-item-message name)
+                      (format nil "Nothing called `~A` is defined in ~A. Compile it first (C-c C-c)."
+                              name (package-name package))))))
 
 (defun emacs-disassemble (name &key package)
   (for-emacs (:package package)
-    (multiple-value-bind (sym class) (emacs-lookup name *crate-package*)
-      (list :ok (with-output-to-string (*standard-output*) (disassemble-item sym class))))))
+    (let ((functions (emacs-lookup name *crate-package*)))
+      (list :ok (with-output-to-string (*standard-output*)
+                  (loop for (sym . class) in functions
+                        do (disassemble-item sym class)))))))
 
 (defun emacs-toggle-trace (name &key package)
   (for-emacs (:package package)
-    (let ((sym (emacs-lookup name *crate-package*)))
-      (cond ((member sym (cl:eval '(trace)))
-             (cl:eval `(untrace ,sym))
-             (list :ok (format nil "~(~A~) is no longer traced" sym)))
-            (t (cl:eval `(trace ,sym))
-               (list :ok (format nil "~(~A~) is traced: calls show up in the REPL" sym)))))))
+    (let ((syms (function-names (emacs-lookup name *crate-package*))))
+      (cond ((intersection syms (cl:eval '(trace)))
+             (cl:eval `(untrace ,@syms))
+             (list :ok (format nil "~{~(~A~)~^, ~} ~:[is~;are~] no longer traced" syms (cdr syms))))
+            (t (cl:eval `(trace ,@syms))
+               (list :ok (format nil "~{~(~A~)~^, ~} ~:[is~;are~] traced: calls show up in the REPL"
+                                 syms (cdr syms))))))))
 
 (defun emacs-run-main (&key package)
   "Call the crate's `main`. Its output goes wherever SLIME sends output."
@@ -266,9 +297,12 @@ them in VAR, as text that is empty or ends in a newline."
 (defun emacs-describe (name &key package)
   "The signature of NAME and the Lisp it became."
   (for-emacs (:package package)
-    (multiple-value-bind (sym class) (emacs-lookup name *crate-package*)
+    (let ((functions (emacs-lookup name *crate-package*)))
       (list :ok (with-output-to-string (out)
                   (let ((*package* *crate-package*))
-                    (when (and (fboundp sym) (documentation sym 'function))
-                      (format out ";; ~A~%;; => #'~S~%~%" (documentation sym 'function) sym))
-                    (mapc (lambda (form) (print-lisp form out)) (lisp-code-of sym class))))))))
+                    ;; (something generic: each function made from it)
+                    (loop for (sym . class) in functions
+                          do (when (and (fboundp sym) (documentation sym 'function))
+                               (format out ";; ~A~%;; => #'~S~%~%" (documentation sym 'function) sym))
+                             (mapc (lambda (form) (print-lisp form out)) (lisp-code-of sym class))
+                             (when (cdr functions) (terpri out)))))))))

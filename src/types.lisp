@@ -2,12 +2,18 @@
 ;;;;
 ;;;; Types:  :i32 :u8 ... :f64 :bool :char :str :string :unit :never
 ;;;;         (:ref mut-p T) (:box T) (:vec T) (:slice T) (:array T n)
-;;;;         (:option T) (:result T E) (:tuple T...) (:adt lisp-symbol)
+;;;;         (:option T) (:result T E) (:tuple T...) (:adt lisp-symbol T...)
 ;;;;         (:fn (T...) R) (:iter T) (:dyn (trait-symbol...) impl-p)
 ;;;;         :formatter :fmt-error, and TV structs (inference variables).
 ;;;;
 ;;;; (:dyn (shape) nil) is `dyn Shape`; with a true third element it is the
 ;;;; `impl Shape` of a parameter or result, which is represented the same way.
+;;;;
+;;;; (:adt pair :i32) is `Pair<i32>`: the symbol names the generic struct, the
+;;;; rest are its type arguments. The signature of a generic function or impl
+;;;; is written over (:param "T"), its type parameters, and (:proj T trait
+;;;; "Item"), an associated type of one; both are gone, replaced by inference
+;;;; variables or by types, before a body is checked. See generics.lisp.
 
 (in-package :clrust)
 
@@ -67,31 +73,48 @@
 (defun ref-type-p (ty) (and (consp ty) (eq (car ty) :ref)))
 (defun type-head (ty) (and (consp ty) (car ty)))
 
+(defun map-type (fn ty)
+  "TY, which is not atomic, with FN applied to each type it is made of."
+  (ecase (car ty)
+    (:ref (list :ref (second ty) (funcall fn (third ty))))
+    ((:vec :option :box :slice :iter) (list (car ty) (funcall fn (second ty))))
+    (:result (list :result (funcall fn (second ty)) (funcall fn (third ty))))
+    (:tuple (cons :tuple (mapcar fn (cdr ty))))
+    (:array (list :array (funcall fn (second ty)) (third ty)))
+    (:adt (if (cddr ty) (list* :adt (second ty) (mapcar fn (cddr ty))) ty))
+    ((:dyn :param) ty)
+    (:proj (list :proj (funcall fn (second ty)) (third ty) (fourth ty)))
+    (:fn (list :fn (mapcar fn (second ty)) (funcall fn (third ty))))))
+
+(defun type-parts (ty)
+  "The types that TY, which is not atomic, is made of."
+  (ecase (car ty)
+    (:ref (list (third ty)))
+    ((:vec :option :box :slice :iter :array :proj) (list (second ty)))
+    (:result (list (second ty) (third ty)))
+    (:tuple (cdr ty))
+    (:adt (cddr ty))
+    ((:dyn :param) nil)
+    (:fn (append (second ty) (list (third ty))))))
+
 (defun resolve (ty)
   "TY with every bound inference variable replaced by what it stands for."
   (let ((ty (prune ty)))
-    (if (atom ty)
-        ty
-        (ecase (car ty)
-          (:ref (list :ref (second ty) (resolve (third ty))))
-          ((:vec :option :box :slice :iter) (list (car ty) (resolve (second ty))))
-          (:result (list :result (resolve (second ty)) (resolve (third ty))))
-          (:tuple (cons :tuple (mapcar #'resolve (cdr ty))))
-          (:array (list :array (resolve (second ty)) (third ty)))
-          ((:adt :dyn) ty)
-          (:fn (list :fn (mapcar #'resolve (second ty)) (resolve (third ty))))))))
+    (if (atom ty) ty (map-type #'resolve ty))))
 
 (defun type-vars-in (ty)
   (let ((ty (prune ty)))
     (cond ((tv-p ty) (list ty))
           ((atom ty) nil)
-          (t (ecase (car ty)
-               (:ref (type-vars-in (third ty)))
-               ((:vec :option :box :slice :iter :array) (type-vars-in (second ty)))
-               (:result (append (type-vars-in (second ty)) (type-vars-in (third ty))))
-               (:tuple (mapcan #'type-vars-in (cdr ty)))
-               ((:adt :dyn) nil)
-               (:fn (append (mapcan #'type-vars-in (second ty)) (type-vars-in (third ty)))))))))
+          (t (loop for part in (type-parts ty) append (type-vars-in part))))))
+
+(defun concrete-type-p (ty)
+  "Is TY known in full: no inference variable left in it, and no type parameter?"
+  (let ((ty (prune ty)))
+    (cond ((tv-p ty) nil)
+          ((atom ty) t)
+          ((member (car ty) '(:param :proj)) nil)
+          (t (every #'concrete-type-p (type-parts ty))))))
 
 ;;; Traits. (Before TYPE-STRING, which prints their names.)
 
@@ -125,7 +148,18 @@
   (methods (make-hash-table :test 'equal))   ; name -> FSIG
   (consts (make-hash-table :test 'equal))    ; name -> GVAR
   defaults                              ; names of the methods and consts taken from the trait's defaults
-  item)
+  item
+  ;; `impl<T> Trait for Wrapper<T>`: a template. See generics.lisp.
+  params                                ; names of its type parameters
+  bounds                                ; what they have to implement: list of BOUND
+  env                                   ; *type-env* where it was written
+  crate
+  source                                ; where it was written: see SOURCE-CONTEXT
+  instances                             ; type arguments -> the TIMPL made for them
+  template                              ; of an impl made from a template: the template,
+  bindings                              ; and an alist: parameter name -> type
+  work                                  ; and what there is to compile for it
+  use)                                  ; while those types are being inferred: the USE
 
 (defun type-string (ty)
   "TY in Rust syntax, for messages."
@@ -151,7 +185,15 @@
                (:tuple (format nil "(~{~A~^, ~}~:[~;,~])" (mapcar #'type-string (cdr ty))
                                (= (length ty) 2)))
                (:adt (let ((adt (find-adt (second ty))))
-                       (if adt (adt-name adt) (string-downcase (second ty)))))
+                       (format nil "~A~@[<~{~A~^, ~}>~]"
+                               (if adt (adt-name adt) (string-downcase (second ty)))
+                               (mapcar #'type-string (cddr ty)))))
+               (:param (second ty))
+               (:proj (let ((trait (get (third ty) 'trait)))
+                        (if (eq (type-head (prune (second ty))) :param)
+                            (format nil "~A::~A" (type-string (second ty)) (fourth ty))
+                            (format nil "<~A as ~A>::~A" (type-string (second ty))
+                                    (if trait (trait-name trait) "_") (fourth ty)))))
                (:fn (format nil "fn(~{~A~^, ~})~:[ -> ~A~;~]" (mapcar #'type-string (second ty))
                             (eq (prune (third ty)) :unit) (type-string (third ty))))
                (:iter (format nil "impl Iterator<Item = ~A>" (type-string (second ty))))
@@ -166,6 +208,13 @@
 
 (defvar *deferred* nil "Checks to run once the body's types are all known.")
 (defmacro defer (&body body) `(push (lambda () ,@body) *deferred*))
+
+(defvar *uses* :off
+  "While a body is checked: the generic functions and impls used in it, each
+a USE, to be given their Lisp functions once the body's types are known.")
+(defvar *view-infos* :off
+  "While a body is checked: (node . key) for what was noted about a generic
+struct or enum whose type arguments were not known yet.")
 
 (defun occurs-in (v ty) (member v (type-vars-in ty)))
 
@@ -196,8 +245,11 @@
              (:result (and (unify (second a) (second b)) (unify (third a) (third b))))
              (:tuple (and (= (length a) (length b)) (every #'unify (cdr a) (cdr b))))
              (:array (and (unify (second a) (second b)) (eql (third a) (third b))))
-             (:adt (eq (second a) (second b)))
+             (:adt (and (eq (second a) (second b))
+                        (= (length a) (length b))
+                        (every #'unify (cddr a) (cddr b))))
              (:dyn (equal (second a) (second b)))
+             ((:param :proj) (equal a b))
              (:fn (and (= (length (second a)) (length (second b)))
                        (every #'unify (second a) (second b))
                        (unify (third a) (third b))))))
@@ -218,8 +270,13 @@
 ;;; How types are represented at run time
 
 (defun adt-of (ty)
+  "The struct or enum that TY is. For `Pair<i32>` that is the struct made for
+those type arguments; while they are still being inferred, a view of the
+generic definition with them filled in as far as they are known."
   (let ((ty (prune ty)))
-    (and (eq (type-head ty) :adt) (find-adt (second ty)))))
+    (and (eq (type-head ty) :adt)
+         (let ((adt (find-adt (second ty))))
+           (if (and adt (cddr ty)) (adt-at adt (cddr ty)) adt)))))
 
 (defun container-type-p (ty)
   "Is a value of TY a heap object with identity, mutable in place?
@@ -285,7 +342,10 @@ out of a place has to duplicate it to keep Rust's value semantics."
                ((:vec :slice) 'vector)
                (:option '(or (member :none) some))
                (:result '(or ok err))
-               (:adt (second ty))
+               (:adt (if (cddr ty)
+                         (let ((adt (adt-of ty)))
+                           (if (or (null adt) (adt-view adt)) t (adt-sym adt)))
+                         (second ty)))
                (:fn 'function)
                (:iter 'iter)
                (t t))))))
@@ -303,7 +363,34 @@ out of a place has to duplicate it to keep Rust's value semantics."
   self-type
   kind                                  ; :fn or :extern
   conv                                  ; per parameter: NIL, or how an argument is converted
-  boxed)                                ; the receiver is passed as a trait object
+  boxed                                 ; the receiver is passed as a trait object
+  env                                   ; *type-env* for the body: type parameters that
+                                        ; stand for closures, or for an instance's types
+  use)                                  ; of a generic function at one call: the USE that
+                                        ; will say which Lisp function SYM is
+
+;;; A generic function: `fn largest<T: PartialOrd>(items: &[T]) -> T`. Each
+;;; set of type arguments it is used with gets a Lisp function of its own.
+(defstruct gfn
+  name                                  ; Rust path, "largest" or "Stack::push"
+  item                                  ; the fn item
+  params                                ; names of the type parameters, an impl's before its own
+  own                                   ; how many of them are its own: what a turbofish gives
+  bounds                                ; what they have to implement: list of BOUND
+  sig                                   ; FSIG over (:param ...) types; SYM is not set
+  env                                   ; *type-env* where it was written
+  self-type                             ; of a method: Self, over (:param ...) types
+  impl                                  ; of a method of `impl Trait for Type`: that TIMPL
+  crate
+  source                                ; the source text it was written in
+  (instances (make-hash-table :test 'equal))) ; type arguments -> FSIG
+
+;;; `T: Summary`, `C: Contains<A, B>`, `I: Iterator<Item = u32>`
+(defstruct bound
+  subject                               ; the type that has to implement the trait
+  trait
+  args                                  ; the trait's type arguments
+  assoc)                                ; alist: associated type name -> type
 
 (defstruct gvar name sym type mutable kind value)  ; consts and statics
 (defstruct var name sym type mut kind)             ; locals; KIND is :local or :repl
@@ -334,7 +421,7 @@ out of a place has to duplicate it to keep Rust's value semantics."
 (defstruct crate
   package
   (types (make-hash-table :test 'equal))     ; "Point" -> ADT
-  (fns (make-hash-table :test 'equal))       ; "add" -> FSIG
+  (fns (make-hash-table :test 'equal))       ; "add" -> FSIG, or GFN for a generic function
   (globals (make-hash-table :test 'equal))   ; "MAX" -> GVAR
   (aliases (make-hash-table :test 'equal))   ; "Meters" -> type
   (traits (make-hash-table :test 'equal))    ; "Shape" -> TRAIT
@@ -351,6 +438,13 @@ out of a place has to duplicate it to keep Rust's value semantics."
   (let ((package (or (find-package package) (make-package package :use '(:cl)))))
     (or (gethash package *crates*)
         (setf (gethash package *crates*) (make-crate :package package)))))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (unless (find-package :clrust-std)
+    (make-package :clrust-std :use '())))
+
+(defvar *std-crate* (make-crate :package (find-package :clrust-std))
+  "Where the standard library's traits, and its generic types, are declared.")
 
 (defvar *builtin-types* (make-hash-table :test 'equal)
   "Rust name -> ADT, for the standard types that are ordinary enums.")

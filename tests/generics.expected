@@ -1,0 +1,64 @@
+3
+right
+1.5
+true false
+[0, 3, 9]
+[1.0, 2.0]
+['c', 'm', 'x']
+n=7
+words=["a", "b"]
+hey hey
+12 12
+one 1
+3
+1
+7 0
+""
+0 "" [] false
+[3, 4] []
+4
+true true false
+[1, 2, 5, 5, 9]
+[-1.0, 0.0, 2.5]
+['a', 'm', 'q']
+4 four
+9 4
+[2, 4]
+(1, 1) ("z", "z")
+Crate { label: "apples", contents: 12 }
+12
+pears
+true
+13
+1500
+Crate { label: "words", contents: [] } 0
+pins ['p', 'q']
+Duo(7, "seven")
+Duo("seven", 7) 5
+[Duo(1, false), Duo(2, true)]
+3 3
+Some(3) Some(2) 1
+7 [0, 7, 0] [0, 0, 9]
+["ada", ""]
+Some(10) Some(20) Some(30)
+5 6 six
+Empty Holding('x') Reserved { by: "Mo", until: 9 }
+true false false
+None Some('x') Some(9)
+[Holding("a")]
+3 [3, 2, 1]
+Link(3, Link(2, Link(1, End)))
+L(3) R(3)
+R(r)
+["a", "b", "c"] 3
+Some("a") ["b", "c"]
+None
+Some(5) 0
+Ok(4) Err("7 is odd")
+[[1, 4], [2, 5], [3, 6]]
+[['a'], ['b']]
+cellar (opened 0 times)
+cellar (opened 2 times)
+order #1 customer #1 true
+PhantomData<u8>
+exit: 0

@@ -99,17 +99,17 @@ flow_control/while_let#2	pass
 fn#1	pass	
 fn/closures#1	skip	rustc does not compile it
 fn/closures#2	pass	
-fn/closures/anonymity#1	fail	error: generics are not supported yet (only lifetimes, which are ignored)
-fn/closures/anonymity#2	fail	error: generics are not supported yet (only lifetimes, which are ignored)
+fn/closures/anonymity#1	pass	
+fn/closures/anonymity#2	pass	
 fn/closures/capture#1	fail	error: cannot find function `mem::drop` in this scope
 fn/closures/capture#2	pass	
-fn/closures/closure_examples/iter_any#1	fail	error: generics are not supported yet (only lifetimes, which are ignored)
+fn/closures/closure_examples/iter_any#1	pass	
 fn/closures/closure_examples/iter_any#2	pass	
-fn/closures/closure_examples/iter_find#1	fail	error: generics are not supported yet (only lifetimes, which are ignored)
+fn/closures/closure_examples/iter_find#1	pass	
 fn/closures/closure_examples/iter_find#2	pass	
 fn/closures/closure_examples/iter_find#3	pass	
-fn/closures/input_functions#1	fail	error: generics are not supported yet (only lifetimes, which are ignored)
-fn/closures/input_parameters#1	fail	error: generics are not supported yet (only lifetimes, which are ignored)
+fn/closures/input_functions#1	pass	
+fn/closures/input_parameters#1	fail	error: cannot find function `mem::drop` in this scope
 fn/closures/output_parameters#1	pass	
 fn/diverging#1	pass	
 fn/diverging#2	pass	
@@ -118,27 +118,27 @@ fn/diverging#4	pass
 fn/hof#1	pass	
 fn/methods#1	pass	
 generics#1	skip	rustc does not compile it
-generics#2	fail	error: generics are not supported yet (only lifetimes, which are ignored)
-generics/assoc_items/the_problem#1	fail	error: generics are not supported yet (only lifetimes, which are ignored)
+generics#2	pass	
+generics/assoc_items/the_problem#1	pass	
 generics/assoc_items/types#1	pass	
 generics/assoc_items/types#2	skip	rustc does not compile it
-generics/assoc_items/types#3	fail	error: generics are not supported yet (only lifetimes, which are ignored)
+generics/assoc_items/types#3	pass	
 generics/bounds#1	skip	rustc does not compile it
 generics/bounds#2	pass	
-generics/bounds#3	fail	error: generics are not supported yet (only lifetimes, which are ignored)
-generics/bounds/testcase_empty#1	fail	error: generics are not supported yet (only lifetimes, which are ignored)
-generics/gen_fn#1	fail	error: generics are not supported yet (only lifetimes, which are ignored)
-generics/gen_trait#1	fail	error: generics are not supported yet (only lifetimes, which are ignored)
-generics/impl#1	fail	error: generics are not supported yet (only lifetimes, which are ignored)
-generics/impl#2	fail	error: generics are not supported yet (only lifetimes, which are ignored)
-generics/multi_bounds#1	fail	error: generics are not supported yet (only lifetimes, which are ignored)
+generics/bounds#3	pass	
+generics/bounds/testcase_empty#1	pass	
+generics/gen_fn#1	pass	
+generics/gen_trait#1	pass	
+generics/impl#1	pass	
+generics/impl#2	pass	
+generics/multi_bounds#1	pass	
 generics/new_types#1	pass	
 generics/new_types#2	pass	
-generics/phantom#1	fail	error: generics are not supported yet (only lifetimes, which are ignored)
+generics/phantom#1	pass	
 generics/phantom/testcase_units#1	skip	rustc does not compile it
-generics/phantom/testcase_units#2	fail	error: generics are not supported yet (only lifetimes, which are ignored)
+generics/phantom/testcase_units#2	pass	
 generics/where#1	skip	rustc does not compile it
-generics/where#2	fail	error: generics are not supported yet (only lifetimes, which are ignored)
+generics/where#2	pass	
 hello#1	pass	
 hello/comment#1	pass	
 hello/print#1	fail	error: unknown format trait `width$` in `{:0>width$}`
@@ -188,10 +188,10 @@ scope/lifetime/explicit#1	skip	rustc does not compile it
 scope/lifetime/explicit#2	skip	rustc does not compile it
 scope/lifetime/explicit#3	pass	
 scope/lifetime/fn#1	pass	
-scope/lifetime/lifetime_bounds#1	fail	error: generics are not supported yet (only lifetimes, which are ignored)
-scope/lifetime/lifetime_coercion#1	fail	error: generics are not supported yet (only lifetimes, which are ignored)
+scope/lifetime/lifetime_bounds#1	pass	
+scope/lifetime/lifetime_coercion#1	pass	
 scope/lifetime/methods#1	pass	
-scope/lifetime/static_lifetime#1	fail	error: generics are not supported yet (only lifetimes, which are ignored)
+scope/lifetime/static_lifetime#1	pass	
 scope/lifetime/static_lifetime#2	pass	
 scope/lifetime/static_lifetime#3	skip	rustc does not compile it
 scope/lifetime/static_lifetime#4	skip	rustc does not compile it
@@ -225,7 +225,7 @@ std_misc/file/create#1	fail	error: cannot find function `Path::new` in this scop
 std_misc/file/open#1	fail	error: cannot find function `Path::new` in this scope
 std_misc/file/read_lines#1	fail	error: cannot find function `read_to_string` in this scope
 std_misc/file/read_lines#2	fail	error: cannot find function `read_to_string` in this scope
-std_misc/file/read_lines#3	fail	error: generics are not supported yet (only lifetimes, which are ignored)
+std_misc/file/read_lines#3	fail	error: cannot find type `File` in this scope
 std_misc/fs#1	fail	error: expected an item (fn, struct, enum, impl, ...), found `{`
 std_misc/fs#2	skip	rustc does not compile it
 std_misc/path#1	fail	error: cannot find function `Path::new` in this scope
@@ -252,7 +252,7 @@ trait/disambiguating#1	pass
 trait/drop#1	fail	error: `Drop` is not supported: nothing here knows when a value goes out of scope (the garbage collector frees it, some time later)
 trait/drop#2	fail	error: cannot find type `File` in this scope
 trait/dyn#1	pass	
-trait/impl_trait#1	fail	error: generics are not supported yet (only lifetimes, which are ignored)
+trait/impl_trait#1	fail	error: cannot find trait `BufRead` in this scope
 trait/impl_trait#2	fail	error: cannot find trait `BufRead` in this scope
 trait/impl_trait#3	fail	error: cannot find type `IntoIter` in this scope
 trait/impl_trait#4	pass	

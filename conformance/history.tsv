@@ -1,3 +1,4 @@
 # date	clrust commit (+: with changes not yet committed)	identical	programs	note
 2026-12-23	7dcd1a8	121	253	First measurement
 2026-12-23	7dcd1a8+	150	253	Traits; Box<dyn Error> and ? through From; type aliases with parameters; use Enum::*
+2026-12-23	909a885+	171	253	Generics: a Lisp function, struct or impl for each set of types; trait methods with type parameters

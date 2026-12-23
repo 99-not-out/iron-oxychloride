@@ -60,6 +60,57 @@ halve("10")
 halve("7")
 halve("ten")
 :lisp (princ-to-string (rust:err-value (halve "ten")))
+fn tally<T: PartialEq>(items: &[T], wanted: T) -> usize { let mut n = 0; for item in items { if *item == wanted { n += 1; } } n }
+tally(&[1, 2, 1], 1)
+tally(&["a", "b"], "b")
+:type tally::<char>
+:expand tally
+,(tally<i32> (vector 4 4 5) 4)
+tally(&[1.5], "x")
+#[derive(Debug)] struct Both<T> { left: T, right: T }
+impl<T: std::fmt::Display> Both<T> { fn show(&self) -> String { format!("{} | {}", self.left, self.right) } fn swap(self) -> Both<T> { Both { left: self.right, right: self.left } } }
+let b = Both { left: 1, right: 2 };
+b.show()
+Both { left: "x", right: "y" }.swap()
+:lisp (list (type-of b) (both<i32>.show b))
+:expand Both::swap
+:trace Both::nothing
+struct Rock;
+Both { left: Rock, right: Rock }.show()
+fn blank<T: Default>() -> T { T::default() }
+blank()
+blank::<u8>()
+let s: String = blank();
+:trace blank
+blank::<u8>() + 1
+:untrace blank
+fn tally<T: PartialEq>(items: &[T], wanted: T) -> usize { items.len() }
+tally(&[1, 2, 1], 1)
+,(tally<i32> (vector 4 4 5) 4)
+trait Sink { fn accept<T: std::fmt::Debug>(&mut self, item: T); }
+impl Sink for Vec<String> { fn accept<T: std::fmt::Debug>(&mut self, item: T) { self.push(format!("{:?}", item)); } }
+let mut seen: Vec<String> = Vec::new();
+seen.accept(1.5);
+seen.accept(Some("x"));
+seen
+:expand Sink::accept
+trait Weigh { fn grams(&self) -> u32; }
+impl<T: Into<u32> + Copy> Weigh for Both<T> { fn grams(&self) -> u32 { self.left.into() + self.right.into() } }
+:expand <Both<T> as Weigh>::grams
+Both { left: 3u8, right: 4 }.grams() + Both { left: 'a', right: 'b' }.grams()
+:expand <Both<T> as Weigh>::grams
+:trace Both::grams
+Both { left: 2u8, right: 2 }.grams()
+:untrace Both::grams
+Both { left: "x", right: "y" }.grams()
+:expand both<u8>
+:trace tally::<bool>
+tally(&[true, false, true], true)
+:untrace
+#[derive(Debug)] struct Pin { at: u8 }
+let pin = Pin { at: 1 };
+#[derive(Debug)] struct Pin { at: u8, depth: u8 }
+pin
 :env
 :nonsense
 :quit

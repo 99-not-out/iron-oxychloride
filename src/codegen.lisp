@@ -50,6 +50,7 @@ asked for more: a trait object, an iterator, another type by way of Into."
           (:dyn (dyn-form form (second coerce)))
           (:upcast form)
           (:iter (user-iter-form form (second coerce)))
+          (:as-iter `(as-iter ,form))
           (:into (conversion-form (second coerce) form (third coerce))))
         form)))
 

@@ -40,7 +40,7 @@ same as a trait object."
         form                            ; a struct is its own trait object
         `(make-dyn-box ',actual ,form ,(and (container-type-p actual) t)))))
 
-(defgen (:qpath ty-syn trait-syn name)
+(defgen (:qpath ty-syn trait-syn name &optional targs)
   ;; <Scooter as Vehicle>::WHEELS, or a function of an impl, not being called
   (ecase (info node :kind)
     (:global (global-form (info node :gvar)))
@@ -143,14 +143,14 @@ METHOD of IMPL: the key to register it under."
   "=> the forms for one function of a trait implementation"
   (let ((self-type (timpl-self-type impl)))
     (if (and (tmethod-sym tm) (eq (fsig-sym sig) (tmethod-sym tm)))
-        (gen-method item sig (second self-type))
+        (gen-method item sig (adt-sym (adt-of self-type)))
         (append (gen-fn item sig)
                 ;; a trait of yours, for a type that is not a struct
                 (when (tmethod-sym tm)
                   `((register-dyn-impl ',(tmethod-sym tm) ',self-type ',(fsig-sym sig))))
                 (let ((key (registry-key impl (tmethod-name tm))))
                   (when key
-                    `((register-impl ',(second self-type) ,key ',(fsig-sym sig)))))))))
+                    `((register-impl ',(adt-sym (adt-of self-type)) ,key ',(fsig-sym sig)))))))))
 
 (defun own-method (function class)
   "FUNCTION's method for instances of CLASS itself, if it has one."
@@ -175,6 +175,6 @@ back to inheriting the one for any receiver."
 struct: it inherits the generic function's method for any receiver, and there
 is nothing to compile. But an earlier version of the impl may have had a
 method of its own, which then has to go."
-  (let ((class (second (timpl-self-type impl))))
+  (let ((class (adt-sym (adt-of (timpl-self-type impl)))))
     (when (own-method (fsig-sym sig) class)
       `((forget-method ',(fsig-sym sig) ',class)))))

@@ -331,14 +331,13 @@ def try_clrust(program, want):
 # What stops a program, named from clrust's first complaint about it: (pattern, name, detail).
 # The first pattern that matches wins. With a detail group, the things it captured are listed.
 BLOCKERS = [
-    (r"generics are not supported", "Generics", None),
     (r"`Drop` is not supported", "`Drop`: nothing here knows when a value goes out of scope", None),
     (r"modules are not supported|`adder::add`", "Modules and other crates", None),
     (r"`macro_rules!`", "`macro_rules!`", None),
     (r"raw pointers|found `union`|extern \"Lisp\"|`as_ptr`", "Unsafe Rust: raw pointers, unions, C functions", None),
     (r"expected an item .*found `\{`|found keyword `in`",
      "An attribute on a block, `#[cfg(...)] { ... }` (the book guards its inline assembly this way)", None),
-    (r"cannot find (?:function |type |macro )?(`[^`]+`)|no method named (`[^`]+`)",
+    (r"cannot find (?:function |type |macro |trait )?(`[^`]+`)|no method named (`[^`]+`)",
      "Something missing from the standard library", True),
     (r"^panics: (.*)", "Panics where Rust does not", True),
 ]

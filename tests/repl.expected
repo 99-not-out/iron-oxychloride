@@ -79,25 +79,188 @@ rust> Ok(5) : Result<i32, Box<dyn Error>>
 rust> Err("odd") : Result<i32, Box<dyn Error>>
 rust> Err(ParseIntError { kind: InvalidDigit }) : Result<i32, Box<dyn Error>>
 rust> "invalid digit found in string"
-rust> enum Color  =>  COLOR
+rust> ; fn tally<T: PartialEq>(items: &[T], wanted: T) -> usize  =>  a Lisp function for each set of types it is used with
+rust> ; fn tally::<i32>(items: &[i32], wanted: i32) -> usize  =>  #'RUST-USER::TALLY<I32>
+2 : usize
+rust> ; fn tally::<&str>(items: &[&str], wanted: &str) -> usize  =>  #'RUST-USER::TALLY<&STR>
+1 : usize
+rust> fn(&[char], char) -> usize
+rust> (declaim (ftype (function (vector string) (unsigned-byte 64)) tally<&str>))
+(defun tally<&str> (items wanted)
+  "fn tally::<&str>(items: &[&str], wanted: &str) -> usize"
+  (declare (type vector items)
+           (type string wanted))
+  (let ((n 0))
+    (loop for item across items
+          do (when (string= item wanted) (setq n (usize+ n 1))))
+    n))
+(declaim (ftype (function (vector (signed-byte 32)) (unsigned-byte 64)) tally<i32>))
+(defun tally<i32> (items wanted)
+  "fn tally::<i32>(items: &[i32], wanted: i32) -> usize"
+  (declare (type vector items)
+           (type (signed-byte 32) wanted))
+  (let ((n 0))
+    (loop for item across items
+          do (when (= item wanted) (setq n (usize+ n 1))))
+    n))
+rust> 2
+rust> error: mismatched types: expected `{float}`, found `&str`
+  --> 1:15
+   |
+ 1 | tally(&[1.5], "x")
+   |               ^
+rust> ; struct Both<T>  =>  a Lisp struct for each struct made from it, such as BOTH<I32>
+rust> ; fn Both::show(&self) -> String  =>  a Lisp function for each set of types it is used with
+; fn Both::swap(self) -> Both<T>  =>  a Lisp function for each set of types it is used with
+rust> ; struct Both<i32>  =>  RUST-USER::BOTH<I32>
+rust> ; fn Both<i32>::show(&self) -> String  =>  #'RUST-USER::BOTH<I32>.SHOW
+"1 | 2" : String
+rust> ; struct Both<&str>  =>  RUST-USER::BOTH<&STR>
+; fn Both<&str>::swap(self) -> Both<&str>  =>  #'RUST-USER::BOTH<&STR>.SWAP
+Both { left: "y", right: "x" } : Both<&str>
+rust> (BOTH<I32> "1 | 2")
+rust> (declaim (ftype (function (both<&str>) both<&str>) both<&str>.swap))
+(defun both<&str>.swap (self)
+  "fn Both<&str>::swap(self) -> Both<&str>"
+  (declare (type both<&str> self))
+  (%make-both<&str> (both<&str>-right self) (both<&str>-left self)))
+rust> I don't know anything called `Both::nothing`.
+rust> ; struct Rock  =>  RUST-USER::ROCK
+rust> error: the trait bound `Rock: Display` is not satisfied; `Both::show` requires it
+  --> 1:33
+   |
+ 1 | Both { left: Rock, right: Rock }.show()
+   |                                 ^
+rust> ; fn blank<T: Default>() -> T  =>  a Lisp function for each set of types it is used with
+rust> error: type annotations needed: nothing here says what the type parameter `T` of `blank` is; say it with a turbofish, as in `blank::<..>(..)`, or give the result a type
+  --> 1:6
+   |
+ 1 | blank()
+   |      ^
+rust> ; fn blank::<u8>() -> u8  =>  #'RUST-USER::BLANK<U8>
+0 : u8
+rust> ; fn blank::<String>() -> String  =>  #'RUST-USER::BLANK<STRING>
+rust> tracing blank<string>, blank<u8>
+rust> 
+  0: (RUST-USER::BLANK<U8>)
+  0: BLANK<U8> returned 0
+1 : u8
+rust> rust> ; fn tally<T: PartialEq>(items: &[T], wanted: T) -> usize  =>  a Lisp function for each set of types it is used with
+; fn tally::<i32>(items: &[i32], wanted: i32) -> usize  =>  #'RUST-USER::TALLY<I32>
+; fn tally::<&str>(items: &[&str], wanted: &str) -> usize  =>  #'RUST-USER::TALLY<&STR>
+rust> 3 : usize
+rust> 3
+rust> ; trait Sink
+rust> rust> rust> ; fn <Vec<String> as Sink>::accept::<f64>(&mut self, item: f64)  =>  #'RUST-USER::VEC<STRING>.SINK.ACCEPT<F64>
+rust> ; fn <Vec<String> as Sink>::accept::<Option<&str>>(&mut self, item: Option<&str>)  =>  #'RUST-USER::VEC<STRING>.SINK.ACCEPT<OPTION<&STR>>
+rust> ["1.5", "Some(\"x\")"] : Vec<String>
+rust> (declaim
+ (ftype (function (vector (or (member :none) some)) t)
+  vec<string>.sink.accept<option<&str>>))
+(defun vec<string>.sink.accept<option<&str>> (self item)
+  "fn <Vec<String> as Sink>::accept::<Option<&str>>(&mut self, item: Option<&str>)"
+  (declare (type vector self)
+           (type (or (member :none) some) item))
+  (vec-push self (fmt "~A" (debug-string item '(:option (:ref nil :str))))))
+(declaim (ftype (function (vector double-float) t) vec<string>.sink.accept<f64>))
+(defun vec<string>.sink.accept<f64> (self item)
+  "fn <Vec<String> as Sink>::accept::<f64>(&mut self, item: f64)"
+  (declare (type vector self)
+           (type double-float item))
+  (vec-push self (fmt "~A" (debug-float item))))
+rust> ; trait Weigh  =>  #'RUST-USER::WEIGH.GRAMS
+rust> ; impl<T: Into<u32> + Copy> Weigh for Both<T>  =>  an impl for each type it is used with
+rust> `<Both<T> as Weigh>::grams` is generic, and nothing has used it yet: there is a Lisp function for each set of types it is used with.
+rust> ; struct Both<u8>  =>  RUST-USER::BOTH<U8>
+; struct Both<char>  =>  RUST-USER::BOTH<CHAR>
+; fn <Both<u8> as Weigh>::grams(&self) -> u32  =>  a method of #'RUST-USER::WEIGH.GRAMS
+; fn <Both<char> as Weigh>::grams(&self) -> u32  =>  a method of #'RUST-USER::WEIGH.GRAMS
+202 : u32
+rust> (defmethod weigh.grams ((self both<char>))
+  "fn <Both<char> as Weigh>::grams(&self) -> u32"
+  (u32+ (char-code (both<char>-left self)) (char-code (both<char>-right self))))
+(defmethod weigh.grams ((self both<u8>))
+  "fn <Both<u8> as Weigh>::grams(&self) -> u32"
+  (u32+ (both<u8>-left self) (both<u8>-right self)))
+rust> tracing weigh.grams
+rust> 
+  0: (RUST-USER::WEIGH.GRAMS #<Both { left: 2, right: 2 }>)
+  0: WEIGH.GRAMS returned 4
+4 : u32
+rust> rust> error: no method named `grams` found for type `Both<&str>`: `impl<T: Into<u32> + Copy> Weigh for Both<T>` has one, but the trait bound `&str: Into<u32>` is not satisfied
+  --> 1:31
+   |
+ 1 | Both { left: "x", right: "y" }.grams()
+   |                               ^
+rust> (defstruct
+    (both<u8> (:include rust-object) (:conc-name nil)
+     (:constructor %make-both<u8> (both<u8>-left both<u8>-right)) (:predicate both<u8>-p)
+     (:copier nil))
+  (both<u8>-left (missing-field) :type (unsigned-byte 8))
+  (both<u8>-right (missing-field) :type (unsigned-byte 8)))
+(defun make-both<u8> (&key left right) (%make-both<u8> left right))
+rust> ; fn tally::<bool>(items: &[bool], wanted: bool) -> usize  =>  #'RUST-USER::TALLY<BOOL>
+tracing tally<bool>
+rust> 
+  0: (RUST-USER::TALLY<BOOL> #(T NIL T) T)
+  0: TALLY<BOOL> returned 3
+3 : usize
+rust> rust> ; struct Pin  =>  RUST-USER::PIN
+rust> rust> warning: `Pin` was redefined with a different shape; values made from the old definition are now obsolete, and its methods must be compiled again
+  --> 1:18
+; struct Pin  =>  RUST-USER::PIN
+rust> Lisp error: that value was made from an earlier definition of its struct or enum, which has been redefined with a different shape since. Make the value again.
+rust> struct Both<T>  =>  BOTH<&STR>, BOTH<CHAR>, BOTH<I32>, BOTH<U8>
+    fn Both::show(&self) -> String
+        fn Both<i32>::show(&self) -> String  =>  #'BOTH<I32>.SHOW
+    fn Both::swap(self) -> Both<T>
+        fn Both<&str>::swap(self) -> Both<&str>  =>  #'BOTH<&STR>.SWAP
+enum Color  =>  COLOR
+struct Pin  =>  PIN
 struct Point  =>  POINT
     fn Point::norm1(&self) -> i32  =>  #'POINT.NORM1
+struct Rock  =>  ROCK
 type Checked<T> = Result<T, Box<dyn Error>>
 trait Loud
     fn Loud::say(&self) -> String  =>  #'LOUD.SAY
     fn Loud::shout(&self) -> String  =>  #'LOUD.SHOUT
+trait Sink
+    fn Sink::accept<T: std::fmt::Debug>(&mut self, item: T)
+trait Weigh
+    fn Weigh::grams(&self) -> u32  =>  #'WEIGH.GRAMS
 impl Loud for Point
     fn <Point as Loud>::say(&self) -> String  =>  a method of #'LOUD.SAY
     fn <Point as Loud>::shout(&self) -> String  =>  a method of #'LOUD.SHOUT
 impl Loud for i32
     fn <i32 as Loud>::say(&self) -> String  =>  #'I32.LOUD.SAY
     fn <i32 as Loud>::shout(&self) -> String  =>  #'I32.LOUD.SHOUT
+impl Sink for Vec<String>
+    fn <Vec<String> as Sink>::accept<T: std::fmt::Debug>(&mut self, item: T)
+        fn <Vec<String> as Sink>::accept::<Option<&str>>(&mut self, item: Option<&str>)  =>  #'VEC<STRING>.SINK.ACCEPT<OPTION<&STR>>
+        fn <Vec<String> as Sink>::accept::<f64>(&mut self, item: f64)  =>  #'VEC<STRING>.SINK.ACCEPT<F64>
+impl<T: Into<u32> + Copy> Weigh for Both<T>
+    fn <Both<T> as Weigh>::grams(&self) -> u32
+impl Weigh for Both<char>
+    fn <Both<char> as Weigh>::grams(&self) -> u32  =>  a method of #'WEIGH.GRAMS
+impl Weigh for Both<u8>
+    fn <Both<u8> as Weigh>::grams(&self) -> u32  =>  a method of #'WEIGH.GRAMS
 fn add(a: u32, b: u32) -> u32  =>  #'ADD
+fn blank<T: Default>() -> T
+    fn blank::<String>() -> String  =>  #'BLANK<STRING>
+    fn blank::<u8>() -> u8  =>  #'BLANK<U8>
 fn halve(s: &str) -> Result<i32, Box<dyn Error>>  =>  #'HALVE
+fn tally<T: PartialEq>(items: &[T], wanted: T) -> usize
+    fn tally::<&str>(items: &[&str], wanted: &str) -> usize  =>  #'TALLY<&STR>
+    fn tally::<bool>(items: &[bool], wanted: bool) -> usize  =>  #'TALLY<BOOL>
+    fn tally::<i32>(items: &[i32], wanted: i32) -> usize  =>  #'TALLY<I32>
+let b: Both<i32>
 let n: u8
 let name: &str
 let o: Option<i32>
 let p: Point
+let pin: Pin
+let s: String
+let seen: Vec<String>
 let things: Vec<Box<dyn Loud>>
 let v: Vec<i32>
 let x: i32

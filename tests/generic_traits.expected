@@ -1,0 +1,77 @@
+a tin of beans
+A TIN OF 777
+[beans] [777]
+Here is a tin of beans!
+Here is a kettle!
+["A TIN OF 1.5", "A TIN OF 2.5"]
+treacle
+7! PSST! 2.5!
+2.25 2h15
+2h15 2h15
+2 cards, top "ace", spent false
+2 cards, top 40, spent false
+42
+3
+2 cards, top Some('k'), spent false
+0 cards, top None, spent true
+65 35
+30 300
+10p piece Tenpence(6.5) worth 10
+pound coin Pound { grams: 8.75 } worth 100
+[1; 2; 3]
+[a; b]
+some [1.5]
+nothing
+<1 & one>
+Span { start: 11, len: 6 }
+Span { start: 1.5, len: 1.25 }
+6
+0.75
+Span { start: 12, len: 10 }
+[3, 6, 9] [2.0]
+6 0.75
+novel 5
+Tagged { tag: "", value: 0 }
+Tagged { tag: "auto", value: 2.5 } Tagged { tag: "auto", value: "hi" }
+auto:2.5 auto:"hi"
+auto:2.5
+auto:'c'
+true
+Tagged { tag: "outer", value: Tagged { tag: "auto", value: [Some(1), None] } }
+1 go
+0 go
+[(2, 'z'), (1, 'z'), (0, 'z')]
+9
+true true "greater"
+[Ranked { rank: 1, item: "gold" }, Ranked { rank: 2, item: "silver" }]
+2 fig
+less equal unordered
+[Some(12), None, Some(-4)]
+[Some(1.5), None]
+14 -6
+9 2.0
+"text" [1, 2]
+(1.5 (2 0.25)) 3.75
+7
+18
+21
+[0, 1, 4]
+["#0", "#1"]
+[8, 3, 9]
+["a", "ef"]
+6
+xy
+16 16 25 1
+hello, a tin of beans hello, a kettle
+hey! 42!
+1.5 & "two"
+[0, 2, 4, 6, 8] 50
+7 21
+hi!! [7]
+5!
+6
+100
+<1.5><2.5>
+<'a'><'b'>
+abc
+exit: 0

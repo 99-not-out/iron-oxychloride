@@ -322,7 +322,11 @@ dividing by zero gives NaN rather than an error."
                           `(let ((s ,s)) (if (zerop (length s)) :none (some (vector-pop s)))))))
       ("clear" (and owned (builtin :mut nil :unit (s) `(progn (setf (fill-pointer ,s) 0) nil))))
       ("truncate" (and owned (rt :mut (list :usize) :unit 'vec-truncate)))
-      (("to_string" "to_owned" "clone") (rt :ref nil :string 'to-string))
+      (("to_string" "to_owned") (rt :ref nil :string 'to-string))
+      ;; a `&str` is Copy: cloning one makes no String
+      ("clone" (if owned
+                   (rt :ref nil :string 'to-string)
+                   (builtin :ref nil (str-ref) (s) s)))
       (("as_str" "as_ref" "borrow") (builtin :ref nil (str-ref) (s) s))
       ("into" (rt :ref nil :string 'to-string))
       ("to_uppercase" (builtin :ref nil :string (s) `(to-string (sb-unicode:uppercase ,s))))
@@ -392,9 +396,13 @@ dividing by zero gives NaN rather than an error."
                           (t nil)))))
            (unless (settle)
              (defer (unless (settle)
-                      (rust-error nil "cannot tell what `.parse()` should produce here: ~
-                                       write `.parse::<i32>()`, say (it can parse integers, ~
-                                       floats, and types that implement `FromStr`)")))))
+                      (if (tv-p (prune target))
+                          (rust-error nil "cannot tell what `.parse()` should produce here: ~
+                                           write `.parse::<i32>()`, say (it can parse integers, ~
+                                           floats, and types that implement `FromStr`)")
+                          (rust-error nil "`.parse::<~A>()` is not supported: it can parse integers, ~
+                                           floats, and types of yours that implement `FromStr`"
+                                      (type-string target)))))))
          (builtin :ref nil (list :result target failure) (s)
            (let* ((target (prune target))
                   (yours (from-str-method target)))
@@ -475,7 +483,10 @@ dividing by zero gives NaN rather than an error."
         ("into_iter" (rt :value nil (list :iter elt) 'vec-iter))
         ("iter_mut" (builtin :mut nil (list :iter (list :ref t elt)) (v)
                       (if (container-type-p elt) `(vec-iter ,v) `(vec-iter-mut ,v))))
-        (("to_vec" "clone") (rt :ref nil (list :vec elt) 'clone-value))
+        ("to_vec" (rt :ref nil (list :vec elt) 'clone-value))
+        ("clone" (if (eq (car ty) :slice)
+                     (builtin :ref nil (list :ref nil ty) (v) v) ; a `&[T]` is Copy
+                     (rt :ref nil ty 'clone-value)))
         ("as_slice" (builtin :ref nil (list :ref nil (list :slice elt)) (v) v))
         ("capacity" (builtin :ref nil :usize (v) `(array-dimension ,v 0)))
         ("join" (rt :ref (list (str-ref)) :string 'vec-join))

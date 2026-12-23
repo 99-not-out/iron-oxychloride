@@ -273,13 +273,16 @@ With an active region, show what that compiles to."
                     show))))
 
 (defun clrust--with-function (action)
-  "Call ACTION with the Rust and Lisp names of the function around the cursor.
-The Lisp name is nil if the function has not been compiled yet."
+  "Call ACTION with the Rust name of the function around the cursor, the
+names of the Lisp functions it is, and a note.  There is one Lisp function
+for most; something generic is one for each set of types it has been used
+with.  There is none if it has not been compiled yet, and then the note, if
+there is one, says what else is the matter."
   (clrust--call `(clrust::emacs-function-at ,(clrust--source) ,(clrust--offset)
                                             :package ,clrust-package)
-                (lambda (rust-name &optional lisp-name)
+                (lambda (rust-name &optional lisp-names note)
                   (if rust-name
-                      (funcall action rust-name lisp-name)
+                      (funcall action rust-name lisp-names note)
                     (message "The cursor is not in a function")))))
 
 (defun clrust-disassemble ()
@@ -287,7 +290,7 @@ The Lisp name is nil if the function has not been compiled yet."
   (interactive)
   (let ((package clrust-package))
     (clrust--with-function
-     (lambda (rust-name _lisp-name)
+     (lambda (rust-name &rest _)
        (clrust--call `(clrust::emacs-disassemble ,rust-name :package ,package)
                      (lambda (text)
                        (clrust--popup "*clrust disassembly*" text
@@ -298,20 +301,26 @@ The Lisp name is nil if the function has not been compiled yet."
   (interactive)
   (let ((package clrust-package))
     (clrust--with-function
-     (lambda (rust-name _lisp-name)
+     (lambda (rust-name &rest _)
        (clrust--call `(clrust::emacs-toggle-trace ,rust-name :package ,package)
                      #'clrust--show)))))
 
 (defun clrust-call-defun ()
-  "Go to the Lisp REPL and start a call to the function around the cursor."
+  "Go to the Lisp REPL and start a call to the function around the cursor.
+Something generic is a Lisp function for each set of types it has been used
+with: if there are several, this asks which."
   (interactive)
   (clrust--with-function
-   (lambda (rust-name lisp-name)
-     (if (null lisp-name)
-         (message "`%s' is not compiled yet" rust-name)
-       (slime-switch-to-output-buffer)
-       (goto-char (point-max))
-       (insert "(" lisp-name " ")))))
+   (lambda (rust-name lisp-names note)
+     (if (null lisp-names)
+         (message "%s" (or note (format-message "`%s' is not compiled yet" rust-name)))
+       (let ((lisp-name (if (cdr lisp-names)
+                            (completing-read (format-message "Which `%s'? " rust-name)
+                                             lisp-names nil t)
+                          (car lisp-names))))
+         (slime-switch-to-output-buffer)
+         (goto-char (point-max))
+         (insert "(" lisp-name " "))))))
 
 (defun clrust-switch-to-repl ()
   "Go to the Lisp REPL, where every Rust function is a Lisp function."

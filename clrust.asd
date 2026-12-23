@@ -18,6 +18,7 @@
                (:file "builtins")
                (:file "typeck")
                (:file "traits")
+               (:file "generics")
                (:file "check-expr")
                (:file "check-control")
                (:file "codegen")

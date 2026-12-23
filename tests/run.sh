@@ -5,13 +5,15 @@
 #   tests/run.sh --rustc    first regenerate the .expected files with rustc
 #   tests/run.sh NAME       run one of the Rust programs (tests/NAME.rs, or examples/NAME.rs)
 #
-# 1. Every tests/*.rs, and examples/demo.rs and solids.rs, is run through clrust and compared
-#    with what the same program prints when real Rust compiles it. A .expected
+# 1. Every tests/*.rs, and examples/demo.rs, solids.rs and ring.rs, is run through clrust and
+#    compared with what the same program prints when real Rust compiles it. A .expected
 #    file is rustc's stdout plus a line "exit: N"; a .panic file is the message
 #    rustc's program panicked with, which ours has to match as well.
 # 2. tests/interop.lisp checks what rustc cannot: calls between Lisp and Rust,
 #    restarts, macros, redefinition.
 # 3. tests/repl.in is fed to the rust> prompt and compared with tests/repl.expected.
+# 4. tests/compiled.lisp, Rust inside a Lisp file, is compiled to a fasl in one
+#    Lisp and loaded into another, which runs the checks at the end of the file.
 #
 # The Emacs side has its own script, tests/emacs.sh.
 
@@ -35,7 +37,7 @@ if [ -n "$1" ]; then
   sources="$here/tests/$1.rs"
   [ -f "$sources" ] || sources="$here/examples/$1.rs"
 else
-  sources="$(ls "$here"/tests/*.rs) $here/examples/demo.rs $here/examples/solids.rs"
+  sources="$(ls "$here"/tests/*.rs) $here/examples/demo.rs $here/examples/solids.rs $here/examples/ring.rs"
 fi
 
 for src in $sources; do
@@ -82,6 +84,32 @@ if [ -z "$1" ]; then
     echo "ok   repl"; pass=$((pass + 1))
   else
     echo "FAIL repl"; head -40 "$tmp/repl.diff"; fail=$((fail + 1))
+  fi
+
+  # (the paths reach Lisp through the environment, whatever characters they hold)
+  CLRUST_ASD="$here/clrust.asd"
+  CLRUST_TEST_SOURCE="$here/tests/compiled.lisp"
+  CLRUST_TEST_FASL="$tmp/compiled.fasl"
+  export CLRUST_ASD CLRUST_TEST_SOURCE CLRUST_TEST_FASL
+  system='(progn (asdf:load-asd (sb-ext:posix-getenv "CLRUST_ASD"))
+                 (handler-bind ((warning (function muffle-warning))) (asdf:load-system :clrust)))'
+  # twice: the second time, this Lisp has already made everything once
+  build='(dotimes (i 2)
+           (multiple-value-bind (fasl warnings failure)
+               (compile-file (sb-ext:posix-getenv "CLRUST_TEST_SOURCE")
+                             :output-file (sb-ext:posix-getenv "CLRUST_TEST_FASL"))
+             (declare (ignore warnings))
+             (when (or failure (null fasl)) (sb-ext:exit :code 1))))'
+  if "${SBCL:-sbcl}" --noinform --non-interactive --eval '(require :asdf)' --eval "$system" \
+       --eval "$build" > "$tmp/compiled.build" 2>&1 &&
+     "${SBCL:-sbcl}" --noinform --non-interactive --eval '(require :asdf)' --eval "$system" \
+       --eval '(load (sb-ext:posix-getenv "CLRUST_TEST_FASL"))' \
+       --eval '(clrust-compiled-test:run)' > "$tmp/compiled.out" 2>&1; then
+    grep "^ok" "$tmp/compiled.out"; pass=$((pass + 1))
+  else
+    echo "FAIL compiled"
+    cat "$tmp/compiled.build" "$tmp/compiled.out" 2> /dev/null | grep -v "^;" | head -40
+    fail=$((fail + 1))
   fi
 fi
 

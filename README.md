@@ -22,10 +22,13 @@ compiles to
 ```
 
 This is a first version. It covers functions, closures, integers, floats,
-strings, structs, enums, traits, `match`, `Vec`/`Option`/`Result`, iterators,
-`println!`, and panics. A trait becomes generic functions, so
-[Lisp classes can implement Rust traits](#traits-are-generic-functions). It
-has no generics and no borrow checker; see [what is missing](#what-is-missing).
+strings, structs, enums, traits, generics, `match`, `Vec`/`Option`/`Result`,
+iterators, `println!`, and panics. A trait becomes generic functions, so
+[Lisp classes can implement Rust traits](#traits-are-generic-functions).
+Something with type parameters becomes
+[a Lisp function for each set of types](#generics-are-a-function-for-each-set-of-types)
+it is used with. It has no borrow checker; see
+[what is missing](#what-is-missing).
 
 ## Quick start
 
@@ -97,12 +100,25 @@ REPL, in the package `RUST-USER`, on the right.
    lists implement `Solid` too, Rust functions take them as `&dyn Solid`, and
    an `:around` method changes what Rust's own callers get.
 
-8. **Call Lisp from Rust.** `examples/interop.rs` declares Lisp functions in
+8. **Use something generic.** `examples/ring.rs` has a ring buffer,
+   `Ring<T>`, and a function `tally<T>`. Compile it with `C-c C-k`. Each is
+   now a Lisp struct or function for every type that `main` uses it with:
+
+   ```lisp
+   (apropos "TALLY<")                            ; TALLY<I32> and TALLY<STRING>
+   (tally<i32> (vector 3 1 3) 3)                 ; => 2
+   (rust:eval "tally(&['a', 'b', 'a'], &'a')")   ; => 2, and now there is a TALLY<CHAR>
+   ```
+
+   With the cursor in `tally`, `C-c RET` shows all of them and `C-c C-t`
+   traces all of them. In `Ring::push`, `C-c C-y` asks which `Ring` you mean.
+
+9. **Call Lisp from Rust.** `examples/interop.rs` declares Lisp functions in
    an `extern "Lisp"` block and calls them, bignums included.
 
-9. **Ship a binary.** `bin/clrust build examples/demo.rs -o demo` writes a
-   standalone executable: about 42 MB, starting in under 20 ms. With
-   `--compress` it is 12 MB and starts in about 40 ms.
+10. **Ship a binary.** `bin/clrust build examples/demo.rs -o demo` writes a
+    standalone executable: about 42 MB, starting in under 20 ms. With
+    `--compress` it is 12 MB and starts in about 40 ms.
 
 ### Keys in a Rust buffer
 
@@ -120,6 +136,9 @@ REPL, in the package `RUST-USER`, on the right.
 
 Inside `impl Solid for Sphere`, "the function around the cursor" is that
 impl's method: `C-c RET` shows its `defmethod`, and `C-c M-d` its machine code.
+Inside something generic it is every Lisp function made from it so far: they
+are shown, traced and disassembled together, and `C-c C-y` asks which one to
+call when there are several.
 
 Compile errors are shown in rustc's style and move the cursor to the error.
 `M-x clrust-repl` starts the `rust>` prompt inside the Lisp REPL.
@@ -158,7 +177,11 @@ Enter a Lisp form to evaluate and use: 80
 `:trace`, `:load`, `:env`, `:checks on|off`, and `:lisp <form>` (or
 `,<form>`) to evaluate Lisp. The ones that take a name take a path as well:
 `:expand Solid::volume` is the generic function, and
-`:expand <Sphere as Solid>::volume` is one method of it.
+`:expand <Sphere as Solid>::volume` is one method of it. The name of
+something with type parameters means every function made from it:
+`:expand tally`, `:trace Ring::push`,
+`:dis <Ring<T> as Average>::average`. One of them is `tally::<i32>`, as Rust
+writes it, or `tally<i32>`, as Lisp does.
 
 Other commands: `clrust run FILE.rs`, `clrust repl FILE.rs ...`,
 `clrust expand FILE.rs` (print the generated Lisp), `clrust eval 'RUST'`, and
@@ -183,7 +206,9 @@ as `rustc -O` does. A program that panics exits with status 101, as in Rust.
 ```
 
 `rust:rust` is a macro, so a Lisp file containing it can be compiled with
-`compile-file` and its fasl loaded into a fresh image.
+`compile-file` and its fasl loaded into a fresh image. The fasl carries the
+functions and structs made for the types its generic code is used with, and
+what the compiler has to know to make more.
 
 A panic signals `rust:rust-panic` (read its text with `rust:panic-message`):
 
@@ -208,6 +233,7 @@ A macro receives its arguments as syntax trees and returns one:
 | `impl Point { fn new }` | function `POINT.NEW` |
 | `enum Shape { Circle { radius }, Empty }` | struct `SHAPE-CIRCLE` with `make-shape-circle`; the unit variant is the keyword `:EMPTY` |
 | `const MAX`, `static COUNTER` | `+MAX+`, `*COUNTER*` |
+| `fn tally<T>`, `struct Ring<T>` | one for each set of types in use: `TALLY<I32>`, `(make-ring<f64> ...)`; see [below](#generics-are-a-function-for-each-set-of-types) |
 | integers, `bool`, `char`, `f64` | integers, `t`/`nil`, characters, double floats |
 | `String`, `&str` | strings |
 | `Vec<T>`, tuples, arrays, slices | vectors: `(total #(1 2 3))` |
@@ -304,6 +330,81 @@ The standard library's traits that a program can implement are `Display`,
 With `Error` come `Box<dyn Error>`, `?` converting an error through `From`,
 and `source()`. Printed with `~A`, a boxed error is its message.
 
+### Generics are a function for each set of types
+
+Two things are called generic here. A Lisp *generic function* picks a method
+by the class of its argument when it is called: that is what a trait's method
+becomes, above. A Rust function with type parameters is something else, one
+function for each set of types it is used with, each compiled for its types.
+That is how rustc does it, too.
+
+```rust
+fn tally<T: PartialEq>(items: &[T], wanted: &T) -> usize {
+    let mut count = 0;
+    for item in items {
+        if item == wanted {
+            count += 1;
+        }
+    }
+    count
+}
+```
+
+compiles to nothing, until something uses it. Called with `i32`s in one place
+and with `String`s in another, it compiles to
+
+```lisp
+(defun tally<i32> (items wanted)
+  "fn tally::<i32>(items: &[i32], wanted: &i32) -> usize"
+  (declare (type vector items)
+           (type (signed-byte 32) wanted))
+  (let ((count 0))
+    (loop for item across items
+          do (when (= item wanted) (setq count (usize+ count 1))))
+    count))
+(defun tally<string> (items wanted)
+  "fn tally::<String>(items: &[String], wanted: &String) -> usize"
+  (declare (type vector items)
+           (type string wanted))
+  (let ((count 0))
+    (loop for item across items
+          do (when (string= item wanted) (setq count (usize+ count 1))))
+    count))
+```
+
+where `==` is `=` in one and `string=` in the other. A struct or an enum with
+type parameters is likewise a Lisp struct for each set of them, and an
+`impl<T>` is an impl for each type it is used for. `examples/ring.rs` has one
+of each.
+
+| Rust | Lisp |
+| --- | --- |
+| `fn tally<T>`, used with `i32` | function `TALLY<I32>`; a `fn pair_up<A, B>` is `PAIR-UP<I32*STRING>` |
+| `struct Ring<T>`, used with `f64` | struct `RING<F64>`: `(make-ring<f64> ...)`, `ring<f64>-slots`, `ring<f64>-p` |
+| `enum Slot<T>`, used with `u8` | type `SLOT<U8>`; the variant `Full` is the struct `SLOT<U8>-FULL` |
+| `impl<T> Ring<T> { fn push }` | function `RING<F64>.PUSH` |
+| a method with type parameters of its own, `fn map<U>` | function `RING<STRING>.MAP<USIZE>` |
+| `impl<T: Into<f64>> Average for Ring<T>` | an impl for each `Ring` it is used for: a method of `AVERAGE.AVERAGE` on the class `RING<F64>`, another on `RING<U8>` |
+| `impl<T: Display> Loud for T` | an impl for each type it is used for: `I32.LOUD.LOUD`, a method of `LOUD.LOUD` on a struct's class |
+| a trait's method with type parameters, `fn accept<T>(&mut self, item: T)` | functions `LINES.SINK.ACCEPT<I32>`, one for each impl and type. It is no generic function, so it cannot be called on a `dyn Sink`, which Rust does not allow either |
+| `F: Fn(i32) -> i32`, `I: Iterator<Item = u32>` | not a type parameter at all. To Lisp every closure is a function and every iterator an iterator, so `fn twice<F: Fn(i32) -> i32>` is the one function `TWICE` |
+
+What follows from this:
+
+- **Nothing is made until Rust uses it.** There is no `TALLY<CHAR>` until some
+  Rust code uses `tally` with a `char`. Lisp cannot make one by calling it, but
+  it can ask: `(rust:eval "tally::<char>")` names the function in Rust, which
+  makes it, and returns it. `:env` at the prompt lists what has been made.
+- **Each is a type of its own.** A `Ring<u8>` is not a `Ring<f64>` to Lisp
+  either: `(ring<f64>.push (ring<u8>.new 2) 1d0)` is a type error.
+- **Redefining remakes.** Compile `tally` again and every function made from
+  it is compiled again, so its callers get the new definition, as they do
+  with any other function.
+- **Bounds are checked where it is used**, as in Rust. The `average` of a
+  `Ring<String>` is a compile error at the call, because a `String` is not
+  `Into<f64>`. The body is another matter: see
+  [what is missing](#what-is-missing).
+
 ## From Rust
 
 ```rust
@@ -325,12 +426,20 @@ The declared types are checked when a value comes back from Lisp.
 
 Rust's guarantees stop at what this version implements:
 
-- **No generics**: no `fn largest<T: PartialOrd>`, no `struct Wrapper<T>`,
-  no `impl<T> Trait for T`. What there is instead: the built-in `Vec`,
-  `Option`, `Result` and `Box`, `impl Trait` and `dyn Trait` parameters, and
-  type aliases with parameters (`type Result<T> = ...`). Lifetime parameters
-  are parsed and ignored.
-- **Traits stop short of that.** A trait cannot be implemented for `&T`, for
+- **Something generic is checked when it is used.** rustc checks the body of
+  a generic function once, against its bounds. clrust checks it for each set
+  of types it is used with, as a C++ compiler does a template. So a generic
+  function that nothing uses is parsed and no more, and a body can do what
+  its bounds do not promise, as long as every type it is used with can do it.
+  An error in a body names the types it was being compiled for. Bounds are
+  checked at each use, with two gaps: every struct and enum counts as `Debug`,
+  `Clone` and `PartialEq` (see `#[derive]` below), and a bound written on a
+  struct itself, `struct Wrapper<T: Display>`, is not checked.
+- **Generics stop short of** const generics (`const N: usize`), generic
+  associated types, an associated constant that depends on a type parameter,
+  and `dyn Trait<T>` for a trait with type parameters. Lifetime parameters
+  are parsed and ignored, and so is `for<'a>` in a bound.
+- **Traits stop short, too.** A trait cannot be implemented for `&T`, for
   a `dyn` type or for a closure. `Drop` is refused, because nothing here knows
   when a value goes out of scope. `Iterator` can be implemented by structs
   only. A trait's method is not a value: write `|s| s.volume()`, not
@@ -365,20 +474,23 @@ Everything Lisp does to Rust values is unchecked: Lisp can put a string in a
 ## Tests
 
 ```sh
-tests/run.sh           # 29 checks
+tests/run.sh           # 34 checks
 tests/run.sh --rustc   # first regenerate the expected output with rustc
-tests/emacs.sh         # 29 checks through a real SLIME session, in batch
+tests/emacs.sh         # 41 checks through a real SLIME session, in batch
 ```
 
-`tests/*.rs`, `examples/demo.rs` and `examples/solids.rs` are valid Rust.
-Each is compiled by rustc and by clrust, and the two must agree on standard
-output, exit status and panic message. `tests/interop.lisp` covers what rustc
-cannot: calls in both directions, restarts, macros, redefinition, and traits
-as generic functions. `tests/repl.in` is a transcript of the prompt.
+`tests/*.rs`, `examples/demo.rs`, `examples/solids.rs` and `examples/ring.rs`
+are valid Rust. Each is compiled by rustc and by clrust, and the two must
+agree on standard output, exit status and panic message. `tests/interop.lisp`
+covers what rustc cannot: calls in both directions, restarts, macros,
+redefinition, traits as generic functions, and generics as Lisp sees them.
+`tests/repl.in` is a transcript of the prompt. `tests/compiled.lisp` is Rust
+inside a Lisp file, which is compiled to a fasl in one Lisp and loaded into
+another.
 
 ## Conformance
 
-<!-- conformance -->Rust by Example: 150 of 253 programs run identically (59%)<!-- /conformance -->.
+<!-- conformance -->Rust by Example: 171 of 253 programs run identically (68%)<!-- /conformance -->.
 
 ```sh
 conformance/run.py          # score the whole book, rewrite conformance/README.md
@@ -401,12 +513,13 @@ conformance/                    the score against Rust by Example
 src/lexer, parser, parse-expr   Rust source to s-expressions
 src/types, typeck, check-*      type inference and checking
 src/traits                      traits, impls, trait objects, conversions
+src/generics                    type parameters: a function, struct or impl for each set of types
 src/builtins                    the standard library's methods
 src/codegen, gen-*              s-expressions to Lisp
 src/runtime, rt-*               what compiled code calls at run time
 src/driver, repl, cli, emacs    loading, the prompt, the command line, SLIME's entry points
 emacs/clrust.el, emacs/init.el  the minor mode, and the demo configuration
-examples/                       demo.rs, live.rs, interop.rs, macros.lisp, solids.rs + solids.lisp
+examples/                       demo.rs, live.rs, interop.rs, macros.lisp, solids.rs + solids.lisp, ring.rs
 ```
 
 ## Licence

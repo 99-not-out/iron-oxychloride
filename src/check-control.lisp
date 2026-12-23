@@ -33,11 +33,16 @@
     (check-expr count :usize)
     (list :vec elt)))
 
-(defcheck (:struct-lit segs fields base)
-  (multiple-value-bind (adt variant) (resolve-adt-path segs node)
+(defcheck (:struct-lit segs fields base &optional targs)
+  (multiple-value-bind (adt variant ty) (resolve-adt-path segs node)
     (unless adt (rust-error node "cannot find struct or variant `~{~A~^::~}` in this scope" segs))
+    ;; Pair::<i32> { .. }; or what is wanted here says what a generic struct's fields are
+    (loop for syn in targs
+          for arg in (cddr ty)
+          do (must-unify node arg (resolve-type syn)))
+    (let ((x (and expected (prune expected))))
+      (when (eq (type-head x) :adt) (unify ty x)))
     (let ((defs (if variant (variant-fields variant) (adt-fields adt)))
-          (ty (list :adt (adt-sym adt)))
           (seen '()))
       (loop for (fname value) in fields
             do (let ((def (find fname defs :key #'field-name :test #'string=)))
@@ -641,12 +646,15 @@ generator, when the arms provably cover everything."
 
 (defmacro with-inference (&body body)
   `(let ((*tvs* nil) (*deferred* nil) (*int-literals* nil) (*loops* nil)
-         (*scope* nil) (*or-vars* nil) (*repl-level* nil) (*fn-ret* nil) (*self-type* nil))
+         (*scope* nil) (*or-vars* nil) (*repl-level* nil) (*fn-ret* nil) (*self-type* nil)
+         (*uses* nil) (*view-infos* nil))
      ,@body))
 
 (defun check-fn (item sig)
   (with-inference
-    (let ((plist (cdr item)))
+    (let ((plist (cdr item))
+          ;; what the type parameters in scope mean in this body
+          (*type-env* (append (fsig-env sig) *type-env*)))
       (setf *fn-ret* (fsig-ret sig)
             *self-type* (fsig-self-type sig))
       (when (fsig-self-kind sig)

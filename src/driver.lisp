@@ -62,17 +62,21 @@ and loaded into another image, so type definitions carry their own metadata.")
 (defun check-item (item)
   (let ((plist (cdr item)))
     (ecase (car item)
-      (:fn (check-fn item (find-fn (getf plist :name))))
+      ;; (a generic function is checked for each set of types it is used with)
+      (:fn (let ((sig (find-fn (getf plist :name))))
+             (when (fsig-p sig) (check-fn item sig))))
       (:impl
        (if (info item :impl)
            (check-work (info item :work)) ; impl Trait for Type
-           (let* ((adt (info item :adt))
-                  (self-type (list :adt (adt-sym adt))))
+           (let ((adt (info item :adt)))
              (dolist (member (getf plist :items))
                (let ((name (getf (cdr member) :name)))
                  (ecase (car member)
-                   (:fn (check-fn member (gethash name (adt-methods adt))))
-                   (:const (check-global (gethash name (adt-consts adt)) self-type))))))))
+                   (:fn (let ((sig (info member :sig)))
+                          (when (fsig-p sig) (check-fn member sig))))
+                   (:const (check-global (gethash name (adt-consts adt))
+                                         (or (info item :self-type)
+                                             (list :adt (adt-sym adt)))))))))))
       (:trait (check-trait item))
       ((:const :static) (check-global (find-global (getf plist :name))))
       (:extern-lisp
@@ -84,9 +88,83 @@ and loaded into another image, so type definitions carry their own metadata.")
              (rust-warn f "the Lisp function ~S is not defined (yet)" (fsig-sym sig))))))
       ((:struct :enum :use :type-alias) nil))))
 
-(defun generate-items (items)
+;;; What is made from templates -- the Lisp function for `largest::<i32>`, the
+;;; impl of Show for `Pair<i32>` -- is made while something else is checked,
+;;; and is checked and compiled after it: see generics.lisp.
+
+(defun instance-name (entry)
+  (ecase (first entry)
+    (:fn (fsig-name (third entry)))
+    (:impl (let ((impl (second entry)))
+             (format nil "impl ~A for ~A" (impl-trait-string impl)
+                     (type-string (timpl-self-type impl)))))))
+
+(defun instance-lenient-p (entry)
+  (ecase (first entry)
+    (:fn (sixth entry))
+    (:impl (third entry))))
+
+(defmacro with-instance-context ((entry) &body body)
+  "Run BODY, which compiles ENTRY of *PENDING*, where its template was written."
+  (let ((e (gensym "ENTRY")))
+    `(let* ((,e ,entry)
+            (*crate* (ecase (first ,e)
+                       (:fn (gfn-crate (fourth ,e)))
+                       (:impl (timpl-crate (second ,e)))))
+            (*type-env* nil) (*self-type* nil) (*scope-bounds* nil))
+       (with-source-context ((ecase (first ,e)
+                               (:fn (gfn-source (fourth ,e)))
+                               (:impl (timpl-source (timpl-template (second ,e))))))
+         ,@body))))
+
+(defun check-instance (entry)
+  "Check ENTRY, which was made from a template. True if it is to be compiled:
+NIL if it is an old instance that the template, redefined, no longer allows."
+  (handler-case
+      (with-instance-context (entry)
+        (ecase (first entry)
+          (:fn (let* ((gfn (fourth entry))
+                      (impl (gfn-impl gfn))
+                      ;; a default method of a trait, made for one impl
+                      (*default-self*
+                        (and impl
+                             (member (getf (cdr (gfn-item gfn)) :name) (timpl-defaults impl)
+                                     :test #'string=)
+                             (cons (resolve (timpl-self-type impl)) (timpl-trait impl)))))
+                 (check-fn (second entry) (third entry))))
+          (:impl (check-work (timpl-work (second entry)))))
+        t)
+    (rust-compile-error (e)
+      (forget-instance entry)
+      (cond ((instance-lenient-p entry)
+             (rust-warn nil "`~A` can no longer be compiled, and keeps its old definition:~%  ~A"
+                        (instance-name entry) (compile-error-message e))
+             nil)
+            (t
+             ;; the mistake may be in the template, or in what it was used with
+             (error 'rust-compile-error
+                    :message (format nil "~A~%  (in `~A`: something generic is checked for each ~
+                                          set of types it is used with~@[; this one is used at ~A~])"
+                                     (compile-error-message e) (instance-name entry)
+                                     (and (eq (first entry) :fn) (seventh entry)))
+                    :line (compile-error-line e) :col (compile-error-col e)
+                    :source (compile-error-source e) :excerpt (compile-error-excerpt e)))))))
+
+(defun check-pending ()
+  "Check everything made from templates so far, and whatever that makes in
+turn. Returns what there is to compile, oldest first."
+  (let ((checked '()))
+    (loop while *pending*
+          do (let ((batch (reverse *pending*)))
+               (setf *pending* '())
+               (dolist (entry batch)
+                 (when (check-instance entry) (push entry checked)))))
+    (nreverse checked)))
+
+(defun generate-items (items &optional instances)
   "=> (values forms groups summaries). FORMS are in the order they must be
-evaluated; GROUPS maps each defined Lisp name to its forms."
+evaluated; GROUPS maps each defined Lisp name to its forms. INSTANCES are
+the entries of *PENDING* to compile with them."
   (let ((types '()) (functions '()) (globals '()) (groups '()) (summaries '()))
     (labels ((group (sym forms) (push (cons sym forms) groups) forms)
              (note (fmt &rest args) (push (apply #'format nil fmt args) summaries))
@@ -122,21 +200,42 @@ evaluated; GROUPS maps each defined Lisp name to its forms."
           (case (car item)
             ((:struct :enum)
              (let ((adt (info item :adt)))
-               (setf types (append types
-                                   (group (adt-sym adt)
-                                          (append (when *emit-registration*
-                                                    (list (adt-registration adt)))
-                                                  (gen-adt adt)))))
-               (note "~(~A~) ~A  =>  ~S" (adt-kind adt) (adt-name adt) (adt-sym adt))))
-            (:fn (fn item (find-fn (getf plist :name))))
+               (cond
+                 ((adt-params adt)
+                  ;; nothing to define: there is a struct for each `Pair<i32>` in use
+                  (when *emit-registration*
+                    (setf types (append types (list (adt-registration adt)))))
+                  (note "~(~A~) ~A<~{~A~^, ~}>  =>  a Lisp ~:[type~;struct~] for each ~
+                         ~:*~:[enum~;struct~] made from it, such as ~A<I32>"
+                        (adt-kind adt) (adt-name adt) (adt-params adt)
+                        (eq (adt-kind adt) :struct) (adt-sym adt)))
+                 (t
+                  (setf types (append types
+                                      (group (adt-sym adt)
+                                             (append (when *emit-registration*
+                                                       (list (adt-registration adt)))
+                                                     (gen-adt adt)))))
+                  (note "~(~A~) ~A  =>  ~S" (adt-kind adt) (adt-name adt) (adt-sym adt))))))
+            (:fn (let ((sig (find-fn (getf plist :name))))
+                   (if (gfn-p sig)
+                       (note "~A  =>  a Lisp function for each set of types it is used with"
+                             (gfn-string sig))
+                       (fn item sig))))
             (:impl
              (if (info item :impl)
-                 (work (info item :work))
+                 (let ((impl (info item :impl)))
+                   (if (timpl-params impl)
+                       (note "~A  =>  an impl for each type it is used with" (impl-heading impl))
+                       (work (info item :work))))
                  (let ((adt (info item :adt)))
                    (dolist (member (getf plist :items))
                      (let ((name (getf (cdr member) :name)))
                        (ecase (car member)
-                         (:fn (fn member (gethash name (adt-methods adt))))
+                         (:fn (let ((sig (info member :sig)))
+                                (if (gfn-p sig)
+                                    (note "~A  =>  a Lisp function for each set of types it is used with"
+                                          (gfn-string sig))
+                                    (fn member sig))))
                          (:const (global (gethash name (adt-consts adt))))))))))
             (:trait
              (let* ((trait (info item :trait))
@@ -161,7 +260,17 @@ evaluated; GROUPS maps each defined Lisp name to its forms."
             (:extern-lisp
              (dolist (f (getf plist :fns))
                (let ((sig (find-fn (getf (cdr f) :name))))
-                 (note "extern \"Lisp\" ~A  =>  #'~S" (fsig-string sig) (fsig-sym sig)))))))))
+                 (note "extern \"Lisp\" ~A  =>  #'~S" (fsig-string sig) (fsig-sym sig))))))))
+      ;; what was made from templates for the types this code uses
+      (dolist (entry instances)
+        (with-instance-context (entry)
+          (ecase (first entry)
+            (:fn (destructuring-bind (item sig &rest more) (rest entry)
+                   (declare (ignore more))
+                   (let ((*type-env* (fsig-env sig))
+                         (*self-type* (fsig-self-type sig)))
+                     (fn item sig))))
+            (:impl (work (timpl-work (second entry))))))))
     ;; A global whose initializer calls Rust functions has to wait for them;
     ;; so does anything that reads such a global.
     (let ((late (remove-if-not #'fourth globals)))
@@ -174,14 +283,53 @@ evaluated; GROUPS maps each defined Lisp name to its forms."
           (if more (setf late (append more late)) (return))))
       (let ((early (remove-if (lambda (entry) (member entry late)) globals))
             (late (remove-if-not (lambda (entry) (member entry late)) globals)))
-        (values (append types
-                        (order-globals early)
-                        (when late
-                          `((declaim (special ,@(mapcar (lambda (e) (gvar-sym (first e))) late)))))
-                        functions
-                        (order-globals late))
-                (reverse groups)
-                (reverse summaries))))))
+        (multiple-value-bind (instance-forms instance-groups instance-summaries)
+            (instance-type-forms)
+          (values (append instance-forms
+                          types
+                          (order-globals early)
+                          (when late
+                            `((declaim (special ,@(mapcar (lambda (e) (gvar-sym (first e))) late)))))
+                          functions
+                          (order-globals late))
+                  (append instance-groups (reverse groups))
+                  (append instance-summaries (reverse summaries))))))))
+
+(defun instance-type-forms ()
+  "The forms defining the structs and enums made from generic definitions,
+`Pair<i32>` and its like, that this compilation is the one to define. A
+struct comes after the structs its fields are declared to hold.
+=> (values forms groups summaries), as GENERATE-ITEMS has them."
+  (let ((done '()) (forms '()) (groups '()) (summaries '()))
+    (labels ((visit (adt)
+               (unless (member adt done)
+                 (push adt done)
+                 (dolist (field (append (adt-fields adt)
+                                        (loop for v in (adt-variants adt) append (variant-fields v))))
+                   (dolist (inner (adts-in (field-type field)))
+                     (when (member inner *new-adts*) (visit inner))))
+                 (let* ((home (second (get (first (adt-instance-of adt)) 'generic-definition)))
+                        (own (append (when *emit-registration* (list (adt-registration adt)))
+                                     (let ((*crate* (or home *crate*)))
+                                       (gen-adt adt)))))
+                   (setf forms (append forms own))
+                   (push (cons (adt-sym adt) own) groups)
+                   ;; (the standard library's own, PhantomData<T>, go unannounced)
+                   (unless (eq home *std-crate*)
+                     (push (format nil "~(~A~) ~A  =>  ~S" (adt-kind adt)
+                                   (type-string (adt-type adt)) (adt-sym adt))
+                           summaries)))))
+             (adts-in (ty)
+               (let ((ty (prune ty)))
+                 (unless (atom ty)
+                   (append (and (eq (car ty) :adt) (cddr ty) (concrete-type-p ty)
+                                (let ((adt (adt-of ty))) (and adt (list adt))))
+                           (loop for part in (type-parts ty) append (adts-in part)))))))
+      ;; (defining one may be what makes the next)
+      (loop for todo = (set-difference *new-adts* done)
+            while todo
+            do (mapc #'visit (reverse todo))))
+    (values forms (reverse groups) (reverse summaries))))
 
 (defun generate-body (stmts tail new-vars)
   "The forms for statements typed at the prompt."
@@ -223,6 +371,9 @@ crate knows the items' names, types and signatures; returns NIL then."
          (*warnings* '())
          (*undo-log* '())
          (*source-text* source)
+         (*pending* '())
+         (*new-adts* '())
+         (*scheduled* (and *emit-registration* (scheduled-table)))
          (loose (loop for var being the hash-values of (crate-repl-vars *crate*)
                       append (type-vars-in (var-type var))))
          (kept nil))
@@ -231,19 +382,32 @@ crate knows the items' names, types and signatures; returns NIL then."
              (if repl (parse-repl-input source) (parse-program source))
            (let ((items (declare-items items)))
              (when declare-only
+               ;; nothing is compiled: so nothing was made from a template, either
+               (mapc #'forget-instance *pending*)
+               (mapc #'forget-adt-instance *new-adts*)
                (setf kept keep)
                (return-from compile-source nil))
              (mapc #'check-item items)
              (multiple-value-bind (type new-vars)
                  (if (or stmts tail) (check-repl stmts tail) (values nil nil))
-               (multiple-value-bind (forms groups summaries) (generate-items items)
-                 (let ((result (make-compilation
-                                :definitions forms :groups groups :summaries summaries
-                                :body (and (or stmts tail) (generate-body stmts tail new-vars))
-                                :type type :new-vars new-vars
-                                :warnings (reverse *warnings*))))
-                   (setf kept keep)
-                   result)))))
+               (let ((instances (check-pending)))
+                 (multiple-value-bind (forms groups summaries) (generate-items items instances)
+                   (let ((body (and (or stmts tail) (generate-body stmts tail new-vars))))
+                     ;; writing the Lisp may be the first to ask for a `Pair<i32>`,
+                     ;; and with it for the impls a template gives that
+                     (loop while *pending*
+                           do (multiple-value-bind (more-forms more-groups more-summaries)
+                                  (generate-items '() (check-pending))
+                                (setf forms (append forms more-forms)
+                                      groups (append groups more-groups)
+                                      summaries (append summaries more-summaries))))
+                     (let ((result (make-compilation
+                                    :definitions forms :groups groups :summaries summaries
+                                    :body body
+                                    :type type :new-vars new-vars
+                                    :warnings (reverse *warnings*))))
+                       (setf kept keep)
+                       result)))))))
       (unless kept
         (mapc #'funcall *undo-log*)
         (dolist (tv loose) (setf (tv-ref tv) nil))))))
@@ -360,7 +524,8 @@ names it defined."
 (defun call-main (&optional (package *crate-package*))
   "Call the Rust `main` of PACKAGE. Returns a process exit code."
   (let ((sig (gethash "main" (crate-fns (crate-for package)))))
-    (unless sig (error "there is no `main` function in ~A" (package-name (find-package package))))
+    (unless (fsig-p sig)
+      (error "there is no `main` function in ~A" (package-name (find-package package))))
     (let ((result (funcall (fsig-sym sig)))
           (ret (prune (fsig-ret sig))))
       (cond ((and (eq (type-head ret) :result) (err-p result))
@@ -378,15 +543,24 @@ names it defined."
   (let* ((*crate-package* (crate-package (crate-for package)))
          (*source-name* nil)
          (*line-offset* 0)
-         (compilation (compile-source source :repl t :keep nil)))
-    (dolist (form (append (c-definitions compilation) (c-body compilation)))
+         (compilation (compile-source source :repl t :keep nil))
+         (forms (append (c-definitions compilation) (c-body compilation))))
+    (dolist (form forms)
       (print-lisp form stream))
+    ;; something generic that nothing uses yet has no Lisp to show
+    (unless forms
+      (dolist (summary (c-summaries compilation))
+        (format stream ";; ~A~%" summary)))
     (values)))
 
 (defun resolve-path (source)
-  "What the Rust path SOURCE means, by the compiler's own account: the FSIG of
-a function (`Point::new`, `<Circle as Shape>::area`) or the GVAR of a constant;
-NIL if it is neither. Nothing is defined."
+  "What the Rust path SOURCE means, by the compiler's own account. Three
+values: the Lisp symbol of a function (`Point::new`, `<Circle as Shape>::area`,
+`tally::<char>`) or of a constant; the struct, where the function is a
+trait's method for one; and true if the path asks for something that is not
+there yet, a generic function or struct for types that nothing has used it
+with. NIL if SOURCE is no such path. Nothing is defined, and everything is
+worked out in here: once this returns, what the checker made is gone again."
   (let* ((*crate* (crate-for *crate-package*))
          (*node-types* (make-hash-table :test 'eq))
          (*node-info* (make-hash-table :test 'eq))
@@ -394,15 +568,22 @@ NIL if it is neither. Nothing is defined."
          (*undo-log* '())
          (*source-text* source)
          (*source-name* nil)
-         (*line-offset* 0))
+         (*line-offset* 0)
+         (*pending* '())
+         (*new-adts* '())
+         (*scheduled* nil))
     (unwind-protect
          (handler-case
              (multiple-value-bind (items stmts tail) (parse-repl-input source)
                (when (and tail (null items) (null stmts) (member (car tail) '(:path :qpath)))
                  (check-repl nil tail)
                  (case (info tail :kind)
-                   (:fn (info tail :fsig))
-                   (:global (info tail :gvar)))))
+                   (:fn (let* ((sig (info tail :fsig))
+                               (self (fsig-self-type sig)))
+                          (values (fsig-sym sig)
+                                  (and self (struct-type-p self) (adt-sym (adt-of (resolve self))))
+                                  (and (or *pending* *new-adts*) t))))
+                   (:global (values (gvar-sym (info tail :gvar)) nil nil)))))
            (rust-compile-error () nil))
       (mapc #'funcall *undo-log*))))
 

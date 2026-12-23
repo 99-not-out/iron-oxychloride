@@ -29,30 +29,71 @@
 ;;; ------------------------------------------------------------------
 ;;; Paths
 
-(defun type-named (name)
-  "The type a path segment names: Self, a primitive, an alias, a struct or enum."
+(defun builtin-type-name (ty)
+  "What Rust code calls the built-in type TY in a path: i32, String, Vec.
+NIL for any other type."
+  (let ((ty (prune ty)))
+    (cond ((or (int-type-p ty) (float-type-p ty) (member ty '(:bool :char)))
+           (string-downcase (symbol-name ty)))
+          ((eq ty :string) "String")
+          ((eq ty :str) "str")
+          (t (case (type-head ty)
+               (:vec "Vec")
+               (:option "Option")
+               (:result "Result")
+               (:box "Box"))))))
+
+(defun builtin-path (segs owner-type)
+  "SEGS is a path such as `T::from`, where the type parameter T (or Self)
+stands for OWNER-TYPE. If that is a built-in type, the path as it would be
+written for it, `u64::from`: what the built-in functions are found by."
+  (let* ((n (length segs))
+         (owner-name (and (> n 1) (nth (- n 2) segs)))
+         (known (and owner-name owner-type
+                     (or (string= owner-name "Self")
+                         (assoc owner-name *type-env* :test #'string=))
+                     (builtin-type-name owner-type))))
+    (if known
+        (append (butlast segs 2) (list known (car (last segs))))
+        segs)))
+
+(defun type-named (name &optional targs)
+  "The type a path segment names: Self, a primitive, an alias, a struct or
+enum. TARGS are the types of a turbofish on it, as in `Pair::<i32>::new`; the
+type arguments of a generic struct or enum are otherwise left to inference."
   (cond ((string= name "Self") *self-type*)
         ((type-name-keyword name))
         ((string= name "String") :string)
         ((string= name "str") :str)
         ((cdr (assoc name *type-env* :test #'string=)))
-        ((alias-type name))
-        ((find-type-def name) (list :adt (adt-sym (find-type-def name))))))
+        ((alias-type name targs))
+        ((find-type-def name)
+         (let ((ty (adt-type (find-type-def name))))
+           (loop for given in targs
+                 for arg in (cddr ty)
+                 do (unify arg given))
+           ty))))
 
 (defun fn-value-type (sig) (list :fn (fsig-all-params sig) (fsig-ret sig)))
 
 (defun resolve-value-path (node segs)
   "Type of a path used as a value (not a local variable); sets NODE's info."
-  (let* ((n (length segs)) (name (car (last segs))) (builtin (builtin-variant segs)))
+  (let* ((n (length segs)) (name (car (last segs))) (builtin (builtin-variant segs))
+         (*call-site* (cons node (and (eq (car node) :path) (mapcar #'resolve-type (third node))))))
     (labels ((found (kind &rest more)
                (setf (info node :kind) kind)
                (loop for (k v) on more by #'cddr do (setf (info node k) v)))
-             (variant-value (adt variant)
+             (turbofish (ty)
+               ;; Wrapper::<i32>(5), Shape::<f64>::Dot
+               (loop for syn in (or (fourth node) (third node))
+                     for arg in (cddr ty)
+                     do (must-unify node arg (resolve-type syn)))
+               ty)
+             (variant-value (variant ty)
                (ecase (variant-style variant)
-                 (:unit (found :variant :variant variant) (list :adt (adt-sym adt)))
+                 (:unit (found :variant :variant variant) (turbofish ty))
                  (:tuple (found :variant-fn :variant variant)
-                  (list :fn (mapcar #'field-type (variant-fields variant))
-                        (list :adt (adt-sym adt))))
+                  (list :fn (mapcar #'field-type (variant-fields variant)) (turbofish ty)))
                  (:named (rust-error node "`~{~A~^::~}` is a struct-like variant; write `~:*~{~A~^::~} { .. }`" segs)))))
       (cond
         ((eq builtin :none)
@@ -68,31 +109,45 @@
         ((= n 1)
          (let ((g (find-global name)) (f (find-fn name)) (adt (find-type-def name)))
            (cond (g (found :global :gvar g) (gvar-type g))
-                 (f (found :fn :fsig f) (fn-value-type f))
+                 (f (let ((sig (if (gfn-p f)  ; largest::<i32>, or just `largest`
+                                   (use-gfn f node :targs (mapcar #'resolve-type (third node)))
+                                   f)))
+                      (found :fn :fsig sig)
+                      (fn-value-type sig)))
                  ((and adt (eq (adt-kind adt) :struct) (eq (adt-style adt) :unit))
-                  (found :unit-struct :adt adt)
-                  (list :adt (adt-sym adt)))
+                  (multiple-value-bind (adt variant ty) (located adt nil)
+                    (declare (ignore variant))
+                    (found :unit-struct :adt adt)
+                    (turbofish ty)))
                  ((and adt (eq (adt-kind adt) :struct) (eq (adt-style adt) :tuple))
-                  (found :struct-fn :adt adt)
-                  (list :fn (mapcar #'field-type (adt-fields adt)) (list :adt (adt-sym adt))))
+                  (multiple-value-bind (adt variant ty) (located adt nil)
+                    (declare (ignore variant))
+                    (found :struct-fn :adt adt)
+                    (list :fn (mapcar #'field-type (adt-fields adt)) (turbofish ty))))
                  (t
                   ;; a variant that `use` brought into scope
                   (multiple-value-bind (adt variant) (imported-variant name)
                     (if variant
-                        (variant-value adt variant)
+                        (multiple-value-bind (adt variant ty) (located adt variant)
+                          (declare (ignore adt))
+                          (variant-value variant ty))
                         (rust-error node "cannot find value `~A` in this scope" name)))))))
         (t
          (multiple-value-bind (const-type const-value) (builtin-const segs)
            (if const-type
                (progn (found :literal :value const-value) const-type)
-               (multiple-value-bind (adt variant) (resolve-adt-path segs node)
+               (multiple-value-bind (adt variant adt-type) (resolve-adt-path segs node)
+                 (declare (ignore adt))
                  (cond
-                   (variant (variant-value adt variant))
+                   (variant (variant-value variant adt-type))
                    (t
-                    (let* ((owner-type (type-named (nth (- n 2) segs)))
+                    (let* ((owner-type (type-named (nth (- n 2) segs)
+                                                   (mapcar #'resolve-type (fourth node))))
                            (owner (and (not (default-self-path-p (nth (- n 2) segs)))
                                        (adt-of owner-type)))
-                           (method (and owner (gethash name (adt-methods owner))))
+                           (method (and owner
+                                        (inherent-method owner-type name node
+                                                         (mapcar #'resolve-type (third node)))))
                            ;; Lorry::WHEELS may be the trait's: `impl Vehicle for Lorry`
                            (const (or (and owner (gethash name (adt-consts owner)))
                                       (and owner-type (trait-const owner-type name))))
@@ -128,7 +183,7 @@
                                (found :builtin-fn :bm bm)
                                (list :fn (bm-params bm) (bm-ret bm))))))))))))))))
 
-(defcheck (:path segs targs)
+(defcheck (:path segs targs &optional type-targs)
   (let ((var (and (null (cdr segs)) (lookup-var (first segs)))))
     (cond (var (setf (info node :var) var) (var-type var))
           (t (resolve-value-path node segs)))))
@@ -184,9 +239,18 @@ several functions they fit). Hold each to its parameter type."
                  ((equal param '(:range-bounds)) (check-arg arg param))
                  (t (coerce-to arg (ty-of arg) param)))))
 
+(defun check-iter-argument (arg param)
+  "ARG is passed for a parameter declared to take anything that can be looped
+over, `impl IntoIterator<Item = T>`: the function gets an iterator."
+  (let ((ty (check-expr arg)))
+    (fit-iterable arg ty (second (prune param)))
+    (unless (or (info arg :coerce) (eq (type-head (peel ty)) :iter))
+      (setf (info arg :coerce) (list :as-iter)))))
+
 (defun check-args (node args params what &optional conversions)
   "Check the arguments ARGS of the call NODE against the parameter types
-PARAMS. CONVERSIONS says which parameters were declared `impl Into<T>`."
+PARAMS. CONVERSIONS says which parameters were declared `impl Into<T>`, and
+which `impl IntoIterator`."
   (unless (= (length args) (length params))
     (rust-error node "~A takes ~D argument~:P but ~D ~:*~[were~;was~:;were~] supplied"
                 what (length params) (length args)))
@@ -194,9 +258,10 @@ PARAMS. CONVERSIONS says which parameters were declared `impl Into<T>`."
       (coerce-args args params)
       (loop for arg in args
             for param in params
-            do (if (eq (pop conversions) :into)
-                   (check-into-argument arg param)
-                   (check-arg arg param)))))
+            do (case (pop conversions)
+                 (:into (check-into-argument arg param))
+                 (:iter (check-iter-argument arg param))
+                 (t (check-arg arg param))))))
 
 (defun check-indirect-call (node callee args)
   "Calling a closure or function value."
@@ -217,8 +282,10 @@ PARAMS. CONVERSIONS says which parameters were declared `impl Into<T>`."
          (n (length segs))
          (name (car (last segs)))
          (targs (mapcar #'resolve-type (third callee)))
+         (type-targs (mapcar #'resolve-type (fourth callee)))
          (builtin (builtin-variant segs))
-         (x (and expected (prune expected))))
+         (x (and expected (prune expected)))
+         (*call-site* (cons node targs)))
     (flet ((called (kind &rest more)
              (setf (info node :call) kind)
              (loop for (k v) on more by #'cddr do (setf (info node k) v))))
@@ -242,13 +309,23 @@ PARAMS. CONVERSIONS says which parameters were declared `impl Into<T>`."
            (called builtin)
            (list :result a b)))
         ((and (= n 1) (find-fn name))
-         (let ((sig (find-fn name)))
+         (let* ((f (find-fn name))
+                ;; a generic function: its signature for the types of this call
+                (sig (if (gfn-p f) (use-gfn f node :targs targs) f)))
            (check-args node args (fsig-params sig) (format nil "function `~A`" name)
                        (fsig-conv sig))
+           (settle-use sig)
            (called :fn :fsig sig)
            (fsig-ret sig)))
         (t
-         (multiple-value-bind (adt variant) (resolve-adt-path segs node)
+         (multiple-value-bind (adt variant adt-type) (resolve-adt-path segs node)
+           ;; Wrapper::<i32>(5), Shape::<f64>::Circle(1.0)
+           (when adt
+             (loop for given in (or type-targs targs)
+                   for arg in (cddr adt-type)
+                   do (must-unify node arg given))
+             (when (and x (eq (type-head x) :adt)) ; what is wanted says what the fields are
+               (unify adt-type x)))
            (cond
              (variant
               (unless (eq (variant-style variant) :tuple)
@@ -256,37 +333,44 @@ PARAMS. CONVERSIONS says which parameters were declared `impl Into<T>`."
               (check-args node args (mapcar #'field-type (variant-fields variant))
                           (format nil "variant `~{~A~^::~}`" segs))
               (called :variant :variant variant)
-              (list :adt (adt-sym adt)))
+              adt-type)
              (adt
               (unless (eq (adt-style adt) :tuple)
                 (rust-error node "`~A` is not a tuple struct; build it with `~:*~A { .. }`" name))
               (check-args node args (mapcar #'field-type (adt-fields adt))
                           (format nil "struct `~A`" name))
               (called :struct :adt adt)
-              (list :adt (adt-sym adt)))
+              adt-type)
              (t
               (let* ((owner-name (and (> n 1) (nth (- n 2) segs)))
-                     (owner-type (and owner-name (type-named owner-name)))
+                     (owner-type (and owner-name (type-named owner-name type-targs)))
                      (owner (and (not (default-self-path-p owner-name)) (adt-of owner-type)))
-                     (method (and owner (gethash name (adt-methods owner))))
+                     (method (and owner (inherent-method owner-type name node targs)))
                      ;; Shape::area(&c): the path names a trait
                      (trait (and owner-name (not owner-type) (find-trait owner-name)))
                      ;; Point::from(x), Lorry::parked("LRY 1"): a function of one of the type's traits
                      (candidates (and owner-type (not method)
                                       (trait-function-candidates owner-type name)))
+                     ;; T::from(n), where T turns out to be u64: u64::from(n)
+                     (builtin-segs (builtin-path segs owner-type))
                      (chosen (and candidates
                                   (choose-candidate node args candidates
                                                     (format nil "function `~{~A~^::~}`" segs)
-                                                    :optional (and (find-builtin-fn segs targs) t))))
-                     (bfn (and (not method) (not chosen) (not trait) (find-builtin-fn segs targs))))
+                                                    :optional (and (find-builtin-fn builtin-segs targs) t)
+                                                    :expected x)))
+                     (bfn (and (not method) (not chosen) (not trait)
+                               (find-builtin-fn builtin-segs targs))))
                 (cond
                   (method
                    (check-args node args (fsig-all-params method)
                                (format nil "function `~A`" (fsig-name method))
                                (fsig-all-conv method))
+                   (settle-use method)
                    (called :fn :fsig method)
                    (fsig-ret method))
                   (chosen
+                   (unify (timpl-self-type (car chosen)) owner-type)
+                   (settle-use (cdr chosen))
                    (called :fn :fsig (cdr chosen))
                    (fsig-ret (cdr chosen)))
                   (trait (check-trait-call node trait name args expected))
@@ -299,7 +383,10 @@ PARAMS. CONVERSIONS says which parameters were declared `impl Into<T>`."
                   (bfn
                    (check-args node args (bm-params bfn) (format nil "`~{~A~^::~}`" segs))
                    (called :builtin :bm bfn)
-                   (bm-result bfn node))
+                   (let ((ret (bm-result bfn node)))
+                     ;; Vec::new() for a T that is Vec<u8>: a Vec<u8>
+                     (unless (eq builtin-segs segs) (unify ret owner-type))
+                     ret))
                   ((and owner-type args (not owner))
                    ;; i32::pow(2, 3), f64::sqrt(x): a method call in disguise
                    (let ((rewrite (list :method-call (first args) name nil (rest args))))
@@ -315,7 +402,7 @@ PARAMS. CONVERSIONS says which parameters were declared `impl Into<T>`."
   (setf (info node :args-checked) nil)
   (case (car callee)
     (:path (check-path-call node callee args expected))
-    (:qpath (check-qualified-call node callee args)) ; <Lorry as Vehicle>::parked("LRY 1")
+    (:qpath (check-qualified-call node callee args expected)) ; <Lorry as Vehicle>::parked("LRY 1")
     (t (check-indirect-call node callee args))))
 
 ;;; ------------------------------------------------------------------
@@ -381,10 +468,10 @@ auto-deref; last, what every type can do (clone, to_string...)."
         (rust-error node "type annotations needed: the receiver's type must be known to call `.~A()`" name))
       (let* ((adt (adt-of ty))
              (found (or (default-self-method ty name)
-                        (and adt (gethash name (adt-methods adt)))
+                        (and adt (inherent-method ty name node targs))
                         (find-builtin-method ty name targs expected)
                         (and (not (member (type-head ty) '(:ref :box)))
-                             (or (trait-method node ty name)
+                             (or (trait-method node ty name expected)
                                  (iterator-bridge ty name targs expected))))))
         (when found
           (when (and (fsig-p found) (null (fsig-self-kind found)))
@@ -395,7 +482,13 @@ auto-deref; last, what every type can do (clone, to_string...)."
                          (universal-method inner name))))
       (if universal
           (values universal (if (fsig-p universal) :str inner))
-          (rust-error node "no method named `~A` found for type `~A`" name (type-string recv-type))))))
+          (multiple-value-bind (heading bound)
+              (and (concrete-type-p inner) (unmet-impl-bound inner name))
+            (rust-error node "no method named `~A` found for type `~A`~@[~A~]" name
+                        (type-string recv-type)
+                        (and heading
+                             (format nil ": `~A` has one, but the trait bound `~A` is not satisfied"
+                                     heading bound))))))))
 
 (defun require-index-mut-through (node expr)
   "EXPR is about to be written to, or borrowed mutably. Wherever it goes
@@ -412,7 +505,9 @@ through `x[i]` on a type of yours, that takes IndexMut."
   (setf (info node :args-checked) nil)
   (let ((recv-type (check-expr recv))
         (targs (mapcar #'resolve-type targs)))
-    (multiple-value-bind (callee self-type) (lookup-method node recv-type name targs expected)
+    (multiple-value-bind (callee self-type)
+        (let ((*call-site* (cons node targs)))
+          (lookup-method node recv-type name targs expected))
       (let* ((user (fsig-p callee))
              (self-kind (if user (fsig-self-kind callee) (bm-self callee))))
         (when (eq self-kind :mut)
@@ -423,6 +518,7 @@ through `x[i]` on a type of yours, that takes IndexMut."
         (check-args node args (if user (fsig-params callee) (bm-params callee))
                     (format nil "method `~A`" name)
                     (and user (fsig-conv callee)))
+        (when user (settle-use callee))
         (setf (info node :callee) callee
               (info node :self-type) self-type
               (info node :self-kind) self-kind)

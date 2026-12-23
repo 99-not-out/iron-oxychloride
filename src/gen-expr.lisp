@@ -20,7 +20,7 @@
       `(clone-value ,(gvar-sym g))
       (gvar-sym g)))
 
-(defgen (:path segs targs)
+(defgen (:path segs targs &optional type-targs)
   (let ((var (info node :var)))
     (if var
         (var-ref var)
@@ -311,7 +311,7 @@ looked through, and copied where Rust would copy."
         (inclusive `(range-iter ,(gen lo) (1+ ,(gen hi))))
         (t `(range-iter ,(gen lo) ,(gen hi)))))
 
-(defgen (:struct-lit segs fields base)
+(defgen (:struct-lit segs fields base &optional targs)
   (let* ((adt (info node :adt))
          (variant (info node :variant))
          (defs (if variant (variant-fields variant) (adt-fields adt)))

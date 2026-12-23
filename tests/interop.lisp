@@ -397,6 +397,81 @@ an operator is a function: $15.50
 ")
 
 ;;; ------------------------------------------------------------------
+;;; Generics: a Lisp function, and a Lisp struct, for each set of types in use
+
+(rust:rust "
+fn span<T: PartialOrd + Copy>(items: &[T]) -> (T, T) {
+    let mut low = items[0];
+    let mut high = items[0];
+    for &item in items {
+        if item < low { low = item; }
+        if item > high { high = item; }
+    }
+    (low, high)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Tagged<T> { tag: String, value: T }
+
+impl<T: Clone> Tagged<T> {
+    fn new(tag: &str, value: T) -> Tagged<T> { Tagged { tag: tag.to_string(), value } }
+    fn pair(&self) -> (String, T) { (self.tag.clone(), self.value.clone()) }
+}
+
+trait Weigh { fn grams(&self) -> f64; }
+
+impl<T: Copy + Into<f64>> Weigh for Tagged<T> {
+    fn grams(&self) -> f64 { self.value.into() * 1000.0 }
+}
+
+fn ints() -> (i32, i32) { span(&[3, 9, 4]) }
+fn floats() -> (f64, f64) { span(&[2.5, 0.5]) }
+fn tagged() -> Tagged<i32> { Tagged::new(\"n\", 7) }
+fn heavy() -> f64 { Tagged::new(\"kg\", 2.5).grams() + tagged().grams() }
+")
+
+(check "a generic fn, used with two types" (list (ints) (floats)) '(#(3 9) #(0.5d0 2.5d0)))
+(check "each is a Lisp function of its own"
+       (list (span<i32> (vector 5 1)) (span<f64> (vector 1d0)) (fboundp 'span))
+       '(#(1 5) #(1d0 1d0) nil))
+(check "whose docstring is its signature for those types"
+       (documentation 'span<i32> 'function) "fn span::<i32>(items: &[i32]) -> (i32, i32)")
+(check "a generic struct is a Lisp struct for each set of types"
+       (let ((made (tagged)))
+         (list (type-of made) (tagged<i32>-value made) (princ-to-string made)))
+       '(tagged<i32> 7 "#<Tagged { tag: \"n\", value: 7 }>"))
+(check "a method is there for the types Rust has used it with; naming it is using it"
+       (list (fboundp 'tagged<i32>.pair)
+             (functionp (rust:eval "Tagged::<i32>::pair" :package :clrust-interop-test))
+             (tagged<i32>.pair (make-tagged<i32> :tag "t" :value 3)))
+       '(nil t #("t" 3)))
+(check "an impl for a generic struct is an impl for each one in use"
+       (list (heavy) (weigh.grams (make-tagged<f64> :tag "x" :value 1.5d0)))
+       '(9500d0 1500d0))
+(check "using it with another type makes another function"
+       (list (fboundp 'span<char>)
+             (rust:eval "span(&['b', 'a', 'c'])" :package :clrust-interop-test)
+             (and (fboundp 'span<char>) t))
+       '(nil #(#\a #\c) t))
+(check "a bound is checked where the function is used"
+       (compile-error "span(&[String::new()])")
+       "error: the trait bound `String: Copy` is not satisfied; `span` requires it")
+(check "the type parameters have to follow from the call"
+       (and (search "type annotations needed" (compile-error "let t = Tagged::new(\"x\", None);")) t))
+(check "a mistake inside something generic names the types it was used with"
+       (let ((text (handler-case
+                       (progn (rust:eval "fn doubled<T>(x: T) -> T { x + x }  fn use_it() -> &'static str { doubled(\"a\") }"
+                                         :package :clrust-interop-test)
+                              "")
+                     (rust:rust-compile-error (e) (princ-to-string e)))))
+         (and (search "doubled::<&str>" text) t)))
+
+(rust:rust "fn span<T: PartialOrd + Copy>(items: &[T]) -> (T, T) { (items[0], items[0]) }")
+(check "redefining a generic fn remakes every function made from it"
+       (list (ints) (floats) (span<char> (vector #\q #\a)))
+       '(#(3 3) #(2.5d0 2.5d0) #(#\q #\q)))
+
+;;; ------------------------------------------------------------------
 ;;; The API
 
 (check "RUST:EVAL returns the value and its Rust type"

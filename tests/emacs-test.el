@@ -167,6 +167,91 @@
 (princ "ok   C-c C-y names the function of an `impl fmt::Display`\n")
 (with-current-buffer (slime-output-buffer) (slime-repl-kill-input))
 
+;; generics: a Lisp function for each set of types, and the keys work on all of them
+(find-file (expand-file-name "examples/ring.rs" clrust-home))
+(clrust-test-command "C-c C-k compiles a file with generics"
+    "ring.rs: [0-9]+ definitions compiled into RUST-USER"
+  (clrust-compile-buffer))
+(clrust-test-check "a generic function is a Lisp function for each type: (tally<i32> #(3 1 3) 3) => 2"
+                   (equal (slime-eval '(rust-user::tally<i32> (cl:vector 3 1 3) 3)) 2))
+(clrust-test-check "a generic struct is a Lisp struct for each: (ring<f64>.to-vec ...) => #(2.0 3.0)"
+                   (equal (slime-eval '(cl:let ((ring (rust-user::ring<f64>.new 2)))
+                                         (cl:dolist (x '(1d0 2d0 3d0))
+                                           (rust-user::ring<f64>.push ring x))
+                                         (cl:coerce (rust-user::ring<f64>.to-vec ring) 'cl:list)))
+                          '(2.0 3.0)))
+
+(clrust-test-goto "count += 1")
+(clrust-test-command "C-c C-c on a generic function makes each of its functions again"
+    "fn tally::<i32>(items: &\\[i32\\], wanted: &i32) -> usize  =>  #'\\(RUST-USER::\\)?TALLY<I32>"
+  (clrust-compile-defun))
+
+(clrust-expand)
+(clrust-test-wait "C-c RET on a generic function"
+                  (lambda ()
+                    (let ((buffer (get-buffer "*clrust lisp*")))
+                      (and buffer
+                           (with-current-buffer buffer
+                             (and (string-match-p "(defun tally<i32> (items wanted)" (buffer-string))
+                                  (string-match-p "(defun tally<string> (items wanted)"
+                                                  (buffer-string))))))))
+(princ "ok   C-c RET shows every function made from a generic one\n")
+
+(clrust-test-command "C-c C-t traces them all" "tally<string>, tally<i32> are traced"
+  (clrust-toggle-trace))
+(clrust-test-command "and untraces them" "tally<string>, tally<i32> are no longer traced"
+  (clrust-toggle-trace))
+
+(clrust-disassemble)
+(clrust-test-wait "C-c M-d on a generic function"
+                  (lambda ()
+                    (let ((buffer (get-buffer "*clrust disassembly*")))
+                      (and buffer
+                           (with-current-buffer buffer
+                             (and (string-match-p "disassembly for RUST-USER::TALLY<I32>" (buffer-string))
+                                  (string-match-p "disassembly for RUST-USER::TALLY<STRING>"
+                                                  (buffer-string))))))))
+(princ "ok   C-c M-d shows the machine code of each\n")
+
+;; in `impl<T: Clone + Into<f64>> Average for Ring<T>`
+(clrust-test-goto "total / items.len()")
+(clrust-expand)
+(clrust-test-wait "C-c RET in a generic impl"
+                  (lambda ()
+                    (let ((buffer (get-buffer "*clrust lisp*")))
+                      (and buffer
+                           (with-current-buffer buffer
+                             (and (string-match-p "(defmethod average.average ((self ring<f64>))"
+                                                  (buffer-string))
+                                  (string-match-p "(defmethod average.average ((self ring<u8>))"
+                                                  (buffer-string))))))))
+(princ "ok   C-c RET in an `impl<T>` shows the methods for each type it is used for\n")
+(clrust-test-command "C-c C-t in an `impl<T>` traces the trait's generic function"
+    "average.average is traced"
+  (clrust-toggle-trace))
+(clrust-test-command "and untraces it" "average.average is no longer traced"
+  (clrust-toggle-trace))
+
+;; in `impl<T: Clone> Ring<T>`: four rings are in use, so C-c C-y has to ask
+(clrust-test-goto "self.slots[self.oldest] = item")
+(let (asked)
+  (cl-letf (((symbol-function 'completing-read)
+             (lambda (prompt collection &rest _)
+               (setq asked (cons prompt collection))
+               (car (last collection)))))
+    (clrust-call-defun)
+    (clrust-test-wait "C-c C-y in a generic method"
+                      (lambda ()
+                        (with-current-buffer (slime-output-buffer)
+                          (string-match-p "(ring<[a-z0-9]+>\\.push \\'" (buffer-string))))))
+  (clrust-test-check "C-c C-y asks which of a generic method's functions to call"
+                     (and asked
+                          (string-match-p "Ring::push" (car asked))
+                          (equal (sort (copy-sequence (cdr asked)) #'string<)
+                                 '("ring<f64>.push" "ring<string>.push"
+                                   "ring<u8>.push" "ring<usize>.push")))))
+(with-current-buffer (slime-output-buffer) (slime-repl-kill-input))
+
 ;; a compile error: reported, and the cursor put on it
 (with-temp-buffer
   (insert "fn fine() -> i32 { 1 }\n\nfn broken(a: i32) -> i32 {\n    a + nothing\n}\n")
