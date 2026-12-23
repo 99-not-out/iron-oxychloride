@@ -1,0 +1,9 @@
+in order: [20, 30, 35, 40, 45, 50, 60, 65, 70, 80]
+depth 4 sum 495 has 65: true has 66: false
+Node(Node(Leaf, 1, Leaf), 2, Node(Leaf, 3, Leaf))
+[25, 16, 9, 4, 1] len 5 sum 55
+reversed [1, 4, 9, 16, 25]
+Some(1) Some(4)
+[9, 16, 25] len 3
+9 16 25 | empty: None len 0
+exit: 0

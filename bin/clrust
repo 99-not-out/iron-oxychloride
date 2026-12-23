@@ -1,0 +1,44 @@
+#!/bin/sh
+# clrust -- Rust, compiled to Common Lisp.
+#
+# The compiler lives in a saved SBCL image (build/clrust-image), rebuilt
+# automatically whenever the sources under src/ change.
+
+here="$(cd "$(dirname "$0")/.." && pwd)"
+image="$here/build/clrust-image"
+SBCL="${SBCL:-sbcl}"
+
+stale() {
+  [ ! -x "$image" ] && return 0
+  [ -n "$(find "$here/src" "$here/clrust.asd" -newer "$image" -print 2>/dev/null | head -1)" ]
+}
+
+if stale; then
+  echo "clrust: building the compiler image (once per change to src/)..." >&2
+  mkdir -p "$here/build"
+  if ! CLRUST_HOME="$here" "$SBCL" --noinform --no-sysinit --no-userinit --non-interactive \
+      --eval '(require :asdf)' \
+      --eval '(asdf:load-asd (concatenate (quote string) (sb-ext:posix-getenv "CLRUST_HOME") "/clrust.asd"))' \
+      --eval '(asdf:load-system :clrust)' \
+      --eval '(clrust::save-image (concatenate (quote string) (sb-ext:posix-getenv "CLRUST_HOME") "/build/clrust-image"))' \
+      > "$here/build/image.log" 2>&1
+  then
+    cat "$here/build/image.log" >&2
+    echo "clrust: could not build the compiler image" >&2
+    exit 1
+  fi
+fi
+
+case "${1:-repl}" in
+  repl)
+    # line editing and history, when there is a person at the keyboard
+    if [ -t 0 ] && command -v rlwrap >/dev/null 2>&1; then
+      exec rlwrap --history-filename "$here/build/history" "$image" "$@"
+    fi
+    ;;
+  build)
+    # SBCL narrates the saving of an image on stdout; nobody asked
+    exec "$image" "$@" >/dev/null
+    ;;
+esac
+exec "$image" "$@"

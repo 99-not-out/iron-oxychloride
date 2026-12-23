@@ -1,0 +1,9 @@
+Ok(()) after 36 steps, output [5, 4, 3, 2, 1], stack [0]
+program 0: ok, output [42]
+program 1: stack underflow at 2
+program 2: DivideByZero { at: 2 }
+program 3: BadJump(99)
+program 4: ok, output [1]
+true
+2
+exit: 0

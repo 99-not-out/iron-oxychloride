@@ -1,0 +1,24 @@
+#!/bin/sh
+# clrust-emacs -- Emacs, set up for clrust: rust-mode, SLIME, and an SBCL
+# with the compiler loaded. Opens examples/demo.rs unless you name a file.
+#
+# This is a separate Emacs configuration (emacs/init.el, run with
+# --init-directory). Your own ~/.emacs.d is not read and not written.
+# The first run installs SLIME and rust-mode into emacs/elpa from GNU's
+# package archives, so it needs the network once.
+
+here="$(cd "$(dirname "$0")/.." && pwd)"
+EMACS="${CLRUST_EMACS:-emacs}"
+
+if ! ls "$here/emacs/elpa" 2>/dev/null | grep -q '^slime-' ||
+   ! ls "$here/emacs/elpa" 2>/dev/null | grep -q '^rust-mode-' ||
+   [ ! -d "$here/emacs/swank-fasl" ]; then
+  echo "clrust-emacs: first run -- installing SLIME and rust-mode into $here/emacs/elpa" >&2
+  if ! "$EMACS" --batch --init-directory="$here/emacs" \
+        -l "$here/emacs/init.el" -f clrust-demo-setup; then
+    echo "clrust-emacs: setup failed" >&2
+    exit 1
+  fi
+fi
+
+exec "$EMACS" --init-directory="$here/emacs" "$@"

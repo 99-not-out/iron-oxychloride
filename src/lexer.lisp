@@ -1,0 +1,262 @@
+;;;; lexer.lisp -- Rust source text -> tokens
+
+(in-package :clrust)
+
+;;; ------------------------------------------------------------------
+;;; Compile errors
+
+(defvar *source-name* nil "Name of the file/buffer being compiled, for messages.")
+
+(defvar *source-text* nil "The text being compiled, for the excerpts in error messages.")
+(defvar *line-offset* 0
+  "Added to reported line numbers: non-zero when compiling part of a buffer.")
+
+(define-condition rust-compile-error (error)
+  ((message :initarg :message :reader compile-error-message)
+   (line :initarg :line :initform nil :reader compile-error-line)
+   (col :initarg :col :initform nil :reader compile-error-col)
+   (source :initarg :source :initform nil :reader compile-error-source)
+   (excerpt :initarg :excerpt :initform nil :reader compile-error-excerpt)
+   ;; true when the input merely stopped too early (the REPL keeps reading)
+   (incomplete :initarg :incomplete :initform nil :reader compile-error-incomplete-p))
+  (:report (lambda (c s)
+             (format s "error: ~A" (compile-error-message c))
+             (let ((line (compile-error-line c)) (col (compile-error-col c)))
+               (when line
+                 (format s "~%  --> ~@[~A:~]~D:~D" (compile-error-source c) line col)
+                 (when (compile-error-excerpt c)
+                   (let* ((number (princ-to-string line))
+                          (margin (make-string (length number) :initial-element #\Space)))
+                     (format s "~% ~A |~% ~A | ~A~% ~A | ~A^"
+                             margin number (substitute #\Space #\Tab (compile-error-excerpt c))
+                             margin (make-string (max 0 (1- col)) :initial-element #\Space)))))))))
+
+(defun source-line (line)
+  "Line LINE (counting from 1) of the text being compiled, or NIL."
+  (when (and *source-text* line)
+    (let ((start 0))
+      (loop repeat (1- line)
+            do (let ((newline (position #\Newline *source-text* :start start)))
+                 (if newline
+                     (setf start (1+ newline))
+                     (return-from source-line nil))))
+      (subseq *source-text* start (position #\Newline *source-text* :start start)))))
+
+(defun signal-compile-error (line col incomplete message)
+  (error 'rust-compile-error :message message
+                             :line (and line (+ line *line-offset*)) :col col
+                             :source *source-name* :excerpt (source-line line)
+                             :incomplete incomplete))
+
+(defstruct (tok (:constructor make-tok (kind val line col &optional pos end)))
+  kind val line col pos end)
+
+(defun lex-error (line col incomplete fmt &rest args)
+  (signal-compile-error line col incomplete (apply #'format nil fmt args)))
+
+;;; ------------------------------------------------------------------
+;;; Tables
+
+(defparameter *keywords*
+  '("as" "break" "const" "continue" "else" "enum" "extern" "false" "fn" "for"
+    "if" "impl" "in" "let" "loop" "match" "mod" "move" "mut" "pub" "ref"
+    "return" "static" "struct" "trait" "true" "type" "unsafe" "use" "where"
+    "while" "dyn"))
+
+(defparameter *puncts*                  ; longest first
+  '("<<=" ">>=" "..." "..=" "::" "->" "=>" "==" "!=" "<=" ">=" "&&" "||" "+="
+    "-=" "*=" "/=" "%=" "^=" "&=" "|=" "<<" ">>" ".." "+" "-" "*" "/" "%" "^"
+    "!" "&" "|" "=" "<" ">" "@" "." "," ";" ":" "#" "$" "?" "~" "(" ")" "["
+    "]" "{" "}"))
+
+(defparameter *int-suffixes*
+  '("i8" "i16" "i32" "i64" "i128" "isize" "u8" "u16" "u32" "u64" "u128" "usize"))
+
+(defun ident-start-p (c) (and c (or (alpha-char-p c) (char= c #\_))))
+(defun ident-char-p (c) (and c (or (alphanumericp c) (char= c #\_))))
+
+;;; ------------------------------------------------------------------
+;;; The lexer proper
+
+(defun tokenize (src)
+  "Turn the string SRC into a vector of TOKs, ending with an :eof token."
+  (let ((pos 0) (line 1) (col 1) (n (length src)) (toks '()))
+    (labels
+        ((peek (&optional (k 0))
+           (let ((i (+ pos k))) (if (< i n) (char src i) nil)))
+         (adv ()
+           (let ((c (char src pos)))
+             (incf pos)
+             (if (char= c #\Newline) (setf line (1+ line) col 1) (incf col))
+             c))
+         (emit (kind val l c p) (push (make-tok kind val l c p pos) toks))
+         (looking-at (s)
+           (let ((end (+ pos (length s))))
+             (and (<= end n) (string= s src :start2 pos :end2 end))))
+         (skip-block-comment (l c)
+           (adv) (adv)
+           (let ((depth 1))
+             (loop
+               (cond ((>= pos n) (lex-error l c t "unterminated block comment"))
+                     ((looking-at "/*") (adv) (adv) (incf depth))
+                     ((looking-at "*/") (adv) (adv)
+                      (when (zerop (decf depth)) (return)))
+                     (t (adv))))))
+         (read-escape (l c)
+           ;; just past the backslash; returns a character, or NIL for a
+           ;; line continuation
+           (when (>= pos n) (lex-error l c t "unterminated escape"))
+           (let ((e (adv)))
+             (case e
+               (#\n #\Newline) (#\r #\Return) (#\t #\Tab) (#\\ #\\) (#\0 (code-char 0))
+               (#\' #\') (#\" #\")
+               (#\x (let ((h (make-string 2)))
+                      (setf (char h 0) (adv) (char h 1) (adv))
+                      (code-char (parse-integer h :radix 16))))
+               (#\u (unless (eql (peek) #\{) (lex-error line col nil "expected { after \\u"))
+                (adv)
+                (let ((start pos))
+                  (loop until (or (>= pos n) (eql (peek) #\})) do (adv))
+                  (prog1 (code-char (parse-integer (remove #\_ (subseq src start pos)) :radix 16))
+                    (adv))))
+               (#\Newline (loop while (and (peek) (member (peek) '(#\Space #\Tab #\Newline #\Return)))
+                                do (adv))
+                nil)
+               (t (lex-error line col nil "unknown character escape: \\~A" e)))))
+         (lex-string (l c p)
+           (adv)                        ; opening quote
+           (let ((out (make-string-output-stream)))
+             (loop
+               (when (>= pos n) (lex-error l c t "unterminated string literal"))
+               (let ((ch (adv)))
+                 (cond ((char= ch #\") (return))
+                       ((char= ch #\\) (let ((e (read-escape l c))) (when e (write-char e out))))
+                       (t (write-char ch out)))))
+             (emit :str (get-output-stream-string out) l c p)))
+         (lex-raw-string (l c p)
+           (adv)                        ; the r
+           (let ((hashes 0))
+             (loop while (eql (peek) #\#) do (adv) (incf hashes))
+             (adv)                      ; opening quote
+             (let* ((closer (concatenate 'string "\"" (make-string hashes :initial-element #\#)))
+                    (start pos))
+               (loop
+                 (when (>= pos n) (lex-error l c t "unterminated raw string literal"))
+                 (when (looking-at closer)
+                   (let ((s (subseq src start pos)))
+                     (dotimes (i (length closer)) (adv))
+                     (emit :str s l c p)
+                     (return)))
+                 (adv)))))
+         (lex-quote (l c p)
+           ;; a char literal or a lifetime
+           (cond ((eql (peek 1) #\\)
+                  (adv) (adv)
+                  (let ((ch (read-escape l c)))
+                    (unless (eql (peek) #\') (lex-error l c nil "unterminated character literal"))
+                    (adv)
+                    (emit :char ch l c p)))
+                 ((and (peek 1) (eql (peek 2) #\'))
+                  (adv)
+                  (let ((ch (adv))) (adv) (emit :char ch l c p)))
+                 ((ident-start-p (peek 1))
+                  (adv)
+                  (let ((start pos))
+                    (loop while (ident-char-p (peek)) do (adv))
+                    (emit :lifetime (subseq src start pos) l c p)))
+                 ((null (peek 1)) (lex-error l c t "unterminated character literal"))
+                 (t (lex-error l c nil "stray ' in program"))))
+         (digits (radix)
+           (let ((start pos))
+             (loop while (and (peek) (or (digit-char-p (peek) radix) (char= (peek) #\_)))
+                   do (adv))
+             (remove #\_ (subseq src start pos))))
+         (suffix ()
+           (when (ident-start-p (peek))
+             (let ((start pos))
+               (loop while (ident-char-p (peek)) do (adv))
+               (subseq src start pos))))
+         (lex-number (l c p after-dot)
+           (let ((radix 10))
+             (when (and (eql (peek) #\0) (member (peek 1) '(#\x #\o #\b)))
+               (setf radix (ecase (peek 1) (#\x 16) (#\o 8) (#\b 2)))
+               (adv) (adv))
+             (let* ((int-part (digits radix))
+                    (frac nil) (expo nil))
+               (when (string= int-part "") (lex-error l c nil "malformed number literal"))
+               (when (and (= radix 10) (not after-dot))
+                 ;; 1.5 is a float; 1..2 is a range; 1.max(2) is a method call
+                 (when (and (eql (peek) #\.) (peek 1) (digit-char-p (peek 1)))
+                   (adv)
+                   (setf frac (digits 10)))
+                 (when (and (eql (peek) #\.) (null frac)
+                            (not (eql (peek 1) #\.)) (not (ident-start-p (peek 1))))
+                   (adv)
+                   (setf frac "0"))
+                 (when (and (member (peek) '(#\e #\E))
+                            (or (and (peek 1) (digit-char-p (peek 1)))
+                                (and (member (peek 1) '(#\+ #\-)) (peek 2) (digit-char-p (peek 2)))))
+                   (adv)
+                   (let ((sign (cond ((eql (peek) #\-) (adv) -1) ((eql (peek) #\+) (adv) 1) (t 1))))
+                     (setf expo (* sign (parse-integer (digits 10)))))))
+               (let ((suf (suffix)))
+                 (cond ((or frac expo (member suf '("f32" "f64") :test #'equal))
+                        (unless (member suf '(nil "f32" "f64") :test #'equal)
+                          (lex-error l c nil "invalid suffix `~A` for float literal" suf))
+                        (let ((value (* (+ (parse-integer int-part)
+                                           (if frac (/ (parse-integer frac) (expt 10 (length frac))) 0))
+                                        (expt 10 (or expo 0)))))
+                          (emit :float (cons value (and suf (intern (string-upcase suf) :keyword))) l c p)))
+                       (t
+                        (unless (or (null suf) (member suf *int-suffixes* :test #'string=))
+                          (lex-error l c nil "invalid suffix `~A` for number literal" suf))
+                        (emit :int (cons (parse-integer int-part :radix radix)
+                                         (and suf (intern (string-upcase suf) :keyword)))
+                              l c p))))))))
+      (loop
+        (let ((ch (peek)) (l line) (c col) (p pos))
+          (cond
+            ((null ch) (emit :eof nil l c p) (return))
+            ((member ch '(#\Space #\Tab #\Newline #\Return #\Page)) (adv))
+            ((looking-at "//") (loop until (or (>= pos n) (eql (peek) #\Newline)) do (adv)))
+            ((looking-at "/*") (skip-block-comment l c))
+            ((char= ch #\") (lex-string l c p))
+            ((and (char= ch #\r) (or (eql (peek 1) #\")
+                                     (and (eql (peek 1) #\#) (member (peek 2) '(#\" #\#)))))
+             (lex-raw-string l c p))
+            ((and (char= ch #\b) (eql (peek 1) #\') (peek 2))
+             ;; byte literal: b'a' is a u8
+             (adv) (adv)
+             (let ((b (if (eql (peek) #\\) (progn (adv) (read-escape l c)) (adv))))
+               (unless (eql (peek) #\') (lex-error l c nil "unterminated byte literal"))
+               (adv)
+               (emit :int (cons (char-code b) :u8) l c p)))
+            ((char= ch #\') (lex-quote l c p))
+            ((digit-char-p ch)
+             (lex-number l c p (let ((prev (first toks)))
+                                 (and prev (eq (tok-kind prev) :punct)
+                                      (string= (tok-val prev) ".")))))
+            ((ident-start-p ch)
+             (loop while (ident-char-p (peek)) do (adv))
+             (let ((word (subseq src p pos)))
+               (if (member word *keywords* :test #'string=)
+                   (emit :kw word l c p)
+                   (emit :ident word l c p))))
+            (t
+             (let ((punct (find-if #'looking-at *puncts*)))
+               (unless punct (lex-error l c nil "unexpected character `~A`" ch))
+               (dotimes (i (length punct)) (adv))
+               (emit :punct punct l c p)))))))
+    (coerce (nreverse toks) 'simple-vector)))
+
+(defun input-complete-p (src)
+  "True when SRC is lexically complete: no open strings, comments or brackets.
+The REPL uses this to decide whether to keep reading lines."
+  (handler-case
+      (let ((depth 0))
+        (loop for tok across (tokenize src)
+              when (eq (tok-kind tok) :punct)
+                do (cond ((member (tok-val tok) '("(" "[" "{") :test #'string=) (incf depth))
+                         ((member (tok-val tok) '(")" "]" "}") :test #'string=) (decf depth))))
+        (<= depth 0))
+    (rust-compile-error (e) (not (compile-error-incomplete-p e)))))

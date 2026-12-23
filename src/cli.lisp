@@ -1,0 +1,78 @@
+;;;; cli.lisp -- the command line: clrust run / build / expand / eval / repl
+
+(in-package :clrust)
+
+(defparameter *usage* "clrust -- Rust, compiled to Common Lisp
+
+  clrust                        start the rust> prompt
+  clrust FILE.rs                compile FILE.rs and run its main
+  clrust run FILE.rs            the same
+  clrust repl FILE.rs ...       load files, then start the prompt
+  clrust build FILE.rs [-o OUT] [--compress]
+                                make a standalone executable
+  clrust expand FILE.rs         print the Lisp that FILE.rs compiles to
+  clrust eval 'RUST'            evaluate statements or an expression
+
+  --release                     integer overflow wraps instead of panicking
+")
+
+(defun cli-arguments ()
+  (let ((tail (member "--end-toplevel-options" sb-ext:*posix-argv* :test #'string=)))
+    (if tail (rest tail) (rest sb-ext:*posix-argv*))))
+
+(defun cli-run (file)
+  (call-with-exit-code (lambda () (run file))))
+
+(defun cli-build (args release compress)
+  (let* ((o (position "-o" args :test #'string=))
+         (output (and o (nth (1+ o) args)))
+         (args (if o (append (subseq args 0 o) (nthcdr (+ o 2) args)) args))
+         (file (first args)))
+    (unless file (error "build: which file?"))
+    (build-here file (namestring (merge-pathnames (or output (pathname-name file))))
+                :release release :compress compress)))
+
+(defun cli (&optional (args (cli-arguments)))
+  "The entry point of the clrust command."
+  (let* ((flags '("--release" "--compress"))
+         (release (find "--release" args :test #'string=))
+         (compress (find "--compress" args :test #'string=))
+         (args (remove-if (lambda (a) (member a flags :test #'string=)) args))
+         (command (first args))
+         (*overflow-checks* (not release))
+         (code
+           (cond
+             ((or (null command) (string= command "repl"))
+              (let ((interactive (interactive-stream-p *standard-input*)))
+                ;; The image was saved by a batch SBCL, debugger off. With a
+                ;; person at the keyboard a panic should stop in it.
+                (if interactive (sb-ext:enable-debugger) (sb-ext:disable-debugger))
+                (let ((code (call-with-exit-code
+                             (lambda () (mapc #'load (rest args)) 0))))
+                  (when (zerop code)
+                    (repl :debugger interactive :banner interactive))
+                  code)))
+             ((member command '("-h" "--help" "help") :test #'string=)
+              (write-string *usage*)
+              0)
+             (t
+              (sb-ext:disable-debugger)
+              (string-case command
+                ("run" (cli-run (second args)))
+                ("build" (call-with-exit-code (lambda () (cli-build (rest args) release compress))))
+                ("expand" (call-with-exit-code
+                           (lambda () (expand (read-file (second args))) 0)
+                           :quiet-pipe t))
+                ("eval" (call-with-exit-code
+                         (lambda () (repl-evaluate (format nil "~{~A~^ ~}" (rest args))) 0)))
+                (t (if (probe-file command)
+                       (cli-run command)
+                       (progn (format *error-output* "clrust: unknown command `~A`~%~%~A"
+                                      command *usage*)
+                              2))))))))
+    (flush-quietly)
+    (sb-ext:exit :code (if (integerp code) code 0) :abort t)))
+
+(defun save-image (path)
+  "Save this Lisp, compiler and all, as the executable behind bin/clrust."
+  (sb-ext:save-lisp-and-die path :executable t :toplevel #'cli :save-runtime-options t))

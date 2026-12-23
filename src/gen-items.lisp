@@ -1,0 +1,327 @@
+;;;; gen-items.lisp -- compiling macros (println! and friends) and items
+;;;; (struct -> defstruct, enum -> deftype, fn -> defun, const -> defparameter)
+
+(in-package :clrust)
+
+;;; ------------------------------------------------------------------
+;;; Format strings become FORMAT control strings
+
+(defun spec-options (spec &rest keys)
+  (loop for (key value) on spec by #'cddr
+        when (and value (member key keys)) append (list key value)))
+
+(defun format-directive (form ty spec)
+  "How FORMAT should print FORM, a value of the (dereferenced) type TY, under
+the format spec SPEC. Returns (values directive argument-form)."
+  (let* ((ty (prune ty))
+         (kind (getf spec :kind :display))
+         (debug (member kind '(:debug :pretty-debug)))
+         (layout (spec-options spec :fill :align :width))
+         (number-layout (append layout (spec-options spec :plus :zero))))
+    (flet ((text (string-form)
+             (let ((options (append layout (spec-options spec :precision))))
+               (values "~A" (if options `(format-text ,string-form ,@options) string-form))))
+           (int (&rest options)
+             (values "~A" `(format-int ,form ,@options ,@number-layout)))
+           (flt (x &rest options)
+             (values "~A" `(format-float ,x ,@options ,@number-layout ,@(spec-options spec :precision)))))
+      (cond
+        ((member kind '(:hex :upper-hex :binary :octal))
+         (apply #'int :radix (ecase kind ((:hex :upper-hex) 16) (:binary 2) (:octal 8))
+                      :bits (int-bits ty)
+                      (append (when (eq kind :upper-hex) '(:upper t))
+                              (when (getf spec :alternate) '(:alternate t)))))
+        ((member kind '(:exp :upper-exp))
+         (apply #'flt (if (float-type-p ty) form `(float ,form 1d0)) :exp t
+                (when (eq kind :upper-exp) '(:upper t))))
+        ((integral-type-p ty)
+         (if number-layout (int) (values "~D" form)))
+        ((float-type-p ty)
+         (cond ((or number-layout (getf spec :precision))
+                (apply #'flt form (when debug '(:debug t))))
+               (debug (values "~A" `(debug-float ,form)))
+               (t (values "~A" `(display-float ,form)))))
+        (debug
+         (text `(debug-string ,form ',(resolve ty) ,@(when (eq kind :pretty-debug) '(t)))))
+        ((eq ty :bool)
+         (if layout
+             (text `(if ,form "true" "false"))
+             (values "~:[false~;true~]" form)))
+        ((eq ty :char) (if layout (text `(string ,form)) (values "~A" form)))
+        ((member ty '(:str :string)) (text form))
+        ((char-iter-type-p ty) (text `(iter-collect-string ,form)))
+        (t (text `(display-string ,form ',(resolve ty))))))))
+
+(defun gen-format (node)
+  "For a formatting macro. Returns (values control-string argument-forms
+bindings literal-text), where LITERAL-TEXT is non-NIL when nothing is
+interpolated."
+  (let ((pieces (info node :format))
+        (control (make-string-output-stream))
+        (args '()) (temps '()))
+    (flet ((value (expr)
+             (multiple-value-bind (form ty) (deref-all (gen expr) (ty-of expr))
+               (if (and (not (simple-form-p form))
+                        (> (count expr pieces :key (lambda (p) (and (consp p) (second p)))) 1))
+                   ;; an argument mentioned twice is still evaluated once
+                   (let ((entry (or (assoc expr temps)
+                                    (first (push (list expr (gensym "ARG") form) temps)))))
+                     (values (second entry) ty))
+                   (values form ty)))))
+      (dolist (piece pieces)
+        (if (stringp piece)
+            (loop for c across piece
+                  do (when (char= c #\~) (write-char #\~ control))
+                     (write-char c control))
+            (destructuring-bind (expr spec) (cdr piece)
+              (multiple-value-bind (form ty) (value expr)
+                (multiple-value-bind (directive argument) (format-directive form ty spec)
+                  (write-string directive control)
+                  (push argument args)))))))
+    (values (get-output-stream-string control)
+            (nreverse args)
+            (mapcar #'cdr (reverse temps))
+            (and (every #'stringp pieces) (apply #'concatenate 'string pieces)))))
+
+(defun with-bindings (bindings form)
+  (if bindings `(let* ,bindings ,form) form))
+
+(defun gen-print (node stream newline)
+  (if (null (third node))
+      (if newline `(terpri ,@(unless (eq stream t) (list stream))) nil)
+      (multiple-value-bind (control args bindings) (gen-format node)
+        (with-bindings bindings
+          `(format ,stream ,(if newline (concatenate 'string control "~%") control) ,@args)))))
+
+(defun gen-message (node &optional prefix)
+  "A form computing the message of a panicking macro."
+  (if (null (third node))
+      prefix
+      (multiple-value-bind (control args bindings literal) (gen-format node)
+        (cond (literal (if prefix (format nil "~A: ~A" prefix literal) literal))
+              (t (with-bindings bindings
+                   `(format nil ,(if prefix (format nil "~A: ~A" prefix control) control) ,@args)))))))
+
+;;; ------------------------------------------------------------------
+;;; Macros
+
+(defun location-string (node)
+  (let ((loc (node-loc node)))
+    (format nil "~@[~A:~]~:[?~;~:*~{~D:~D~}~]" *source-name*
+            (and loc (list (+ (car loc) *line-offset*) (cdr loc))))))
+
+(defun read-lisp (node string)
+  "The Lisp form in STRING, read in the crate's package."
+  (let ((*package* (crate-package *crate*)))
+    (handler-case
+        (let ((forms (with-input-from-string (in string)
+                       (loop for form = (read in nil in)
+                             until (eq form in)
+                             collect form))))
+          (if (cdr forms) `(progn ,@forms) (first forms)))
+      (error (e) (rust-error node "cannot read the Lisp code in lisp!(...): ~A" e)))))
+
+(defgen (:macro name args &optional texts)
+  (string-case name
+    ("println" (gen-print node t t))
+    ("print" (gen-print node t nil))
+    ("eprintln" (gen-print node '*error-output* t))
+    ("eprint" (gen-print node '*error-output* nil))
+    ("format"
+     (multiple-value-bind (control arg-forms bindings literal) (gen-format node)
+       (if literal
+           `(to-string ,literal)
+           (with-bindings bindings `(fmt ,control ,@arg-forms)))))
+    ("panic" `(panic ,(if args (gen-message node) "explicit panic")))
+    ("unreachable"
+     `(panic ,(gen-message node "internal error: entered unreachable code")))
+    ("todo" `(panic ,(gen-message node "not yet implemented")))
+    ("unimplemented" `(panic ,(gen-message node "not implemented")))
+    (("assert" "debug_assert")
+     `(unless ,(gen (first args))
+        (assert-failed ,(if (info node :message)
+                            (gen (info node :message))
+                            (format nil "assertion failed: ~A" (or (first texts) "(condition)"))))))
+    (("assert_eq" "assert_ne" "debug_assert_eq" "debug_assert_ne")
+     (let ((equal-p (member name '("assert_eq" "debug_assert_eq") :test #'string=))
+           (left (gensym "LEFT")) (right (gensym "RIGHT")))
+       (multiple-value-bind (left-form left-type) (deref-all (gen (first args)) (ty-of (first args)))
+         (multiple-value-bind (right-form right-type) (deref-all (gen (second args)) (ty-of (second args)))
+           (let ((same (compare-values :eq left right left-type)))
+             `(let ((,left ,left-form) (,right ,right-form))
+                (,(if equal-p 'unless 'when) ,same
+                 (assert-eq-failed ,(if equal-p "==" "!=")
+                                   (debug-string ,left ',(resolve left-type))
+                                   (debug-string ,right ',(resolve right-type))
+                                   ,@(when (info node :message)
+                                       (list (gen (info node :message))))))))))))
+    ("vec" (if args `(vec ,@(mapcar #'gen-value args)) '(make-vec)))
+    ("dbg"
+     (let ((value (gensym "VALUE")) (arg (first args)))
+       `(let ((,value ,(gen-value arg)))
+          (format *error-output* "[~A] ~A = ~A~%"
+                  ,(location-string node) ,(or (first texts) "value")
+                  (debug-string ,value ',(resolve (ty-of arg)) t))
+          ,value)))
+    ("lisp"
+     (setf *uses-lisp* t)
+     (from-lisp (read-lisp node (second (first args))) (ty-of node)))
+    (t (gen (info node :expansion)))))
+
+;;; ------------------------------------------------------------------
+;;; Structs and enums
+
+(defun record-form (type-sym ctor fields predicate)
+  `(defstruct (,type-sym (:include rust-object) (:conc-name nil)
+                         (:constructor ,ctor ,(mapcar #'field-accessor fields))
+                         (:predicate ,predicate) (:copier nil))
+     ,@(loop for f in fields
+             collect `(,(field-accessor f) (missing-field) :type ,(cl-type (field-type f))))))
+
+(defun free-function-name-p (sym)
+  "May we define a convenience function on SYM without stepping on a Rust item?"
+  (null (gethash (cons sym :function) (crate-owners *crate*))))
+
+(defun constructor-form (lisp-name style fields ctor)
+  "MAKE-POINT: the constructor meant for people calling from Lisp. Named
+fields become keyword arguments; tuple fields are positional."
+  (let ((name (global-symbol (format nil "MAKE-~A" lisp-name))))
+    (when (free-function-name-p name)
+      (let ((vars (loop for f in fields
+                        for i from 0
+                        collect (if (eq style :named)
+                                    (local-symbol (field-name f))
+                                    (make-symbol (format nil "FIELD~D" i))))))
+        `(defun ,name ,(if (and vars (eq style :named))
+                           `(&key ,@(loop for f in fields
+                                          for var in vars
+                                          collect `((,(intern (lisp-name (field-name f)) :keyword) ,var))))
+                           vars)
+           (,ctor ,@vars))))))
+
+(defun simplify-key-parameters (form)
+  "(&key ((:x x))) reads better as (&key x)."
+  (when form
+    (destructuring-bind (head name lambda-list &rest body) form
+      `(,head ,name
+           ,(mapcar (lambda (p)
+                      (if (and (consp p) (consp (car p))
+                               (string= (symbol-name (first (car p))) (symbol-name (second (car p))))
+                               (symbol-package (second (car p))))
+                          (second (car p))
+                          p))
+                    lambda-list)
+         ,@body))))
+
+(defun predicate-name (lisp-name fields)
+  (let ((sym (global-symbol (format nil "~A-P" lisp-name))))
+    (and (free-function-name-p sym)
+         (not (member sym fields :key #'field-accessor))
+         sym)))
+
+(defun gen-adt (adt)
+  "The forms defining the struct or enum ADT."
+  (let ((lname (symbol-name (adt-sym adt))))
+    (ecase (adt-kind adt)
+      (:struct
+       (remove nil
+               (list (record-form (adt-sym adt) (adt-ctor adt) (adt-fields adt)
+                                  (predicate-name lname (adt-fields adt)))
+                     (simplify-key-parameters
+                      (constructor-form lname (adt-style adt) (adt-fields adt) (adt-ctor adt))))))
+      (:enum
+       (let ((keywords (remove nil (mapcar #'variant-keyword (adt-variants adt))))
+             (records (remove nil (mapcar #'variant-sym (adt-variants adt)))))
+         (append
+          (list `(deftype ,(adt-sym adt) ()
+                   ',(cond ((null records) `(member ,@keywords))
+                           ((null keywords) (if (cdr records) `(or ,@records) (first records)))
+                           (t `(or (member ,@keywords) ,@records)))))
+          (loop for v in (adt-variants adt)
+                when (variant-sym v)
+                  append (remove nil
+                                 (list (record-form (variant-sym v) (variant-ctor v)
+                                                    (variant-fields v) nil)
+                                       (simplify-key-parameters
+                                        (constructor-form (symbol-name (variant-sym v))
+                                                          (variant-style v) (variant-fields v)
+                                                          (variant-ctor v))))))))))))
+
+(defun adt-registration (adt)
+  "A form that re-creates the compiler's knowledge of ADT when a compiled
+file is loaded into a fresh image."
+  `(register-adt ',(adt-shape adt)))
+
+;;; ------------------------------------------------------------------
+;;; Functions
+
+(defun type-declarations (vars types)
+  "(declare (type ...)) clauses, one per distinct type, like a person would write."
+  (let ((groups '()))
+    (loop for var in vars
+          for ty in types
+          do (let ((cl-type (cl-type ty)))
+               (unless (eq cl-type t)
+                 (let ((group (assoc cl-type groups :test #'equal)))
+                   (if group
+                       (nconc group (list var))
+                       (setf groups (nconc groups (list (list cl-type var)))))))))
+    (when groups
+      `((declare ,@(mapcar (lambda (g) `(type ,@g)) groups))))))
+
+(defun return-cl-type (ty)
+  (let ((ty (prune ty)))
+    (if (member ty '(:unit :never)) t (cl-type ty))))
+
+(defun gen-fn (item sig)
+  "=> the forms defining the function ITEM."
+  (with-codegen-state
+    (let ((plist (cdr item))
+          (name (fsig-sym sig))
+          (vars '()) (wrappers '()) (ignored '()))
+      (setf *fn-block* name)            ; DEFUN's own block serves `return`
+      (when (fsig-self-kind sig)
+        (push (var-sym (info item :self-var)) vars))
+      (loop for (pat nil) in (getf plist :params)
+            do (multiple-value-bind (var wrap ignore) (gen-parameter pat)
+                 (push var vars)
+                 (push wrap wrappers)
+                 (when ignore (push var ignored))))
+      (setf vars (nreverse vars))
+      (let ((forms (or (block-forms (getf plist :body)) (list nil))))
+        (dolist (wrap wrappers) (setf forms (funcall wrap forms)))
+        (list `(declaim (ftype (function ,(mapcar #'cl-type (fsig-all-params sig))
+                                         ,(return-cl-type (fsig-ret sig)))
+                               ,name))
+              `(defun ,name ,vars
+                 ,(fsig-string sig)
+                 ,@(type-declarations vars (fsig-all-params sig))
+                 ,@(when ignored `((declare (ignore ,@ignored))))
+                 ,@(float-safe forms)))))))
+
+;;; ------------------------------------------------------------------
+;;; Constants and statics
+
+(defun gen-global (gvar)
+  "=> (values form referenced-globals calls-functions-p)"
+  (with-codegen-state
+    (let ((value (gen-value (gvar-value gvar))))
+      (values `(defparameter ,(gvar-sym gvar) ,(progn-form (float-safe (list value)))
+                 ,(format nil "~A ~A: ~A" (if (eq (gvar-kind gvar) :const) "const" "static")
+                          (gvar-name gvar) (type-string (gvar-type gvar))))
+              *referenced-globals*
+              *calls-functions*))))
+
+(defun order-globals (entries)
+  "ENTRIES is a list of (gvar form references). Returns the forms, each after
+the globals its initializer reads."
+  (let ((done '()) (result '()))
+    (labels ((visit (entry)
+               (unless (member entry done)
+                 (push entry done)
+                 (dolist (g (third entry))
+                   (let ((dependency (assoc g entries)))
+                     (when dependency (visit dependency))))
+                 (push (second entry) result))))
+      (mapc #'visit entries))
+    (nreverse result)))

@@ -1,0 +1,55 @@
+rust> 3 : i32
+rust> rust> rust> rust> [1, 2, 3, 10] : Vec<i32>
+rust>   ...   ... ; fn add(a: u32, b: u32) -> u32  =>  #'RUST-USER::ADD
+rust> 1 : u32
+rust> fn(u32, u32) -> u32
+rust> impl Iterator<Item = i32>
+rust> (declaim
+ (ftype (function ((unsigned-byte 32) (unsigned-byte 32)) (unsigned-byte 32)) add))
+(defun add (a b)
+  "fn add(a: u32, b: u32) -> u32"
+  (declare (type (unsigned-byte 32) a b))
+  (ldb (byte 32 0) (+ a b)))
+rust>   ... ; struct Point  =>  RUST-USER::POINT
+rust>   ...   ... ; fn Point::norm1(&self) -> i32  =>  #'RUST-USER::POINT.NORM1
+rust> rust> 7 : i32
+rust> Point { x: 3, y: -4 } : Point
+rust> 3
+rust> 3
+rust> (7 POINT)
+rust> rust> thread 'main' panicked:
+called `Option::unwrap()` on a `None` value
+rust> rust> thread 'main' panicked:
+attempt to add with overflow
+rust> thread 'main' panicked:
+index out of bounds: the len is 4 but the index is 10
+rust>   ... rust> 6 : i32
+rust> error: cannot find function `foo` in this scope
+  --> 1:4
+   |
+ 1 | foo(1)
+   |    ^
+rust> error: mismatched types: expected `i32`, found `&str`
+  --> 1:14
+   |
+ 1 | let z: i32 = "nope";
+   |              ^
+rust> struct Point  =>  POINT
+    fn Point::norm1(&self) -> i32  =>  #'POINT.NORM1
+fn add(a: u32, b: u32) -> u32  =>  #'ADD
+let n: u8
+let o: Option<i32>
+let p: Point
+let v: Vec<i32>
+let x: i32
+let y: i32
+rust> (:binary :add (:lit-int 1 nil) (:binary :mul (:path ("x") nil) (:lit-int 2 nil)))
+rust> integer overflow wraps silently in code compiled from now on
+rust> 44 : u8
+rust> integer overflow panics in code compiled from now on
+rust> hello, world!
+rust> (1, "two", 3.0) : (i32, &str, f64)
+rust> ; enum Color  =>  RUST-USER::COLOR
+rust> Red : Color
+rust> unknown command :nonsense -- try :help
+rust> 

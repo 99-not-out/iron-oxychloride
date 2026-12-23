@@ -1,0 +1,47 @@
+Point { x: 3, y: -4 } manhattan 7
+Point { x: 4, y: -3 }
+Point { x: 100, y: -3 } Point { x: 4, y: -3 } false
+Point { x: 12, y: -9 }
+Point { x: 0, y: 0 }
+Point {
+    x: 4,
+    y: -3,
+}
+circle area 12.57
+rect area 12.00
+unit area 1.00
+Rect(Point { x: 0, y: 0 }, Point { x: 3, y: 4 })
+Circle { center: Point { x: 0, y: 0 }, radius: 2.0 }
+true
+East true
+3
+Pair(7, "seven") 7 seven
+Marker
+Line { from: Point { x: 0, y: 0 }, to: Point { x: 1, y: 1 }, label: "diag" }
+Line {
+    from: Point {
+        x: 0,
+        y: 0,
+    },
+    to: Point {
+        x: 1,
+        y: 1,
+    },
+    label: "diag",
+}
+1 1
+eval = -10
+0 -> zero
+2 -> a few
+7 -> several
+-3 -> negative 3
+50 -> many
+I III
+Point { x: 1, y: 2 } Point { x: 10, y: 2 }
+Line { from: Point { x: 99, y: 2 }, to: Point { x: 10, y: 2 }, label: "edited" } Point { x: 1, y: 2 }
+1 two 3 (1, "two", 3.0)
+(11, 0) (11, 2)
+radius 2
+true
+3 2 1 
+exit: 0

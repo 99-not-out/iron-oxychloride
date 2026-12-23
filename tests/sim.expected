@@ -1,0 +1,25 @@
+$293.40
+sold for $38.97
+item 101: wanted 5 but only 3 left
+no item 999
+item 103: wanted 1 but only 0 left
+sold for $73.50
+$180.93 ["hammer", "wrench"]
+Some(("robot", 0))
+true
+Some(Item { id: 100, name: "hammer (sale)", category: Tool, price_cents: 1169, stock: 7 })
+added hammer; added robot; added apple; added wrench; sold 3 x hammer; sold 3 x robot
+[(102, 200), (100, 7), (101, 0), (103, 0)]
+[101, 103] true
+a430d84680aabd0b cbf29ce484222325
+9 61
+15 ('A', 'B') ('B', 'C')
+55 12586269025 1548008755920
+21 1
+[2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59] 17
+[-3, 1, 2, 5, 5, 6, 9] 12
+0 1010 11111111
+["10", "100", "1000", "10000", "100000"]
+2432902008176640000 7
+[30, 7, 4, 42, 23]
+exit: 0

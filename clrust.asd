@@ -1,0 +1,28 @@
+;;;; clrust -- Rust, compiled to Common Lisp.
+;;;; Every Rust fn becomes an ordinary CL function, compiled to native code by SBCL.
+
+(asdf:defsystem "clrust"
+  :description "A Rust front end for Common Lisp: each fn becomes a DEFUN."
+  :version "0.1.0"
+  :license "MIT"
+  :serial t
+  :pathname "src/"
+  :components ((:file "package")
+               (:file "lexer")
+               (:file "runtime")
+               (:file "rt-values")
+               (:file "rt-format")
+               (:file "parser")
+               (:file "parse-expr")
+               (:file "types")
+               (:file "builtins")
+               (:file "typeck")
+               (:file "check-expr")
+               (:file "check-control")
+               (:file "codegen")
+               (:file "gen-expr")
+               (:file "gen-items")
+               (:file "driver")
+               (:file "repl")
+               (:file "emacs")
+               (:file "cli")))

@@ -1,0 +1,57 @@
+[3, 1, 4, 1, 5] len 5 first Some(3) last Some(5)
+14 5
+Some(5) None
+[6, 2, 8, 2, 10]
+[2, 2, 6, 8, 10] contains 8: true
+[10, 8, 6, 2] Some(2)
+[99, 8, 6, 2] removed 10
+[99, 8, 7, 8, 9] Some(8) None
+[9, 8, 7, 8, -1]
+2 [9, 9, 7, 8, -1]
+[1, 4, 9, 16, 25, 36]
+[4, 16, 36, 64, 100]
+385 3628800
+Some(100) Some(4)
+true false
+14
+[4, 3, 2, 1, 0]
+[0, 5, 10, 15]
+[0, 16, 72, 192, 400]
+[5, 20, 45]
+[1, 2, 3, 7, 8]
+[3, 4, 5]
+[1, 2, 3, 4, 5]
+1234
+Some(4) None
+["A", "B", "C"]
+[[1, 2], [3], []] 3
+[[1, 0, 0], [0, 0, 7]]
+[10, 20, 30] [0, 20, 30] 3
+[10, 21, 32]
+15 17
+81
+6
+calls = 2
+[11, 20]
+[0, 100, 200]
+hello, world! 13 HELLO, WORLD!
+Some(7) None
+true true false
+heLLo, worLd!
+"world"
+"padded"
+["a", "b", "", "c"]
+[("the", 3), ("quick", 5), ("brown", 5), ("fox", 3)]
+cba
+true false
+Ok(42) true
+5
+x-y-z ababab
+id-007-     r|l     |  c   |
+hello, world! / hello, world! again
+2
+0:h 1:é 3:l 4:l 5:o 
+["alpha", "bravo", "charlie", "delta"]
+true
+true z 90 Some(7)
+exit: 0

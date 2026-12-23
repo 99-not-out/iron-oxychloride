@@ -1,0 +1,40 @@
+Ok(1234)
+Err(Empty)
+Err(BadDigit('a'))
+Err(TooBig)
+Ok(42) Err(BadDigit('x'))
+true
+Some(6) None
+Some(5) None
+error: cannot divide 1 by zero
+nine thirds = 3
+Some(8) None
+4 0
+true true
+Some(4) None
+Some(9) Some(4)
+5 -1
+Ok(4) Err("nothing")
+8
+None Some(3)
+Some(22)
+Some(22) Some(0)
+0
+[None, Some(0), None]
+4
+Some(("rust", 1))
+Ok(4) Err("boom")
+Err(4)
+true true
+3 0
+Some(3) Some("boom")
+Err("small")
+4
+[Ok(1), Err(BadDigit('x')), Ok(3)]
+4
+Ok(70)
+Err("ada has only 70")
+70
+5 Some(4)
+code 2
+exit: 0

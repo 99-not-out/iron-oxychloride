@@ -1,0 +1,44 @@
+1 + 2
+let x = 5;
+let mut v = vec![1, 2, 3];
+v.push(x * 2);
+v
+fn add(a: u32, b: u32) -> u32 {
+    a.wrapping_add(b)
+}
+add(4294967295, 2)
+:type add
+:type v.iter().map(|n| n * 2)
+:expand add
+#[derive(Debug)]
+struct Point { x: i32, y: i32 }
+impl Point {
+    fn norm1(&self) -> i32 { self.x.abs() + self.y.abs() }
+}
+let p = Point { x: 3, y: -4 };
+p.norm1()
+p
+,(point-x p)
+,(add 1 2)
+:lisp (list (point.norm1 p) (type-of p))
+let o: Option<i32> = None;
+o.unwrap()
+let n: u8 = 200;
+n + 100
+v[10]
+let y = x +
+1;
+y
+foo(1)
+let z: i32 = "nope";
+:env
+:ast 1 + x * 2
+:checks off
+n + 100
+:checks on
+let name = "world"; println!("hello, {name}!");
+(1, "two", 3.0)
+enum Color { Red, Green }
+Color::Red
+:nonsense
+:quit

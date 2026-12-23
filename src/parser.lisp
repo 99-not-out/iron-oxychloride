@@ -1,0 +1,508 @@
+;;;; parser.lisp -- tokens -> s-expression AST (infrastructure, types, patterns, items)
+;;;;
+;;;; The AST is plain lists headed by keywords, e.g.
+;;;;   (:binary :add (:path ("a") nil) (:lit-int 1 nil))
+;;;; so Lisp code (and Lisp macros) can build and take apart Rust code freely.
+;;;; Source locations live in a side table keyed on the node's cons cell.
+
+(in-package :clrust)
+
+(defvar *toks*)
+(defvar *pos*)
+(defvar *no-struct* nil "True while parsing an `if`/`while`/`match` head, where `x {` is not a struct literal.")
+
+(defvar *locs* (make-hash-table :test 'eq :weakness :key :synchronized t)
+  "AST node -> (line . col)")
+
+(defun node-loc (node) (and (consp node) (gethash node *locs*)))
+
+(defun mark (tok node)
+  "Record the location of TOK (a token, or another node) for NODE."
+  (when (consp node)
+    (let ((loc (etypecase tok
+                 (tok (cons (tok-line tok) (tok-col tok)))
+                 (cons (node-loc tok))
+                 (null nil))))
+      (when loc (setf (gethash node *locs*) loc))))
+  node)
+
+(defun rust-error (where fmt &rest args)
+  "Signal a compile error at WHERE: a token, an AST node, or NIL."
+  (let ((loc (etypecase where
+               (tok (cons (tok-line where) (tok-col where)))
+               (cons (node-loc where))
+               (null nil))))
+    (signal-compile-error (car loc) (cdr loc)
+                          (and (typep where 'tok) (eq (tok-kind where) :eof))
+                          (apply #'format nil fmt args))))
+
+;;; ------------------------------------------------------------------
+;;; Token helpers
+
+(defun cur () (svref *toks* *pos*))
+(defun la (&optional (k 1)) (svref *toks* (min (+ *pos* k) (1- (length *toks*)))))
+(defun next () (prog1 (cur) (when (< *pos* (1- (length *toks*))) (incf *pos*))))
+
+(defun tok-is (tok kind &optional val)
+  (and (eq (tok-kind tok) kind) (or (null val) (equal (tok-val tok) val))))
+(defun at-punct (p) (tok-is (cur) :punct p))
+(defun at-kw (k) (tok-is (cur) :kw k))
+(defun at-ident (&optional name) (tok-is (cur) :ident name))
+(defun accept-punct (p) (when (at-punct p) (next)))
+(defun accept-kw (k) (when (at-kw k) (next)))
+
+(defun describe-tok (tok)
+  (case (tok-kind tok)
+    (:eof "end of input")
+    (:str (format nil "string ~S" (tok-val tok)))
+    (:int (format nil "`~D`" (car (tok-val tok))))
+    (:float "a float literal")
+    (:char (format nil "character `~A`" (tok-val tok)))
+    (:lifetime (format nil "`'~A`" (tok-val tok)))
+    (t (format nil "`~A`" (tok-val tok)))))
+
+(defun expect-punct (p)
+  (if (at-punct p) (next) (rust-error (cur) "expected `~A`, found ~A" p (describe-tok (cur)))))
+(defun expect-kw (k)
+  (if (at-kw k) (next) (rust-error (cur) "expected `~A`, found ~A" k (describe-tok (cur)))))
+(defun expect-ident ()
+  (if (at-ident) (tok-val (next))
+      (rust-error (cur) "expected an identifier, found ~A" (describe-tok (cur)))))
+
+(defun expect-close-angle ()
+  "Consume one `>`, splitting `>>`, `>=` and `>>=` when generics close back to back."
+  (let ((tok (cur)))
+    (cond ((at-punct ">") (next))
+          ((at-punct ">>") (setf (tok-val tok) ">"))
+          ((at-punct ">=") (setf (tok-val tok) "="))
+          ((at-punct ">>=") (setf (tok-val tok) ">="))
+          (t (rust-error tok "expected `>`, found ~A" (describe-tok tok))))))
+
+(defmacro comma-list ((close) &body body)
+  "Parse BODY repeatedly, separated by commas, until the punctuation CLOSE (consumed)."
+  `(loop until (accept-punct ,close)
+         collect (prog1 (progn ,@body)
+                   (unless (at-punct ,close) (expect-punct ",")))))
+
+;;; ------------------------------------------------------------------
+;;; Types
+
+(defparameter *primitive-type-names*
+  '("i8" "i16" "i32" "i64" "i128" "isize" "u8" "u16" "u32" "u64" "u128" "usize"
+    "f32" "f64" "bool" "char" "str" "String"))
+
+(defun parse-type ()
+  (let ((tok (cur)))
+    (mark tok
+          (cond
+            ((accept-punct "&")
+             (when (tok-is (cur) :lifetime) (next))
+             (let ((mut (and (accept-kw "mut") t)))
+               (list :t-ref mut (parse-type))))
+            ((accept-punct "&&")
+             (when (tok-is (cur) :lifetime) (next))
+             (let ((mut (and (accept-kw "mut") t)))
+               (list :t-ref nil (list :t-ref mut (parse-type)))))
+            ((accept-punct "(")
+             (let ((elts '()) (trailing nil))
+               (loop until (accept-punct ")")
+                     do (push (parse-type) elts)
+                        (setf trailing (and (accept-punct ",") t))
+                        (unless (or trailing (at-punct ")")) (expect-punct ",")))
+               (if (and (= (length elts) 1) (not trailing))
+                   (first elts)
+                   (list :t-tuple (nreverse elts)))))
+            ((accept-punct "[")
+             (let ((elt (parse-type)))
+               (cond ((accept-punct ";")
+                      (let ((len (parse-expr)))
+                        (expect-punct "]")
+                        (list :t-array elt len)))
+                     (t (expect-punct "]") (list :t-slice elt)))))
+            ((accept-punct "!") (list :t-never))
+            ((at-ident "_") (next) (list :t-infer))
+            ((accept-punct "*") (rust-error tok "raw pointers are not supported; this is a garbage-collected Rust"))
+            ((or (at-kw "dyn") (at-kw "impl")) (next) (parse-type))
+            ((at-kw "fn") (next) (parse-fn-type-tail))
+            ((at-ident)
+             (let ((segs (list (expect-ident))) (args nil))
+               (loop while (and (at-punct "::") (tok-is (la) :ident))
+                     do (next) (push (expect-ident) segs))
+               (setf segs (nreverse segs))
+               (cond ((and (member (car (last segs)) '("Fn" "FnMut" "FnOnce") :test #'string=)
+                           (at-punct "("))
+                      (parse-fn-type-tail))
+                     (t
+                      (when (at-punct "::") (next)) ; Vec::<T> in type position
+                      (when (and (not (member (car (last segs)) *primitive-type-names* :test #'string=))
+                                 (accept-punct "<"))
+                        (loop
+                          (cond ((tok-is (cur) :lifetime) (next))
+                                (t (push (parse-type) args)))
+                          (unless (accept-punct ",") (return)))
+                        (expect-close-angle))
+                      (list :t-path segs (nreverse args))))))
+            (t (rust-error tok "expected a type, found ~A" (describe-tok tok)))))))
+
+(defun parse-fn-type-tail ()
+  (expect-punct "(")
+  (let ((params (comma-list (")") (parse-type)))
+        (ret (if (accept-punct "->") (parse-type) (list :t-tuple nil))))
+    (list :t-fn params ret)))
+
+;;; ------------------------------------------------------------------
+;;; Patterns
+
+(defun parse-pattern ()
+  "pattern ::= simple ('|' simple)*"
+  (accept-punct "|")
+  (let* ((tok (cur)) (first (parse-pattern-1)))
+    (if (at-punct "|")
+        (let ((alts (list first)))
+          (loop while (accept-punct "|") do (push (parse-pattern-1) alts))
+          (mark tok (list :p-or (nreverse alts))))
+        first)))
+
+(defun parse-pattern-literal ()
+  "A literal usable in a pattern, as an expression node."
+  (let ((tok (cur)))
+    (mark tok
+          (cond ((accept-punct "-")
+                 (list :unary :neg (parse-pattern-literal)))
+                ((tok-is tok :int) (next) (list :lit-int (car (tok-val tok)) (cdr (tok-val tok))))
+                ((tok-is tok :float) (next) (list :lit-float (car (tok-val tok)) (cdr (tok-val tok))))
+                ((tok-is tok :char) (next) (list :lit-char (tok-val tok)))
+                ((tok-is tok :str) (next) (list :lit-str (tok-val tok)))
+                ((accept-kw "true") (list :lit-bool t))
+                ((accept-kw "false") (list :lit-bool nil))
+                (t (rust-error tok "expected a literal pattern, found ~A" (describe-tok tok)))))))
+
+(defun pattern-literal-start-p ()
+  (let ((tok (cur)))
+    (or (member (tok-kind tok) '(:int :float :char :str))
+        (at-kw "true") (at-kw "false")
+        (and (at-punct "-") (member (tok-kind (la)) '(:int :float))))))
+
+(defun parse-range-bound ()
+  "One end of a range pattern: a literal, or the path of a constant."
+  (if (and (at-ident) (not (at-ident "_")))
+      (let ((tok (cur)) (segs (list (expect-ident))))
+        (loop while (accept-punct "::") do (push (expect-ident) segs))
+        (mark tok (list :path (nreverse segs) nil)))
+      (parse-pattern-literal)))
+
+(defun parse-range-rest (lo)
+  "What follows the low end LO of a range pattern, if a range it is:
+lo..=hi, lo..hi or lo.. ; NIL otherwise. LO is NIL for ..=hi."
+  (cond ((or (accept-punct "..=") (accept-punct "..."))
+         (list :p-range lo (parse-range-bound) t))
+        ((accept-punct "..")
+         (list :p-range lo
+               (and (or (pattern-literal-start-p) (and (at-ident) (not (at-ident "_"))))
+                    (parse-range-bound))
+               nil))))
+
+(defun parse-pattern-1 ()
+  (let ((tok (cur)))
+    (mark tok
+          (cond
+            ((at-ident "_") (next) (list :p-wild))
+            ((accept-punct "..") (list :p-rest))
+            ((at-punct "..=") (parse-range-rest nil))
+            ((pattern-literal-start-p)
+             (let ((lo (parse-pattern-literal)))
+               (or (parse-range-rest lo) (list :p-lit lo))))
+            ((accept-punct "&")
+             (let ((mut (and (accept-kw "mut") t)))
+               (list :p-ref mut (parse-pattern-1))))
+            ((accept-punct "&&")
+             (list :p-ref nil (list :p-ref nil (parse-pattern-1))))
+            ((accept-punct "(")
+             (let ((elts '()) (trailing nil))
+               (loop until (accept-punct ")")
+                     do (push (parse-pattern) elts)
+                        (setf trailing (and (accept-punct ",") t))
+                        (unless (or trailing (at-punct ")")) (expect-punct ",")))
+               (if (and (= (length elts) 1) (not trailing) (not (eq (car (first elts)) :p-rest)))
+                   (first elts)
+                   (list :p-tuple (nreverse elts)))))
+            ((accept-punct "[")
+             (let ((elts '()))
+               (loop until (accept-punct "]")
+                     do (push (parse-pattern) elts)
+                        (unless (at-punct "]") (expect-punct ",")))
+               (list :p-slice (nreverse elts))))
+            ((or (at-kw "ref") (at-kw "mut"))
+             (let* ((by-ref (and (accept-kw "ref") t))
+                    (mut (and (accept-kw "mut") t))
+                    (name (expect-ident))
+                    (sub (and (accept-punct "@") (parse-pattern-1))))
+               (list :p-bind name (and mut (not by-ref)) (cond ((and by-ref mut) :ref-mut) (by-ref :ref)) sub)))
+            ((at-ident)
+             (let ((segs (list (expect-ident))))
+               (loop while (accept-punct "::") do (push (expect-ident) segs))
+               (setf segs (nreverse segs))
+               (cond ((or (at-punct "..=") (at-punct "...") (at-punct ".."))
+                      ;; a constant as the low end of a range: i32::MIN..=-1
+                      (parse-range-rest (mark tok (list :path segs nil))))
+                     ((accept-punct "(")
+                      (list :p-tuple-struct segs (comma-list (")") (parse-pattern))))
+                     ((and (at-punct "{") (not (and (null (cdr segs)) (lower-case-p (char (car segs) 0)))))
+                      (next)
+                      (let ((fields '()) (rest nil))
+                        (loop until (accept-punct "}")
+                              do (cond ((accept-punct "..") (setf rest t))
+                                       (t (let* ((ftok (cur))
+                                                 (by-ref (and (accept-kw "ref") t))
+                                                 (mut (and (accept-kw "mut") t))
+                                                 (name (if (tok-is (cur) :int)
+                                                           (princ-to-string (car (tok-val (next))))
+                                                           (expect-ident))))
+                                            (push (list name
+                                                        (if (and (not by-ref) (not mut) (accept-punct ":"))
+                                                            (parse-pattern)
+                                                            (mark ftok
+                                                                  (list :p-bind name (and mut (not by-ref))
+                                                                        (cond ((and by-ref mut) :ref-mut) (by-ref :ref))
+                                                                        nil))))
+                                                  fields))))
+                                 (unless (at-punct "}") (expect-punct ",")))
+                        (list :p-struct segs (nreverse fields) rest)))
+                     ((cdr segs) (list :p-path segs))
+                     ((accept-punct "@") (list :p-bind (car segs) nil nil (parse-pattern-1)))
+                     (t (list :p-bind (car segs) nil nil nil)))))
+            (t (rust-error tok "expected a pattern, found ~A" (describe-tok tok)))))))
+
+;;; ------------------------------------------------------------------
+;;; Items
+
+(defun parse-attributes ()
+  "Parse any #[...] attributes; each becomes a list of the words inside,
+e.g. #[derive(Debug, Clone)] => (\"derive\" \"Debug\" \"Clone\")."
+  (let ((attrs '()))
+    (loop while (and (at-punct "#") (or (tok-is (la) :punct "[")
+                                        (and (tok-is (la) :punct "!") (tok-is (la 2) :punct "["))))
+          do (next)
+             (accept-punct "!")
+             (expect-punct "[")
+             (let ((depth 1) (words '()))
+               (loop
+                 (let ((tok (next)))
+                   (cond ((tok-is tok :eof) (rust-error tok "unterminated attribute"))
+                         ((tok-is tok :punct "[") (incf depth))
+                         ((tok-is tok :punct "]") (when (zerop (decf depth)) (return)))
+                         ((member (tok-kind tok) '(:ident :str :kw)) (push (tok-val tok) words)))))
+               (push (nreverse words) attrs)))
+    (nreverse attrs)))
+
+(defun attr-named (attrs name)
+  (find name attrs :key #'first :test #'equal))
+
+(defun skip-generics-if-lifetimes ()
+  "Accept `<'a, 'b>` (and ignore it); real generics are rejected."
+  (when (at-punct "<")
+    (let ((tok (next)))
+      (loop
+        (cond ((tok-is (cur) :lifetime) (next) (accept-punct ","))
+              ((accept-punct ">") (return))
+              (t (rust-error tok "generics are not supported yet (only lifetimes, which are ignored)")))))))
+
+(defun item-start-p ()
+  (or (some-kw '("fn" "struct" "enum" "impl" "const" "static" "extern" "use" "mod" "trait" "type" "pub"))
+      (and (at-ident "macro_rules") (tok-is (la) :punct "!"))
+      (and (at-kw "unsafe") (or (tok-is (la) :kw "fn") (tok-is (la) :kw "impl") (tok-is (la) :kw "extern")))
+      (and (at-punct "#") (or (tok-is (la) :punct "[") (tok-is (la) :punct "!")))))
+
+(defun some-kw (kws) (cl:some #'at-kw kws))
+
+(defun parse-item ()
+  (let* ((attrs (parse-attributes))
+         (tok (cur))
+         (pub (when (accept-kw "pub")
+                (when (accept-punct "(")  ; pub(crate)
+                  (loop until (accept-punct ")") do (next)))
+                t)))
+    (accept-kw "unsafe")
+    (mark tok
+          (cond
+            ((at-kw "fn") (parse-fn attrs pub))
+            ((at-kw "struct") (parse-struct attrs pub))
+            ((at-kw "enum") (parse-enum attrs pub))
+            ((at-kw "impl") (parse-impl))
+            ((at-kw "const") (next) (parse-const-tail :const attrs pub nil))
+            ((at-kw "static")
+             (next)
+             (parse-const-tail :static attrs pub (and (accept-kw "mut") t)))
+            ((at-kw "extern") (parse-extern))
+            ((at-kw "use")
+             (loop until (or (at-punct ";") (tok-is (cur) :eof)) do (next))
+             (expect-punct ";")
+             (list :use))
+            ((at-kw "type")
+             (next)
+             (let ((name (expect-ident)))
+               (expect-punct "=")
+               (let ((ty (parse-type)))
+                 (expect-punct ";")
+                 (list :type-alias :name name :type ty))))
+            ((at-kw "mod") (rust-error tok "modules are not supported yet; keep everything in one crate"))
+            ((at-kw "trait") (rust-error tok "traits are not supported yet"))
+            ((at-ident "macro_rules")
+             (rust-error tok "`macro_rules!` is not supported; a macro here is written in Lisp, with rust:define-rust-macro"))
+            (t (rust-error tok "expected an item (fn, struct, enum, impl, ...), found ~A"
+                           (describe-tok tok)))))))
+
+(defun parse-params ()
+  "Parse a parenthesised parameter list. Returns (values params self-kind)."
+  (expect-punct "(")
+  (let ((self-kind nil) (params '()))
+    ;; self forms: self, mut self, &self, &mut self, &'a self
+    (let ((save *pos*))
+      (cond ((and (at-ident "self") (not (tok-is (la) :punct ":"))) (next) (setf self-kind :value))
+            ((and (at-kw "mut") (tok-is (la) :ident "self")) (next) (next) (setf self-kind :value))
+            ((at-punct "&")
+             (next)
+             (when (tok-is (cur) :lifetime) (next))
+             (let ((mut (accept-kw "mut")))
+               (if (at-ident "self")
+                   (progn (next) (setf self-kind (if mut :mut :ref)))
+                   (setf *pos* save)))))
+      (when self-kind
+        (when (accept-punct ":") (parse-type))
+        (unless (at-punct ")") (expect-punct ","))))
+    (loop until (accept-punct ")")
+          do (let ((pat (parse-pattern-1)))
+               (expect-punct ":")
+               (push (list pat (parse-type)) params))
+             (unless (at-punct ")") (expect-punct ",")))
+    (values (nreverse params) self-kind)))
+
+(defun parse-fn (attrs pub &key signature-only)
+  (expect-kw "fn")
+  (let ((name (expect-ident)))
+    (skip-generics-if-lifetimes)
+    (multiple-value-bind (params self-kind) (parse-params)
+      (let ((ret (and (accept-punct "->") (parse-type))))
+        (when (at-kw "where") (rust-error (cur) "where clauses are not supported yet"))
+        (let ((body (cond (signature-only (expect-punct ";") nil)
+                          (t (parse-block)))))
+          (list :fn :name name :params params :ret ret :body body
+                    :self self-kind :pub pub :attrs attrs))))))
+
+(defun parse-field-list ()
+  "After `{`: name: Type, ...  => ((name type pub) ...)"
+  (comma-list ("}")
+    (parse-attributes)
+    (let ((pub (and (accept-kw "pub") (progn (when (accept-punct "(") (loop until (accept-punct ")") do (next))) t)))
+          (name (expect-ident)))
+      (expect-punct ":")
+      (list name (parse-type) pub))))
+
+(defun parse-tuple-fields ()
+  "After `(`: Type, ... => ((\"0\" type pub) ...)"
+  (let ((i -1))
+    (comma-list (")")
+      (parse-attributes)
+      (let ((pub (and (accept-kw "pub") t)))
+        (list (princ-to-string (incf i)) (parse-type) pub)))))
+
+(defun parse-struct (attrs pub)
+  (expect-kw "struct")
+  (let ((name (expect-ident)))
+    (skip-generics-if-lifetimes)
+    (cond ((accept-punct ";")
+           (list :struct :name name :style :unit :fields nil :pub pub :attrs attrs))
+          ((accept-punct "(")
+           (let ((fields (parse-tuple-fields)))
+             (expect-punct ";")
+             (list :struct :name name :style :tuple :fields fields :pub pub :attrs attrs)))
+          (t (expect-punct "{")
+             (list :struct :name name :style :named :fields (parse-field-list) :pub pub :attrs attrs)))))
+
+(defun parse-enum (attrs pub)
+  (expect-kw "enum")
+  (let ((name (expect-ident)))
+    (skip-generics-if-lifetimes)
+    (expect-punct "{")
+    (let ((variants
+            (comma-list ("}")
+              (parse-attributes)
+              (let ((vname (expect-ident)))
+                (cond ((accept-punct "(")
+                       (list :name vname :style :tuple :fields (parse-tuple-fields)))
+                      ((accept-punct "{")
+                       (list :name vname :style :named :fields (parse-field-list)))
+                      ((accept-punct "=")
+                       (list :name vname :style :unit :fields nil :disc (parse-expr)))
+                      (t (list :name vname :style :unit :fields nil)))))))
+      (list :enum :name name :variants variants :pub pub :attrs attrs))))
+
+(defun parse-impl ()
+  (expect-kw "impl")
+  (skip-generics-if-lifetimes)
+  (let ((tok (cur)) (ty (parse-type)))
+    (when (at-kw "for")
+      (rust-error tok "`impl Trait for Type` is not supported yet (no traits); use an inherent `impl Type { ... }`"))
+    (expect-punct "{")
+    (let ((items '()))
+      (loop until (accept-punct "}")
+            do (let* ((attrs (parse-attributes))
+                      (itok (cur))
+                      (pub (and (accept-kw "pub")
+                                (progn (when (accept-punct "(") (loop until (accept-punct ")") do (next))) t))))
+                 (accept-kw "unsafe")
+                 (push (mark itok
+                             (cond ((at-kw "fn") (parse-fn attrs pub))
+                                   ((accept-kw "const") (parse-const-tail :const attrs pub nil))
+                                   (t (rust-error itok "expected `fn` or `const` in impl block, found ~A"
+                                                  (describe-tok itok)))))
+                       items)))
+      (list :impl :type ty :items (nreverse items)))))
+
+(defun parse-const-tail (kind attrs pub mut)
+  (let ((name (expect-ident)))
+    (expect-punct ":")
+    (let ((ty (parse-type)))
+      (expect-punct "=")
+      (let ((value (parse-expr)))
+        (expect-punct ";")
+        (list kind :name name :type ty :value value :pub pub :mut mut :attrs attrs)))))
+
+(defun parse-extern ()
+  (expect-kw "extern")
+  (let ((abi-tok (cur)))
+    (unless (and (tok-is abi-tok :str) (string-equal (tok-val abi-tok) "Lisp"))
+      (rust-error abi-tok "only `extern \"Lisp\"` blocks are supported (there is no C here, only Lisp)"))
+    (next)
+    (expect-punct "{")
+    (let ((fns '()))
+      (loop until (accept-punct "}")
+            do (let ((attrs (parse-attributes)) (tok (cur)))
+                 (accept-kw "pub")
+                 (push (mark tok (parse-fn attrs nil :signature-only t)) fns)))
+      (list :extern-lisp :fns (nreverse fns)))))
+
+;;; ------------------------------------------------------------------
+;;; Entry points
+
+(defun call-with-tokens (src thunk)
+  (let* ((*source-text* src) (*toks* (tokenize src)) (*pos* 0) (*no-struct* nil))
+    (funcall thunk)))
+
+(defun parse-program (src)
+  "Parse SRC as a sequence of items. Returns a list of item nodes."
+  (call-with-tokens src
+    (lambda () (loop until (tok-is (cur) :eof) collect (parse-item)))))
+
+(defun parse-repl-input (src)
+  "Parse SRC as REPL input: any mix of items and statements, with an optional
+trailing expression. Returns (values items statements tail-expression)."
+  (call-with-tokens src
+    (lambda ()
+      (let ((items '()) (stmts '()) (tail nil))
+        (loop until (tok-is (cur) :eof)
+              do (cond ((item-start-p) (push (parse-item) items))
+                       (t (multiple-value-bind (stmt is-tail) (parse-statement t)
+                            (cond (is-tail (setf tail stmt))
+                                  (stmt (push stmt stmts)))))))
+        (values (nreverse items) (nreverse stmts) tail)))))

@@ -1,0 +1,59 @@
+"42" -> Ok(42)
+"-42" -> Ok(-42)
+"+42" -> Ok(42)
+" 42" -> Err(ParseIntError { kind: InvalidDigit }) "invalid digit found in string"
+"42 " -> Err(ParseIntError { kind: InvalidDigit }) "invalid digit found in string"
+"" -> Err(ParseIntError { kind: Empty }) "cannot parse integer from empty string"
+"-" -> Err(ParseIntError { kind: InvalidDigit }) "invalid digit found in string"
+"+" -> Err(ParseIntError { kind: InvalidDigit }) "invalid digit found in string"
+"4_2" -> Err(ParseIntError { kind: InvalidDigit }) "invalid digit found in string"
+"12a" -> Err(ParseIntError { kind: InvalidDigit }) "invalid digit found in string"
+"2147483647" -> Ok(2147483647)
+"2147483648" -> Err(ParseIntError { kind: PosOverflow }) "number too large to fit in target type"
+"-2147483648" -> Ok(-2147483648)
+"-2147483649" -> Err(ParseIntError { kind: NegOverflow }) "number too small to fit in target type"
+"0x10" -> Err(ParseIntError { kind: InvalidDigit }) "invalid digit found in string"
+"007" -> Ok(7)
+"٣" -> Err(ParseIntError { kind: InvalidDigit }) "invalid digit found in string"
+"255" -> Ok(255)
+"256" -> Err(ParseIntError { kind: PosOverflow }) "number too large to fit in target type"
+"-1" -> Err(ParseIntError { kind: InvalidDigit }) "invalid digit found in string"
+"-0" -> Err(ParseIntError { kind: InvalidDigit }) "invalid digit found in string"
+"+0" -> Ok(0)
+"0" -> Ok(0)
+"1.5" -> Ok(1.5)
+"-0.0" -> Ok(-0.0)
+".5" -> Ok(0.5)
+"5." -> Ok(5.0)
+"1e3" -> Ok(1000.0)
+"1E-2" -> Ok(0.01)
+"1.e2" -> Ok(100.0)
+"+7" -> Ok(7.0)
+"inf" -> Ok(inf)
+"-Infinity" -> Ok(-inf)
+"NaN" -> Ok(NaN)
+"" -> Err(ParseFloatError { kind: Empty }) "cannot parse float from empty string"
+"." -> Err(ParseFloatError { kind: Invalid }) "invalid float literal"
+"e5" -> Err(ParseFloatError { kind: Invalid }) "invalid float literal"
+"1e" -> Err(ParseFloatError { kind: Invalid }) "invalid float literal"
+"1.5.2" -> Err(ParseFloatError { kind: Invalid }) "invalid float literal"
+" 1.5" -> Err(ParseFloatError { kind: Invalid }) "invalid float literal"
+"1e400" -> Ok(inf)
+"1e-400" -> Ok(0.0)
+"0.1" -> Ok(0.1)
+"123456789012345678901234567890" -> Ok(1.2345678901234568e29)
+"4.9e-324" -> Ok(5e-324)
+"1.7976931348623157e308" -> Ok(1.7976931348623157e308)
+"1.8e308" -> Ok(inf)
+"0x1p3" -> Err(ParseFloatError { kind: Invalid }) "invalid float literal"
+"1_000.0" -> Err(ParseFloatError { kind: Invalid }) "invalid float literal"
+"--1" -> Err(ParseFloatError { kind: Invalid }) "invalid float literal"
+Ok(8080) Err("invalid digit found in string") Err("number too large to fit in target type")
+Ok(42) Err(ParseIntError { kind: InvalidDigit })
+ParseIntError {
+    kind: InvalidDigit,
+}
+0.1 16777216
+[Ok(1), Ok(2), Err(ParseIntError { kind: InvalidDigit }), Err(ParseIntError { kind: PosOverflow })]
+6
+exit: 0

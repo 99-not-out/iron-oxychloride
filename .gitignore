@@ -1,0 +1,12 @@
+# the saved compiler image, its build log and the prompt's history
+build/
+# what bin/clrust-emacs installs and generates
+emacs/elpa/
+emacs/swank-fasl/
+emacs/fasl/
+emacs/auto-save-list/
+emacs/slime-history.eld
+emacs/custom.el
+*.fasl
+# local Claude Code settings
+.claude/settings.local.json

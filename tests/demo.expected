@@ -1,0 +1,18 @@
+add(1, 2) = 3
+add(u32::MAX, 2) = 1
+fib(30) = 832040
+collatz_steps(27) = 111
+Point { x: 3, y: -4 } is 7 blocks from home
+after the walk back: Point { x: 0, y: 0 }, home again: true
+a circle of radius 1.5 around (0, 0)     area   7.07
+a 4x2.5 box at (1, 1)                    area  10.00
+a dot at (7, 7)                          area   0.00
+total area 17.069
+Some(3) None
+Ok(45)
+Err("`three` is not a number")
+ports: 8523
+average: 6
+15 primes below 50: [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47]
+odd squares: [1, 9, 25, 49, 81]
+exit: 0

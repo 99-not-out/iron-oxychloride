@@ -1,0 +1,25 @@
+[7, 50, 0, 20, 10, 100] total 187
+negative zero even small odd odd 
+origin
+on an axis at 3
+on an axis at -2
+diagonal 4
+(1, 2)
+None Some((7, 7)) Some((1, 3))
+Some((1, 3)) None
+Some(("width", 80)) None None
+(9232, 111)
+Config { name: "base", retries: 3, verbose: false, ratio: 0.5 }
+Config { name: "loud", retries: 3, verbose: true, ratio: 0.5 } false
+loud 3
+got 3
+6
+3 20 10 1 
+23
+shadowed
+10
+1 two 3 4 5 two
+3
+error: bad (3 bytes)
+9 true
+exit: 0

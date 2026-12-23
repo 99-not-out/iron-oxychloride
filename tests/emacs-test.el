@@ -1,0 +1,163 @@
+;;; emacs-test.el --- drive clrust.el through a real SLIME session  -*- lexical-binding: t -*-
+
+;; Run by tests/emacs.sh:
+;;
+;;     emacs --batch --init-directory=emacs -l emacs/init.el -l tests/emacs-test.el
+;;
+;; Starts SBCL the way bin/clrust-emacs does, then calls the editor commands
+;; on examples/demo.rs and checks what they report.
+
+(require 'cl-lib)
+
+(defvar clrust-test-messages nil "Everything `message' has said, newest first.")
+(defvar clrust-test-failures 0)
+
+(advice-add 'message :before
+            (lambda (format-string &rest args)
+              (when format-string
+                (push (apply #'format-message format-string args) clrust-test-messages))))
+
+(defun clrust-test-wait (what predicate &optional seconds)
+  "Wait until PREDICATE returns true; fail the run after SECONDS (default 60)."
+  (let ((deadline (+ (float-time) (or seconds 60))) value)
+    (while (and (not (setq value (funcall predicate))) (< (float-time) deadline))
+      (accept-process-output nil 0.05))
+    (unless value
+      (princ (format "TIMED OUT waiting for %s\n" what))
+      (kill-emacs 1))
+    value))
+
+(defun clrust-test-said (regexp)
+  "The latest message matching REGEXP, if any."
+  (cl-find-if (lambda (m) (string-match-p regexp m)) clrust-test-messages))
+
+(defmacro clrust-test-command (description regexp &rest body)
+  "Run BODY, an editor command, and check that it reports something matching REGEXP."
+  (declare (indent 2))
+  `(progn
+     (setq clrust-test-messages nil)
+     ,@body
+     (clrust-test-wait ,description (lambda () (clrust-test-said ,regexp)))
+     (princ (format "ok   %s\n" ,description))))
+
+(defun clrust-test-check (description value)
+  (princ (format "%s %s\n" (if value "ok  " "FAIL") description))
+  (unless value (cl-incf clrust-test-failures)))
+
+(defun clrust-test-goto (text)
+  (goto-char (point-min))
+  (search-forward text))
+
+;;; ------------------------------------------------------------------
+
+(clrust-demo-configure)
+(clrust-slime)
+(clrust-test-wait "the Lisp to start and SLIME to connect" #'slime-connected-p 180)
+(clrust-test-check "connected, and the REPL is in the Rust package"
+                   (equal (slime-lisp-package) "RUST-USER"))
+
+(find-file (expand-file-name "examples/demo.rs" clrust-home))
+(clrust-test-check "a .rs file gets rust-mode and clrust-mode"
+                   (and (derived-mode-p 'rust-mode) clrust-mode))
+
+(clrust-test-command "C-c C-k compiles the buffer" "demo.rs: [0-9]+ definitions compiled into RUST-USER"
+  (clrust-compile-buffer))
+(clrust-test-check "Lisp can call the Rust: (add 4294967295 2) => 1"
+                   (equal (slime-eval '(rust-user::add 4294967295 2)) 1))
+(clrust-test-check "a struct from Lisp: (point.manhattan (make-point ...) ...) => 7"
+                   (equal (slime-eval '(rust-user::point.manhattan
+                                        (rust-user::make-point :x 1 :y 2)
+                                        (rust-user::make-point :x 4 :y 6)))
+                          7))
+
+(clrust-test-goto "fib(n - 1)")
+(clrust-test-command "C-c C-c compiles the item at the cursor" "fn fib(n: u64) -> u64  =>  #'RUST-USER::FIB"
+  (clrust-compile-defun))
+
+(clrust-test-command "C-c C-e evaluates Rust" "^55 : u64"
+  (clrust-eval "fib(10)"))
+
+(clrust-expand)
+(clrust-test-wait "C-c RET to show the Lisp"
+                  (lambda ()
+                    (let ((buffer (get-buffer "*clrust lisp*")))
+                      (and buffer
+                           (with-current-buffer buffer
+                             (string-match-p "(defun fib (n)" (buffer-string)))))))
+(princ "ok   C-c RET shows the generated Lisp\n")
+
+(clrust-test-command "C-c C-t traces" "fib is traced"
+  (clrust-toggle-trace))
+(clrust-test-command "C-c C-t again untraces" "fib is no longer traced"
+  (clrust-toggle-trace))
+
+(clrust-disassemble)
+(clrust-test-wait "C-c M-d to disassemble"
+                  (lambda ()
+                    (let ((buffer (get-buffer "*clrust disassembly*")))
+                      (and buffer
+                           (with-current-buffer buffer
+                             (string-match-p "disassembly for RUST-USER::FIB" (buffer-string)))))))
+(princ "ok   C-c M-d shows machine code\n")
+
+(clrust-test-goto "self.x - other.x")
+(clrust-call-defun)
+(clrust-test-wait "C-c C-y to start a call in the REPL"
+                  (lambda ()
+                    (with-current-buffer (slime-output-buffer)
+                      (string-match-p "(point\\.manhattan \\'" (buffer-string)))))
+(princ "ok   C-c C-y starts (point.manhattan in the REPL\n")
+(with-current-buffer (slime-output-buffer) (slime-repl-kill-input))
+
+(with-current-buffer (get-file-buffer (expand-file-name "examples/demo.rs" clrust-home))
+  (clrust-test-command "C-c C-r runs main" "main returned"
+    (clrust-run-main))
+  (clrust-test-wait "main's output in the REPL"
+                    (lambda ()
+                      (with-current-buffer (slime-output-buffer)
+                        (string-match-p "fib(30) = 832040" (buffer-string)))))
+  (princ "ok   main's output arrives in the REPL\n"))
+
+;; a compile error: reported, and the cursor put on it
+(with-temp-buffer
+  (insert "fn fine() -> i32 { 1 }\n\nfn broken(a: i32) -> i32 {\n    a + nothing\n}\n")
+  (rust-mode)
+  (clrust-mode 1)
+  (goto-char (point-max))
+  (clrust-test-command "a compile error is reported" "error: cannot find value `nothing` in this scope"
+    (clrust-compile-defun))
+  (clrust-test-check "and the cursor is on it"
+                     (looking-at-p "nothing")))
+
+;; a panic lands in the SLIME debugger, restarts and all
+(slime-eval-async '(rust-user::total-ports "8080" "http"))
+(let ((debugger (clrust-test-wait "the debugger"
+                                  (lambda ()
+                                    (cl-find-if (lambda (b) (string-prefix-p "*sldb" (buffer-name b)))
+                                                (buffer-list))))))
+  (with-current-buffer debugger
+    (clrust-test-wait "the debugger to fill in" (lambda () (> (buffer-size) 0)))
+    (let ((text (buffer-string)))
+      (clrust-test-check "a panic opens the SLIME debugger with Rust's message"
+                         (string-match-p "called `Result::unwrap()` on an `Err` value: ParseIntError { kind: InvalidDigit }"
+                                         text))
+      (clrust-test-check "which offers to supply a value and carry on"
+                         (string-match-p "\\[USE-VALUE\\] Supply a value" text))
+      (clrust-test-check "and shows the Rust functions on the stack"
+                         (and (string-match-p "(PARSE-PORT \"http\")" text)
+                              (string-match-p "(TOTAL-PORTS \"8080\" \"http\")" text))))
+    (sldb-quit))
+  (clrust-test-wait "the debugger to close" (lambda () (not (buffer-live-p debugger))))
+  (princ "ok   quitting the debugger returns to the editor\n"))
+
+(clrust-test-check "the Lisp is still there afterwards"
+                   (equal (slime-eval '(rust-user::fib 20)) 6765))
+
+(slime-quit-lisp)
+(clrust-test-wait "the Lisp to exit" (lambda () (not (slime-connected-p))) 20)
+(princ (format "%s\n" (if (zerop clrust-test-failures)
+                          "emacs: all checks passed"
+                        (format "emacs: %d check(s) FAILED" clrust-test-failures))))
+(kill-emacs (if (zerop clrust-test-failures) 0 1))
+
+;;; emacs-test.el ends here

@@ -1,0 +1,636 @@
+;;;; check-control.lisp -- type-checking aggregates, control flow, closures,
+;;;; macros and format strings; plus the entry points for bodies
+
+(in-package :clrust)
+
+;;; ------------------------------------------------------------------
+;;; Aggregates
+
+(defcheck (:tuple elements)
+  (let* ((x (and expected (prune expected)))
+         (hints (and (eq (type-head x) :tuple) (= (length (cdr x)) (length elements)) (cdr x))))
+    (tuple-type (loop for e in elements
+                      for i from 0
+                      collect (check-expr e nil (nth i hints))))))
+
+(defun element-hint (expected heads)
+  (let ((x (and expected (prune expected))))
+    (if (member (type-head x) heads) (second x) (fresh))))
+
+(defcheck (:array elements)
+  (let ((elt (element-hint expected '(:array :slice))))
+    (dolist (e elements) (check-expr e elt))
+    (list :array elt (length elements))))
+
+(defcheck (:array-repeat element count)
+  (let ((elt (element-hint expected '(:array :slice))))
+    (check-expr element elt)
+    (list :array elt (const-usize count))))
+
+(defcheck (:vec-repeat element count)
+  (let ((elt (element-hint expected '(:vec))))
+    (check-expr element elt)
+    (check-expr count :usize)
+    (list :vec elt)))
+
+(defcheck (:struct-lit segs fields base)
+  (multiple-value-bind (adt variant) (resolve-adt-path segs node)
+    (unless adt (rust-error node "cannot find struct or variant `~{~A~^::~}` in this scope" segs))
+    (let ((defs (if variant (variant-fields variant) (adt-fields adt)))
+          (ty (list :adt (adt-sym adt)))
+          (seen '()))
+      (loop for (fname value) in fields
+            do (let ((def (find fname defs :key #'field-name :test #'string=)))
+                 (unless def
+                   (rust-error value "`~{~A~^::~}` has no field named `~A`" segs fname))
+                 (when (member fname seen :test #'string=)
+                   (rust-error value "field `~A` specified more than once" fname))
+                 (push fname seen)
+                 (check-expr value (field-type def))))
+      (if base
+          (check-expr base ty)
+          (let ((missing (remove-if (lambda (d) (member (field-name d) seen :test #'string=)) defs)))
+            (when missing
+              (rust-error node "missing field~P ~{`~A`~^, ~} in initializer of `~{~A~^::~}`"
+                          (length missing) (mapcar #'field-name missing) segs))))
+      (setf (info node :adt) adt (info node :variant) variant)
+      ty)))
+
+(defcheck (:range lo hi inclusive)
+  (let ((ty (fresh :int)))
+    (unless lo (rust-error node "a range used as a value needs a starting point"))
+    (check-expr lo ty)
+    (when hi (check-expr hi ty))
+    (list :iter ty)))
+
+(defcheck (:cast operand syn)
+  (let ((target (resolve-type syn))
+        (source (check-expr operand)))
+    (defer
+      (let ((s (prune source)) (dst (prune target)))
+        (unless (or (and (or (int-type-p s) (float-type-p s)) (or (int-type-p dst) (float-type-p dst)))
+                    (and (member s '(:char :bool)) (int-type-p dst))
+                    (and (eq s :u8) (eq dst :char))
+                    (and (adt-of s) (eq (adt-kind (adt-of s)) :enum) (int-type-p dst)
+                         (every #'variant-keyword (adt-variants (adt-of s))))
+                    (equal (resolve s) (resolve dst)))
+          (rust-error node "cannot cast `~A` as `~A`" (type-string s) (type-string dst)))))
+    target))
+
+(defcheck (:try operand)
+  (let ((ty (prune (check-expr operand)))
+        (ret (and *fn-ret* (prune *fn-ret*))))
+    (unless ret (rust-error node "the `?` operator can only be used inside a function"))
+    (case (type-head ty)
+      (:result
+       (unless (unify ret (list :result (fresh) (third ty)))
+         (rust-error node "`?` on a `~A` needs the function to return `Result<_, ~A>`, but it returns `~A`"
+                     (type-string ty) (type-string (third ty)) (type-string ret)))
+       (setf (info node :kind) :result)
+       (second ty))
+      (:option
+       (unless (unify ret (list :option (fresh)))
+         (rust-error node "`?` on an `Option` needs the function to return `Option<_>`, but it returns `~A`"
+                     (type-string ret)))
+       (setf (info node :kind) :option)
+       (second ty))
+      (t (rust-error node "the `?` operator can only be applied to `Result` or `Option`, not `~A`"
+                     (type-string ty))))))
+
+;;; ------------------------------------------------------------------
+;;; Blocks and branches
+
+(defcheck (:block stmts tail)
+  (with-scope (check-block-contents stmts tail expected)))
+
+(defun join-types (node types expected)
+  "The common type of several branches."
+  (cond ((every (lambda (ty) (eq (prune ty) :never)) types) :never)
+        (expected expected)
+        (t (let ((result nil))
+             (dolist (ty types result)
+               (let ((ty (prune ty)))
+                 (cond ((eq ty :never))
+                       ((null result) (setf result ty))
+                       ((unify result ty))
+                       (t (rust-error node "branches have incompatible types: `~A` and `~A`"
+                                      (type-string result) (type-string ty))))))))))
+
+(defun check-branches (node then else expected)
+  (cond (else (join-types node (list (check-expr then expected) (check-expr else expected)) expected))
+        (t (check-expr then :unit) :unit)))
+
+(defcheck (:if condition then else)
+  (check-expr condition :bool)
+  (check-branches node then else expected))
+
+(defcheck (:if-let pat scrutinee then else)
+  (let ((ty (check-expr scrutinee)))
+    (cond (else
+           (join-types node
+                       (list (with-scope (check-pattern pat ty) (check-expr then expected))
+                             (check-expr else expected))
+                       expected))
+          (t (with-scope (check-pattern pat ty) (check-expr then :unit))
+             :unit))))
+
+;;; exhaustiveness: definite omissions only
+
+(defun pattern-heads (pat)
+  "The constructors PAT can match at top level: a list of names, or :ANY."
+  (case (car pat)
+    (:p-wild :any)
+    (:p-bind (cond ((info pat :as-path) (pattern-heads (info pat :as-path)))
+                   ((fourth (cdr pat)) (pattern-heads (fourth (cdr pat))))
+                   (t :any)))
+    (:p-ref (pattern-heads (third pat)))
+    (:p-or (let ((heads '()))
+             (dolist (alt (second pat) heads)
+               (let ((h (pattern-heads alt)))
+                 (if (eq h :any) (return :any) (setf heads (append h heads)))))))
+    (:p-lit (let ((lit (second pat)))
+              (and (eq (car lit) :lit-bool) (list (if (second lit) "true" "false")))))
+    ((:p-path :p-tuple-struct :p-struct)
+     (case (info pat :kind)
+       (:variant (list (variant-name (info pat :variant))))
+       (:none (list "None")) (:some (list "Some")) (:ok (list "Ok")) (:err (list "Err"))
+       ((:struct :unit-struct) :any)
+       (t nil)))
+    (:p-tuple (if (every (lambda (p) (eq (pattern-heads p) :any)) (second pat)) :any nil))
+    (t nil)))
+
+(defun irrefutable-p (pat)
+  "Does PAT match every value of its type?"
+  (case (car pat)
+    ((:p-wild :p-rest) t)
+    (:p-bind (cond ((info pat :as-path) (irrefutable-p (info pat :as-path)))
+                   ((fourth (cdr pat)) (irrefutable-p (fourth (cdr pat))))
+                   (t t)))
+    (:p-ref (irrefutable-p (third pat)))
+    (:p-tuple (every #'irrefutable-p (second pat)))
+    (:p-slice (and (every #'irrefutable-p (second pat))
+                   ;; an array has one length; a slice needs `[..]` to match them all
+                   (or (info pat :array)
+                       (and (info pat :rest) (= (length (second pat)) 1)))))
+    (:p-tuple-struct (and (eq (info pat :kind) :struct) (every #'irrefutable-p (third pat))))
+    (:p-struct (and (eq (info pat :kind) :struct)
+                    (every (lambda (f) (irrefutable-p (second f))) (third pat))))
+    (:p-path (eq (info pat :kind) :unit-struct))
+    (t nil)))
+
+(defun covered-heads (pat)
+  "The constructors PAT covers completely -- every value built with one of
+them matches. :ANY if PAT matches everything."
+  (if (irrefutable-p pat)
+      :any
+      (case (car pat)
+        (:p-bind (cond ((info pat :as-path) (covered-heads (info pat :as-path)))
+                       ((fourth (cdr pat)) (covered-heads (fourth (cdr pat))))))
+        (:p-ref (covered-heads (third pat)))
+        (:p-or (let ((heads '()))
+                 (dolist (alt (second pat) heads)
+                   (let ((h (covered-heads alt)))
+                     (if (eq h :any) (return :any) (setf heads (append h heads)))))))
+        (:p-lit (let ((lit (second pat)))
+                  (and (eq (car lit) :lit-bool) (list (if (second lit) "true" "false")))))
+        (:p-path (case (info pat :kind)
+                   (:variant (list (variant-name (info pat :variant))))
+                   (:none (list "None"))))
+        (:p-tuple-struct
+         (and (every #'irrefutable-p (third pat))
+              (case (info pat :kind)
+                (:variant (list (variant-name (info pat :variant))))
+                (:some (list "Some")) (:ok (list "Ok")) (:err (list "Err")))))
+        (:p-struct
+         (and (eq (info pat :kind) :variant)
+              (every (lambda (f) (irrefutable-p (second f))) (third pat))
+              (list (variant-name (info pat :variant)))))
+        (t nil))))
+
+(defun slice-lengths (pat)
+  "The lengths the slice pattern PAT matches whatever the elements are:
+(:exactly n), (:at-least n), or NIL when it also looks at the elements."
+  (case (car pat)
+    (:p-ref (slice-lengths (third pat)))
+    (:p-slice
+     (and (every #'irrefutable-p (second pat))
+          (if (info pat :rest)
+              (list :at-least (1- (length (second pat))))
+              (list :exactly (length (second pat))))))))
+
+(defun check-slice-exhaustive (node arms)
+  "For a match on a slice: do the arms cover every length?"
+  (let ((exact '()) (open nil) (pure t))
+    (loop for (pat guard) in arms
+          do (let ((lengths (and (not guard) (slice-lengths pat))))
+               (case (first lengths)
+                 (:exactly (push (second lengths) exact))
+                 (:at-least (setf open (if open (min open (second lengths)) (second lengths))))
+                 (t (setf pure nil)))))
+    (let ((missing (if open
+                       (loop for n below open unless (member n exact) collect n)
+                       (list (if exact (1+ (reduce #'max exact)) 0)))))
+      (cond ((and open (null missing)) (setf (info node :exhaustive) t))
+            (pure
+             (rust-error node "non-exhaustive patterns: `&[~{~A~^, ~}]` not covered"
+                         (append (loop repeat (first missing) collect "_")
+                                 (unless open (list "..")))))))))
+
+(defun check-exhaustive (node scrutinee-type arms)
+  "Reject a match that certainly misses a case. Also notes, for the code
+generator, when the arms provably cover everything."
+  (let* ((ty (peel scrutinee-type))
+         (all (cond ((eq ty :bool) '("true" "false"))
+                    ((eq (type-head ty) :option) '("None" "Some"))
+                    ((eq (type-head ty) :result) '("Ok" "Err"))
+                    ((and (adt-of ty) (eq (adt-kind (adt-of ty)) :enum))
+                     (mapcar #'variant-name (adt-variants (adt-of ty))))))
+         (mentioned '()) (covered '()))
+    (loop for (pat guard) in arms
+          do (let ((heads (pattern-heads pat)))
+               (when (listp heads) (setf mentioned (append heads mentioned)))
+               (unless guard
+                 (when (eq heads :any) (setf mentioned (append all mentioned)))
+                 (let ((full (covered-heads pat)))
+                   (cond ((eq full :any)
+                          (setf (info node :exhaustive) t)
+                          (return-from check-exhaustive))
+                         (t (setf covered (append full covered))))))))
+    (when (member (type-head ty) '(:slice :vec))
+      (check-slice-exhaustive node arms))
+    (when all
+      (let ((missing (remove-if (lambda (name) (member name mentioned :test #'string=)) all)))
+        (when missing
+          (rust-error node "non-exhaustive patterns: ~{`~A`~^, ~} not covered" missing)))
+      (when (every (lambda (name) (member name covered :test #'string=)) all)
+        (setf (info node :exhaustive) t)))))
+
+(defcheck (:match scrutinee arms)
+  (let ((ty (check-expr scrutinee)) (types '()))
+    (loop for (pat guard body) in arms
+          do (with-scope
+               (check-pattern pat ty)
+               (when guard (check-expr guard :bool))
+               (push (check-expr body expected) types)))
+    (check-exhaustive node ty arms)
+    (join-types node (nreverse types) expected)))
+
+(defcheck (:matches scrutinee pat guard)
+  (let ((ty (check-expr scrutinee)))
+    (with-scope
+      (check-pattern pat ty)
+      (when guard (check-expr guard :bool))))
+  :bool)
+
+;;; ------------------------------------------------------------------
+;;; Loops
+
+(defmacro with-loop ((node label kind &optional result) &body body)
+  `(let* ((lp (make-lp :label ,label :kind ,kind :result ,result))
+          (*loops* (cons lp *loops*)))
+     (setf (info ,node :lp) lp)
+     ,@body))
+
+(defcheck (:loop body label)
+  (with-loop (node label :loop (fresh))
+    (check-expr body :unit)
+    (if (zerop (lp-breaks lp)) :never (lp-result lp))))
+
+(defcheck (:while condition body label)
+  (check-expr condition :bool)
+  (with-loop (node label :while)
+    (check-expr body :unit))
+  :unit)
+
+(defcheck (:while-let pat scrutinee body label)
+  (let ((ty (check-expr scrutinee)))
+    (with-scope
+      (check-pattern pat ty)
+      (with-loop (node label :while)
+        (check-expr body :unit))))
+  :unit)
+
+(defun check-iterable (node iter)
+  "Check the expression after `in`; returns the item type and notes how to loop."
+  (flet ((how (kind) (setf (info node :iter) kind)))
+    (cond
+      ((eq (car iter) :range)
+       (destructuring-bind (lo hi inclusive) (cdr iter)
+         (declare (ignore inclusive))
+         (let ((ty (fresh :int)))
+           (unless lo (rust-error iter "a `for` range needs a starting point"))
+           (check-expr lo ty)
+           (when hi (check-expr hi ty))
+           (setf (ty-of iter) (list :iter ty))
+           (how :range)
+           ty)))
+      (t
+       (let ((ty (prune (check-expr iter))))
+         (case (type-head ty)
+           (:iter (how :iter) (second ty))
+           ((:vec :array :slice) (how :vec) (second ty))
+           (:ref
+            (let ((inner (prune (third ty))))
+              (cond ((member (type-head inner) '(:vec :array :slice))
+                     (how (if (second ty) :vec-mut :vec))
+                     (list :ref (second ty) (second inner)))
+                    ((eq (type-head inner) :iter) (how :iter) (second inner))
+                    (t (rust-error iter "`~A` is not an iterator" (type-string ty))))))
+           (t (rust-error iter "`~A` is not an iterator~:[~;; try `.chars()`~]"
+                          (type-string ty) (member (peel ty) '(:str :string))))))))))
+
+(defcheck (:for pat iter body label)
+  (let ((item (check-iterable node iter)))
+    (with-scope
+      (check-pattern pat item)
+      (with-loop (node label :for)
+        (check-expr body :unit))))
+  :unit)
+
+(defcheck (:labeled-block label body)
+  (with-loop (node label :block (fresh))
+    (let ((ty (check-expr body expected)))
+      (if (zerop (lp-breaks lp))
+          ty
+          (progn (coerce-to node ty (lp-result lp)) (lp-result lp))))))
+
+(defun find-loop (node label)
+  (or (if label
+          (find label *loops* :key #'lp-label :test #'equal)
+          (find :block *loops* :key #'lp-kind :test-not #'eq))
+      (if label
+          (rust-error node "use of undeclared label `'~A`" label)
+          (rust-error node "`break` or `continue` outside of a loop"))))
+
+(defcheck (:break label value)
+  (let ((lp (find-loop node label)))
+    (incf (lp-breaks lp))
+    (setf (info node :lp) lp)
+    (cond (value
+           (unless (lp-result lp)
+             (rust-error node "can only `break` with a value inside `loop` or a labeled block"))
+           (check-expr value (lp-result lp)))
+          ((lp-result lp) (must-unify node (lp-result lp) :unit)))
+    :never))
+
+(defcheck (:continue label)
+  (let ((lp (find-loop node label)))
+    (when (eq (lp-kind lp) :block)
+      (rust-error node "`continue` cannot target a labeled block"))
+    (setf (info node :lp) lp))
+  :never)
+
+(defcheck (:return value)
+  (unless *fn-ret* (rust-error node "`return` outside of a function"))
+  (if value
+      (check-expr value *fn-ret*)
+      (must-unify node *fn-ret* :unit))
+  :never)
+
+;;; ------------------------------------------------------------------
+;;; Closures
+
+(defcheck (:closure params ret body)
+  (let* ((x (and expected (peel expected)))
+         (hints (and (eq (type-head x) :fn) (= (length (second x)) (length params)) x))
+         (param-types (loop for (nil syn) in params
+                            for i from 0
+                            collect (cond (syn (resolve-type syn))
+                                          (hints (nth i (second hints)))
+                                          (t (fresh)))))
+         (ret-type (cond (ret (resolve-type ret))
+                         (hints (third hints))
+                         (t (fresh)))))
+    (with-scope
+      (loop for (pat nil) in params
+            for ty in param-types
+            do (check-pattern pat ty))
+      (let ((*fn-ret* ret-type) (*loops* nil))
+        (check-expr body ret-type)))
+    (list :fn param-types ret-type)))
+
+;;; ------------------------------------------------------------------
+;;; Format strings: println!("{:>8.2} {name:?}", x)
+
+(defun parse-format-spec (node spec)
+  "The part after the colon in {arg:spec}. Returns a plist."
+  (let ((i 0) (n (length spec)) (result '()))
+    (flet ((peek (&optional (k 0)) (and (< (+ i k) n) (char spec (+ i k))))
+           (put (key value) (setf (getf result key) value)))
+      (let ((aligns '((#\< . :left) (#\^ . :center) (#\> . :right))))
+        (cond ((and (peek 1) (assoc (peek 1) aligns))
+               (put :fill (peek)) (put :align (cdr (assoc (peek 1) aligns))) (incf i 2))
+              ((and (peek) (assoc (peek) aligns))
+               (put :align (cdr (assoc (peek) aligns))) (incf i))))
+      (when (eql (peek) #\+) (put :plus t) (incf i))
+      (when (eql (peek) #\-) (incf i))
+      (when (eql (peek) #\#) (put :alternate t) (incf i))
+      (when (and (eql (peek) #\0) (peek 1) (digit-char-p (peek 1))) (put :zero t) (incf i))
+      (flet ((digits ()
+               (let ((start i))
+                 (loop while (and (peek) (digit-char-p (peek))) do (incf i))
+                 (and (> i start) (parse-integer spec :start start :end i)))))
+        (let ((width (digits))) (when width (put :width width)))
+        (when (eql (peek) #\.)
+          (incf i)
+          (put :precision (or (digits) (rust-error node "unsupported format precision in `{:~A}`" spec)))))
+      (let ((kind (subseq spec i)))
+        (put :kind (string-case kind
+                     ("" :display)
+                     ("?" (if (getf result :alternate) :pretty-debug :debug))
+                     ("x" :hex) ("X" :upper-hex) ("b" :binary) ("o" :octal)
+                     ("e" :exp) ("E" :upper-exp)
+                     (t (rust-error node "unknown format trait `~A` in `{:~A}`" kind spec))))))
+    result))
+
+(defun parse-format-string (node string)
+  "=> a list of literal strings and (:arg which spec) entries, where WHICH is
+:next, a position, or a name."
+  (let ((pieces '()) (text (make-string-output-stream)) (i 0) (n (length string)))
+    (flet ((flush ()
+             (let ((s (get-output-stream-string text)))
+               (when (plusp (length s)) (push s pieces)))))
+      (loop while (< i n)
+            do (let ((c (char string i)))
+                 (cond ((and (char= c #\{) (< (1+ i) n) (char= (char string (1+ i)) #\{))
+                        (write-char #\{ text) (incf i 2))
+                       ((and (char= c #\}) (< (1+ i) n) (char= (char string (1+ i)) #\}))
+                        (write-char #\} text) (incf i 2))
+                       ((char= c #\{)
+                        (let ((close (position #\} string :start i)))
+                          (unless close (rust-error node "invalid format string: expected `}` but the string ended"))
+                          (let* ((inside (subseq string (1+ i) close))
+                                 (colon (position #\: inside))
+                                 (arg (string-trim " " (subseq inside 0 (or colon (length inside)))))
+                                 (spec (if colon (subseq inside (1+ colon)) "")))
+                            (flush)
+                            (push (list :arg
+                                        (cond ((string= arg "") :next)
+                                              ((every #'digit-char-p arg) (parse-integer arg))
+                                              (t arg))
+                                        (parse-format-spec node spec))
+                                  pieces)
+                            (setf i (1+ close)))))
+                       ((char= c #\})
+                        (rust-error node "invalid format string: unmatched `}` (write `}}` for a literal brace)"))
+                       (t (write-char c text) (incf i)))))
+      (flush))
+    (nreverse pieces)))
+
+(defun check-format (node args)
+  "Check the arguments of a formatting macro; records the pieces for codegen."
+  (unless (and args (eq (car (first args)) :lit-str))
+    (rust-error node "the format string must be a string literal"))
+  (let* ((pieces (parse-format-string (first args) (second (first args))))
+         (positional '()) (named '()) (used '()) (next 0))
+    (dolist (arg (rest args))
+      (if (and (eq (car arg) :assign) (eq (car (second arg)) :path) (null (cdr (second (second arg)))))
+          (push (cons (first (second (second arg))) (third arg)) named)
+          (push arg positional)))
+    (setf positional (nreverse positional))
+    (let ((resolved
+            (loop for piece in pieces
+                  collect
+                  (if (stringp piece)
+                      piece
+                      (destructuring-bind (which spec) (cdr piece)
+                        (let ((expr
+                                (cond ((eq which :next)
+                                       (or (nth (prog1 next (incf next)) positional)
+                                           (rust-error node "the format string wants more arguments than were given")))
+                                      ((integerp which)
+                                       (or (nth which positional)
+                                           (rust-error node "invalid reference to positional argument ~D" which)))
+                                      ((cdr (assoc which named :test #'string=)))
+                                      (t ;; {name}: capture a variable in scope
+                                       (let ((path (list :path (list which) nil)))
+                                         (setf (gethash path *locs*) (node-loc node))
+                                         (push (cons which path) named)
+                                         path)))))
+                          (unless (member expr used)
+                            (check-expr expr)
+                            (push expr used))
+                          (let ((kind (getf spec :kind)) (ty (ty-of expr)))
+                            (defer
+                              (let ((ty (peel ty)))
+                                (case kind
+                                  (:display
+                                   (unless (displayable-p ty)
+                                     (rust-error expr "`~A` doesn't implement `Display`; try `{:?}` instead"
+                                                 (type-string ty))))
+                                  ((:debug :pretty-debug) (known-type expr))
+                                  ((:hex :upper-hex :binary :octal)
+                                   (unless (int-type-p ty)
+                                     (rust-error expr "`~A` cannot be formatted as hex, binary or octal"
+                                                 (type-string ty))))
+                                  ((:exp :upper-exp)
+                                   (unless (numeric-type-p ty)
+                                     (rust-error expr "`~A` cannot be formatted with `{:e}`" (type-string ty))))))))
+                          (list :arg expr spec)))))))
+      (dolist (arg positional)
+        (unless (member arg used) (rust-error arg "argument never used in the format string")))
+      (setf (info node :format) resolved))))
+
+;;; ------------------------------------------------------------------
+;;; Macros
+
+(defvar *rust-macros* (make-hash-table :test 'equal)
+  "User macros: name -> function from argument ASTs to an AST.")
+
+(defcheck (:macro name args &optional texts)
+  (string-case name
+    (("println" "print" "eprintln" "eprint")
+     (when args (check-format node args))
+     :unit)
+    ("format" (check-format node args) :string)
+    (("panic" "unreachable" "todo" "unimplemented")
+     (when args (check-format node args))
+     :never)
+    (("assert" "debug_assert")
+     (unless args (rust-error node "`~A!` needs a condition" name))
+     (check-expr (first args) :bool)
+     (when (rest args)
+       (setf (info node :message) (list :macro "format" (rest args)))
+       (check-expr (info node :message)))
+     :unit)
+    (("assert_eq" "assert_ne" "debug_assert_eq" "debug_assert_ne")
+     (unless (>= (length args) 2) (rust-error node "`~A!` needs two values to compare" name))
+     (let* ((left (peel (check-expr (first args))))
+            (right (peel (check-expr (second args) nil left))))
+       (unless (or (and (member left '(:str :string)) (member right '(:str :string)))
+                   (unify left right))
+         (rust-error node "mismatched types: cannot compare `~A` with `~A`"
+                     (type-string left) (type-string right)))
+       (defer (known-type (first args)))
+       (when (cddr args)
+         (setf (info node :message) (list :macro "format" (cddr args)))
+         (check-expr (info node :message))))
+     :unit)
+    ("vec"
+     (let ((elt (element-hint expected '(:vec))))
+       (dolist (a args) (check-expr a elt))
+       (list :vec elt)))
+    ("dbg"
+     (unless (= (length args) 1) (rust-error node "`dbg!` takes exactly one argument"))
+     (let ((ty (check-expr (first args) nil expected)))
+       (defer (known-type (first args)))
+       ty))
+    ("lisp"
+     (unless (and args (eq (car (first args)) :lit-str))
+       (rust-error node "`lisp!` takes a string of Lisp code, as in lisp!(\"(random 10)\")"))
+     (let ((ty (fresh)))
+       (when expected (unify ty expected))
+       (defer (when (tv-p (prune ty)) (unify ty :unit)))
+       ty))
+    (t
+     (let ((expander (gethash name *rust-macros*)))
+       (unless expander (rust-error node "cannot find macro `~A!` in this scope" name))
+       (let ((expansion (handler-case (apply expander args)
+                          (rust-compile-error (e) (error e))
+                          (error (e) (rust-error node "macro `~A!` failed: ~A" name e)))))
+         (when (stringp expansion)
+           (setf expansion (call-with-tokens expansion #'parse-expr)))
+         ;; whatever the macro built is reported at the place it was called from
+         (let ((loc (node-loc node)))
+           (labels ((relocate (x)
+                      (when (consp x)
+                        (when (keywordp (car x)) (setf (gethash x *locs*) loc))
+                        (loop for tail on x while (consp tail) do (relocate (car tail))))))
+             (when loc (relocate expansion))))
+         (setf (info node :expansion) expansion)
+         (check-expr expansion expected))))))
+
+;;; ------------------------------------------------------------------
+;;; Entry points: a function body, a global's initializer, REPL statements
+
+(defmacro with-inference (&body body)
+  `(let ((*tvs* nil) (*deferred* nil) (*int-literals* nil) (*loops* nil)
+         (*scope* nil) (*or-vars* nil) (*repl-level* nil) (*fn-ret* nil) (*self-type* nil))
+     ,@body))
+
+(defun check-fn (item sig)
+  (with-inference
+    (let ((plist (cdr item)))
+      (setf *fn-ret* (fsig-ret sig)
+            *self-type* (fsig-self-type sig))
+      (when (fsig-self-kind sig)
+        (setf (info item :self-var) (bind-var "self" (first (fsig-all-params sig)) t)))
+      (loop for (pat nil) in (getf plist :params)
+            for ty in (fsig-params sig)
+            do (check-pattern pat ty))
+      (check-expr (getf plist :body) *fn-ret*)
+      (finish-inference))))
+
+(defun check-global (gvar &optional self-type)
+  (with-inference
+    (setf *self-type* self-type)
+    (check-expr (gvar-value gvar) (gvar-type gvar))
+    (finish-inference)))
+
+(defun check-repl (stmts tail)
+  "Check statements typed at the rust> prompt. Returns (values type new-vars)."
+  (with-inference
+    (let ((*repl-level* :top) (*new-repl-vars* nil))
+      (let ((ty (check-block-contents stmts tail nil)))
+        (finish-inference)
+        (values (if tail (known-type tail ty) ty) *new-repl-vars*)))))

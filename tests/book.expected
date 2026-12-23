@@ -1,0 +1,30 @@
+1 + 2 * 3 = 7
+(1 + 2) * 3 = 9
+10 / 4 - 1 = 1.5
+2 * (3 + 4) * 5 = 70
+1 / 0 -> DivideByZero
+2 + -> Empty
+(1 + 2 -> Unbalanced
+3 $ 4 -> BadChar('$')
+1.5.2 + 1 -> BadNumber("1.5.2")
+10: too small
+90: too big
+42: you win
+Less Greater Some(Equal)
+Greater true
+Greater Greater
+7 apple
+1500 true false
+40x60
+100 -1
+"hello" "single"
+212.0 -40.0
+[0, 1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89]
+1. alice   93.00
+2. dave    88.25
+3. bob     71.50
+4. carol   71.50
+Some("alice") 81.062
+[(3, "the"), (1, "quick"), (1, "over")]
+quick tqbfjotldte TQBFJOTLDTE
+exit: 0

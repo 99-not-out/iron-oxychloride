@@ -1,0 +1,794 @@
+;;;; runtime.lisp -- what compiled Rust code calls at run time
+
+(in-package :clrust)
+
+;;; ------------------------------------------------------------------
+;;; Panics are conditions. Conditions have restarts. Rust never had it so good.
+
+(define-condition rust-panic (error)
+  ((message :initarg :message :reader panic-message))
+  (:report (lambda (c s)
+             (format s "thread '~A' panicked:~%~A"
+                     (let ((thread sb-thread:*current-thread*))
+                       (if (eq thread (sb-thread:main-thread))
+                           "main"
+                           (or (sb-thread:thread-name thread) "<unnamed>")))
+                     (panic-message c)))))
+
+(defun read-value ()
+  "Interactive part of a USE-VALUE restart: read a Lisp form and evaluate it."
+  (format *query-io* "~&Enter a Lisp form to evaluate and use: ")
+  (finish-output *query-io*)
+  (list (cl:eval (read *query-io*))))
+
+(defun panic (message &rest format-args)
+  "Signal a Rust panic. Callable from Lisp: (rust:panic \"oh no: ~A\" x)."
+  (restart-case (error 'rust-panic :message (if format-args
+                                                (apply #'format nil message format-args)
+                                                message))
+    (continue ()
+      :report "Ignore the panic and carry on."
+      nil)
+    (use-value (value)
+      :report "Supply a value for the panicking expression to return."
+      :interactive read-value
+      value)))
+
+(defun recoverable-panic (message type what)
+  "Panic, offering to continue with a user-supplied value of Lisp type TYPE."
+  (loop
+    (let ((value (restart-case (error 'rust-panic :message message)
+                   (use-value (value)
+                     :report (lambda (s) (format s "Supply a value to use instead~@[ (~A)~]." what))
+                     :interactive read-value
+                     value))))
+      (when (typep value type) (return value))
+      (format *query-io* "~&~S is not of type ~S. Try again.~%" value type))))
+
+;;; ------------------------------------------------------------------
+;;; Option and Result.  None is the keyword :NONE.
+
+(defstruct (some (:constructor some (value)) (:copier nil)) value)
+(defstruct (ok (:constructor ok (value)) (:copier nil)) value)
+(defstruct (err (:constructor err (value)) (:copier nil)) value)
+
+(declaim (inline unwrap))
+(defun unwrap (opt &optional (type t))
+  (if (some-p opt)
+      (some-value opt)
+      (recoverable-panic "called `Option::unwrap()` on a `None` value" type "in place of the None")))
+
+(defun expect (opt message &optional (type t))
+  (if (some-p opt) (some-value opt) (recoverable-panic message type "in place of the None")))
+
+(defun unwrap-result (res debug-fn &optional (type t))
+  (if (ok-p res)
+      (ok-value res)
+      (recoverable-panic (format nil "called `Result::unwrap()` on an `Err` value: ~A"
+                                 (funcall debug-fn (err-value res)))
+                         type "in place of the Err")))
+
+(defun expect-result (res message debug-fn &optional (type t))
+  (if (ok-p res)
+      (ok-value res)
+      (recoverable-panic (format nil "~A: ~A" message (funcall debug-fn (err-value res)))
+                         type "in place of the Err")))
+
+(defun unwrap-err (res debug-fn)
+  (if (err-p res)
+      (err-value res)
+      (recoverable-panic (format nil "called `Result::unwrap_err()` on an `Ok` value: ~A"
+                                 (funcall debug-fn (ok-value res)))
+                         t "in place of the Ok")))
+
+;;; ------------------------------------------------------------------
+;;; Locatives: what `&mut x` becomes when x is not a heap object with identity
+;;; (an integer, a bool, an enum...).  A pair of closures over the place.
+
+(defstruct (loc (:constructor make-loc (getter setter)) (:copier nil))
+  (getter nil :type function)
+  (setter nil :type function))
+
+(defmethod print-object ((l loc) stream)
+  (print-unreadable-object (l stream)
+    (format stream "&mut ~S" (ignore-errors (funcall (loc-getter l))))))
+
+(defmacro locative (place)
+  "A first-class mutable reference to PLACE (any SETF-able form)."
+  (let ((v (gensym "V")))
+    `(make-loc (lambda () ,place) (lambda (,v) (setf ,place ,v)))))
+
+(declaim (inline loc-value (setf loc-value)))
+(defun loc-value (l) (funcall (loc-getter l)))
+(defun (setf loc-value) (value l) (funcall (loc-setter l) value) value)
+
+;;; ------------------------------------------------------------------
+;;; Integers.  Debug-build semantics: overflow panics -- with a WRAP restart
+;;; that carries on with what a release build would have computed.
+
+(defun wrap-int (value bits signed)
+  (let ((m (ldb (byte bits 0) value)))
+    (if (and signed (logbitp (1- bits) m)) (- m (ash 1 bits)) m)))
+
+(defun int-rotate (value n bits signed)
+  "VALUE rotated left by N bits (right, when N is negative) in a BITS-bit word."
+  (let ((x (ldb (byte bits 0) value)) (n (mod n bits)))
+    (wrap-int (logior (ash x n) (ash x (- n bits))) bits signed)))
+
+(defun int-swap-bytes (value bits signed)
+  (let ((x (ldb (byte bits 0) value)) (result 0))
+    (dotimes (i (floor bits 8))
+      (setf result (logior (ash result 8) (ldb (byte 8 (* 8 i)) x))))
+    (wrap-int result bits signed)))
+
+(defun int-reverse-bits (value bits signed)
+  (let ((x (ldb (byte bits 0) value)) (result 0))
+    (dotimes (i bits)
+      (setf result (logior (ash result 1) (ldb (byte 1 i) x))))
+    (wrap-int result bits signed)))
+
+(defmacro wrap-signed (bits form)
+  `(sb-c::mask-signed-field ,bits ,form))
+
+(defun arith-overflow (what value bits signed)
+  (restart-case (error 'rust-panic :message (format nil "attempt to ~A with overflow" what))
+    (wrap ()
+      :report (lambda (s) (format s "Wrap around, as a release build would (giving ~D)."
+                                  (wrap-int value bits signed)))
+      (wrap-int value bits signed))
+    (use-value (v)
+      :report "Supply a value to use instead."
+      :interactive read-value
+      v)))
+
+(defun divide-by-zero (what)
+  (recoverable-panic (format nil "attempt to ~A by zero"
+                             (if (string= what "divide") "divide" "calculate the remainder with a divisor of zero"))
+                     'integer "as the result"))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun int-symbol (type-name suffix)
+    (intern (format nil "~A~A" type-name suffix) :clrust)))
+
+(defmacro define-int-ops (name bits signed)
+  (let* ((type (if signed `(signed-byte ,bits) `(unsigned-byte ,bits)))
+         (min (if signed (- (ash 1 (1- bits))) 0)))
+    (flet ((op (suffix) (int-symbol name suffix)))
+      `(progn
+         (declaim (inline ,(op "+") ,(op "-") ,(op "*") ,(op "/") ,(op "-REM") ,(op "-NEG")
+                          ,(op "<<") ,(op ">>")))
+         (defun ,(op "+") (a b)
+           (declare (type ,type a b))
+           (let ((r (+ a b)))
+             (if (typep r ',type) r (arith-overflow "add" r ,bits ,signed))))
+         (defun ,(op "-") (a b)
+           (declare (type ,type a b))
+           (let ((r (- a b)))
+             (if (typep r ',type) r (arith-overflow "subtract" r ,bits ,signed))))
+         (defun ,(op "*") (a b)
+           (declare (type ,type a b))
+           (let ((r (* a b)))
+             (if (typep r ',type) r (arith-overflow "multiply" r ,bits ,signed))))
+         (defun ,(op "/") (a b)
+           (declare (type ,type a b))
+           (cond ((zerop b) (divide-by-zero "divide"))
+                 ,@(when signed
+                     `(((and (= b -1) (= a ,min)) (arith-overflow "divide" ,(- min) ,bits t))))
+                 (t (values (truncate a b)))))
+         (defun ,(op "-REM") (a b)
+           (declare (type ,type a b))
+           (cond ((zerop b) (divide-by-zero "rem"))
+                 ,@(when signed
+                     `(((and (= b -1) (= a ,min)) (arith-overflow "calculate the remainder" 0 ,bits t))))
+                 (t (rem a b))))
+         (defun ,(op "-NEG") (a)
+           (declare (type ,type a))
+           (let ((r (- a)))
+             (if (typep r ',type) r (arith-overflow "negate" r ,bits ,signed))))
+         (defun ,(op "<<") (a n)
+           (declare (type ,type a) (type integer n))
+           (if (< -1 n ,bits)
+               (wrap-int (ash a n) ,bits ,signed)
+               (arith-overflow "shift left" 0 ,bits ,signed)))
+         (defun ,(op ">>") (a n)
+           (declare (type ,type a) (type integer n))
+           (if (< -1 n ,bits)
+               (ash a (- n))
+               (arith-overflow "shift right" 0 ,bits ,signed)))))))
+
+(define-int-ops "I8" 8 t)     (define-int-ops "U8" 8 nil)
+(define-int-ops "I16" 16 t)   (define-int-ops "U16" 16 nil)
+(define-int-ops "I32" 32 t)   (define-int-ops "U32" 32 nil)
+(define-int-ops "I64" 64 t)   (define-int-ops "U64" 64 nil)
+(define-int-ops "I128" 128 t) (define-int-ops "U128" 128 nil)
+(define-int-ops "ISIZE" 64 t) (define-int-ops "USIZE" 64 nil)
+
+(defun int-pow (base exp bits signed)
+  (let ((r (expt base exp)))
+    (if (= r (wrap-int r bits signed)) r (arith-overflow "multiply" r bits signed))))
+
+(defun saturate (value bits signed)
+  (let ((lo (if signed (- (ash 1 (1- bits))) 0))
+        (hi (if signed (1- (ash 1 (1- bits))) (1- (ash 1 bits)))))
+    (max lo (min hi value))))
+
+(defun checked (value bits signed)
+  "Some(value) if it fits, else None."
+  (if (= value (wrap-int value bits signed)) (some value) :none))
+
+(defun float-to-int (x bits signed)
+  "Rust `as` semantics: truncate toward zero, saturate, NaN becomes 0."
+  (cond ((sb-ext:float-nan-p x) 0)
+        ((sb-ext:float-infinity-p x) (saturate (if (plusp x) (ash 1 200) (- (ash 1 200))) bits signed))
+        (t (saturate (truncate x) bits signed))))
+
+;;; ------------------------------------------------------------------
+;;; Strings.  A Rust `String` is an adjustable Lisp string with a fill
+;;; pointer; a `&str` is any Lisp string.
+
+(defun new-string (&optional (capacity 16))
+  (make-array (max capacity 1) :element-type 'character :adjustable t :fill-pointer 0))
+
+(defun to-string (s)
+  "An owned, growable copy of the string S."
+  (let ((r (make-array (max 8 (length s)) :element-type 'character :adjustable t
+                                          :fill-pointer (length s))))
+    (replace r s)
+    r))
+
+(defmacro with-rust-floats (&body body)
+  "Run BODY with IEEE semantics, as Rust has them: float operations never
+trap, so 1.0/0.0 is inf and 0.0/0.0 is NaN."
+  `(sb-int:with-float-traps-masked (:overflow :invalid :divide-by-zero :inexact)
+     ,@body))
+
+(defmacro fmt (control &rest args)
+  "format!(): FORMAT into a fresh Rust String."
+  (let ((s (gensym "S")) (out (gensym "OUT")))
+    `(let ((,s (new-string)))
+       (with-output-to-string (,out ,s) (format ,out ,control ,@args))
+       ,s)))
+
+(defun push-str (s x)
+  (declare (type string s x))
+  (loop for c across x do (vector-push-extend c s))
+  nil)
+
+(defun str-concat (a b)
+  "String + &str: consumes (reuses) A."
+  (push-str a b)
+  a)
+
+(declaim (inline char-width))
+(defun char-width (c)
+  "How many bytes C takes in UTF-8."
+  (let ((code (char-code c)))
+    (cond ((< code #x80) 1) ((< code #x800) 2) ((< code #x10000) 3) (t 4))))
+
+(defun str-len (s)
+  "Length in UTF-8 bytes, as Rust counts."
+  (declare (type string s))
+  (let ((n 0))
+    (declare (type fixnum n))
+    (loop for c across s do (incf n (char-width c)))
+    n))
+
+;;; Rust indexes strings by byte; Lisp by character. Positions cross the
+;;; boundary through these two.
+
+(defun byte-offset (s char-index)
+  "The byte offset of the character at CHAR-INDEX."
+  (declare (type string s))
+  (let ((n 0))
+    (dotimes (i char-index n)
+      (incf n (char-width (char s i))))))
+
+(defun char-index (s offset)
+  "The index of the character that starts at byte OFFSET of S; the length of
+S for the offset just past its end."
+  (declare (type string s))
+  (let ((n 0))
+    (dotimes (i (length s) (length s))
+      (when (= n offset) (return i))
+      (let ((width (char-width (char s i))))
+        (when (> (+ n width) offset)
+          (panic (format nil "byte index ~D is not a char boundary; it is inside ~S (bytes ~D..~D) of `~A`"
+                         offset (char s i) n (+ n width) s)))
+        (incf n width)))))
+
+(defun str-slice (s start end)
+  (let* ((len (str-len s))
+         (start (or start 0))
+         (end (or end len)))
+    (unless (<= 0 start end len)
+      (panic (format nil "byte index ~D is out of bounds of `~A`"
+                     (if (<= 0 start len) end start) s)))
+    (if (= len (length s))              ; all ASCII: bytes are characters
+        (subseq s start end)
+        (subseq s (char-index s start) (char-index s end)))))
+
+;;; Rust's char predicates follow Unicode properties, and so do these.
+
+(declaim (inline whitespace-p))
+(defun whitespace-p (c) (and (sb-unicode:whitespace-p c) t))
+(defun char-alphabetic-p (c) (and (sb-unicode:alphabetic-p c) t))
+(defun char-numeric-p (c) (and (member (sb-unicode:general-category c) '(:nd :nl :no)) t))
+(defun char-alphanumeric-p (c) (or (char-alphabetic-p c) (char-numeric-p c)))
+(defun char-uppercase-p (c) (and (sb-unicode:uppercase-p c) t))
+(defun char-lowercase-p (c) (and (sb-unicode:lowercase-p c) t))
+(defun char-control-p (c) (eq (sb-unicode:general-category c) :cc))
+(defun char-ascii-upcase (c) (if (char<= #\a c #\z) (char-upcase c) c))
+(defun char-ascii-downcase (c) (if (char<= #\A c #\Z) (char-downcase c) c))
+(defun char-upcase-list (c) (coerce (sb-unicode:uppercase (string c)) 'list))
+(defun char-downcase-list (c) (coerce (sb-unicode:lowercase (string c)) 'list))
+
+(defun str-trim (s) (string-trim-if #'whitespace-p s t t))
+(defun str-trim-start (s) (string-trim-if #'whitespace-p s t nil))
+(defun str-trim-end (s) (string-trim-if #'whitespace-p s nil t))
+
+(defun string-trim-if (predicate s left right)
+  (let* ((start (if left (or (position-if-not predicate s) (length s)) 0))
+         (end (if right
+                  (let ((last (position-if-not predicate s :from-end t)))
+                    (if last (1+ last) start))
+                  (length s))))
+    (subseq s start (max start end))))
+
+;;; A Rust string pattern is a char, a &str, a closure on chars, or a
+;;; slice of chars.
+
+(defun match-at (s pattern i)
+  "Where a match of PATTERN that starts at index I of S ends, or NIL."
+  (declare (type string s) (type fixnum i))
+  (flet ((one (test) (and (< i (length s)) (funcall test (char s i)) (1+ i))))
+    (declare (inline one))
+    (etypecase pattern
+      (character (one (lambda (c) (char= c pattern))))
+      (string (let ((end (+ i (length pattern))))
+                (and (<= end (length s)) (string= s pattern :start1 i :end1 end) end)))
+      (function (one pattern))
+      (vector (one (lambda (c) (find c pattern)))))))
+
+(defun match-before (s pattern end)
+  "Where a match of PATTERN that ends at index END of S starts, or NIL."
+  (declare (type string s) (type fixnum end))
+  (flet ((one (test) (and (plusp end) (funcall test (char s (1- end))) (1- end))))
+    (declare (inline one))
+    (etypecase pattern
+      (character (one (lambda (c) (char= c pattern))))
+      (string (let ((start (- end (length pattern))))
+                (and (>= start 0) (string= s pattern :start1 start :end1 end) start)))
+      (function (one pattern))
+      (vector (one (lambda (c) (find c pattern)))))))
+
+(defun find-match (s pattern &optional (start 0))
+  "The first match of PATTERN in S at or after START => (values start end), or NIL."
+  (if (stringp pattern)
+      (let ((i (search pattern s :start2 start)))
+        (and i (values i (+ i (length pattern)))))
+      (loop for i from start below (length s)
+            do (let ((end (match-at s pattern i)))
+                 (when end (return (values i end)))))))
+
+(defun find-last-match (s pattern)
+  (loop for end from (length s) downto 0
+        do (let ((start (match-before s pattern end)))
+             (when start (return (values start end))))))
+
+(defun str-contains (s pattern) (and (find-match s pattern) t))
+(defun str-starts-with (s pattern) (and (match-at s pattern 0) t))
+(defun str-ends-with (s pattern) (and (match-before s pattern (length s)) t))
+
+(defun str-find (s pattern)
+  (let ((i (find-match s pattern)))
+    (if i (some (byte-offset s i)) :none)))
+
+(defun str-rfind (s pattern)
+  (let ((i (find-last-match s pattern)))
+    (if i (some (byte-offset s i)) :none)))
+
+(defun str-strip-prefix (s pattern)
+  (let ((end (match-at s pattern 0)))
+    (if end (some (subseq s end)) :none)))
+
+(defun str-strip-suffix (s pattern)
+  (let ((start (match-before s pattern (length s))))
+    (if start (some (subseq s 0 start)) :none)))
+
+(defun str-trim-matches (s pattern left right)
+  "trim_matches() and its one-sided variants."
+  (let ((start 0) (end (length s)))
+    (when left
+      (loop (let ((e (match-at s pattern start)))
+              (if (and e (> e start) (<= e end)) (setf start e) (return)))))
+    (when right
+      (loop (let ((b (match-before s pattern end)))
+              (if (and b (< b end) (>= b start)) (setf end b) (return)))))
+    (subseq s start end)))
+
+(defun str-split-once (s pattern)
+  (multiple-value-bind (start end) (find-match s pattern)
+    (if start (some (vector (subseq s 0 start) (subseq s end))) :none)))
+
+(defun str-rsplit-once (s pattern)
+  (multiple-value-bind (start end) (find-last-match s pattern)
+    (if start (some (vector (subseq s 0 start) (subseq s end))) :none)))
+
+(defun str-matches (s pattern)
+  "Every non-overlapping match of PATTERN in S."
+  (let ((found '()) (i 0))
+    (loop
+      (multiple-value-bind (start end) (find-match s pattern i)
+        (unless start (return (nreverse found)))
+        (push (subseq s start end) found)
+        (setf i (max end (1+ start)))))))
+
+(defun str-split-at (s mid)
+  (vector (str-slice s 0 mid) (str-slice s mid nil)))
+
+(defun str-insert (s offset x)
+  "String::insert and insert_str: X is a char or a string, OFFSET in bytes."
+  (let* ((i (char-index s offset)) (tail (subseq s i)))
+    (when (> offset (str-len s))
+      (panic (format nil "byte index ~D is out of bounds of `~A`" offset s)))
+    (setf (fill-pointer s) i)
+    (if (characterp x) (vector-push-extend x s) (push-str s x))
+    (push-str s tail)
+    nil))
+
+(defun str-remove (s offset)
+  (let ((i (char-index s offset)))
+    (when (>= i (length s)) (panic "cannot remove a char from the end of a string"))
+    (prog1 (char s i)
+      (replace s s :start1 i :start2 (1+ i))
+      (decf (fill-pointer s)))))
+
+(defun str-bytes (s)
+  "The UTF-8 encoding of S."
+  (coerce (sb-ext:string-to-octets s :external-format :utf-8) 'simple-vector))
+
+(defun str-replace (s from to)
+  (let ((out (new-string (length s))) (i 0))
+    (if (equal from "")
+        (to-string s)
+        (loop
+          (multiple-value-bind (start end) (find-match s from i)
+            (cond (start (push-str out (subseq s i start)) (push-str out to) (setf i end))
+                  (t (push-str out (subseq s i)) (return out))))))))
+
+(defun str-repeat (s n)
+  (let ((out (new-string (* n (length s)))))
+    (dotimes (i n out) (push-str out s))))
+
+(defun str-split (s pattern &optional limit)
+  "Split S at each match of PATTERN, into at most LIMIT pieces; a list."
+  (let ((parts '()) (piece 0) (from 0))
+    (loop
+      (multiple-value-bind (start end)
+          (and (or (null limit) (< (1+ (length parts)) limit))
+               (<= from (length s))
+               (find-match s pattern from))
+        (cond (start
+               (push (subseq s piece start) parts)
+               (setf piece end
+                     from (if (= end start) (1+ end) end))) ; an empty match must still advance
+              (t (push (subseq s piece) parts)
+                 (return (nreverse parts))))))))
+
+(defun str-splitn (s limit pattern)
+  (if (zerop limit) '() (str-split s pattern limit)))
+
+(defun str-split-whitespace (s)
+  (let ((parts '()) (start nil))
+    (loop for i from 0 to (length s)
+          for c = (and (< i (length s)) (char s i))
+          do (cond ((and c (not (whitespace-p c)))
+                    (unless start (setf start i)))
+                   (start (push (subseq s start i) parts) (setf start nil))))
+    (nreverse parts)))
+
+(defun str-lines (s)
+  (let ((parts (str-split s #\Newline)))
+    (when (and parts (string= (car (last parts)) "")) (setf parts (butlast parts)))
+    (mapcar (lambda (l) (string-right-trim '(#\Return) l)) parts)))
+
+(defstruct (parse-failure (:constructor make-parse-failure (type kind)))
+  "std::num::ParseIntError and ParseFloatError."
+  type                                  ; "ParseIntError" or "ParseFloatError"
+  kind)                                 ; "InvalidDigit", "Empty"...
+
+(defun parse-failure-message (e)
+  "What Display prints for a parse error."
+  (let ((kind (parse-failure-kind e)))
+    (if (string= (parse-failure-type e) "ParseIntError")
+        (cond ((string= kind "Empty") "cannot parse integer from empty string")
+              ((string= kind "InvalidDigit") "invalid digit found in string")
+              ((string= kind "PosOverflow") "number too large to fit in target type")
+              (t "number too small to fit in target type"))
+        (if (string= kind "Empty")
+            "cannot parse float from empty string"
+            "invalid float literal"))))
+
+(defmethod print-object ((e parse-failure) stream)
+  (print-unreadable-object (e stream)
+    (format stream "~A { kind: ~A }" (parse-failure-type e) (parse-failure-kind e))))
+
+(defun ascii-digits-p (s start end &optional (radix 10))
+  (and (< start end)
+       (loop for i from start below end always (ascii-digit (char s i) radix))))
+
+(defun parse-int (s bits signed &optional (radix 10))
+  "str::parse::<iN>() and iN::from_str_radix() => Result<iN, ParseIntError>.
+As in Rust: an optional sign, then ASCII digits, and nothing else -- no
+spaces, no underscores."
+  (unless (<= 2 radix 36)
+    (panic (format nil "from_str_radix_int: must lie in the range `[2, 36]` - found ~D" radix)))
+  (let* ((n (length s))
+         (sign (and (plusp n) (find (char s 0) "+-")))
+         (start (if sign 1 0)))
+    (flet ((fail (kind) (err (make-parse-failure "ParseIntError" kind))))
+      (cond ((zerop n) (fail "Empty"))
+            ((or (and (eql sign #\-) (not signed))
+                 (not (ascii-digits-p s start n radix)))
+             (fail "InvalidDigit"))
+            (t (let ((value (parse-integer s :start start :radix radix)))
+                 (when (eql sign #\-) (setf value (- value)))
+                 (cond ((= value (wrap-int value bits signed)) (ok value))
+                       ((minusp value) (fail "NegOverflow"))
+                       (t (fail "PosOverflow")))))))))
+
+(defun parse-float (s prototype)
+  "str::parse::<fN>() => Result<fN, ParseFloatError>. Rust's grammar: a sign,
+then inf, infinity or nan in any case, or digits with an optional point
+and an optional exponent."
+  (let* ((n (length s))
+         (sign (and (plusp n) (find (char s 0) "+-")))
+         (negative (eql sign #\-))
+         (i (if sign 1 0)))
+    (labels ((fail (kind) (err (make-parse-failure "ParseFloatError" kind)))
+             (finish (magnitude) (ok (if negative (- magnitude) magnitude)))
+             (infinity ()
+               (if (typep prototype 'single-float)
+                   sb-ext:single-float-positive-infinity
+                   sb-ext:double-float-positive-infinity))
+             (digits ()                 ; => (values integer count)
+               (let ((start i))
+                 (loop while (and (< i n) (char<= #\0 (char s i) #\9)) do (incf i))
+                 (values (if (> i start) (parse-integer s :start start :end i) 0)
+                         (- i start)))))
+      (cond ((zerop n) (fail "Empty"))
+            ((member (subseq s i) '("inf" "infinity") :test #'string-equal) (finish (infinity)))
+            ((string-equal (subseq s i) "nan")
+             (ok (with-rust-floats (- (infinity) (infinity)))))
+            (t
+             (multiple-value-bind (whole whole-digits) (digits)
+               (let ((fraction 0) (fraction-digits 0) (exponent 0))
+                 (when (and (< i n) (char= (char s i) #\.))
+                   (incf i)
+                   (setf (values fraction fraction-digits) (digits)))
+                 (when (zerop (+ whole-digits fraction-digits))
+                   (return-from parse-float (fail "Invalid")))
+                 (when (and (< i n) (char-equal (char s i) #\e))
+                   (incf i)
+                   (let ((exponent-sign (and (< i n) (find (char s i) "+-"))))
+                     (when exponent-sign (incf i))
+                     (multiple-value-bind (value count) (digits)
+                       (when (zerop count) (return-from parse-float (fail "Invalid")))
+                       (setf exponent (if (eql exponent-sign #\-) (- value) value)))))
+                 (when (< i n) (return-from parse-float (fail "Invalid")))
+                 (let* ((mantissa (+ (* whole (expt 10 fraction-digits)) fraction))
+                        ;; the decimal exponent of the leading digit, near enough
+                        (scale (+ exponent (- fraction-digits)
+                                  (if (zerop mantissa) 0 (length (princ-to-string mantissa))))))
+                   (finish
+                    (cond ((zerop mantissa) (float 0 prototype))
+                          ((> scale 400) (infinity))
+                          ((< scale -400) (float 0 prototype))
+                          (t (let ((exact (* mantissa (expt 10 (- exponent fraction-digits)))))
+                               (handler-case
+                                   (if (> exact (if (typep prototype 'single-float)
+                                                    most-positive-single-float
+                                                    most-positive-double-float))
+                                       (infinity)
+                                       (float exact prototype))
+                                 (arithmetic-error () (float 0 prototype)))))))))))))))
+
+(defun ascii-digit (c radix)
+  "The weight of C as a digit in RADIX, ASCII only, as in Rust; or NIL."
+  (and (< (char-code c) 128) (digit-char-p c radix)))
+
+(defun char-to-digit (c radix)
+  (let ((d (ascii-digit c radix))) (if d (some d) :none)))
+
+(defun str-compare (a b)
+  (cond ((string< a b) -1) ((string= a b) 0) (t 1)))
+
+;;; ------------------------------------------------------------------
+;;; Vec<T>: an adjustable vector with a fill pointer.
+
+(defun vec (&rest items)
+  (let ((n (length items)))
+    (make-array (max n 4) :adjustable t :fill-pointer n
+                          :initial-contents (if (>= n 4) items (append items (make-list (- 4 n)))))))
+
+(defun make-vec (&optional (capacity 4))
+  (make-array (max capacity 4) :adjustable t :fill-pointer 0))
+
+(defun vec-from (sequence)
+  (let* ((n (length sequence)) (v (make-vec n)))
+    (setf (fill-pointer v) n)
+    (replace v sequence)
+    v))
+
+(declaim (inline vref (setf vref)))
+
+(defun index-out-of-bounds (v i)
+  (declare (notinline vref))
+  (restart-case (error 'rust-panic
+                       :message (format nil "index out of bounds: the len is ~D but the index is ~D"
+                                        (length v) i))
+    (use-value (value)
+      :report "Supply a value to use as the element."
+      :interactive read-value
+      value)
+    (use-index (index)
+      :report "Supply a different index."
+      :interactive read-value
+      (vref v index))))
+
+(defun vref (v i)
+  (declare (type vector v))
+  (if (and (typep i 'fixnum) (< -1 i (length v)))
+      (aref v i)
+      (index-out-of-bounds v i)))
+(defun (setf vref) (value v i)
+  (declare (type vector v))
+  (if (and (typep i 'fixnum) (< -1 i (length v)))
+      (setf (aref v i) value)
+      (progn (index-out-of-bounds v i) value)))
+
+(defun vec-push (v x) (vector-push-extend x v) nil)
+(defun vec-pop (v) (if (zerop (length v)) :none (some (vector-pop v))))
+(defun vec-get (v i) (if (< -1 i (length v)) (some (aref v i)) :none))
+(defun vec-first (v) (if (zerop (length v)) :none (some (aref v 0))))
+(defun vec-last (v) (if (zerop (length v)) :none (some (aref v (1- (length v))))))
+(defun vec-clear (v) (setf (fill-pointer v) 0) nil)
+(defun vec-truncate (v n) (when (< n (length v)) (setf (fill-pointer v) n)) nil)
+
+(defun vec-insert (v i x)
+  (let ((n (length v)))
+    (when (> i n)
+      (panic (format nil "insertion index (is ~D) should be <= len (is ~D)" i n)))
+    (vector-push-extend x v)
+    (replace v v :start1 (1+ i) :start2 i :end2 n)
+    (setf (aref v i) x)
+    nil))
+
+(defun vec-remove (v i)
+  (let ((n (length v)))
+    (when (>= i n)
+      (panic (format nil "removal index (is ~D) should be < len (is ~D)" i n)))
+    (prog1 (aref v i)
+      (replace v v :start1 i :start2 (1+ i))
+      (decf (fill-pointer v)))))
+
+(defun vec-swap (v i j)
+  (let ((a (vref v i)) (b (vref v j)))
+    (setf (aref v i) b (aref v j) a)
+    nil))
+
+(defun slice (v start end)
+  "A &[T] onto part of V: a displaced array, which is exactly what a slice is."
+  (let* ((len (length v)) (start (or start 0)) (end (or end len)))
+    (unless (<= 0 start end len)
+      (panic (if (> start end)
+                 (format nil "slice index starts at ~D but ends at ~D" start end)
+                 (format nil "range end index ~D out of range for slice of length ~D" end len))))
+    (make-array (- end start) :displaced-to v :displaced-index-offset start)))
+
+(defun vec-join (v sep)
+  (let ((out (new-string)))
+    (loop for s across v for first = t then nil
+          do (unless first (push-str out sep))
+             (push-str out s))
+    out))
+
+(defun vec-concat (v)
+  (let ((out (make-vec)))
+    (loop for inner across v
+          do (loop for x across inner do (vector-push-extend (clone-value x) out)))
+    out))
+
+(defun vec-sort (v &optional (less #'rust-less))
+  (let ((sorted (stable-sort (coerce v 'simple-vector) less)))
+    (replace v sorted)
+    nil))
+
+(defun vec-sort-by (v compare)
+  "sort_by(): COMPARE returns an Ordering."
+  (vec-sort v (lambda (a b) (eq (funcall compare a b) :less))))
+
+(defun vec-binary-search (v x)
+  "Ok(index of X) or Err(where X would be inserted), in a sorted V."
+  (let ((lo 0) (hi (length v)))
+    (loop while (< lo hi)
+          do (let* ((mid (floor (+ lo hi) 2))
+                    (c (rust-compare (aref v mid) x)))
+               (cond ((zerop c) (return-from vec-binary-search (ok mid)))
+                     ((minusp c) (setf lo (1+ mid)))
+                     (t (setf hi mid)))))
+    (err lo)))
+
+(defun vec-chunks (v size)
+  (when (zerop size) (panic "chunk size must be non-zero"))
+  (let ((i 0) (n (length v)))
+    (forward-only (lambda ()
+                    (if (< i n)
+                        (prog1 (slice v i (min n (+ i size))) (incf i size))
+                        '%done)))))
+
+(defun vec-windows (v size)
+  (when (zerop size) (panic "window size must be non-zero"))
+  (let ((i 0) (n (length v)))
+    (forward-only (lambda ()
+                    (if (<= (+ i size) n)
+                        (prog1 (slice v i (+ i size)) (incf i))
+                        '%done)))))
+
+(defun vec-drain (v bounds)
+  "Remove the range BOUNDS, (start . end) with NIL for an open end, from V;
+an iterator over what was removed."
+  (let* ((n (length v))
+         (start (or (car bounds) 0))
+         (end (or (cdr bounds) n))
+         (removed (copy-seq (slice v start end))))
+    (replace v v :start1 start :start2 end)
+    (setf (fill-pointer v) (- n (- end start)))
+    (vec-iter removed)))
+
+(defun vec-split-off (v at)
+  (let ((n (length v)))
+    (when (> at n) (panic (format nil "`at` split index (is ~D) should be <= len (is ~D)" at n)))
+    (prog1 (vec-from (subseq v at))
+      (setf (fill-pointer v) at))))
+
+(defun vec-resize (v n value)
+  (loop while (< (length v) n) do (vector-push-extend (clone-value value) v))
+  (setf (fill-pointer v) n)
+  nil)
+
+(defun vec-swap-remove (v i)
+  (let ((n (length v)))
+    (when (>= i n)
+      (panic (format nil "swap_remove index (is ~D) should be < len (is ~D)" i n)))
+    (prog1 (aref v i)
+      (setf (aref v i) (aref v (1- n)))
+      (decf (fill-pointer v)))))
+
+(defun vec-split-first (v)
+  (if (zerop (length v)) :none (some (vector (aref v 0) (slice v 1 nil)))))
+
+(defun vec-split-last (v)
+  (let ((n (length v)))
+    (if (zerop n) :none (some (vector (aref v (1- n)) (slice v 0 (1- n)))))))
+
+(defun vec-get-mut (v i)
+  "A locative for element I, for elements that are not heap objects."
+  (if (< -1 i (length v)) (some (locative (aref v i))) :none))
+
+(defun vec-dedup (v)
+  (let ((j 0))
+    (loop for i from 0 below (length v)
+          do (when (or (zerop i) (not (rust-equal (aref v i) (aref v (1- j)))))
+               (setf (aref v j) (aref v i))
+               (incf j)))
+    (when (array-has-fill-pointer-p v) (setf (fill-pointer v) j))
+    nil))
+
+(defun array-of (&rest items) (coerce items 'simple-vector))
+(defun array-repeat (x n)
+  (let ((a (make-array n)))
+    (dotimes (i n a) (setf (aref a i) (if (zerop i) x (clone-value x))))))
+(defun vec-repeat (x n)
+  (let ((v (make-vec n)))
+    (dotimes (i n v) (vector-push-extend (if (zerop i) x (clone-value x)) v))))

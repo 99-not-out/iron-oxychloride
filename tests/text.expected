@@ -1,0 +1,41 @@
+"A man, a plan, a canal: Panama" -> true
+"hello" -> false
+"" -> true
+"Was it a car or a cat I saw?" -> true
+Khoor, Zruog! / Hello, World!
+[("the", 3), ("quick", 5), ("brown", 5), ("fox", 3), ("jumps", 5)]
+3a1b2c5d
+The Quick Brown  Fox
+13 11 HÉLLO WÖRLD
+Some(7) None
+true true true
+["héllo", "wörld"]
+["a", "b", "", "c"]
+"padded"
+"abcxx" "xxabc"
+one 2 three
+["line one", "line two", "", "line four"]
+abcabcabc
+"olleh"
+['h', 'l', 'o']
+Some('e') Some('o')
+2
+h wörld
+["a", "b", "c"]
+Some(("k", "v=w"))
+Some(42) None
+>abcde 6
+Some('e')
+">a" false
+"" true
+true true true
+25 f
+Some(7) Some(15) None
+Some('7') Some('A')
+true true true
+A q
+["Apple", "banana", "fig", "pear"]
+["fig", "pear", "Apple", "banana"]
+figpearApplebanana
+"\"quote\\\"d\\ttab\\\\\""
+exit: 0
