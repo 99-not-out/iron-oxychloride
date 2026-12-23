@@ -64,13 +64,16 @@ and loaded into another image, so type definitions carry their own metadata.")
     (ecase (car item)
       (:fn (check-fn item (find-fn (getf plist :name))))
       (:impl
-       (let* ((adt (info item :adt))
-              (self-type (list :adt (adt-sym adt))))
-         (dolist (member (getf plist :items))
-           (let ((name (getf (cdr member) :name)))
-             (ecase (car member)
-               (:fn (check-fn member (gethash name (adt-methods adt))))
-               (:const (check-global (gethash name (adt-consts adt)) self-type)))))))
+       (if (info item :impl)
+           (check-work (info item :work)) ; impl Trait for Type
+           (let* ((adt (info item :adt))
+                  (self-type (list :adt (adt-sym adt))))
+             (dolist (member (getf plist :items))
+               (let ((name (getf (cdr member) :name)))
+                 (ecase (car member)
+                   (:fn (check-fn member (gethash name (adt-methods adt))))
+                   (:const (check-global (gethash name (adt-consts adt)) self-type))))))))
+      (:trait (check-trait item))
       ((:const :static) (check-global (find-global (getf plist :name))))
       (:extern-lisp
        (dolist (f (getf plist :fns))
@@ -95,7 +98,25 @@ evaluated; GROUPS maps each defined Lisp name to its forms."
                  (group (gvar-sym gvar) (list form))
                  (setf globals (append globals (list (list gvar form references calls))))
                  (note "~:[static~;const~] ~A: ~A  =>  ~S" (eq (gvar-kind gvar) :const)
-                       (gvar-name gvar) (type-string (gvar-type gvar)) (gvar-sym gvar)))))
+                       (gvar-name gvar) (type-string (gvar-type gvar)) (gvar-sym gvar))))
+             (work (entries)
+               ;; the functions and constants of trait implementations
+               (dolist (entry entries)
+                 (destructuring-bind (impl kind &rest data) entry
+                   (let ((*type-env* (impl-env impl))
+                         (*self-type* (timpl-self-type impl)))
+                     (ecase kind
+                       (:const (global (first data)))
+                       (:fn
+                        (destructuring-bind (member sig tm) data
+                          (if (inherited-default-p impl sig tm)
+                              ;; a struct inherits the default through the generic function
+                              (setf functions (append functions (gen-inherited-default impl sig)))
+                              (let ((forms (gen-impl-fn impl member sig tm)))
+                                (setf functions (append functions (group (fsig-sym sig) forms)))
+                                (if (eq (car (first forms)) 'defmethod)
+                                    (note "~A  =>  a method of #'~S" (fsig-string sig) (fsig-sym sig))
+                                    (note "~A  =>  #'~S" (fsig-string sig) (fsig-sym sig)))))))))))))
       (dolist (item items)
         (let ((plist (cdr item)))
           (case (car item)
@@ -109,13 +130,34 @@ evaluated; GROUPS maps each defined Lisp name to its forms."
                (note "~(~A~) ~A  =>  ~S" (adt-kind adt) (adt-name adt) (adt-sym adt))))
             (:fn (fn item (find-fn (getf plist :name))))
             (:impl
-             (let ((adt (info item :adt)))
-               (dolist (member (getf plist :items))
-                 (let ((name (getf (cdr member) :name)))
-                   (ecase (car member)
-                     (:fn (fn member (gethash name (adt-methods adt))))
-                     (:const (global (gethash name (adt-consts adt)))))))))
+             (if (info item :impl)
+                 (work (info item :work))
+                 (let ((adt (info item :adt)))
+                   (dolist (member (getf plist :items))
+                     (let ((name (getf (cdr member) :name)))
+                       (ecase (car member)
+                         (:fn (fn member (gethash name (adt-methods adt))))
+                         (:const (global (gethash name (adt-consts adt))))))))))
+            (:trait
+             (let* ((trait (info item :trait))
+                    (generics (loop for tm in (trait-methods-in-order trait)
+                                    when (tmethod-sym tm)
+                                      collect (cons (tmethod-sym tm)
+                                                    (gen-trait-function trait tm)))))
+               ;; the generic functions come before any method on them
+               (loop for (sym . forms) in generics
+                     do (setf types (append types (group sym forms))))
+               (note "trait ~A~@[  =>  ~{#'~S~^, ~}~]" (trait-name trait) (mapcar #'car generics))
+               (loop for tm in (trait-methods-in-order trait)
+                     for default = (tmethod-default tm)
+                     when default
+                       do (setf functions
+                                (append functions
+                                        (group (tmethod-sym tm)
+                                               (gen-method (car default) (cdr default) t)))))
+               (work (info item :work))))
             ((:const :static) (global (find-global (getf plist :name))))
+            (:type-alias (note "~A" (alias-string (getf plist :name))))
             (:extern-lisp
              (dolist (f (getf plist :fns))
                (let ((sig (find-fn (getf (cdr f) :name))))
@@ -224,6 +266,25 @@ is not the Rust programmer's business."
                                         '(optimize (debug 0) (safety 1) (speed 2))))
       (funcall thunk))))
 
+(defun method-specializer (form)
+  "The class a (defmethod name ((self class) ...) ...) form is for; T if any."
+  (let ((self (first (third form))))
+    (if (consp self) (second self) t)))
+
+(defun record-lisp-code (name forms)
+  "Remember FORMS as the Lisp that NAME was defined with. The methods of a
+generic function arrive one impl at a time, and add up."
+  (flet ((method-p (form) (and (consp form) (eq (car form) 'defmethod))))
+    (setf (get name 'lisp-code)
+          (if (and forms (every #'method-p forms))
+              (append (remove-if (lambda (old)
+                                   (and (method-p old)
+                                        (member (method-specializer old) forms
+                                                :key #'method-specializer :test #'equal)))
+                                 (get name 'lisp-code))
+                      forms)
+              forms))))
+
 (defun install-definitions (compilation)
   (let ((*package* *crate-package*))
     (dolist (form (c-definitions compilation))
@@ -236,7 +297,7 @@ is not the Rust programmer's business."
                                    (invoke-restart (find-restart 'continue e))))))
            (cl:eval form))))))
   (loop for (name . forms) in (c-groups compilation)
-        do (setf (get name 'lisp-code) forms)))
+        do (record-lisp-code name forms)))
 
 (defun run-body (compilation &optional (runner #'funcall))
   "Run the loose statements of COMPILATION; returns their value."
@@ -294,7 +355,7 @@ names it defined."
   (multiple-value-bind (value compilation)
       (process (read-file file) :package package :name (namestring file))
     (declare (ignore value))
-    (mapcar #'car (c-groups compilation))))
+    (remove-duplicates (mapcar #'car (c-groups compilation)) :from-end t)))
 
 (defun call-main (&optional (package *crate-package*))
   "Call the Rust `main` of PACKAGE. Returns a process exit code."
@@ -321,6 +382,56 @@ names it defined."
     (dolist (form (append (c-definitions compilation) (c-body compilation)))
       (print-lisp form stream))
     (values)))
+
+(defun resolve-path (source)
+  "What the Rust path SOURCE means, by the compiler's own account: the FSIG of
+a function (`Point::new`, `<Circle as Shape>::area`) or the GVAR of a constant;
+NIL if it is neither. Nothing is defined."
+  (let* ((*crate* (crate-for *crate-package*))
+         (*node-types* (make-hash-table :test 'eq))
+         (*node-info* (make-hash-table :test 'eq))
+         (*warnings* '())
+         (*undo-log* '())
+         (*source-text* source)
+         (*source-name* nil)
+         (*line-offset* 0))
+    (unwind-protect
+         (handler-case
+             (multiple-value-bind (items stmts tail) (parse-repl-input source)
+               (when (and tail (null items) (null stmts) (member (car tail) '(:path :qpath)))
+                 (check-repl nil tail)
+                 (case (info tail :kind)
+                   (:fn (info tail :fsig))
+                   (:global (info tail :gvar)))))
+           (rust-compile-error () nil))
+      (mapc #'funcall *undo-log*))))
+
+(defun lisp-code-of (sym &optional class)
+  "The Lisp that the Rust item named by the Lisp symbol SYM became. For a
+trait, its generic functions and all their methods; with CLASS, only the
+method for that class, where SYM is a generic function that has one."
+  (flet ((method-for-class-p (form)
+           (and (consp form) (eq (car form) 'defmethod)
+                (eq (method-specializer form) class))))
+    (let ((code (get sym 'lisp-code))
+          (trait (get sym 'trait)))
+      (cond ((and class (find-if #'method-for-class-p code))
+             (remove-if-not #'method-for-class-p code))
+            (code)
+            (trait
+             (loop for tm in (trait-methods-in-order trait)
+                   when (tmethod-sym tm)
+                     append (get (tmethod-sym tm) 'lisp-code)))))))
+
+(defun disassemble-item (sym &optional class)
+  "Disassemble the Rust function behind SYM. With CLASS, where SYM is a
+generic function with a method for that class, that method's own code."
+  (let ((method (and class (own-method sym class))))
+    (disassemble (if method
+                     (let ((function (sb-mop:method-function method)))
+                       (or (ignore-errors (sb-pcl::%method-function-fast-function function))
+                           function))
+                     sym))))
 
 (defun declare-source (source package)
   "Tell the compiler about the items in SOURCE without compiling them. Compiled
@@ -350,7 +461,7 @@ final expression is returned."
          (compilation (compile-source source :repl t)))
     (report-warnings compilation)
     (loop for (name . forms) in (c-groups compilation)
-          do (setf (get name 'lisp-code) forms))
+          do (record-lisp-code name forms))
     (let ((crate (crate-for *package*)))
       (dolist (var (reverse (c-new-vars compilation)))
         (setf (var-type var) (resolve (var-type var)))

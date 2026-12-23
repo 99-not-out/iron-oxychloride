@@ -1,0 +1,3 @@
+# date	clrust commit (+: with changes not yet committed)	identical	programs	note
+2026-12-23	7dcd1a8	121	253	First measurement
+2026-12-23	7dcd1a8+	150	253	Traits; Box<dyn Error> and ? through From; type aliases with parameters; use Enum::*

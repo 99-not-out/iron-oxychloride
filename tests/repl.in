@@ -40,5 +40,26 @@ let name = "world"; println!("hello, {name}!");
 (1, "two", 3.0)
 enum Color { Red, Green }
 Color::Red
+trait Loud { fn say(&self) -> String; fn shout(&self) -> String { self.say().to_uppercase() } }
+impl Loud for Point { fn say(&self) -> String { format!("point {}", self.x) } }
+impl Loud for i32 { fn say(&self) -> String { format!("int {}", self) } }
+p.shout()
+let things: Vec<Box<dyn Loud>> = vec![Box::new(Point { x: 1, y: 2 }), Box::new(7)];
+things.iter().map(|t| t.shout()).collect::<Vec<String>>()
+:type things
+:expand <Point as Loud>::say
+:expand Loud::shout
+:lisp (progn (defmethod loud.say :around ((p point)) (concatenate 'string "<" (call-next-method) ">")) (loud.shout p))
+things[0].say()
+7.say()
+use Color::*;
+match Green { Red => "stop", Green => "go" }
+type Checked<T> = Result<T, Box<dyn std::error::Error>>;
+fn halve(s: &str) -> Checked<i32> { let n: i32 = s.parse()?; if n % 2 == 1 { return Err("odd".into()); } Ok(n / 2) }
+halve("10")
+halve("7")
+halve("ten")
+:lisp (princ-to-string (rust:err-value (halve "ten")))
+:env
 :nonsense
 :quit

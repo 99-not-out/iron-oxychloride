@@ -1,0 +1,89 @@
+formatting:
+  ada +1234.57€ ↑1.2%
+  bob -42.01€ ↓0.4%
+  1.home -> 2.work -> 3.gym
+  (nowhere) 6
+  7♠ Card<7 of Spades> ♥ Hearts
+  7♠ 2
+  [7♠] [7♠] [7♠]
+  [    ab] [cd    ] [  ef  ] [***g***]
+  Hand { cards: [Card<2 of Hearts>, Card<10 of Spades>], best: Some(Card<10 of Spades>) }
+Hand {
+    cards: [
+        Card<2 of Hearts>,
+        Card<10 of Spades>,
+    ],
+    best: Some(
+        Card<10 of Spades>,
+    ),
+}
+  (Card<1 of Hearts>, 5)
+  <7♠> <5> <str>
+  <owned>
+  1 2.5 three 4♥ ♠ c true 
+  *** 7♠ *** *** 42 ***
+  [Card<2 of Hearts>, Card<10 of Spades>] Hearts "q"
+operators:
+  (1.5, 1) (0.5, 3) (-1, -2)
+  (3, 6) (1, -2) -1.5
+  (2, 0)
+  (11.5, 11) V2 { x: 1.0, y: 2.0 } true
+  (13, 12)
+  One Zero One
+  Speed(12.5)
+  1 6 7
+  [1, 2, 103, 40, 5, 6]
+  bob 3
+comparing:
+  true false false
+  true true true false
+  Less Some(Greater)
+  beta
+  ["z", "a", "b", "c"]
+  true
+  Some("c")
+  true
+  true
+  true false true
+  true false true
+  [Dot, Line(2), Line(5), Box { w: 1, h: 9 }, Box { w: 2, h: 1 }]
+  Some(Box { w: 2, h: 1 }) Greater
+  true false
+  true false
+converting:
+  Ticket { id: 1, copies: 0 } Ticket { id: 1, copies: 1 } Ticket { id: 1, copies: 2 }
+  [Ticket { id: 5, copies: 1 }, Ticket { id: 6, copies: 11 }]
+  Some(Ticket { id: 9, copies: 2 })
+  Settings { verbose: false, level: 0, name: "", tags: [], ratio: 0.0, limit: None }
+  Settings { verbose: false, level: 3, name: "x", tags: [], ratio: 0.0, limit: None } false
+  Server { host: "localhost", port: 8080, settings: Settings { verbose: false, level: 0, name: "", tags: [], ratio: 0.0, limit: None } }
+  Normal true
+  0 "" 0
+  Fahrenheit(212.0) Fahrenheit(-40.0)
+  Point { x: 3, y: 4 } Point { x: 7, y: 7 } Point { x: 1, y: 2 }
+  3;4 0;0
+  point 5 6 point 9 9
+  5 3 lit
+  Ok(Rgb { r: 255, g: 128, b: 0 })
+  Err("expected 3 parts, found 2")
+  Err("bad component \"x\": invalid digit found in string")
+  Rgb { r: 9, g: 8, b: 7 } true
+  Ok(Percent(80)) Err("101 is over a hundred") Err("-3 is below zero")
+  Ok(Percent(50)) true
+iterating:
+  Some(3) Some(2) Some(1) None None
+  3  2  1
+  [25, 16, 9, 4, 1]
+  18
+  [1, 3, 6, 10, 15, 21, 28, 36, 45, 55]
+  [66, 136, 231]
+  Some(28)
+  [(1, 3), (3, 2), (6, 1)]
+  Some(4)
+  [6, 5] [4, 3, 2, 1]
+  1 left
+  [3, 5, 5, 3]
+  10 6
+  [0, 2, 4, 6, 8] 12
+  [4, 3, 2]
+exit: 0

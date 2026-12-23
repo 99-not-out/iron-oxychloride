@@ -156,6 +156,13 @@
                       (list :array (cons first (comma-list ("]") (parse-expr))))))))))
     ((at-punct "{") (parse-block))
     ((or (at-punct "|") (at-punct "||")) (parse-closure))
+    ((accept-punct "<")
+     ;; <Type as Trait>::name, a path that says which impl it means
+     (let* ((ty (parse-type))
+            (trait (and (accept-kw "as") (parse-type))))
+       (expect-close-angle)
+       (expect-punct "::")
+       (list :qpath ty trait (expect-ident))))
     (t (rust-error tok "expected an expression, found ~A" (describe-tok tok)))))
 
 (defun parse-keyword-expr (tok)

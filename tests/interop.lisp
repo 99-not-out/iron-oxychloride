@@ -196,6 +196,207 @@ fn banner() -> &'static str { shout_lit!(\"quiet\") }
        (point.sum (make-point :x 1 :y 2 :z 3)) 6)
 
 ;;; ------------------------------------------------------------------
+;;; Traits are generic functions
+
+(rust:rust "
+trait Solid {
+    fn volume(&self) -> f64;
+    fn name(&self) -> String { String::from(\"solid\") }
+    fn label(&self) -> String { format!(\"{} of volume {:.1}\", self.name(), self.volume()) }
+    fn grow(&mut self, k: f64);
+}
+
+struct Cube { side: f64 }
+struct Ball { r: f64 }
+
+impl Solid for Cube {
+    fn volume(&self) -> f64 { self.side * self.side * self.side }
+    fn name(&self) -> String { String::from(\"cube\") }
+    fn grow(&mut self, k: f64) { self.side *= k; }
+}
+
+impl Solid for Ball {
+    fn volume(&self) -> f64 { 4.0 * self.r * self.r * self.r }
+    fn grow(&mut self, k: f64) { self.r *= k; }
+}
+
+impl Solid for f64 {
+    fn volume(&self) -> f64 { *self }
+    fn grow(&mut self, k: f64) { *self *= k; }
+}
+
+impl std::fmt::Display for Cube {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { write!(f, \"[{}]\", self.side) }
+}
+
+impl std::ops::Add for Cube {
+    type Output = Cube;
+    fn add(self, other: Cube) -> Cube { Cube { side: self.side + other.side } }
+}
+
+fn label_of(s: &dyn Solid) -> String { s.label() }
+fn total_volume(solids: &[Box<dyn Solid>]) -> f64 { solids.iter().map(|s| s.volume()).sum() }
+fn double(s: &mut dyn Solid) { s.grow(2.0); }
+fn cube_volume(c: &Cube) -> f64 { c.volume() }
+fn lump() -> Box<dyn Solid> { Box::new(2.5) }
+fn pile() -> Vec<Box<dyn Solid>> {
+    vec![Box::new(Cube { side: 1.0 }), Box::new(Ball { r: 1.0 }), Box::new(0.5)]
+}
+")
+
+(check "a trait method is a generic function" (typep #'solid.volume 'generic-function))
+(check "whose docstring is the trait's signature"
+       (documentation 'solid.volume 'function) "fn Solid::volume(&self) -> f64")
+(check "an impl for a struct is a method on its class"
+       (list (solid.volume (make-cube :side 2d0)) (solid.name (make-cube :side 2d0)))
+       '(8d0 "cube"))
+(check "a default method is the method for everything else"
+       (list (solid.name (make-ball :r 1d0)) (solid.label (make-ball :r 1d0)))
+       '("solid" "solid of volume 4.0"))
+(check "an impl for a type that is not a struct is a plain function"
+       (f64.solid.volume 2.5d0) 2.5d0)
+(check "which a trait object finds by the Rust type it carries"
+       (list (solid.volume (lump)) (solid.label (lump)))
+       '(2.5d0 "solid of volume 2.5"))
+(check "Rust calls through dyn Solid" (total-volume (pile)) 5.5d0)
+
+;; a Lisp class joins the trait
+(defclass blob () ((size :initarg :size :accessor size)))
+(defmethod solid.volume ((b blob)) (size b))
+(defmethod solid.grow ((b blob) k) (setf (size b) (* k (size b))) nil)
+
+(check "a Lisp class joins a Rust trait by defining its methods"
+       (label-of (make-instance 'blob :size 42d0)) "solid of volume 42.0")
+(check "and sits in a Vec<Box<dyn Solid>> next to Rust values"
+       (total-volume (vector (make-instance 'blob :size 1d0) (make-cube :side 2d0))) 9d0)
+(check "&mut dyn Solid reaches the Lisp object"
+       (let ((b (make-instance 'blob :size 3d0))) (double b) (size b))
+       6d0)
+(check "what does not implement the trait is refused, by CLOS"
+       (handler-case (label-of "not a solid") (error () :refused))
+       :refused)
+
+;; method combination
+(defmethod solid.volume :around ((c cube)) (* 10 (call-next-method)))
+(check "an :around method wraps the Rust impl, for Rust callers as well"
+       (list (solid.volume (make-cube :side 1d0))  ; from Lisp
+             (cube-volume (make-cube :side 1d0))   ; from Rust that knows the type
+             (label-of (make-cube :side 1d0))      ; through dyn, inside a default method
+             (total-volume (pile)))
+       '(10d0 10d0 "cube of volume 10.0" 14.5d0))
+(remove-method #'solid.volume (find-method #'solid.volume '(:around) (list (find-class 'cube))))
+(check "and comes off again" (cube-volume (make-cube :side 1d0)) 1d0)
+
+;; the standard library's traits
+(check "impl Display is what ~A prints; ~S still shows the structure"
+       (format nil "~A ~S" (make-cube :side 2d0) (make-cube :side 2d0))
+       "[2] #<Cube { side: 2.0 }>")
+(check "an operator's impl is a function too"
+       (cube-side (cube.add.add (make-cube :side 1d0) (make-cube :side 2d0))) 3d0)
+
+;; redefinition
+(rust:eval "impl Solid for Ball {
+                fn volume(&self) -> f64 { 1.0 }
+                fn name(&self) -> String { String::from(\"ball\") }
+                fn grow(&mut self, k: f64) { self.r *= k; }
+            }" :package :clrust-interop-test)
+(check "an impl can be compiled again" (label-of (make-ball :r 5d0)) "ball of volume 1.0")
+(rust:eval "impl Solid for Ball {
+                fn volume(&self) -> f64 { 1.0 }
+                fn grow(&mut self, k: f64) { self.r *= k; }
+            }" :package :clrust-interop-test)
+(check "an impl that stops overriding a default method gets the default back"
+       (label-of (make-ball :r 5d0)) "solid of volume 1.0")
+(rust:eval "trait Solid {
+                fn volume(&self) -> f64;
+                fn name(&self) -> String { String::from(\"solid\") }
+                fn label(&self) -> String { format!(\"{} of volume {:.1}\", self.name(), self.volume()) }
+                fn grow(&mut self, k: f64);
+                fn heavy(&self) -> bool { self.volume() > 5.0 }
+            }" :package :clrust-interop-test)
+(check "a trait can gain a default method: Rust impls and Lisp classes all have it"
+       (list (solid.heavy (make-cube :side 2d0))
+             (solid.heavy (make-instance 'blob :size 1d0))
+             (solid.heavy (lump))
+             (rust:eval "Cube { side: 1.0 }.heavy() || 9.5.heavy()" :package :clrust-interop-test))
+       '(t nil nil t))
+(check "and the methods Lisp added are still there"
+       (label-of (make-instance 'blob :size 7d0)) "solid of volume 7.0")
+
+;; conversions and errors, seen from Lisp
+(rust:rust "
+use std::error::Error;
+use std::fmt;
+
+type Outcome<T> = Result<T, Box<dyn Error>>;
+
+#[derive(Debug)]
+struct Refused { code: i32 }
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { write!(f, \"refused with code {}\", self.code) }
+}
+
+impl Error for Refused {}
+
+fn checked(text: &str) -> Outcome<i32> {
+    let n: i32 = text.parse()?;
+    if n < 0 { return Err(\"negative\".into()); }
+    if n > 100 { return Err(Box::new(Refused { code: n })); }
+    Ok(n)
+}
+
+fn explain(e: &dyn Error) -> String { format!(\"<{}>\", e) }
+
+struct Metres(f64);
+struct Feet(f64);
+
+impl From<&Feet> for Metres { fn from(f: &Feet) -> Metres { Metres(f.0 * 0.3048) } }
+impl From<Feet> for Metres { fn from(f: Feet) -> Metres { Metres(f.0 * 0.3048) } }
+impl Into<f64> for Metres { fn into(self) -> f64 { self.0 } }
+
+fn in_metres(feet: f64) -> f64 { Metres::from(Feet(feet)).into() }
+")
+
+(check "`?` passes a value on, or boxes the error it met"
+       (list (rust:ok-value (checked "42"))
+             (princ-to-string (rust:err-value (checked "4x")))
+             (princ-to-string (rust:err-value (checked "-1")))
+             (princ-to-string (rust:err-value (checked "500"))))
+       '(42 "invalid digit found in string" "negative" "refused with code 500"))
+(check "a boxed error says what it holds when printed readably"
+       (list (prin1-to-string (rust:err-value (checked "-1")))
+             (prin1-to-string (rust:err-value (checked "500"))))
+       '("#<dyn \"negative\">" "#<Refused { code: 500 }>"))
+(check "a struct that is an error can be passed for &dyn Error; so can a boxed one"
+       (list (explain (make-refused :code 7)) (explain (rust:err-value (checked "-1"))))
+       '("<refused with code 7>" "<negative>"))
+(check "From for a type and for a reference to it are two functions; Into is one more"
+       (list (and (fboundp 'metres.from<feet>.from) (fboundp 'metres.from<&feet>.from) t)
+             (metres.into<f64>.into (metres.from<&feet>.from (make-feet 10d0)))
+             (in-metres 100d0))
+       '(t 3.048d0 30.48d0))
+
+;; examples/solids.lisp is this section as a demo; keep it working
+(load (merge-pathnames "../examples/solids.lisp" (or *load-truename* *default-pathname-defaults*)))
+(check "the tour of examples/solids.lisp"
+       (with-output-to-string (*standard-output*) (rust-user::solid-tour))
+       "Rust's own solids
+  [sphere of volume 4.19]
+  [a 2x3x1 brick]
+  [lump of volume 0.50]
+a Lisp class, through Rust's default method and Rust's label()
+  [cylinder of volume 6.28]
+a list of solids is a solid
+  [stack of 2 of volume 10.47]
+Rust adds them all up: 27.44
+the largest on Rust's shelf is the brick; with every sphere doubled, it is the sphere
+who implements Solid? brick, cylinder, dyn-box, list, sphere
+impl Display is what ~A prints: $12.50; ~S prints #<Money { pence: 1250 }>
+an operator is a function: $15.50
+")
+
+;;; ------------------------------------------------------------------
 ;;; The API
 
 (check "RUST:EVAL returns the value and its Rust type"

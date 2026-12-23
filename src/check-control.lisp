@@ -83,9 +83,26 @@
     (unless ret (rust-error node "the `?` operator can only be used inside a function"))
     (case (type-head ty)
       (:result
-       (unless (unify ret (list :result (fresh) (third ty)))
-         (rust-error node "`?` on a `~A` needs the function to return `Result<_, ~A>`, but it returns `~A`"
-                     (type-string ty) (type-string (third ty)) (type-string ret)))
+       (let ((target (fresh)))
+         (unless (unify ret (list :result (fresh) target))
+           (rust-error node "`?` on a `~A` needs the function to return `Result<_, ~A>`, but it returns `~A`"
+                       (type-string ty) (type-string (third ty)) (type-string ret)))
+         ;; The error is passed on as it is, or converted with `From`. Which
+         ;; of the two may only show later: in `text.parse()?` nothing has
+         ;; said yet what is being parsed, so what can go wrong is not known.
+         (flet ((settle (finally)
+                  (let ((from (prune (third ty))) (to (prune target)))
+                    (cond ((and (tv-p from) (not finally)) nil)
+                          ((could-unify from to) (unify from to))
+                          (t
+                           (let ((conversion (find-conversion from to)))
+                             (unless conversion
+                               (rust-error node "`?` couldn't convert the error to `~A`: the trait ~
+                                                 `From<~A>` is not implemented for `~:*~:*~A`"
+                                           (type-string to) (type-string from)))
+                             (setf (info node :conversion) (list conversion (resolve to)))))))))
+           (unless (settle nil)
+             (defer (settle t)))))
        (setf (info node :kind) :result)
        (second ty))
       (:option
@@ -326,18 +343,28 @@ generator, when the arms provably cover everything."
            ty)))
       (t
        (let ((ty (prune (check-expr iter))))
-         (case (type-head ty)
-           (:iter (how :iter) (second ty))
-           ((:vec :array :slice) (how :vec) (second ty))
-           (:ref
-            (let ((inner (prune (third ty))))
-              (cond ((member (type-head inner) '(:vec :array :slice))
-                     (how (if (second ty) :vec-mut :vec))
-                     (list :ref (second ty) (second inner)))
-                    ((eq (type-head inner) :iter) (how :iter) (second inner))
-                    (t (rust-error iter "`~A` is not an iterator" (type-string ty))))))
-           (t (rust-error iter "`~A` is not an iterator~:[~;; try `.chars()`~]"
-                          (type-string ty) (member (peel ty) '(:str :string))))))))))
+         (flet ((yours (ty)             ; a type of yours with `impl Iterator`
+                  (let ((impl (iterator-impl ty)))
+                    (when impl
+                      (setf (info iter :coerce) (list :iter impl))
+                      (how :iter)
+                      (iterator-item-type impl)))))
+           (loop while (eq (type-head ty) :box) ; Box<dyn Iterator<Item = T>>
+                 do (setf ty (prune (second ty))))
+           (case (type-head ty)
+             (:iter (how :iter) (second ty))
+             ((:vec :array :slice) (how :vec) (second ty))
+             (:ref
+              (let ((inner (prune (third ty))))
+                (cond ((member (type-head inner) '(:vec :array :slice))
+                       (how (if (second ty) :vec-mut :vec))
+                       (list :ref (second ty) (second inner)))
+                      ((eq (type-head inner) :iter) (how :iter) (second inner))
+                      ((yours inner))
+                      (t (rust-error iter "`~A` is not an iterator" (type-string ty))))))
+             (t (or (yours ty)
+                    (rust-error iter "`~A` is not an iterator~:[~;; try `.chars()`~]"
+                                (type-string ty) (member (peel ty) '(:str :string))))))))))))
 
 (defcheck (:for pat iter body label)
   (let ((item (check-iterable node iter)))
@@ -543,6 +570,15 @@ generator, when the arms provably cover everything."
      (when args (check-format node args))
      :unit)
     ("format" (check-format node args) :string)
+    (("write" "writeln")
+     ;; write!(f, "...", args): into a Formatter, or onto the end of a String
+     (unless args (rust-error node "`~A!` needs something to write to" name))
+     (let ((target (peel (check-expr (first args)))))
+       (unless (member target '(:formatter :string))
+         (rust-error (first args) "`~A!` writes to a `Formatter` or a `String`, not to `~A`"
+                     name (type-string target))))
+     (when (rest args) (check-format node (rest args)))
+     (list :result :unit :fmt-error))
     (("panic" "unreachable" "todo" "unimplemented")
      (when args (check-format node args))
      :never)

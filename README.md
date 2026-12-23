@@ -22,9 +22,10 @@ compiles to
 ```
 
 This is a first version. It covers functions, closures, integers, floats,
-strings, structs, enums, `match`, `Vec`/`Option`/`Result`, iterators,
-`println!`, and panics. It has no traits, no generics, and no borrow checker;
-see [what is missing](#what-is-missing).
+strings, structs, enums, traits, `match`, `Vec`/`Option`/`Result`, iterators,
+`println!`, and panics. A trait becomes generic functions, so
+[Lisp classes can implement Rust traits](#traits-are-generic-functions). It
+has no generics and no borrow checker; see [what is missing](#what-is-missing).
 
 ## Quick start
 
@@ -90,10 +91,16 @@ REPL, in the package `RUST-USER`, on the right.
    compiler, so `defmacro` is the proc-macro system. Open
    `examples/macros.lisp`, compile it with `C-c C-k`, and run `(tour)`.
 
-7. **Call Lisp from Rust.** `examples/interop.rs` declares Lisp functions in
+7. **Implement a Rust trait in Lisp.** `examples/solids.rs` has a trait
+   `Solid` and some types that implement it. Open `examples/solids.lisp`,
+   compile it with `C-c C-k`, and run `(solid-tour)`: a Lisp class and Lisp's
+   lists implement `Solid` too, Rust functions take them as `&dyn Solid`, and
+   an `:around` method changes what Rust's own callers get.
+
+8. **Call Lisp from Rust.** `examples/interop.rs` declares Lisp functions in
    an `extern "Lisp"` block and calls them, bignums included.
 
-8. **Ship a binary.** `bin/clrust build examples/demo.rs -o demo` writes a
+9. **Ship a binary.** `bin/clrust build examples/demo.rs -o demo` writes a
    standalone executable: about 42 MB, starting in under 20 ms. With
    `--compress` it is 12 MB and starts in about 40 ms.
 
@@ -110,6 +117,9 @@ REPL, in the package `RUST-USER`, on the right.
 | `C-c C-t` | trace or untrace it |
 | `C-c C-y` | start a call to it in the Lisp REPL |
 | `C-c C-z` | go to the Lisp REPL |
+
+Inside `impl Solid for Sphere`, "the function around the cursor" is that
+impl's method: `C-c RET` shows its `defmethod`, and `C-c M-d` its machine code.
 
 Compile errors are shown in rustc's style and move the cursor to the error.
 `M-x clrust-repl` starts the `rust>` prompt inside the Lisp REPL.
@@ -146,7 +156,9 @@ Enter a Lisp form to evaluate and use: 80
 
 `:help` lists the commands: `:expand`, `:type`, `:dis`, `:ast`, `:time`,
 `:trace`, `:load`, `:env`, `:checks on|off`, and `:lisp <form>` (or
-`,<form>`) to evaluate Lisp.
+`,<form>`) to evaluate Lisp. The ones that take a name take a path as well:
+`:expand Solid::volume` is the generic function, and
+`:expand <Sphere as Solid>::volume` is one method of it.
 
 Other commands: `clrust run FILE.rs`, `clrust repl FILE.rs ...`,
 `clrust expand FILE.rs` (print the generated Lisp), `clrust eval 'RUST'`, and
@@ -208,6 +220,90 @@ A macro receives its arguments as syntax trees and returns one:
 Rust functions declare their parameter types, so a Lisp caller that passes
 the wrong thing gets SBCL's type error at the call.
 
+### Traits are generic functions
+
+```rust
+trait Solid {
+    fn volume(&self) -> f64;
+    fn name(&self) -> String;
+    fn describe(&self) -> String {                    // a default method
+        format!("{} of volume {:.2}", self.name(), self.volume())
+    }
+}
+
+struct Sphere { radius: f64 }
+
+impl Solid for Sphere {
+    fn volume(&self) -> f64 { 4.19 * self.radius * self.radius * self.radius }
+    fn name(&self) -> String { String::from("sphere") }
+}
+
+fn label(solid: &dyn Solid) -> String { format!("[{}]", solid.describe()) }
+```
+
+compiles to (leaving out `solid.name`, which looks the same)
+
+```lisp
+(defgeneric solid.volume (self)
+  (:documentation "fn Solid::volume(&self) -> f64")
+  ...)
+(defmethod solid.volume ((self sphere))
+  "fn <Sphere as Solid>::volume(&self) -> f64"
+  (with-rust-floats
+    (* (* (* 4.19d0 (sphere-radius self)) (sphere-radius self)) (sphere-radius self))))
+(defmethod solid.describe (self)                      ; the default: a method on T
+  "fn Solid::describe(&self) -> String"
+  (with-rust-floats
+    (fmt "~A of volume ~A" (solid.name self)
+         (format-float (solid.volume self) :precision 2))))
+(defun label (solid)
+  "fn label(solid: &dyn Solid) -> String"
+  (fmt "[~A]" (solid.describe solid)))
+```
+
+So a Rust trait is open to Lisp in ways it is not open to Rust:
+
+```lisp
+;; A Lisp class implements the trait. There is no impl block, only methods,
+;; and `describe` comes from Rust's default.
+(defclass cylinder ()
+  ((radius :initarg :radius) (height :initarg :height)))
+
+(defmethod solid.volume ((c cylinder))
+  (with-slots (radius height) c (* pi radius radius height)))
+(defmethod solid.name ((c cylinder)) "cylinder")
+
+(label (make-instance 'cylinder :radius 1d0 :height 2d0))
+;; => "[cylinder of volume 6.28]"
+
+;; Method combination wraps an impl that Rust wrote, for Rust's callers too.
+(defmethod solid.volume :around ((s sphere)) (* 2 (call-next-method)))
+(label (make-sphere :radius 1d0))        ; => "[sphere of volume 8.38]"
+```
+
+| Rust | Lisp |
+| --- | --- |
+| `trait Solid { fn volume(&self) -> f64; }` | generic function `SOLID.VOLUME`; its docstring is the trait's signature |
+| `impl Solid for Sphere`, a struct | methods on the class `SPHERE` |
+| a default method | a method on `t`, so Lisp's classes get it as well |
+| `impl Solid for f64`, or for an enum | functions `F64.SOLID.VOLUME`, ...: Lisp's classes cannot tell an `i32` from a `u8`, or one enum's `:EMPTY` from another's |
+| `&dyn Solid`, `Box<dyn Solid>` | a struct is passed as it is; any other value travels in a `DYN-BOX` that names its Rust type, and prints as `#<dyn 0.5>` |
+| a function with no `self`, `Solid::unit()` | function `SPHERE.SOLID.UNIT` |
+| `const SIDES: u32` in a trait | `+SPHERE.SOLID.SIDES+` |
+| `impl fmt::Display for Money` | function `MONEY.DISPLAY.FMT`, and what `princ` and `~A` print for a `Money` |
+| `impl Add for Money` | function `MONEY.ADD.ADD`, which `a + b` calls |
+| `impl From<i64> for Money` | function `MONEY.FROM<I64>.FROM`, which `Money::from(3)` and `3.into()` call |
+
+An object that does not implement the trait gets CLOS's own error, "There is
+no applicable method for the generic function", when Rust calls the method.
+
+The standard library's traits that a program can implement are `Display`,
+`Debug`, `Clone`, `Default`, `PartialEq`, `PartialOrd`, `Ord`, the operators
+(`Add` to `Shr`, `Neg`, `Not`, `AddAssign` and the rest, `Index`,
+`IndexMut`), `From`, `Into`, `TryFrom`, `FromStr`, `Iterator` and `Error`.
+With `Error` come `Box<dyn Error>`, `?` converting an error through `From`,
+and `source()`. Printed with `~A`, a boxed error is its message.
+
 ## From Rust
 
 ```rust
@@ -229,24 +325,36 @@ The declared types are checked when a value comes back from Lisp.
 
 Rust's guarantees stop at what this version implements:
 
-- **No traits**, so no `impl Display for`, no operator overloading, no
-  `dyn Trait` other than `dyn Fn`. `#[derive(...)]` is accepted, but only
-  `Copy` changes anything: `{:?}`, `.clone()` and `==` work on every struct
-  and enum, derived or not.
-- **No generics**, apart from the built-in `Vec`, `Option`, `Result`, `Box`
-  and `impl Fn`. Lifetime parameters are parsed and ignored.
+- **No generics**: no `fn largest<T: PartialOrd>`, no `struct Wrapper<T>`,
+  no `impl<T> Trait for T`. What there is instead: the built-in `Vec`,
+  `Option`, `Result` and `Box`, `impl Trait` and `dyn Trait` parameters, and
+  type aliases with parameters (`type Result<T> = ...`). Lifetime parameters
+  are parsed and ignored.
+- **Traits stop short of that.** A trait cannot be implemented for `&T`, for
+  a `dyn` type or for a closure. `Drop` is refused, because nothing here knows
+  when a value goes out of scope. `Iterator` can be implemented by structs
+  only. A trait's method is not a value: write `|s| s.volume()`, not
+  `Solid::volume`. `f.debug_struct()` and the other `Formatter` builders are
+  not there; `write!` is.
+- `#[derive]`: `PartialOrd`, `Ord`, `Default` and `Copy` do what they say.
+  `{:?}`, `.clone()` and `==` work on every struct and enum, whether or not
+  it derives `Debug`, `Clone` and `PartialEq`.
 - **No borrow checker and no move checking.** Using a value after moving it
   compiles and runs. Mutability is checked (`let` versus `let mut`, `&`
   versus `&mut`).
 - **No modules, no `macro_rules!`, no `HashMap`** or other collections, no
-  file or stdin I/O, no threads, no `async`. `use` declarations are accepted
-  and ignored.
+  file or stdin I/O, no threads, no `async`. A `use` brings the variants of
+  an enum into scope (`use Shape::*;`); any other `use` is accepted and
+  ignored, since nothing lives in a module.
 - The standard library is a subset: the common methods of integers, floats,
   `char`, `str`/`String`, slices/`Vec`, `Option`, `Result`, `Ordering` and
   iterators. A missing one is a compile error naming the method.
 - A panic message has no `file:line:col`. The message text matches rustc's.
 - Redefining a struct with a different shape leaves old instances obsolete
-  (the compiler warns).
+  (the compiler warns), and its trait methods have to be compiled again, as
+  its own methods do.
+- An `:around` method on a struct's class does not reach the impls for
+  types that are not structs: those are plain functions.
 - A Rust function whose name is also a Common Lisp function, such as
   `fn describe`, takes over that name in the crate's package; the compiler
   warns, and `cl:describe` still reaches the original.
@@ -257,27 +365,46 @@ Everything Lisp does to Rust values is unchecked: Lisp can put a string in a
 ## Tests
 
 ```sh
-tests/run.sh           # 25 checks
+tests/run.sh           # 29 checks
 tests/run.sh --rustc   # first regenerate the expected output with rustc
-tests/emacs.sh         # 21 checks through a real SLIME session, in batch
+tests/emacs.sh         # 29 checks through a real SLIME session, in batch
 ```
 
-`tests/*.rs` and `examples/demo.rs` are valid Rust. Each is compiled by
-rustc and by clrust, and the two must agree on standard output, exit status
-and panic message. `tests/interop.lisp` covers what rustc cannot: calls in
-both directions, restarts, macros and redefinition. `tests/repl.in` is a
-transcript of the prompt.
+`tests/*.rs`, `examples/demo.rs` and `examples/solids.rs` are valid Rust.
+Each is compiled by rustc and by clrust, and the two must agree on standard
+output, exit status and panic message. `tests/interop.lisp` covers what rustc
+cannot: calls in both directions, restarts, macros, redefinition, and traits
+as generic functions. `tests/repl.in` is a transcript of the prompt.
+
+## Conformance
+
+<!-- conformance -->Rust by Example: 150 of 253 programs run identically (59%)<!-- /conformance -->.
+
+```sh
+conformance/run.py          # score the whole book, rewrite conformance/README.md
+conformance/run.py trait/   # run one part of it and show what went wrong
+```
+
+Every Rust code block of [Rust by Example](https://github.com/rust-lang/rust-by-example)
+that rustc compiles into a repeatable program is run through clrust as well,
+and passes if the output, exit status and panic message are the same.
+[conformance/README.md](conformance/README.md) has the score by chapter, what
+stops each failing program, and the history of the score. The line above is
+rewritten by the script. It needs rustc, git and python3, and fetches the
+book into `build/` on its first run.
 
 ## Layout
 
 ```
 bin/clrust, bin/clrust-emacs    entry points
+conformance/                    the score against Rust by Example
 src/lexer, parser, parse-expr   Rust source to s-expressions
 src/types, typeck, check-*      type inference and checking
+src/traits                      traits, impls, trait objects, conversions
 src/builtins                    the standard library's methods
 src/codegen, gen-*              s-expressions to Lisp
 src/runtime, rt-*               what compiled code calls at run time
 src/driver, repl, cli, emacs    loading, the prompt, the command line, SLIME's entry points
 emacs/clrust.el, emacs/init.el  the minor mode, and the demo configuration
-examples/                       demo.rs, live.rs, interop.rs, macros.lisp
+examples/                       demo.rs, live.rs, interop.rs, macros.lisp, solids.rs + solids.lisp
 ```

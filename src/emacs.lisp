@@ -104,20 +104,31 @@ else the last."
         (car (last forms)))))
 
 (defun function-at (source position)
-  "The Rust name of the function whose definition POSITION is inside:
-\"add\", or \"Point::norm1\" in an impl block. NIL if there is none."
+  "The Rust name of the function whose definition POSITION is inside: \"add\",
+\"Point::norm1\" in an impl block, \"<Circle as Shape>::area\" in the impl of a
+trait. NIL if there is none."
   (let ((form (form-at source position)))
     (when form
-      (let* ((toks (tokenize (subseq source (first form) (second form))))
+      (let* ((text (subseq source (first form) (second form)))
+             (toks (tokenize text))
              (offset (- position (first form)))
              (head (form-head toks 0))
              (head-tok (aref toks head)))
         (flet ((name-after (k)
                  (let ((tok (and (< (1+ k) (length toks)) (aref toks (1+ k)))))
-                   (and tok (eq (tok-kind tok) :ident) (tok-val tok)))))
+                   (and tok (eq (tok-kind tok) :ident) (tok-val tok))))
+               (span (from to)          ; the text of the tokens FROM up to TO
+                 (subseq text (tok-pos (aref toks from)) (tok-end (aref toks (1- to))))))
           (cond ((kw-p head-tok "fn") (name-after head))
                 ((kw-p head-tok "impl")
-                 (let ((type (name-after head)) (best nil) (depth 0))
+                 (let* ((brace (position-if (lambda (tok) (punct-p tok "{")) toks :start head))
+                        (for (and brace (position-if (lambda (tok) (kw-p tok "for")) toks
+                                                     :start head :end brace)))
+                        (owner (if (and for (< (1+ head) for) (< (1+ for) brace))
+                                   ;; impl Shape for Circle
+                                   (format nil "<~A as ~A>" (span (1+ for) brace) (span (1+ head) for))
+                                   (name-after head)))
+                        (best nil) (depth 0))
                    (loop for k from head below (length toks)
                          for tok = (aref toks k)
                          do (cond ((open-p tok) (incf depth))
@@ -125,7 +136,7 @@ else the last."
                                   ((and (= depth 1) (kw-p tok "fn") (name-after k)
                                         (or (null best) (<= (tok-pos tok) offset)))
                                    (setf best (name-after k)))))
-                   (and type best (format nil "~A::~A" type best))))))))))
+                   (and owner best (format nil "~A::~A" owner best))))))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Requests
@@ -225,14 +236,16 @@ them in VAR, as text that is empty or ends in a newline."
           (list :ok name nil)))))
 
 (defun emacs-lookup (name package)
-  (or (lookup-item name)
-      (error "Nothing called `~A` is defined in ~A. Compile it first (C-c C-c)."
-             name (package-name package))))
+  (multiple-value-bind (sym class) (lookup-item name)
+    (if sym
+        (values sym class)
+        (error "Nothing called `~A` is defined in ~A. Compile it first (C-c C-c)."
+               name (package-name package)))))
 
 (defun emacs-disassemble (name &key package)
   (for-emacs (:package package)
-    (let ((sym (emacs-lookup name *crate-package*)))
-      (list :ok (with-output-to-string (*standard-output*) (disassemble sym))))))
+    (multiple-value-bind (sym class) (emacs-lookup name *crate-package*)
+      (list :ok (with-output-to-string (*standard-output*) (disassemble-item sym class))))))
 
 (defun emacs-toggle-trace (name &key package)
   (for-emacs (:package package)
@@ -253,9 +266,9 @@ them in VAR, as text that is empty or ends in a newline."
 (defun emacs-describe (name &key package)
   "The signature of NAME and the Lisp it became."
   (for-emacs (:package package)
-    (let ((sym (emacs-lookup name *crate-package*)))
+    (multiple-value-bind (sym class) (emacs-lookup name *crate-package*)
       (list :ok (with-output-to-string (out)
                   (let ((*package* *crate-package*))
                     (when (and (fboundp sym) (documentation sym 'function))
                       (format out ";; ~A~%;; => #'~S~%~%" (documentation sym 'function) sym))
-                    (mapc (lambda (form) (print-lisp form out)) (get sym 'lisp-code))))))))
+                    (mapc (lambda (form) (print-lisp form out)) (lisp-code-of sym class))))))))

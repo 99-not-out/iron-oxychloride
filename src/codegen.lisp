@@ -30,8 +30,9 @@ build), arithmetic wraps silently.")
              (declare (ignorable ,@(remove-if (lambda (s) (member s lambda-list-keywords)) fields)))
              ,@body))))
 
-(defun gen (node)
-  "The Lisp form computing the Rust expression NODE."
+(defun gen-plain (node)
+  "The Lisp form computing the Rust expression NODE, before any conversion
+its context asked for."
   (let ((form (funcall (or (get (car node) 'generator)
                            (rust-error node "cannot compile ~S yet" (car node)))
                        node)))
@@ -40,13 +41,30 @@ build), arithmetic wraps silently.")
         `(loc-value ,form)
         form)))
 
+(defun convert-form (node form)
+  "FORM computes NODE's own value. Where NODE stands, the checker may have
+asked for more: a trait object, an iterator, another type by way of Into."
+  (let ((coerce (info node :coerce)))
+    (if (consp coerce)
+        (ecase (first coerce)
+          (:dyn (dyn-form form (second coerce)))
+          (:upcast form)
+          (:iter (user-iter-form form (second coerce)))
+          (:into (conversion-form (second coerce) form (third coerce))))
+        form)))
+
+(defun gen (node)
+  "The Lisp form computing the Rust expression NODE."
+  (convert-form node (gen-plain node)))
+
 (defun gen-value (node)
   "Like GEN, for a value about to be stored or passed along. Rust copies a
 `Copy` value read out of a place; where that value is a heap object here, so must we."
-  (let ((form (gen node)))
-    (if (and (place-expr-p node) (needs-copy-p (ty-of node)))
-        `(copy-value ,form)
-        form)))
+  (let ((form (gen-plain node)))
+    (convert-form node
+                  (if (and (place-expr-p node) (needs-copy-p (ty-of node)))
+                      `(copy-value ,form)
+                      form))))
 
 (defun deref-all (form ty)
   "FORM computes a value of type TY. Returns a form for what lies behind all
@@ -110,8 +128,15 @@ evaluated once into temporaries; returns (values bindings place)."
                         `(svref ,obj ,(info e :tuple-index)))))
                  (:index
                   (let* ((obj (object (second e)))
-                         (index (frozen (gen-value (third e)))))
-                    `(vref ,obj ,index)))
+                         (index (frozen (gen-value (third e))))
+                         (reader (info e :index-impl))
+                         (writer (info e :index-mut-impl)))
+                    (cond ((null reader) `(vref ,obj ,index))
+                          ;; x[i] on a type of yours: `index` gives the element,
+                          ;; `index_mut` a `&mut` to it
+                          ((null writer) (call-form reader obj index))
+                          ((container-type-p (ty-of e)) (call-form writer obj index))
+                          (t `(loc-value ,(call-form writer obj index))))))
                  (:unary
                   (let* ((inner (third e)) (inner-type (prune (ty-of inner))))
                     (cond ((locative-ref-p inner-type) `(loc-value ,(frozen (gen inner))))

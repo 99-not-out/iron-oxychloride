@@ -12,6 +12,10 @@
 (defvar *fn-ret* nil "Return type of the function (or closure) being checked.")
 (defvar *loops* nil "Enclosing loops: a list of LP structs.")
 (defvar *self-type* nil "What `Self` means here.")
+(defvar *type-env* nil
+  "Alist of the type names an impl brings into scope: the trait's type
+parameters and associated types. Inside `impl Mul<f64> for V2`, with
+`type Output = V2`, it is ((\"Rhs\" . :f64) (\"Self::Output\" . (:adt v2))).")
 (defvar *int-literals* nil "(node type negated-p) for range checks after inference.")
 (defvar *repl-level* nil "True while checking statements typed at the rust> prompt.")
 (defvar *new-repl-vars* nil)
@@ -55,6 +59,9 @@ are bound in BODY, which returns the node's type."
 ;;; Coercion: what an expression of one type may quietly become
 
 (defun coerce-to (node actual expected)
+  "Require the expression NODE, of type ACTUAL, to fit where EXPECTED is
+wanted. A coercion that changes how the value is represented is noted in
+NODE's info under :COERCE, for GEN to carry out."
   (let ((a (prune actual)) (x (prune expected)))
     (cond ((eq a :never) t)
           ((and (ref-type-p a) (ref-type-p x))
@@ -65,6 +72,9 @@ are bound in BODY, which returns the node's type."
                    ((and (eq (type-head xi) :slice)                 ; &Vec<T> -> &[T]
                          (member (type-head ai) '(:vec :array))
                          (unify (second xi) (second ai))))
+                   ((and (member (type-head xi) '(:dyn :iter))      ; &T -> &dyn Trait
+                         (unsize-coercion node ai xi))
+                    (return-from coerce-to t))
                    ((unify ai xi))
                    ((and (eq (type-head ai) :box) (unify (peel ai) xi))) ; &Box<T> -> &T
                    (t (type-mismatch node x a)))
@@ -74,6 +84,11 @@ are bound in BODY, which returns the node's type."
                 (eq (type-head x) :fn)
                 (eq (type-head (peel a)) :fn)
                 (unify (peel a) x)))
+          ;; T -> impl Trait, Box<T> -> Box<dyn Trait>
+          ((and (member (type-head x) '(:dyn :iter)) (unsize-coercion node a x)))
+          ((and (eq (type-head x) :box) (eq (type-head a) :box)
+                (member (type-head (prune (second x))) '(:dyn :iter))
+                (unsize-coercion node (prune (second a)) (prune (second x)))))
           ((unify a x))
           (t (type-mismatch node x a)))))
 
@@ -86,7 +101,11 @@ literals, closures and so on. Returns NODE's own type."
          (ty (let ((*repl-level* (and *repl-level* t)))
                (funcall checker node (or expected hint)))))
     (setf (ty-of node) ty)
-    (when expected (coerce-to node ty expected))
+    (when expected
+      (coerce-to node ty expected)
+      ;; a coerced value has the type it was coerced to: whoever passes it on
+      ;; (a block, a branch) must not coerce it a second time
+      (when (info node :coerce) (setf ty expected)))
     ty))
 
 ;;; ------------------------------------------------------------------
@@ -138,6 +157,97 @@ literals, closures and so on. Returns NODE's own type."
     (:cast (const-usize (second expr)))
     (t (rust-error expr "array lengths must be integer constants"))))
 
+(defstruct generic-alias
+  "type Name<T, U> = ...: what the alias stands for depends on its arguments."
+  name params syntax)
+
+(defvar *aliases-being-expanded* '()
+  "The aliases with parameters that are being written out, innermost first.")
+
+(defun alias-type (name &optional args where)
+  "The type that the alias NAME stands for, given the type arguments ARGS.
+NIL if there is no such alias."
+  (let ((alias (gethash name (crate-aliases *crate*))))
+    (cond ((not (generic-alias-p alias)) alias)
+          ((member alias *aliases-being-expanded*)
+           (rust-error where "cycle detected when expanding type alias `~A`" name))
+          (t
+           (let ((params (generic-alias-params alias))
+                 (*aliases-being-expanded* (cons alias *aliases-being-expanded*))
+                 (env '()))
+             (when (> (length args) (length params))
+               (rust-error where "`~A` takes ~D type argument~:P, but ~D were given"
+                           name (length params) (length args)))
+             ;; the alias is written out again with its arguments in place; one
+             ;; that is left out is its default, or else whatever fits
+             (loop for (param default) in params
+                   for i from 0
+                   do (push (cons param
+                                  (cond ((nth i args))
+                                        (default (let ((*type-env* env) (*self-type* nil))
+                                                   (resolve-type default)))
+                                        (t (fresh))))
+                            env))
+             (let ((*type-env* env) (*self-type* nil))
+               (resolve-type (generic-alias-syntax alias))))))))
+
+(defun alias-string (name)
+  "\"type Pair<T> = (T, T)\": the alias NAME, as it would be written."
+  (let ((alias (gethash name (crate-aliases *crate*))))
+    (if (generic-alias-p alias)
+        (let* ((params (generic-alias-params alias))
+               ;; the parameters stand for themselves
+               (*type-env* (mapcar (lambda (param) (cons (first param) (first param))) params))
+               (*self-type* nil)
+               (*aliases-being-expanded* (list alias)))
+          (flet ((written (syntax)
+                   (handler-case (type-string (resolve-type syntax))
+                     (rust-compile-error () "..."))))
+            (format nil "type ~A<~{~A~^, ~}> = ~A" name
+                    (loop for (param default) in params
+                          collect (if default
+                                      (format nil "~A = ~A" param (written default))
+                                      param))
+                    (written (generic-alias-syntax alias)))))
+        (format nil "type ~A = ~A" name (type-string alias)))))
+
+(defun imported-variant (name)
+  "If a `use` brought an enum variant into scope under NAME: (values adt variant)."
+  (let ((imports (crate-imports *crate*)))
+    (flet ((look-in (enum-name variant-name)
+             (let ((adt (gethash enum-name (crate-types *crate*))))
+               (when (and adt (eq (adt-kind adt) :enum))
+                 (let ((variant (find variant-name (adt-variants adt)
+                                      :key #'variant-name :test #'string=)))
+                   (when variant
+                     (return-from imported-variant (values adt variant))))))))
+      ;; use Stage::{Beginner, Advanced as Expert};
+      (let ((explicit (gethash name imports)))
+        (when explicit (look-in (car explicit) (cdr explicit))))
+      ;; use Role::*;
+      (loop for key being the hash-keys of imports
+            do (when (consp key) (look-in (second key) name)))
+      nil)))
+
+(defun declare-use (item)
+  "`use Stage::{Beginner, Advanced};` and `use Role::*;` bring the variants of
+an enum into scope. Any other `use` names something that is found by its last
+name anyway, so it has nothing to say here."
+  (dolist (import (getf (cdr item) :imports))
+    (destructuring-bind (segs alias glob) import
+      (let* ((segs (member-if-not (lambda (seg) (member seg '("crate" "self" "super") :test #'string=))
+                                  segs))
+             (enum-name (if glob
+                            (car (last segs))
+                            (and (cdr segs) (nth (- (length segs) 2) segs))))
+             (adt (and enum-name (gethash enum-name (crate-types *crate*)))))
+        (when (and adt (eq (adt-kind adt) :enum))
+          (cond (glob
+                 (set-table (crate-imports *crate*) (list :all enum-name) t))
+                ((find (car (last segs)) (adt-variants adt) :key #'variant-name :test #'string=)
+                 (set-table (crate-imports *crate*) (or alias (car (last segs)))
+                            (cons enum-name (car (last segs)))))))))))
+
 (defun resolve-type (syn)
   (ecase (car syn)
     (:t-ref (list :ref (second syn) (resolve-type (third syn))))
@@ -147,15 +257,41 @@ literals, closures and so on. Returns NODE's own type."
     (:t-fn (list :fn (mapcar #'resolve-type (second syn)) (resolve-type (third syn))))
     (:t-never :never)
     (:t-infer (fresh))
+    (:t-dyn (resolve-dyn-type syn))
+    (:t-qpath
+     (destructuring-bind (self-syn trait-syn name) (cdr syn)
+       (let ((self-type (resolve-type self-syn)))
+         (or (associated-type self-type name (and trait-syn (trait-named trait-syn)))
+             (rust-error syn "cannot find the associated type `~A` of `~A`" name (type-string self-type))))))
+    (:t-binding
+     (rust-error syn "`~A = ...` only means something in a trait bound such as `impl Iterator<Item = u32>`"
+                 (second syn)))
     (:t-path
-     (let* ((name (car (last (second syn))))
-            (args (mapcar #'resolve-type (third syn))))
+     (let* ((segs (second syn))
+            (name (car (last segs)))
+            (head (and (cdr segs) (nth (- (length segs) 2) segs)))
+            (args (mapcar #'resolve-type (third syn)))
+            ;; std::result::Result is the standard library's, whatever the
+            ;; crate calls `Result`; a bare `Result` or `crate::Result` is
+            ;; the crate's own, if it has one
+            (std-path (and (cdr segs) (member (first segs) '("std" "core" "alloc") :test #'string=)))
+            (own-path (or (null (cdr segs))
+                          (member (first segs) '("crate" "self" "super") :test #'string=))))
        (flet ((arg (i) (or (nth i args) (fresh)))
               (arity (n)
                 (when (> (length args) n)
                   (rust-error syn "`~A` takes ~D type argument~:P, but ~D were given"
                               name n (length args)))))
-         (or (let ((prim (type-name-keyword name))) (and prim (progn (arity 0) prim)))
+         (or (and (equal head "Self")   ; Self::Output
+                  (or (cdr (assoc (format nil "Self::~A" name) *type-env* :test #'string=))
+                      (and *self-type* (associated-type *self-type* name nil))))
+             (and (null (cdr segs)) (cdr (assoc name *type-env* :test #'string=)))
+             (let ((prim (type-name-keyword name))) (and prim (progn (arity 0) prim)))
+             ;; a name of your own hides the standard library's: `type Result<T> = ...`
+             (and own-path
+                  (or (alias-type name args syn)
+                      (let ((adt (gethash name (crate-types *crate*))))
+                        (and adt (progn (arity 0) (list :adt (adt-sym adt)))))))
              (string-case name
                ("String" (arity 0) :string)
                ("str" (arity 0) :str)
@@ -163,13 +299,53 @@ literals, closures and so on. Returns NODE's own type."
                ("ParseFloatError" (arity 0) :parse-float-error)
                ("Vec" (arity 1) (list :vec (arg 0)))
                ("Option" (arity 1) (list :option (arg 0)))
-               ("Result" (arity 2) (list :result (arg 0) (arg 1)))
+               ("Result" (arity 2)
+                (if (and (equal head "fmt") (null args))
+                    (list :result :unit :fmt-error) ; fmt::Result
+                    (list :result (arg 0) (arg 1))))
                ("Box" (arity 1) (list :box (arg 0)))
-               ("Self" (or *self-type* (rust-error syn "`Self` is only available inside an impl"))))
-             (gethash name (crate-aliases *crate*))
-             (let ((adt (find-type-def name)))
+               ("Formatter" (arity 0) :formatter)
+               ("Error" (and (equal head "fmt") :fmt-error))
+               ("Self" (or *self-type* (rust-error syn "`Self` is only available inside an impl or a trait"))))
+             (and (not std-path) (alias-type name args syn))
+             (let ((adt (if std-path (gethash name *builtin-types*) (find-type-def name))))
                (and adt (progn (arity 0) (list :adt (adt-sym adt)))))
+             (and (find-trait name)
+                  (rust-error syn "`~A` is a trait, not a type: write `dyn ~:*~A` or `impl ~:*~A`" name))
              (rust-error syn "cannot find type `~A` in this scope" name)))))))
+
+(defparameter *marker-traits* '("Send" "Sync" "Sized" "Unpin")
+  "Bounds that say nothing a garbage-collected, single-threaded Rust needs to know.")
+
+(defun resolve-dyn-type (syn)
+  "dyn Shape, impl Shape + Send, impl Fn(i32) -> i32, impl Iterator<Item = T>"
+  (destructuring-bind (bounds impl) (cdr syn)
+    (let ((traits '()))
+      (dolist (bound bounds)
+        (unless (member (car bound) '(:t-fn :t-path))
+          (rust-error bound "expected the name of a trait here"))
+        (when (eq (car bound) :t-fn)    ; a closure type
+          (return-from resolve-dyn-type (resolve-type bound)))
+        (let ((name (car (last (second bound)))) (args (third bound)))
+          (cond ((member name *marker-traits* :test #'string=))
+                ((member name '("Iterator" "IntoIterator" "DoubleEndedIterator" "ExactSizeIterator")
+                         :test #'string=)
+                 (let ((item (find-if (lambda (a) (and (eq (car a) :t-binding) (string= (second a) "Item")))
+                                      args)))
+                   (return-from resolve-dyn-type
+                     (list :iter (if item (resolve-type (third item)) (fresh))))))
+                (t
+                 (let ((trait (or (find-trait (if (string= name "ToString") "Display" name))
+                                  (rust-error bound "cannot find trait `~A` in this scope" name))))
+                   (when args
+                     (rust-error bound "`~:[dyn~;impl~] ~A<..>` is not supported: a trait object ~
+                                        cannot say what a trait's type parameters are~
+                                        ~:[~;; `impl Into<T>` works as the type of a parameter~]"
+                                 impl name (string= name "Into")))
+                   (pushnew (trait-sym trait) traits))))))
+      (unless traits
+        (rust-error syn "a `~:[dyn~;impl~]` type needs at least one trait" impl))
+      (list :dyn (nreverse traits) (and impl t)))))
 
 ;;; ------------------------------------------------------------------
 ;;; Declarations: structs, enums, signatures
@@ -183,9 +359,21 @@ literals, closures and so on. Returns NODE's own type."
           *undo-log*))
   (setf (gethash key table) value))
 
+(defun unset-table (table key)
+  "REMHASH that can be rolled back."
+  (multiple-value-bind (old present) (gethash key table)
+    (when present
+      (push (lambda () (setf (gethash key table) old)) *undo-log*)
+      (remhash key table))))
+
 (defun derives-p (item what)
   (cl:some (lambda (attr) (and (equal (first attr) "derive") (member what (rest attr) :test #'string=)))
            (getf (cdr item) :attrs)))
+
+(defun derived-traits (item)
+  "The names in the item's #[derive(...)] attributes."
+  (loop for attr in (getf (cdr item) :attrs)
+        when (equal (first attr) "derive") append (rest attr)))
 
 (defun field-specs (prefix rust-path fields where)
   "((rust-name type accessor-symbol) ...) for a struct or variant."
@@ -199,6 +387,12 @@ literals, closures and so on. Returns NODE's own type."
   "Phase 1: make the type's name known, so types can mention each other."
   (let* ((name (getf (cdr item) :name))
          (sym (claim (global-symbol (lisp-name name)) :type name item)))
+    ;; an earlier compilation made this the name of a trait
+    (when (gethash name (crate-traits *crate*))
+      (rust-warn item "`~A` was a trait, and is now ~:[an enum~;a struct~]; what was compiled ~
+                       with the trait keeps using it until it is compiled again"
+                 name (eq (car item) :struct))
+      (unset-table (crate-traits *crate*) name))
     (set-table (crate-types *crate*) name
                (or (gethash name (crate-types *crate*))
                    (make-adt :name name :sym sym :kind (if (eq (car item) :struct) :struct :enum))))))
@@ -214,12 +408,14 @@ literals, closures and so on. Returns NODE's own type."
         (:struct
          (list :name name :sym sym :kind :struct :style (getf plist :style)
                :copy (and (derives-p item "Copy") t)
+               :derives (derived-traits item)
                :ctor (internal "%MAKE-~A" lname)
                :fields (field-specs lname name (getf plist :fields) item)))
         (:enum
          (let ((next-disc 0))
            (list :name name :sym sym :kind :enum
                  :copy (and (derives-p item "Copy") t)
+                 :derives (derived-traits item)
                  :variants
                  (loop for v in (getf plist :variants)
                        collect
@@ -237,6 +433,7 @@ literals, closures and so on. Returns NODE's own type."
                                :ctor (and (not unit) (internal "%MAKE-~A" vlname))
                                :keyword (and unit (intern (lisp-name vname) :keyword))
                                :disc disc
+                               :default (and (attr-named (getf v :attrs) "default") t)
                                :fields (field-specs vlname (format nil "~A::~A" name vname)
                                                     (getf v :fields) item)))))))))))
 
@@ -273,19 +470,35 @@ definition are now obsolete, and its methods must be compiled again" (adt-name a
           sym
           (rust-error nil "`~A` does not name a Lisp function" name)))))
 
-(defun make-signature (item rust-path sym &key self-type extern)
+(defun into-parameter (syn)
+  "For a parameter declared `impl Into<T>`: the syntax of T. The conversion
+happens where the function is called, so the function itself is handed a T."
+  (and (eq (car syn) :t-dyn)
+       (third syn)
+       (null (cdr (second syn)))
+       (let ((bound (first (second syn))))
+         (and (eq (car bound) :t-path)
+              (string= (car (last (second bound))) "Into")
+              (= (length (third bound)) 1)
+              (first (third bound))))))
+
+(defun make-signature (item rust-path sym &key self-type extern (kind (if extern :extern :fn)))
   (let* ((plist (cdr item))
          (*self-type* self-type)
-         (params (getf plist :params)))
+         (params (getf plist :params))
+         (conv (mapcar (lambda (p) (and (into-parameter (second p)) :into)) params)))
     (make-fsig :name rust-path :sym sym
-               :params (mapcar (lambda (p) (resolve (resolve-type (second p)))) params)
+               :conv (and (member :into conv) conv)
+               :params (mapcar (lambda (p)
+                                 (resolve (resolve-type (or (into-parameter (second p)) (second p)))))
+                               params)
                :param-names (mapcar (lambda (p)
                                       (if (eq (car (first p)) :p-bind) (second (first p)) "_"))
                                     params)
                :ret (if (getf plist :ret) (resolve (resolve-type (getf plist :ret))) :unit)
                :self-kind (getf plist :self)
                :self-type self-type
-               :kind (if extern :extern :fn))))
+               :kind kind)))
 
 (defun note-signature-change (old new item)
   (when (and old (not (equal (list (fsig-all-params old) (fsig-ret old))
@@ -315,9 +528,12 @@ functions compiled against the old one keep calling it the old way until they ar
          (note-signature-change (find-fn name) sig item)
          (set-table (crate-fns *crate*) name sig)))
       (:impl
+       (when (getf plist :trait)
+         (return-from declare-signatures (declare-trait-impl item)))
        (let* ((self-type (let ((*self-type* nil)) (resolve-type (getf plist :type))))
               (adt (or (adt-of self-type)
-                       (rust-error item "inherent impls are only supported on your own structs and enums, not on `~A`"
+                       (rust-error item "inherent impls are only supported on your own structs and enums, not on `~A`; ~
+                                         to give it methods, implement a trait for it"
                                    (type-string self-type)))))
          (setf (info item :adt) adt)
          (dolist (member (getf plist :items))
@@ -354,7 +570,7 @@ functions compiled against the old one keep calling it the old way until they ar
                                                            (lisp-name name)))
                                :type (resolve (resolve-type (getf plist :type)))
                                :value (getf plist :value)))))
-      ((:struct :enum :use :type-alias) nil))))
+      ((:struct :enum :use :type-alias :trait) nil))))
 
 (defun hoist-nested-items (items)
   "fn items declared inside function bodies are compiled as crate-level items."
@@ -365,22 +581,48 @@ functions compiled against the old one keep calling it the old way until they ar
                      (progn (push (second x) found) (walk (second x)))
                      (loop for tail on x while (consp tail) do (walk (car tail)))))))
       (dolist (item items)
-        (when (member (car item) '(:fn :impl)) (walk item))))
+        (when (member (car item) '(:fn :impl :trait)) (walk item))))
     (append items (nreverse found))))
 
 (defun declare-items (items)
   "Run the declaration phases over ITEMS; returns the full item list."
   (let ((items (hoist-nested-items items)))
     (dolist (item items)
-      (when (member (car item) '(:struct :enum)) (declare-adt-shell item)))
+      (when (eq (car item) :trait)
+        (let ((name (getf (cdr item) :name)))
+          (when (find-if (lambda (other)
+                           (and (not (eq other item))
+                                (member (car other) '(:struct :enum :trait :type-alias))
+                                (string= (getf (cdr other) :name) name)))
+                         items)
+            (rust-error item "the name `~A` is defined multiple times" name)))))
+    (dolist (item items)
+      (case (car item)
+        ((:struct :enum) (declare-adt-shell item))
+        (:trait (declare-trait-shell item))))
     (dolist (item items)
       (when (eq (car item) :type-alias)
-        (set-table (crate-aliases *crate*) (getf (cdr item) :name)
-                   (resolve (resolve-type (getf (cdr item) :type))))))
+        (let ((name (getf (cdr item) :name))
+              (params (getf (cdr item) :params))
+              (syntax (getf (cdr item) :type)))
+          (cond (params
+                 (set-table (crate-aliases *crate*) name
+                            (make-generic-alias :name name :params params :syntax syntax))
+                 (alias-type name nil item)) ; a mistake in it is reported here, not where it is used
+                (t
+                 (set-table (crate-aliases *crate*) name (resolve (resolve-type syntax))))))))
     (dolist (item items)
       (when (member (car item) '(:struct :enum))
         (setf (info item :adt) (install-adt item))))
+    (dolist (item items)
+      (when (eq (car item) :use) (declare-use item)))
+    (dolist (item items)
+      (when (eq (car item) :trait) (declare-trait-members item)))
+    (dolist (item items)
+      (when (and (eq (car item) :impl) (getf (cdr item) :trait))
+        (declare-trait-impl-shell item)))
     (dolist (item items) (declare-signatures item))
+    (finish-traits items)
     items))
 
 ;;; ------------------------------------------------------------------
@@ -428,12 +670,15 @@ Returns (values adt variant-or-nil), or NIL if SEGS names neither."
   (flet ((type-named (name)
            (if (string= name "Self")
                (adt-of *self-type*)
-               (let ((alias (gethash name (crate-aliases *crate*))))
+               (let ((alias (alias-type name)))
                  (if alias (adt-of alias) (find-type-def name))))))
     (let ((n (length segs)))
       (cond ((= n 1)
              (let ((adt (type-named (first segs))))
-               (and adt (eq (adt-kind adt) :struct) (values adt nil))))
+               (if (and adt (eq (adt-kind adt) :struct))
+                   (values adt nil)
+                   ;; a variant that `use` brought into scope
+                   (imported-variant (first segs)))))
             (t
              (let* ((adt (type-named (nth (- n 2) segs)))
                     (variant (and adt (eq (adt-kind adt) :enum)
@@ -486,7 +731,8 @@ Returns (values adt variant-or-nil), or NIL if SEGS names neither."
                (or (eq (builtin-variant (list name)) :none)
                    (let ((adt (find-type-def name)))
                      (and adt (eq (adt-kind adt) :struct) (eq (adt-style adt) :unit)))
-                   (let ((g (find-global name))) (and g (eq (gvar-kind g) :const)))))
+                   (let ((g (find-global name))) (and g (eq (gvar-kind g) :const)))
+                   (imported-variant name)))
           (let ((path (list :p-path (list name))))
             (setf (gethash path *locs*) (node-loc pat))
             (setf (info pat :as-path) path)

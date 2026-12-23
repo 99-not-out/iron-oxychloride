@@ -12,19 +12,21 @@
 (defgen (:lit-char value) value)
 (defgen (:lit-str value) value)
 
+(defun global-form (g)
+  "A form for the value of the const or static G."
+  (pushnew g *referenced-globals*)
+  ;; every use of a `const` is a fresh value
+  (if (and (eq (gvar-kind g) :const) (not (copy-type-p (gvar-type g))))
+      `(clone-value ,(gvar-sym g))
+      (gvar-sym g)))
+
 (defgen (:path segs targs)
   (let ((var (info node :var)))
     (if var
         (var-ref var)
         (ecase (info node :kind)
           (:none :none)
-          (:global
-           (let ((g (info node :gvar)))
-             (pushnew g *referenced-globals*)
-             ;; every use of a `const` is a fresh value
-             (if (and (eq (gvar-kind g) :const) (not (copy-type-p (gvar-type g))))
-                 `(clone-value ,(gvar-sym g))
-                 (gvar-sym g))))
+          (:global (global-form (info node :gvar)))
           (:fn `(function ,(fsig-sym (info node :fsig))))
           (:unit-struct `(,(adt-ctor (info node :adt))))
           (:struct-fn `(function ,(adt-ctor (info node :adt))))
@@ -169,6 +171,14 @@ harmless, converted) to be a value of the Rust type TY."
                   (every #'variant-keyword (adt-variants (adt-of ty)))
                   (adt-variants (adt-of ty)))
              (if (eq op :eq) `(eq ,a ,b) `(not (eq ,a ,b))))
+            ((and (adt-of ty) (eq (adt-kind (adt-of ty)) :enum) (not (member op '(:eq :ne))))
+             ;; #[derive(PartialOrd)]: variants rank in the order they were declared
+             (let ((order `(enum-compare ',(adt-sym (adt-of ty)) ,a ,b)))
+               (ecase op
+                 (:lt `(minusp ,order))
+                 (:gt `(plusp ,order))
+                 (:le `(not (plusp ,order)))
+                 (:ge `(not (minusp ,order))))))
             (t (ecase op
                  (:eq `(rust-equal ,a ,b))
                  (:ne `(not (rust-equal ,a ,b)))
@@ -177,29 +187,48 @@ harmless, converted) to be a value of the Rust type TY."
                  (:le `(not (plusp (rust-compare ,a ,b))))
                  (:ge `(not (minusp (rust-compare ,a ,b))))))))))
 
+(defun owned-operand (node)
+  "NODE's value, handed to a function that takes it by value: any references
+looked through, and copied where Rust would copy."
+  (gen-receiver node :value nil))
+
 (defgen (:binary op lhs rhs)
-  (case op
-    (:and `(and ,(gen lhs) ,(gen rhs)))
-    (:or `(or ,(gen lhs) ,(gen rhs)))
-    ((:eq :ne :lt :gt :le :ge) (compare-form op lhs rhs))
-    (t (if (eq (info node :op) :concat)
-           `(str-concat ,(gen lhs) ,(operand rhs))
-           (arith-form op (ty-of node) (operand lhs) (operand rhs))))))
+  (let ((method (info node :op-method))
+        (comparison (info node :cmp-method)))
+    (cond
+      (method                           ; your `impl Add<R> for L`
+       (call-form method (owned-operand lhs) (owned-operand rhs)))
+      (comparison                       ; your `impl PartialEq`, `impl PartialOrd`
+       (let ((call (call-form comparison (operand lhs) (operand rhs))))
+         (ecase op
+           (:eq call)
+           (:ne `(not ,call))
+           ((:lt :gt :le :ge) `(ordering-test ,op ,call)))))
+      (t
+       (case op
+         (:and `(and ,(gen lhs) ,(gen rhs)))
+         (:or `(or ,(gen lhs) ,(gen rhs)))
+         ((:eq :ne :lt :gt :le :ge) (compare-form op lhs rhs))
+         (t (if (eq (info node :op) :concat)
+                `(str-concat ,(gen lhs) ,(operand rhs))
+                (arith-form op (ty-of node) (operand lhs) (operand rhs)))))))))
 
 (defgen (:unary op operand)
-  (ecase op
-    (:neg
-     (let ((ty (prune (ty-of node))) (x (operand operand)))
-       (cond ((float-type-p ty) (if (realp x) (- x) `(- ,x)))
-             ((integerp x) (- x))
-             (*overflow-checks* `(,(int-op ty "-NEG") ,x))
-             (t (wrap-form ty `(- ,x))))))
-    (:not
-     (let ((ty (prune (ty-of node))) (x (operand operand)))
-       (cond ((eq ty :bool) `(not ,x))
-             ((int-signed-p ty) `(lognot ,x))
-             (t `(ldb (byte ,(int-bits ty) 0) (lognot ,x))))))
-    (:deref (place-form node))))
+  (if (info node :op-method)            ; your `impl Neg`, `impl Not`
+      (call-form (info node :op-method) (owned-operand operand))
+      (ecase op
+        (:neg
+         (let ((ty (prune (ty-of node))) (x (operand operand)))
+           (cond ((float-type-p ty) (if (realp x) (- x) `(- ,x)))
+                 ((integerp x) (- x))
+                 (*overflow-checks* `(,(int-op ty "-NEG") ,x))
+                 (t (wrap-form ty `(- ,x))))))
+        (:not
+         (let ((ty (prune (ty-of node))) (x (operand operand)))
+           (cond ((eq ty :bool) `(not ,x))
+                 ((int-signed-p ty) `(lognot ,x))
+                 (t `(ldb (byte ,(int-bits ty) 0) (lognot ,x))))))
+        (:deref (place-form node)))))
 
 (defgen (:assign lhs rhs)
   (cond ((info node :discard) (gen rhs))
@@ -208,16 +237,22 @@ harmless, converted) to be a value of the Rust type TY."
                 (and (ref-type-p inner) (not (locative-ref-p inner)))))
          ;; *r = value, where r refers to a heap object: overwrite it in place
          `(assign-into ,(gen (third lhs)) ,(gen-value rhs)))
+        ((and (eq (car lhs) :index) (info lhs :index-mut-impl) (container-type-p (ty-of lhs)))
+         ;; x[i] = value, where `index_mut` hands back a heap object
+         `(assign-into ,(place-form lhs) ,(gen-value rhs)))
         (t (let ((place (place-form lhs)))
              `(,(if (symbolp place) 'setq 'setf) ,place ,(gen-value rhs))))))
 
 (defgen (:op-assign op lhs rhs)
-  (multiple-value-bind (bindings place) (gen-place lhs t)
-    (let ((form (if (eq (info node :op) :concat)
-                    `(push-str ,place ,(operand rhs))
-                    `(,(if (symbolp place) 'setq 'setf) ,place
-                      ,(arith-form op (ty-of lhs) place (operand rhs))))))
-      (if bindings `(let* ,bindings ,form) form))))
+  (let ((method (info node :op-method)))
+    (if method                          ; your `impl AddAssign`
+        (call-form method (gen-receiver lhs :mut (fsig-self-type method)) (owned-operand rhs))
+        (multiple-value-bind (bindings place) (gen-place lhs t)
+          (let ((form (if (eq (info node :op) :concat)
+                          `(push-str ,place ,(operand rhs))
+                          `(,(if (symbolp place) 'setq 'setf) ,place
+                            ,(arith-form op (ty-of lhs) place (operand rhs))))))
+            (if bindings `(let* ,bindings ,form) form))))))
 
 (defgen (:cast operand syn)
   (let ((from (prune (ty-of operand))) (to (prune (ty-of node))) (x (gen operand)))
@@ -246,8 +281,15 @@ harmless, converted) to be a value of the Rust type TY."
   (let ((r (gensym "R")))
     (setf *fn-block-used* t)
     (ecase (info node :kind)
-      (:result `(let ((,r ,(gen-value operand)))
-                  (if (ok-p ,r) (ok-value ,r) (return-from ,*fn-block* ,r))))
+      (:result
+       (let ((conversion (info node :conversion)))
+         `(let ((,r ,(gen-value operand)))
+            (if (ok-p ,r)
+                (ok-value ,r)
+                (return-from ,*fn-block*
+                  ,(if conversion
+                       `(err ,(conversion-form (first conversion) `(err-value ,r) (second conversion)))
+                       r))))))
       (:option `(let ((,r ,(gen-value operand)))
                   (if (some-p ,r) (some-value ,r) (return-from ,*fn-block* :none)))))))
 

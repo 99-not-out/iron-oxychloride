@@ -3,7 +3,11 @@
 ;;;; Types:  :i32 :u8 ... :f64 :bool :char :str :string :unit :never
 ;;;;         (:ref mut-p T) (:box T) (:vec T) (:slice T) (:array T n)
 ;;;;         (:option T) (:result T E) (:tuple T...) (:adt lisp-symbol)
-;;;;         (:fn (T...) R) (:iter T), and TV structs (inference variables).
+;;;;         (:fn (T...) R) (:iter T) (:dyn (trait-symbol...) impl-p)
+;;;;         :formatter :fmt-error, and TV structs (inference variables).
+;;;;
+;;;; (:dyn (shape) nil) is `dyn Shape`; with a true third element it is the
+;;;; `impl Shape` of a parameter or result, which is represented the same way.
 
 (in-package :clrust)
 
@@ -24,6 +28,20 @@
 (defun prune (ty)
   (loop while (and (tv-p ty) (tv-ref ty)) do (setf ty (tv-ref ty)))
   ty)
+
+(defvar *trail* nil
+  "Inside WITH-TRIAL-UNIFICATION: a box holding the inference variables bound so far.")
+
+(defun bind-ref (v ty)
+  (when *trail* (push v (car *trail*)))
+  (setf (tv-ref v) ty)
+  t)
+
+(defmacro with-trial-unification (&body body)
+  "Run BODY, then forget every binding of an inference variable it made."
+  `(let ((*trail* (list nil)))
+     (unwind-protect (progn ,@body)
+       (dolist (v (car *trail*)) (setf (tv-ref v) nil)))))
 
 (defparameter *int-types* '(:i8 :i16 :i32 :i64 :i128 :isize :u8 :u16 :u32 :u64 :u128 :usize))
 
@@ -60,7 +78,7 @@
           (:result (list :result (resolve (second ty)) (resolve (third ty))))
           (:tuple (cons :tuple (mapcar #'resolve (cdr ty))))
           (:array (list :array (resolve (second ty)) (third ty)))
-          (:adt ty)
+          ((:adt :dyn) ty)
           (:fn (list :fn (mapcar #'resolve (second ty)) (resolve (third ty))))))))
 
 (defun type-vars-in (ty)
@@ -72,8 +90,42 @@
                ((:vec :option :box :slice :iter :array) (type-vars-in (second ty)))
                (:result (append (type-vars-in (second ty)) (type-vars-in (third ty))))
                (:tuple (mapcan #'type-vars-in (cdr ty)))
-               (:adt nil)
+               ((:adt :dyn) nil)
                (:fn (append (mapcan #'type-vars-in (second ty)) (type-vars-in (third ty)))))))))
+
+;;; Traits. (Before TYPE-STRING, which prints their names.)
+
+(defstruct trait
+  name                                  ; "Shape"
+  sym                                   ; SHAPE: names the trait in (:dyn (shape)), and
+                                        ; prefixes its generic functions, SHAPE.AREA
+  params                                ; type parameters: ((name default-syntax) ...)
+  supers                                ; supertraits, as type syntax
+  (methods (make-hash-table :test 'equal))   ; name -> TMETHOD
+  assoc-types                           ; names of associated types
+  (consts (make-hash-table :test 'equal))    ; name -> the `const` item
+  impls                                 ; list of TIMPL
+  std                                   ; true for a trait of the standard library
+  item)
+
+(defstruct tmethod
+  name
+  item                                  ; the fn item: signature and, perhaps, a default body
+  self-kind
+  sym                                   ; the generic function, for a method of a trait of yours
+  dyn-sig                               ; FSIG for a call through a trait object
+  default)                              ; (item . fsig): the default body, checked for any Self
+
+(defstruct timpl
+  trait
+  self-type
+  args                                  ; the trait's type arguments
+  explicit-args                         ; how many of them the impl wrote down
+  assoc                                 ; alist: associated type name -> type
+  (methods (make-hash-table :test 'equal))   ; name -> FSIG
+  (consts (make-hash-table :test 'equal))    ; name -> GVAR
+  defaults                              ; names of the methods and consts taken from the trait's defaults
+  item)
 
 (defun type-string (ty)
   "TY in Rust syntax, for messages."
@@ -84,7 +136,10 @@
           ((eq ty :string) "String")
           ((eq ty :parse-int-error) "ParseIntError")
           ((eq ty :parse-float-error) "ParseFloatError")
+          ((eq ty :formatter) "Formatter")
+          ((eq ty :fmt-error) "fmt::Error")
           ((keywordp ty) (string-downcase (symbol-name ty)))
+          ((stringp ty) ty)             ; a name standing for itself: see TRAIT-SIGNATURE-STRING
           (t (ecase (car ty)
                (:ref (format nil "&~:[~;mut ~]~A" (second ty) (type-string (third ty))))
                (:box (format nil "Box<~A>" (type-string (second ty))))
@@ -99,7 +154,12 @@
                        (if adt (adt-name adt) (string-downcase (second ty)))))
                (:fn (format nil "fn(~{~A~^, ~})~:[ -> ~A~;~]" (mapcar #'type-string (second ty))
                             (eq (prune (third ty)) :unit) (type-string (third ty))))
-               (:iter (format nil "impl Iterator<Item = ~A>" (type-string (second ty)))))))))
+               (:iter (format nil "impl Iterator<Item = ~A>" (type-string (second ty))))
+               (:dyn (format nil "~:[dyn~;impl~] ~{~A~^ + ~}" (third ty)
+                             (mapcar (lambda (sym)
+                                       (let ((trait (get sym 'trait)))
+                                         (if trait (trait-name trait) (string-downcase sym))))
+                                     (second ty)))))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Unification
@@ -111,17 +171,16 @@
 
 (defun bind-tv (v ty)
   (cond ((tv-p ty)
-         (cond ((eq (tv-kind v) :any) (setf (tv-ref v) ty) t)
-               ((eq (tv-kind ty) :any) (setf (tv-ref ty) v) t)
-               ((eq (tv-kind v) (tv-kind ty)) (setf (tv-ref v) ty) t)
+         (cond ((eq (tv-kind v) :any) (bind-ref v ty))
+               ((eq (tv-kind ty) :any) (bind-ref ty v))
+               ((eq (tv-kind v) (tv-kind ty)) (bind-ref v ty))
                (t nil)))
         ((and (ecase (tv-kind v)
                 (:any t)
                 (:int (int-type-p ty))
                 (:float (float-type-p ty)))
               (not (occurs-in v ty)))
-         (setf (tv-ref v) ty)
-         t)
+         (bind-ref v ty))
         (t nil)))
 
 (defun unify (a b)
@@ -138,10 +197,15 @@
              (:tuple (and (= (length a) (length b)) (every #'unify (cdr a) (cdr b))))
              (:array (and (unify (second a) (second b)) (eql (third a) (third b))))
              (:adt (eq (second a) (second b)))
+             (:dyn (equal (second a) (second b)))
              (:fn (and (= (length (second a)) (length (second b)))
                        (every #'unify (second a) (second b))
                        (unify (third a) (third b))))))
           (t nil))))
+
+(defun could-unify (a b)
+  "Would A and B unify? Nothing is bound."
+  (with-trial-unification (unify a b)))
 
 (defun peel (ty)
   "Strip every reference and Box layer: the type auto-deref arrives at."
@@ -161,10 +225,11 @@
   "Is a value of TY a heap object with identity, mutable in place?
 For these, `&mut T` is simply the object. For everything else it is a locative."
   (let ((ty (prune ty)))
-    (cond ((member ty '(:string :str)) t)
+    (cond ((member ty '(:string :str :formatter)) t)
           ((atom ty) nil)
           (t (case (car ty)
-               ((:vec :tuple :array :slice :iter) t)
+               ;; a trait object is the object itself, or a DYN-BOX around a value
+               ((:vec :tuple :array :slice :iter :dyn) t)
                (:box (container-type-p (second ty)))
                (:adt (let ((adt (adt-of ty))) (and adt (eq (adt-kind adt) :struct))))
                (t nil))))))
@@ -178,7 +243,7 @@ For these, `&mut T` is simply the object. For everything else it is a locative."
   "Rust's `Copy`."
   (let ((ty (prune ty)))
     (cond ((tv-p ty) (and (member (tv-kind ty) '(:int :float)) t))
-          ((keywordp ty) (not (member ty '(:string :str))))
+          ((keywordp ty) (not (member ty '(:string :str :formatter))))
           (t (case (car ty)
                (:ref (not (second ty)))
                (:tuple (every #'copy-type-p (cdr ty)))
@@ -236,7 +301,9 @@ out of a place has to duplicate it to keep Rust's value semantics."
   ret
   self-kind                             ; nil, :value, :ref or :mut
   self-type
-  kind)                                 ; :fn or :extern
+  kind                                  ; :fn or :extern
+  conv                                  ; per parameter: NIL, or how an argument is converted
+  boxed)                                ; the receiver is passed as a trait object
 
 (defstruct gvar name sym type mutable kind value)  ; consts and statics
 (defstruct var name sym type mut kind)             ; locals; KIND is :local or :repl
@@ -270,6 +337,8 @@ out of a place has to duplicate it to keep Rust's value semantics."
   (fns (make-hash-table :test 'equal))       ; "add" -> FSIG
   (globals (make-hash-table :test 'equal))   ; "MAX" -> GVAR
   (aliases (make-hash-table :test 'equal))   ; "Meters" -> type
+  (traits (make-hash-table :test 'equal))    ; "Shape" -> TRAIT
+  (imports (make-hash-table :test 'equal))   ; variants brought in by `use`: see IMPORTED-VARIANT
   (repl-vars (make-hash-table :test 'equal)) ; "x" -> VAR
   (owners (make-hash-table :test 'equal)))   ; (symbol . namespace) -> Rust path
 

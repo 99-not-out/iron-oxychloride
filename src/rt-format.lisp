@@ -25,6 +25,7 @@
   fields                                ; structs: list of FIELD
   variants                              ; enums: list of VARIANT
   copy-p                                ; #[derive(Copy)]
+  derives                               ; names of the traits in #[derive(...)]
   ctor                                  ; internal positional constructor
   shape                                 ; for spotting redefinitions
   (methods (make-hash-table :test 'equal))   ; name -> FSIG
@@ -38,9 +39,125 @@
   ctor                                  ; positional constructor
   keyword                               ; unit variants are keywords
   disc                                  ; discriminant, for `as` casts
-  index)
+  index
+  default)                              ; marked #[default]
 
 (defun find-adt (sym) (get sym 'adt))
+
+;;; ------------------------------------------------------------------
+;;; Trait objects.  A `dyn Shape` that is a struct is the struct itself:
+;;; CLOS dispatches on its class.  Any other value (an integer, a Vec, an
+;;; enum...) says nothing about which Rust type it is, so it travels in a
+;;; DYN-BOX that does.
+
+(defstruct (dyn-box (:constructor make-dyn-box (type value heap)) (:copier nil))
+  type                                  ; the Rust type of VALUE, e.g. :i32 or (:vec :i32)
+  value                                 ; the value, or a locative to it when made from `&mut x`
+  heap)                                 ; true if VALUE is a heap object, mutable in place
+
+(defun dyn-value (object)
+  "The value a trait object stands for."
+  (if (dyn-box-p object)
+      (let ((value (dyn-box-value object)))
+        (if (loc-p value) (loc-value value) value))
+      object))
+
+(defun dyn-type (object)
+  "The Rust type of the value a trait object stands for."
+  (if (dyn-box-p object) (dyn-box-type object) (list :adt (type-of object))))
+
+(defun dyn-receiver (box mut)
+  "What to pass as `self` to the implementation for the value in BOX; MUT
+says the method takes `&mut self`."
+  (let ((value (dyn-box-value box)))
+    (cond ((loc-p value) (if mut value (loc-value value)))
+          ((and mut (not (dyn-box-heap box))) (locative (dyn-box-value box)))
+          (t value))))
+
+(defun register-dyn-impl (function type implementation)
+  "Record that IMPLEMENTATION is the trait method FUNCTION for values of the
+Rust type TYPE: where a DYN-BOX of that type is sent."
+  (let ((table (or (get function 'dyn-impls)
+                   (setf (get function 'dyn-impls) (make-hash-table :test 'equal)))))
+    (setf (gethash type table) implementation)
+    function))
+
+(defun dyn-impl (function box)
+  (let ((table (get function 'dyn-impls)))
+    (or (and table (gethash (dyn-box-type box) table))
+        (error "~S has no implementation for the Rust type `~A`"
+               function (type-string (dyn-box-type box))))))
+
+(defmethod print-object ((box dyn-box) stream)
+  ;; PRINC and ~A print for people, as {} does: a boxed error is its message
+  (let ((shown (and (not *print-escape*) (not *print-readably*)
+                    (ignore-errors (display-string (dyn-value box) (dyn-box-type box))))))
+    (if shown
+        (write-string shown stream)
+        (print-unreadable-object (box stream)
+          (format stream "dyn ~A" (ignore-errors (debug-string (dyn-value box) (dyn-box-type box))))))))
+
+;;; ------------------------------------------------------------------
+;;; Standard traits implemented by hand.  The structural operations of the
+;;; runtime (equality, ordering, cloning, formatting) ask here first:
+;;; (get 'version 'rust-impls) => (:eq version.partial-eq.eq :cmp ...).
+
+(defun register-impl (type-sym key function)
+  "Record that the Rust type named TYPE-SYM has its own FUNCTION for KEY:
+:eq, :cmp, :partial-cmp, :clone, :display, :debug or :source."
+  (flet ((put (sym) (setf (getf (get sym 'rust-impls) key) function)))
+    (put type-sym)
+    (let ((adt (find-adt type-sym)))
+      (when adt
+        (dolist (v (adt-variants adt))
+          (when (variant-sym v) (put (variant-sym v))))))
+    type-sym))
+
+(declaim (inline impl-of))
+(defun impl-of (object key)
+  "OBJECT's own implementation for KEY, when it is a Rust struct that has one."
+  (getf (get (type-of object) 'rust-impls) key))
+
+(defun error-source (object)
+  "Error::source for a `dyn Error`: what its type's own impl says, else None."
+  (let* ((type (dyn-type object))
+         (impl (and (consp type) (eq (car type) :adt)
+                    (getf (get (second type) 'rust-impls) :source))))
+    (if impl (funcall impl (dyn-value object)) :none)))
+
+;;; ------------------------------------------------------------------
+;;; fmt::Formatter: where an `impl Display` writes, and how it was asked to
+
+(defstruct (rust-formatter (:conc-name formatter-)
+                           (:constructor make-formatter (stream &optional spec))
+                           (:copier nil))
+  stream
+  spec)                                 ; plist: :width :fill :align :precision :alternate...
+
+(defun option-of (value)
+  "NIL becomes None; anything else is wrapped in Some."
+  (if value (some value) :none))
+
+(defun fmt-write (target control &rest args)
+  "write!(target, ...): TARGET is a Formatter or a String. => Ok(())"
+  (etypecase target
+    (rust-formatter (apply #'format (formatter-stream target) control args))
+    (string (with-output-to-string (out target) (apply #'format out control args))))
+  (ok nil))
+
+(defun fmt-write-str (f string)
+  (etypecase f
+    (rust-formatter (write-string string (formatter-stream f)))
+    (string (push-str f string)))
+  (ok nil))
+
+(defun fmt-pad (f string)
+  "Formatter::pad: write STRING the way the format spec asked, {:>8} and so on."
+  (let ((spec (formatter-spec f)))
+    (write-string (format-text string :precision (getf spec :precision) :width (getf spec :width)
+                                      :align (getf spec :align) :fill (getf spec :fill))
+                  (formatter-stream f))
+    (ok nil)))
 
 ;;; ------------------------------------------------------------------
 ;;; Floats
@@ -228,6 +345,8 @@ binary value half-to-even."
          (write-char #\" stream))
         (:unit (write-string "()" stream))
         (:never (write-string "!" stream))
+        (:fmt-error (write-string "Error" stream))
+        (:formatter (write-string "Formatter" stream))
         ((:parse-int-error :parse-float-error)
          (write-items stream indent (parse-failure-type value) "}"
                       (list (cons "kind" (lambda (stream indent)
@@ -254,9 +373,13 @@ binary value half-to-even."
          (if (ok-p value)
              (write-items stream indent "Ok(" ")" (list (debug-item (ok-value value) (second type))))
              (write-items stream indent "Err(" ")" (list (debug-item (err-value value) (third type))))))
+        (:dyn (write-debug (dyn-value value) (dyn-type value) stream indent))
         (:adt
-         (let ((adt (find-adt (second type))))
-           (cond ((null adt) (format stream "~S" value))
+         (let ((adt (find-adt (second type)))
+               (custom (getf (get (second type) 'rust-impls) :debug)))
+           (cond (custom
+                  (funcall custom value (make-formatter stream (and indent '(:alternate t)))))
+                 ((null adt) (format stream "~S" value))
                  ((eq (adt-kind adt) :struct)
                   (write-fields stream indent (adt-name adt) (adt-style adt) (adt-fields adt) value))
                  (t
@@ -277,26 +400,51 @@ binary value half-to-even."
   (with-output-to-string (s)
     (write-debug value type s (and pretty 0))))
 
-(defun display-string (value type)
-  "The {} rendering of VALUE. Only types with a Display impl have one."
+(defun display-string (value type &optional spec)
+  "The {} rendering of VALUE, a Rust value of TYPE. Only types with a Display
+impl have one. SPEC is what the braces asked for, as in {:>8}: a plist."
   (when (loc-p value) (setf value (loc-value value)))
-  (cond ((member type '(:f32 :f64)) (display-float value))
-        ((eq type :bool) (if value "true" "false"))
-        ((member type '(:str :string)) value)
-        ((eq type :char) (string value))
-        ((member type '(:parse-int-error :parse-float-error)) (parse-failure-message value))
-        ((keywordp type) (format nil "~D" value))
-        ((member (car type) '(:ref :box))
-         (display-string value (if (eq (car type) :ref) (third type) (second type))))
-        (t (debug-string value type))))
+  (flet ((laid-out (string &optional numeric)
+           (if spec
+               (pad (if (and (getf spec :precision) (not numeric)
+                             (< (getf spec :precision) (length string)))
+                        (subseq string 0 (getf spec :precision))
+                        string)
+                    (getf spec :width) (or (getf spec :align) (if numeric :right :left))
+                    (getf spec :fill))
+               string)))
+    (cond ((member type '(:f32 :f64))
+           (laid-out (if (getf spec :precision)
+                         (format-float value :precision (getf spec :precision))
+                         (display-float value))
+                     t))
+          ((eq type :bool) (laid-out (if value "true" "false")))
+          ((member type '(:str :string)) (laid-out value))
+          ((eq type :char) (laid-out (string value)))
+          ((member type '(:parse-int-error :parse-float-error))
+           (laid-out (parse-failure-message value)))
+          ((eq type :fmt-error)
+           (laid-out "an error occurred when formatting"))
+          ((keywordp type) (laid-out (format nil "~D" value) t))
+          ((member (car type) '(:ref :box))
+           (display-string value (if (eq (car type) :ref) (third type) (second type)) spec))
+          ((eq (car type) :dyn) (display-string (dyn-value value) (dyn-type value) spec))
+          ((and (eq (car type) :adt) (getf (get (second type) 'rust-impls) :display))
+           ;; an `impl Display` of yours: it sees the spec, and decides what to do with it
+           (with-output-to-string (s)
+             (funcall (getf (get (second type) 'rust-impls) :display) value (make-formatter s spec))))
+          (t (laid-out (debug-string value type))))))
 
 (defmethod print-object ((object rust-object) stream)
   (let* ((type (type-of object))
          (adt (or (get type 'adt) (get type 'variant-of))))
-    (if adt
-        (print-unreadable-object (object stream)
-          (write-debug object (list :adt (adt-sym adt)) stream nil))
-        (call-next-method))))
+    (cond ((null adt) (call-next-method))
+          ;; PRINC and ~A print for people: that is the type's `impl Display`, if it has one
+          ((and (not *print-escape*) (not *print-readably*) (impl-of object :display))
+           (write-string (display-string object (list :adt (adt-sym adt))) stream))
+          (t
+           (print-unreadable-object (object stream)
+             (write-debug object (list :adt (adt-sym adt)) stream nil))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Registering a struct or enum, from a plain-data description (so the same
@@ -305,7 +453,7 @@ binary value half-to-even."
 (defun register-adt (description)
   "Install the ADT described by DESCRIPTION; returns the ADT. Re-registering
 an identical description keeps the existing one (and its methods)."
-  (destructuring-bind (&key name sym kind style copy ctor fields variants) description
+  (destructuring-bind (&key name sym kind style copy derives ctor fields variants) description
     (let ((old (get sym 'adt)))
       (if (and old (equal (adt-shape old) description))
           old
@@ -314,15 +462,17 @@ an identical description keeps the existing one (and its methods)."
                          for i from 0
                          collect (make-field :name fname :type ftype :accessor accessor :index i))))
             (let ((adt (make-adt :name name :sym sym :kind kind :style style :copy-p copy
-                                 :ctor ctor :shape description
+                                 :derives derives :ctor ctor :shape description
                                  :fields (make-fields fields))))
               (setf (adt-variants adt)
                     (loop for v in variants
                           for i from 0
-                          collect (destructuring-bind (&key name style sym ctor keyword disc fields) v
+                          collect (destructuring-bind (&key name style sym ctor keyword disc default fields) v
                                     (when sym (setf (get sym 'variant-of) adt))
+                                    ;; a unit variant is a bare keyword: note whose it may be
+                                    (when keyword (pushnew (adt-sym adt) (get keyword 'rust-enums)))
                                     (make-variant :name name :style style :sym sym :ctor ctor
-                                                  :keyword keyword :disc disc :index i
+                                                  :keyword keyword :disc disc :index i :default default
                                                   :fields (make-fields fields)))))
               (setf (get sym 'adt) adt)
               adt))))))

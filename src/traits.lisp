@@ -1,0 +1,1269 @@
+;;;; traits.lisp -- traits and their implementations
+;;;;
+;;;; A trait of yours becomes generic functions, one per method:
+;;;;
+;;;;   trait Shape { fn area(&self) -> f64; }      (defgeneric shape.area (self))
+;;;;   impl Shape for Circle { ... }               (defmethod shape.area ((self circle)) ...)
+;;;;
+;;;; So Lisp can do to a Rust trait whatever it does to a generic function:
+;;;; put an :around method on it, or have a class of its own join in.
+;;;;
+;;;; An impl for anything that is not a struct (i32, Vec<T>, an enum) is a
+;;;; plain function, I32.DESCRIBE.DESCRIBE, called directly where the type is
+;;;; known. Such a value says nothing about its Rust type, so as a trait
+;;;; object it travels in a DYN-BOX that does, and the generic function looks
+;;;; the implementation up by that type.
+;;;;
+;;;; A default method is compiled once for every impl that does not replace
+;;;; it, as rustc would; and once more for any `Self` at all, where its body
+;;;; allows, which is what a Lisp class that joins the trait inherits.
+;;;;
+;;;; The traits of the standard library (Display, Add, PartialEq, Iterator...)
+;;;; are declared below, in Rust. Their impls are plain functions as well:
+;;;; V2.ADD.ADD, CITY.DISPLAY.FMT. The compiler calls them where it sees the
+;;;; types; the runtime's own equality, ordering, cloning and formatting find
+;;;; them in a registry (see rt-format.lisp).
+
+(in-package :clrust)
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (unless (find-package :clrust-std)
+    (make-package :clrust-std :use '())))
+
+(defvar *std-crate* (make-crate :package (find-package :clrust-std))
+  "Where the standard library's traits are declared.")
+
+;;; ------------------------------------------------------------------
+;;; Finding traits
+
+(defun std-trait (name) (gethash name (crate-traits *std-crate*)))
+
+(defun find-trait (name)
+  (or (gethash name (crate-traits *crate*)) (std-trait name)))
+
+(defmacro with-trait-scope ((trait) &body body)
+  "Run BODY where a name means what it means where TRAIT is declared. In a
+trait of the standard library, `Result` is the standard library's, whatever
+the crate being compiled calls `Result`."
+  `(let ((*crate* (if (trait-std ,trait) *std-crate* *crate*)))
+     ,@body))
+
+(defun trait-named (syn)
+  "The trait that the path SYN names: `Shape`, `fmt::Display`, `Mul<f64>`.
+A path that begins `std::` means the standard library's, whatever the crate
+has given the same name to."
+  (unless (eq (car syn) :t-path)
+    (rust-error syn "expected the name of a trait here"))
+  (let* ((segs (second syn))
+         (name (car (last segs))))
+    (or (and (cdr segs)
+             (member (first segs) '("std" "core") :test #'string=)
+             (std-trait name))
+        (find-trait name)
+        (rust-error syn "cannot find trait `~A` in this scope" name))))
+
+(defun all-traits ()
+  "Every trait in sight, the crate's own first."
+  (let ((traits '()))
+    (maphash (lambda (name trait) (declare (ignore name)) (push trait traits))
+             (crate-traits *std-crate*))
+    (unless (eq *crate* *std-crate*)
+      (maphash (lambda (name trait) (declare (ignore name)) (push trait traits))
+               (crate-traits *crate*)))
+    traits))
+
+(defun marker-bound-p (syn)
+  (and (eq (car syn) :t-path)
+       (member (car (last (second syn))) *marker-traits* :test #'string=)))
+
+(defun gf-trait-p (trait)
+  "Do the methods of TRAIT become generic functions? Those of your own traits
+do, unless the trait takes type parameters."
+  (and (not (trait-std trait)) (null (trait-params trait))))
+
+(defun struct-type-p (ty)
+  (let ((adt (adt-of ty))) (and adt (eq (adt-kind adt) :struct))))
+
+(defun trait-object-type (trait) (list :dyn (list (trait-sym trait)) nil))
+
+(defun trait-closure (trait-syms)
+  "The traits named by TRAIT-SYMS, and all their supertraits."
+  (let ((seen '()))
+    (labels ((visit (trait)
+               (unless (member trait seen)
+                 (push trait seen)
+                 (dolist (super (trait-supers trait))
+                   (unless (marker-bound-p super)
+                     (visit (trait-named super)))))))
+      (dolist (sym trait-syms)
+        (let ((trait (get sym 'trait)))
+          (when trait (visit trait)))))
+    (nreverse seen)))
+
+(defun copy-ast (node)
+  "A copy of the syntax tree NODE that remembers where in the source it came
+from. What the checker learns about a tree is keyed on the tree itself, so a
+default method compiled for three impls is three trees."
+  (if (consp node)
+      (let ((copy (cons (copy-ast (car node)) (copy-ast (cdr node)))))
+        (multiple-value-bind (loc found) (gethash node *locs*)
+          (when found (setf (gethash copy *locs*) loc)))
+        copy)
+      node))
+
+;;; ------------------------------------------------------------------
+;;; Declaring a trait
+
+(defun signature-syntax (fn-item)
+  (let ((plist (cdr fn-item)))
+    (list (getf plist :self) (mapcar #'second (getf plist :params)) (getf plist :ret))))
+
+(defun declare-trait-shell (item)
+  "Phase 1: make the trait's name known."
+  (let* ((plist (cdr item))
+         (name (getf plist :name))
+         (sym (claim (global-symbol (lisp-name name)) :type name item))
+         (old (gethash name (crate-traits *crate*)))
+         (trait (make-trait :name name :sym sym :params (getf plist :params)
+                            :supers (getf plist :supers) :item item
+                            :std (eq *crate* *std-crate*))))
+    ;; an earlier compilation made this the name of a struct or an enum
+    (let ((adt (gethash name (crate-types *crate*))))
+      (when adt
+        (rust-warn item "`~A` was ~:[an enum~;a struct~], and is now a trait; what was compiled ~
+                         with the ~:*~:[enum~;struct~] keeps using it until it is compiled again"
+                   name (eq (adt-kind adt) :struct))
+        (unset-table (crate-types *crate*) name)))
+    (let ((previous (get sym 'trait)))
+      (push (lambda () (setf (get sym 'trait) previous)) *undo-log*))
+    (setf (get sym 'trait) trait
+          (info item :trait) trait
+          (info item :old) old)
+    (set-table (crate-traits *crate*) name trait)))
+
+(defun declare-trait-members (item)
+  "Phase 2: the trait's methods, constants and associated types."
+  (let* ((trait (info item :trait))
+         (old (info item :old))
+         (name (trait-name trait)))
+    (dolist (super (trait-supers trait))
+      (unless (marker-bound-p super) (trait-named super)))
+    (dolist (member (getf (cdr item) :items))
+      (let ((mname (getf (cdr member) :name)))
+        (ecase (car member)
+          (:fn
+           (when (gethash mname (trait-methods trait))
+             (rust-error member "duplicate definitions with name `~A` in trait `~A`" mname name))
+           (setf (gethash mname (trait-methods trait))
+                 (make-tmethod
+                  :name mname :item member :self-kind (getf (cdr member) :self)
+                  :sym (and (gf-trait-p trait) (getf (cdr member) :self)
+                            (claim (global-symbol (format nil "~A.~A" (lisp-name name) (lisp-name mname)))
+                                   :function (format nil "~A::~A" name mname) member)))))
+          (:const (setf (gethash mname (trait-consts trait)) member))
+          (:assoc-type (push mname (trait-assoc-types trait))))))
+    (setf (trait-assoc-types trait) (nreverse (trait-assoc-types trait)))
+    ;; The trait was defined before, and has implementations: they carry over.
+    (when old
+      (let ((changed nil))
+        (maphash (lambda (mname tm)
+                   (let ((now (gethash mname (trait-methods trait))))
+                     (unless (and now (equal (signature-syntax (tmethod-item tm))
+                                             (signature-syntax (tmethod-item now))))
+                       (setf changed t))))
+                 (trait-methods old))
+        (when (and changed (trait-impls old))
+          (rust-warn item "the methods of trait `~A` changed; its implementations were compiled ~
+                           against the old ones, and must be compiled again" name)))
+      (dolist (impl (trait-impls old))
+        (install-impl (refresh-impl impl trait))))))
+
+;;; ------------------------------------------------------------------
+;;; Declaring an impl
+
+(defun trait-param-names (trait) (mapcar #'first (trait-params trait)))
+
+(defun trait-arguments (trait syn self-type)
+  "The type arguments of TRAIT in `impl Trait<A> for Self`, defaults filled
+in. Returns (values arguments how-many-were-written)."
+  (let* ((given (remove :t-binding (third syn) :key #'car))
+         (params (trait-params trait))
+         (*self-type* self-type)
+         (env '()) (args '()))
+    (when (> (length given) (length params))
+      (rust-error syn "trait `~A` takes ~D type argument~:P, but ~D ~:*~[were~;was~:;were~] given"
+                  (trait-name trait) (length params) (length given)))
+    (loop for (name default) in params
+          for i from 0
+          do (let ((ty (cond ((nth i given)
+                              (let ((*type-env* nil)) (resolve (resolve-type (nth i given)))))
+                             (default
+                              (let ((*type-env* env)) (resolve (resolve-type default))))
+                             (t (rust-error syn "missing the type argument `~A` of trait `~A`"
+                                            name (trait-name trait))))))
+               (push ty args)
+               (push (cons name ty) env)))
+    (values (nreverse args) (length given))))
+
+(defun assoc-env (assoc)
+  (mapcar (lambda (entry) (cons (format nil "Self::~A" (car entry)) (cdr entry))) assoc))
+
+(defun impl-env (impl)
+  "The type names that `impl Trait<Args> for Type` brings into scope: the
+trait's parameters, its associated types, and those of its supertraits'
+impls (IndexMut speaks of Self::Output, which is Index's)."
+  (let* ((trait (timpl-trait impl))
+         (self-type (timpl-self-type impl))
+         (env (append (mapcar #'cons (trait-param-names trait) (timpl-args impl))
+                      (assoc-env (timpl-assoc impl)))))
+    (dolist (super (trait-supers trait) env)
+      (unless (marker-bound-p super)
+        (let* ((super-trait (trait-named super))
+               (given (let ((*type-env* env) (*self-type* self-type))
+                        (mapcar (lambda (arg) (resolve (resolve-type arg)))
+                                (remove :t-binding (third super) :key #'car))))
+               (super-impl (find-if (lambda (candidate)
+                                      (and (could-unify (timpl-self-type candidate) self-type)
+                                           (every #'could-unify given (timpl-args candidate))))
+                                    (trait-impls super-trait))))
+          (when super-impl
+            (setf env (append env (assoc-env (timpl-assoc super-impl))))))))))
+
+(defun associated-type (self-type name trait)
+  "The type that SELF-TYPE's implementation of TRAIT (of any trait, when
+TRAIT is NIL) gives the associated type NAME."
+  (let ((self-type (prune self-type)))
+    (if (and (eq (type-head self-type) :iter) (string= name "Item"))
+        (second self-type)
+        (dolist (candidate (if trait (list trait) (all-traits)))
+          (dolist (impl (trait-impls candidate))
+            (when (could-unify (timpl-self-type impl) self-type)
+              (let ((entry (assoc name (timpl-assoc impl) :test #'string=)))
+                (when entry (return-from associated-type (cdr entry))))))))))
+
+(defun same-impl-p (a b)
+  (and (equal (timpl-self-type a) (timpl-self-type b))
+       (equal (timpl-args a) (timpl-args b))))
+
+(defun install-impl (impl)
+  "Make IMPL an implementation of its trait, in place of any earlier one for
+the same type."
+  (let* ((trait (timpl-trait impl))
+         (old (trait-impls trait)))
+    (push (lambda () (setf (trait-impls trait) old)) *undo-log*)
+    (setf (trait-impls trait)
+          (append (remove-if (lambda (other) (same-impl-p other impl)) old) (list impl)))
+    (when (eq trait (std-trait "Copy"))
+      (let ((adt (adt-of (timpl-self-type impl))))
+        (when (and adt (not (adt-copy-p adt)))
+          (push (lambda () (setf (adt-copy-p adt) nil)) *undo-log*)
+          (setf (adt-copy-p adt) t))))
+    impl))
+
+(defun refresh-impl (impl trait)
+  "IMPL was made for an earlier definition of TRAIT: the same impl for this
+one, less whatever it had taken from the old trait's defaults."
+  (let ((new (make-timpl :trait trait :self-type (timpl-self-type impl) :args (timpl-args impl)
+                         :explicit-args (timpl-explicit-args impl) :assoc (timpl-assoc impl)
+                         :item (timpl-item impl))))
+    (flet ((keep (from to)
+             (maphash (lambda (name value)
+                        (unless (member name (timpl-defaults impl) :test #'string=)
+                          (setf (gethash name to) value)))
+                      from)))
+      (keep (timpl-methods impl) (timpl-methods new))
+      (keep (timpl-consts impl) (timpl-consts new)))
+    new))
+
+(defun declare-trait-impl-shell (item)
+  "Phase 3a, for `impl Trait<Args> for Type`: who implements what, and the
+associated types. Signatures come later, when every impl is known this far."
+  (let* ((plist (cdr item))
+         (trait-syn (getf plist :trait))
+         (trait (trait-named trait-syn))
+         (self-type (let ((*self-type* nil) (*type-env* nil))
+                      (resolve (resolve-type (getf plist :type))))))
+    (when (type-vars-in self-type)
+      (rust-error item "cannot implement a trait for `~A`: there are no generic impls, so every ~
+                        type argument has to be written out" (type-string self-type)))
+    (when (member (type-head self-type) '(:ref :dyn :fn :iter))
+      (rust-error item "implementing a trait for `~A` is not supported" (type-string self-type)))
+    (when (eq trait (std-trait "Drop"))
+      (rust-error item "`Drop` is not supported: nothing here knows when a value goes out of ~
+                        scope (the garbage collector frees it, some time later)"))
+    (when (and (eq trait (std-trait "Iterator")) (not (struct-type-p self-type)))
+      (rust-error item "`Iterator` can only be implemented for a struct here, not for `~A`"
+                  (type-string self-type)))
+    (multiple-value-bind (args explicit) (trait-arguments trait trait-syn self-type)
+      (let ((impl (make-timpl :trait trait :self-type self-type :args args
+                              :explicit-args explicit :item item))
+            (*self-type* self-type)
+            (*type-env* (mapcar #'cons (trait-param-names trait) args)))
+        (dolist (member (getf plist :items))
+          (when (eq (car member) :assoc-type)
+            (let ((name (getf (cdr member) :name)))
+              (unless (member name (trait-assoc-types trait) :test #'string=)
+                (rust-error member "type `~A` is not a member of trait `~A`" name (trait-name trait)))
+              (unless (getf (cdr member) :type)
+                (rust-error member "the associated type `~A` needs a definition: `type ~:*~A = ...;`" name))
+              (push (cons name (resolve (resolve-type (getf (cdr member) :type))))
+                    (timpl-assoc impl)))))
+        (let ((missing (remove-if (lambda (name) (assoc name (timpl-assoc impl) :test #'string=))
+                                  (trait-assoc-types trait))))
+          (when missing
+            (rust-error item "not all trait items implemented, missing: ~{`~A`~^, ~}" missing)))
+        (install-impl impl)
+        (setf (info item :impl) impl)))))
+
+(defun type-key-name (ty)
+  "A Rust type as part of a Lisp function name: I32, VEC<I32>, TUPLE<I32*BOOL>,
+&STR (so that `impl From<&Name>` and `impl From<Name>` get a name each)."
+  (let ((ty (prune ty)))
+    (cond ((eq ty :unit) "UNIT")
+          ((keywordp ty) (symbol-name ty))
+          ((tv-p ty) "_")
+          (t (flet ((of (head &rest parts)
+                      (format nil "~A<~{~A~^*~}>" head (mapcar #'type-key-name parts))))
+               (case (car ty)
+                 (:adt (symbol-name (second ty)))
+                 (:vec (of "VEC" (second ty)))
+                 (:option (of "OPTION" (second ty)))
+                 (:slice (of "SLICE" (second ty)))
+                 (:array (format nil "ARRAY<~A*~D>" (type-key-name (second ty)) (third ty)))
+                 (:result (of "RESULT" (second ty) (third ty)))
+                 (:tuple (apply #'of "TUPLE" (cdr ty)))
+                 (:box (type-key-name (second ty)))
+                 (:ref (format nil "&~A" (type-key-name (third ty))))
+                 (t (string-upcase (remove #\Space (type-string ty))))))))))
+
+(defun impl-name-prefix (impl)
+  "CIRCLE.SHAPE, V2.MUL<F64>: what the functions of an impl are named after."
+  (format nil "~A.~A~@[<~{~A~^*~}>~]"
+          (type-key-name (timpl-self-type impl))
+          (lisp-name (trait-name (timpl-trait impl)))
+          (and (plusp (timpl-explicit-args impl))
+               (mapcar #'type-key-name (subseq (timpl-args impl) 0 (timpl-explicit-args impl))))))
+
+(defun impl-trait-string (impl)
+  (format nil "~A~@[<~{~A~^, ~}>~]"
+          (trait-name (timpl-trait impl))
+          (and (plusp (timpl-explicit-args impl))
+               (mapcar #'type-string (subseq (timpl-args impl) 0 (timpl-explicit-args impl))))))
+
+(defun impl-path (impl name)
+  (format nil "<~A as ~A>::~A" (type-string (timpl-self-type impl)) (impl-trait-string impl) name))
+
+(defun impl-method-symbol (impl tm where)
+  "The Lisp function for IMPL's version of the trait method TM: the trait's
+generic function when a struct implements a trait of yours, else a function
+of the impl's own."
+  (if (and (tmethod-sym tm) (struct-type-p (timpl-self-type impl)))
+      (tmethod-sym tm)
+      (claim (global-symbol (format nil "~A.~A" (impl-name-prefix impl) (lisp-name (tmethod-name tm))))
+             :function (impl-path impl (tmethod-name tm)) where)))
+
+(defun trait-signature (tm impl)
+  "The signature that TM, a method of IMPL's trait, has in IMPL."
+  (let ((*type-env* (impl-env impl)))
+    (with-trait-scope ((timpl-trait impl))
+      (make-signature (tmethod-item tm)
+                      (format nil "~A::~A" (trait-name (timpl-trait impl)) (tmethod-name tm))
+                      nil :self-type (timpl-self-type impl)))))
+
+(defun check-conformance (member sig wanted)
+  (unless (and (eq (fsig-self-kind sig) (fsig-self-kind wanted))
+               (= (length (fsig-params sig)) (length (fsig-params wanted)))
+               (every #'could-unify (fsig-params sig) (fsig-params wanted))
+               (could-unify (fsig-ret sig) (fsig-ret wanted)))
+    (rust-error member "method `~A` has an incompatible type for the trait~%  the trait says: ~A~%   the impl says: ~A"
+                (getf (cdr member) :name) (fsig-string wanted) (fsig-string sig))))
+
+(defun impl-const (impl name type-syn value)
+  (make-gvar :name (impl-path impl name) :kind :const
+             :sym (global-symbol (format nil "+~A.~A+" (impl-name-prefix impl) (lisp-name name)))
+             :type (resolve (resolve-type type-syn))
+             :value value))
+
+(defun declare-trait-impl (item)
+  "Phase 3b: the signatures of the functions and constants of
+`impl Trait for Type`, each held against what the trait says."
+  (let* ((impl (info item :impl))
+         (trait (timpl-trait impl))
+         (self-type (timpl-self-type impl))
+         (*self-type* self-type)
+         (*type-env* (impl-env impl)))
+    (dolist (member (getf (cdr item) :items))
+      (let ((name (getf (cdr member) :name)))
+        (ecase (car member)
+          (:assoc-type nil)
+          (:fn
+           (let* ((tm (or (gethash name (trait-methods trait))
+                          (rust-error member "method `~A` is not a member of trait `~A`"
+                                      name (trait-name trait))))
+                  (sig (make-signature member (impl-path impl name)
+                                       (impl-method-symbol impl tm member)
+                                       :self-type self-type)))
+             (check-conformance member sig (trait-signature tm impl))
+             (setf (gethash name (timpl-methods impl)) sig)))
+          (:const
+           (let ((declared (or (gethash name (trait-consts trait))
+                               (rust-error member "const `~A` is not a member of trait `~A`"
+                                           name (trait-name trait))))
+                 (gvar (impl-const impl name (getf (cdr member) :type) (getf (cdr member) :value))))
+             (unless (could-unify (gvar-type gvar)
+                                  (resolve (resolve-type (getf (cdr declared) :type))))
+               (rust-error member "const `~A` has an incompatible type for the trait" name))
+             (setf (gethash name (timpl-consts impl)) gvar))))))
+    (let ((missing '()))
+      (dolist (member (getf (cdr (trait-item trait)) :items))
+        (let ((name (getf (cdr member) :name)))
+          (case (car member)
+            (:fn (unless (or (getf (cdr member) :body) (gethash name (timpl-methods impl)))
+                   (push name missing)))
+            (:const (unless (or (getf (cdr member) :value) (gethash name (timpl-consts impl)))
+                      (push name missing))))))
+      (when missing
+        (rust-error item "not all trait items implemented, missing: ~{`~A`~^, ~}" (nreverse missing))))))
+
+(defun explicit-work (impl item)
+  "What there is to compile in the impl block ITEM: a list of
+\(impl :fn fn-item fsig tmethod) and (impl :const gvar)."
+  (loop for member in (getf (cdr item) :items)
+        for name = (getf (cdr member) :name)
+        when (eq (car member) :fn)
+          collect (list impl :fn member (gethash name (timpl-methods impl))
+                        (gethash name (trait-methods (timpl-trait impl))))
+        when (eq (car member) :const)
+          collect (list impl :const (gethash name (timpl-consts impl)))))
+
+(defun instantiate-defaults (impl)
+  "Give IMPL its own copy of every default method and constant of its trait
+that it does not define itself. Returns what there is to compile, as
+EXPLICIT-WORK does."
+  (let* ((trait (timpl-trait impl))
+         (*self-type* (timpl-self-type impl))
+         (*type-env* (impl-env impl))
+         (work '()))
+    (dolist (member (getf (cdr (trait-item trait)) :items))
+      (let ((name (getf (cdr member) :name)))
+        (case (car member)
+          (:fn
+           (when (and (getf (cdr member) :body) (not (gethash name (timpl-methods impl))))
+             (let* ((tm (gethash name (trait-methods trait)))
+                    (copy (copy-ast member))
+                    (sym (impl-method-symbol impl tm member))
+                    (sig (with-trait-scope (trait)
+                           (make-signature copy (impl-path impl name) sym
+                                           :self-type (timpl-self-type impl)))))
+               (setf (gethash name (timpl-methods impl)) sig)
+               (push name (timpl-defaults impl))
+               (push (list impl :fn copy sig tm) work))))
+          (:const
+           (when (and (getf (cdr member) :value) (not (gethash name (timpl-consts impl))))
+             (let ((gvar (impl-const impl name (getf (cdr member) :type)
+                                     (copy-ast (getf (cdr member) :value)))))
+               (setf (gethash name (timpl-consts impl)) gvar)
+               (push name (timpl-defaults impl))
+               (push (list impl :const gvar) work)))))))
+    (nreverse work)))
+
+(defun check-supertraits (impl where)
+  (let ((trait (timpl-trait impl)) (self-type (timpl-self-type impl)))
+    (dolist (super (trait-supers trait))
+      (unless (marker-bound-p super)
+        (let ((super-trait (trait-named super)))
+          (unless (type-implements-p self-type super-trait)
+            (rust-error where "the trait bound `~A: ~A` is not satisfied: `~A` requires it"
+                        (type-string self-type) (trait-name super-trait) (trait-name trait))))))))
+
+(defun finish-traits (items)
+  "The last declaration phase: every impl gets the defaults it did not
+replace, and each item learns what there is to compile for it."
+  (dolist (item items)
+    (case (car item)
+      (:impl
+       (let ((impl (info item :impl)))
+         (when impl
+           (check-supertraits impl item)
+           (setf (info item :work)
+                 (append (explicit-work impl item) (instantiate-defaults impl))))))
+      (:trait
+       ;; impls from before this definition of the trait: its defaults, again
+       (let ((trait (info item :trait)) (work '()))
+         (dolist (impl (trait-impls trait))
+           (unless (member (timpl-item impl) items)
+             (setf work (append work (instantiate-defaults impl)))))
+         (setf (info item :work) work))))))
+
+;;; ------------------------------------------------------------------
+;;; Who implements what
+
+(defun trait-impls-for (trait ty)
+  "The implementations of TRAIT that a value of type TY may be using. More
+than one only while TY is not pinned down, or when they differ in the trait's
+own type arguments."
+  (remove-if-not (lambda (impl) (could-unify (timpl-self-type impl) ty)) (trait-impls trait)))
+
+(defun trait-function-candidates (ty name &optional trait)
+  "(impl . fsig) for every function NAME that an implementation of a trait
+\(of TRAIT, when given) provides for the type TY."
+  (let ((found '()))
+    (dolist (candidate (if trait (list trait) (all-traits)) (nreverse found))
+      (when (gethash name (trait-methods candidate))
+        (dolist (impl (trait-impls candidate))
+          (let ((sig (gethash name (timpl-methods impl))))
+            (when (and sig (could-unify (timpl-self-type impl) ty))
+              (push (cons impl sig) found))))))))
+
+(defun trait-const (ty name &optional trait)
+  "The associated constant NAME that a trait implementation gives the type TY."
+  (dolist (candidate (if trait (list trait) (all-traits)))
+    (when (gethash name (trait-consts candidate))
+      (dolist (impl (trait-impls candidate))
+        (when (could-unify (timpl-self-type impl) ty)
+          (let ((gvar (gethash name (timpl-consts impl))))
+            (when gvar (return-from trait-const gvar))))))))
+
+(defun default-literal-types (ty)
+  "Settle what is still `{integer}` or `{float}` in TY the way rustc falls back."
+  (dolist (v (type-vars-in ty))
+    (case (tv-kind v)
+      (:int (unify v :i32))
+      (:float (unify v :f64)))))
+
+(defun builtin-implements-p (ty trait)
+  "Does TY implement the standard TRAIT without an impl block: because it is
+a built-in type, or by way of #[derive]?"
+  (let ((name (and (trait-std trait) (trait-name trait))))
+    (and name
+         (string-case name
+           ("Display" (displayable-p ty))
+           (("Debug" "Clone" "PartialEq" "Eq" "Hash") t)
+           ("Copy" (copy-type-p ty))
+           (("PartialOrd" "Ord") (orderable-p ty))
+           ("Default" (has-default-p ty))
+           ("Iterator" (eq (type-head (prune ty)) :iter))
+           ("Error" (and (member (prune ty) '(:parse-int-error :parse-float-error :fmt-error)) t))
+           (t nil)))))
+
+(defun type-implements-p (ty trait)
+  (let ((ty (prune ty)))
+    (and (or (and (eq (type-head ty) :dyn) (member trait (trait-closure (second ty))))
+             (trait-impls-for trait ty)
+             (builtin-implements-p ty trait))
+         t)))
+
+(defun user-display-p (ty)
+  "Is TY printed by an `impl Display` of yours, or a trait object that
+promises one?"
+  (let ((ty (peel ty)) (display (std-trait "Display")))
+    (case (type-head ty)
+      (:adt (and (trait-impls-for display ty) t))
+      (:dyn (and (member display (trait-closure (second ty))) t)))))
+
+(defun fits-p (actual param)
+  "Could an argument of type ACTUAL be passed for a parameter of type PARAM?"
+  (or (could-unify actual param)
+      (could-unify (peel actual) (peel param))))
+
+(defun fsig-all-conv (sig)
+  (and (fsig-conv sig)
+       (if (fsig-self-kind sig) (cons nil (fsig-conv sig)) (fsig-conv sig))))
+
+(defun choose-candidate (node args candidates what &key (params #'fsig-all-params) optional)
+  "CANDIDATES are (impl . fsig) pairs that a call with the arguments ARGS may
+mean. Checks ARGS and returns the candidate they fit. With OPTIONAL, returns
+NIL when they fit none, rather than complaining."
+  (cond
+    ((and (null (cdr candidates)) (not optional))
+     (let ((sig (cdr (first candidates))))
+       (check-args node args (funcall params sig) what
+                   (if (eq params #'fsig-all-params) (fsig-all-conv sig) (fsig-conv sig))))
+     (first candidates))
+    (t
+     (let* ((types (mapcar #'check-expr args))
+            (fitting (remove-if-not
+                      (lambda (candidate)
+                        (let ((wanted (funcall params (cdr candidate))))
+                          (and (= (length wanted) (length types))
+                               (every #'fits-p types wanted))))
+                      candidates))
+            ;; `impl From<&Name>` and `impl From<Name>`: the one that takes
+            ;; the argument as it is, before one that takes what it refers to
+            (fitting (or (and (cdr fitting)
+                              (remove-if-not
+                               (lambda (candidate)
+                                 (every #'could-unify types (funcall params (cdr candidate))))
+                               fitting))
+                         fitting))
+            ;; 5 would do for i32 and for i64: rustc takes i32
+            (chosen (or (and (cdr fitting)
+                             (find-if (lambda (candidate)
+                                        (with-trial-unification
+                                          (mapc #'default-literal-types types)
+                                          (every #'fits-p types (funcall params (cdr candidate)))))
+                                      fitting))
+                        (first fitting))))
+       (setf (info node :args-checked) t)
+       (cond (chosen
+              (coerce-args args (funcall params (cdr chosen)))
+              chosen)
+             (optional nil)
+             (t (rust-error node "no implementation of ~A takes ~:[no arguments~;~:*~{`~A`~^, ~}~]"
+                            what (mapcar #'type-string types))))))))
+
+;;; ------------------------------------------------------------------
+;;; Method calls through traits
+
+(defvar *default-self* nil
+  "While checking a default method compiled for one implementation:
+\(self-type . trait).")
+
+(defun default-self-method (ty name)
+  "Inside a default method, all Rust knows of `Self` is the trait. So a
+method called on a value of that type is the trait's (or a supertrait's),
+even where the type has a method of its own by that name."
+  (when (and *default-self* (equal (resolve ty) (car *default-self*)))
+    (dolist (trait (trait-closure (list (trait-sym (cdr *default-self*)))))
+      (let ((candidates (remove-if-not #'fsig-self-kind
+                                       (trait-function-candidates ty name trait)
+                                       :key #'cdr)))
+        (when candidates (return (cdr (first candidates))))))))
+
+(defun default-self-path-p (name)
+  "Does the path segment NAME mean `Self` inside a default method?"
+  (and *default-self* (string= name "Self")))
+
+(defun call-with-trait-names (trait thunk)
+  "Call THUNK where the names a trait leaves open stand for themselves:
+`Self`, its type parameters, its associated types."
+  (let ((*self-type* "Self")
+        (*type-env* (append (mapcar (lambda (name) (cons name name)) (trait-param-names trait))
+                            (mapcar (lambda (name)
+                                      (let ((path (format nil "Self::~A" name))) (cons path path)))
+                                    (trait-assoc-types trait)))))
+    (funcall thunk)))
+
+(defun trait-signature-string (trait tm)
+  "The signature of the method TM as TRAIT declares it, for people to read:
+\"fn Shape::larger(&self, other: &Self) -> bool\"."
+  (let ((path (format nil "~A::~A" (trait-name trait) (tmethod-name tm))))
+    (handler-case
+        (call-with-trait-names
+         trait (lambda ()
+                 (with-trait-scope (trait)
+                   (fsig-string (make-signature (tmethod-item tm) path nil :self-type *self-type*)))))
+      (rust-compile-error () (format nil "fn ~A" path)))))
+
+(defun trait-const-string (trait name)
+  "\"const Shape::SIDES: u32\", as TRAIT declares it."
+  (let ((item (gethash name (trait-consts trait))))
+    (format nil "const ~A::~A~@[: ~A~]" (trait-name trait) name
+            (handler-case
+                (call-with-trait-names
+                 trait (lambda ()
+                         (with-trait-scope (trait)
+                           (type-string (resolve-type (getf (cdr item) :type))))))
+              (rust-compile-error () nil)))))
+
+(defun dyn-signature (trait tm)
+  "The signature of the method TM of TRAIT when called on a trait object."
+  (or (tmethod-dyn-sig tm)
+      (setf (tmethod-dyn-sig tm)
+            (let ((*type-env* nil))
+              (with-trait-scope (trait)
+                (make-signature (tmethod-item tm)
+                                (format nil "~A::~A" (trait-name trait) (tmethod-name tm))
+                                (tmethod-sym tm)
+                                :self-type (trait-object-type trait)))))))
+
+(defun dyn-method (ty name)
+  "The method NAME of the trait object type TY, from its traits or their supertraits."
+  (dolist (trait (trait-closure (second ty)))
+    (let ((tm (gethash name (trait-methods trait))))
+      (when (and tm (tmethod-sym tm))
+        (return (dyn-signature trait tm))))))
+
+(defun trait-method (node ty name)
+  "The method NAME that a trait gives values of type TY: an FSIG, or NIL."
+  (let ((ty (prune ty)))
+    (if (eq (type-head ty) :dyn)
+        (dyn-method ty name)
+        (let* ((candidates (remove-if-not (lambda (candidate) (fsig-self-kind (cdr candidate)))
+                                          (trait-function-candidates ty name)))
+               (traits (remove-duplicates (mapcar (lambda (c) (timpl-trait (car c))) candidates))))
+          (cond
+            ((null candidates) nil)
+            ((cdr traits)
+             (rust-error node "multiple applicable items in scope: `~A` is a method of ~{`~A`~^ and ~}; ~
+                               say which you mean with `~A::~A(..)`"
+                         name (mapcar #'trait-name traits) (trait-name (first traits)) name))
+            ((null (cdr candidates))
+             (unify (timpl-self-type (car (first candidates))) ty)
+             (cdr (first candidates)))
+            ((notevery (lambda (c) (equal (timpl-self-type (car c))
+                                          (timpl-self-type (car (first candidates)))))
+                       candidates)
+             ;; 5.describe() with impls for i32 and for i64: the literal falls back
+             (default-literal-types ty)
+             (let ((exact (find-if (lambda (c) (could-unify (timpl-self-type (car c)) ty)) candidates)))
+               (unify (timpl-self-type (car exact)) ty)
+               (cdr exact)))
+            (t
+             ;; impl Mul<f64> for V2 and impl Mul<V2> for V2: the arguments say which
+             (let ((chosen (choose-candidate node (fifth node) candidates
+                                             (format nil "`~A`" name) :params #'fsig-params)))
+               (cdr chosen))))))))
+
+(defun iterator-impl (ty)
+  "The `impl Iterator for TY`, if TY is a type of yours that has one."
+  (let ((ty (prune ty)))
+    (and (eq (type-head ty) :adt)
+         (first (trait-impls-for (std-trait "Iterator") ty)))))
+
+(defun iterator-item-type (impl)
+  (cdr (assoc "Item" (timpl-assoc impl) :test #'string=)))
+
+(defun iterator-bridge (ty name targs expected)
+  "map, filter, sum and the rest, for a type of yours that implements Iterator."
+  (let ((impl (iterator-impl ty)))
+    (when impl
+      (let ((bm (iter-method (list :iter (iterator-item-type impl)) name targs expected)))
+        (when bm
+          (make-bm (bm-self bm) (bm-params bm) (bm-ret bm)
+                   (lambda (recv &rest args)
+                     (apply (bm-emit bm) (user-iter-form recv impl) args))))))))
+
+;;; ------------------------------------------------------------------
+;;; Conversions: From, Into, TryFrom
+
+(defun int-widens-p (from to)
+  (or (eq from to)
+      (and (< (int-bits from) (int-bits to))
+           (or (int-signed-p to) (not (int-signed-p from))))))
+
+(defun error-object-p (ty)
+  "Is TY `dyn Error`, perhaps with more to it?"
+  (let ((ty (prune ty)))
+    (and (eq (type-head ty) :dyn)
+         (member (std-trait "Error") (trait-closure (second ty)))
+         t)))
+
+(defun timpl-first-arg (impl) (first (timpl-args impl)))
+
+(defun find-conversion (from to)
+  "How a value of type FROM becomes one of type TO by `From`: a list such as
+\(:fn fsig), (:to-string) or (:identity). NIL if it does not, or if TO is
+not known yet. Settles what the answer depends on."
+  (let* ((exact (prune from))           ; &Name, say: `impl From<&Name>` comes before `From<Name>`
+         (from (peel from))
+         (to (prune to))
+         (sources (if (equal exact from) (list from) (list exact from))))
+    (flet ((impl-for (trait target-of source-of)
+             ;; the impl of TRAIT that converts one of SOURCES to TO, and which source it takes
+             (dolist (source sources)
+               (let ((fitting (remove-if-not
+                               (lambda (impl)
+                                 (and (could-unify (funcall target-of impl) to)
+                                      (could-unify (funcall source-of impl) source)))
+                               (trait-impls trait))))
+                 (when fitting
+                   (return (values (or (and (cdr fitting)
+                                            (find-if (lambda (impl)
+                                                       (member (first (timpl-args impl)) '(:i32 :f64)))
+                                                     fitting))
+                                       (first fitting))
+                                   source)))))))
+      (cond
+        ((tv-p to) nil)
+        ;; impl From<Source> for To
+        ((multiple-value-bind (impl source)
+             (impl-for (std-trait "From") #'timpl-self-type #'timpl-first-arg)
+           (when impl
+             (unify (timpl-self-type impl) to)
+             (unify (first (timpl-args impl)) source)
+             (list :fn (gethash "from" (timpl-methods impl))))))
+        ;; impl Into<To> for Source
+        ((multiple-value-bind (impl source)
+             (impl-for (std-trait "Into") #'timpl-first-arg #'timpl-self-type)
+           (when impl
+             (unify (timpl-self-type impl) source)
+             (unify (first (timpl-args impl)) to)
+             (list :fn (gethash "into" (timpl-methods impl))))))
+        ;; Box<dyn Error> holds any error, or just a message
+        ((and (eq (type-head to) :box) (error-object-p (second to))
+              (not (could-unify exact to)))
+         (cond ((member from '(:str :string)) (list :string-error))
+               ((and (not (tv-p from)) (type-implements-p from (std-trait "Error")))
+                (list :dyn from))
+               (t nil)))
+        ((and (eq to :string) (member from '(:str :string))) (list :to-string))
+        ((and (eq to :string) (eq from :char)) (list :char-string))
+        ((and (int-type-p to) (tv-p from) (eq (tv-kind from) :int) (unify from to))
+         (list :identity))
+        ((and (int-type-p to) (int-type-p from) (int-widens-p from to)) (list :identity))
+        ((and (float-type-p to) (integral-type-p from)) (list :float))
+        ((and (eq to :f64) (eq from :f32)) (list :float))
+        ((and (int-type-p to) (eq from :bool)) (list :bool-int))
+        ((and (member to '(:u32 :u64 :i64 :u128 :i128)) (eq from :char)) (list :char-code))
+        ((and (eq to :char) (eq from :u8)) (list :code-char))
+        ((and (eq (type-head to) :option) (not (eq (type-head from) :option))
+              (unify (second to) from))
+         (list :some))
+        ((if (could-unify exact to) (unify exact to) (unify from to)) (list :identity))
+        (t nil)))))
+
+(defun into-method (node recv-type expected)
+  "x.into(): the conversion follows from the type the result has to have."
+  (let* ((to (or expected (fresh)))
+         (conversion nil))
+    (flet ((settle ()
+             (or conversion
+                 (setf conversion
+                       (let ((from (peel recv-type)))
+                         (and (not (and (tv-p from) (eq (tv-kind from) :any)))
+                              (find-conversion recv-type to)))))))
+      (unless (settle)
+        (defer
+          (unless (settle)
+            ;; nothing says what to convert to: every T is Into<T>
+            (if (if (could-unify recv-type to) (unify recv-type to) (unify (peel recv-type) to))
+                (setf conversion (list :identity))
+                (rust-error node "the trait bound `~A: From<~A>` is not satisfied"
+                            (type-string to) (type-string recv-type))))))
+      (make-bm :value nil to
+               (lambda (x) (conversion-form (settle) x (prune to)))))))
+
+(defun from-function (node &optional expected)
+  "`From::from` with nothing said about the types, as in `.map_err(From::from)`:
+they follow from how it is used. A BM that takes the value to convert."
+  (let ((from (fresh)) (to (or expected (fresh))) (conversion nil))
+    (flet ((settle ()
+             (or conversion
+                 (setf conversion
+                       (let ((bare (peel from)))
+                         (and (not (and (tv-p bare) (eq (tv-kind bare) :any)))
+                              (find-conversion from to)))))))
+      (defer
+        (unless (settle)
+          (if (unify from to)           ; every T is From<T>
+              (setf conversion (list :identity))
+              (rust-error node "the trait bound `~A: From<~A>` is not satisfied"
+                          (type-string to) (type-string from)))))
+      (make-bm nil (list from) to
+               (lambda (x) (conversion-form (settle) x (prune to)))))))
+
+(defun try-into-method (node recv-type expected)
+  "x.try_into(): Result<T, <T as TryFrom<X>>::Error>, for the T that is expected."
+  (let* ((from (peel recv-type))
+         (x (and expected (prune expected)))
+         (to (if (eq (type-head x) :result) (second x) (fresh)))
+         (failure (if (eq (type-head x) :result) (third x) (fresh)))
+         (sig nil))
+    (flet ((settle ()
+             (or sig
+                 (let* ((to (prune to))
+                        (impl (and (not (tv-p to))
+                                   (find-if (lambda (impl)
+                                              (and (could-unify (timpl-self-type impl) to)
+                                                   (could-unify (first (timpl-args impl)) from)))
+                                            (trait-impls (std-trait "TryFrom"))))))
+                   (when impl
+                     (unify (first (timpl-args impl)) from)
+                     (setf sig (gethash "try_from" (timpl-methods impl)))
+                     (must-unify node failure (third (fsig-ret sig)))
+                     sig)))))
+      (unless (settle)
+        (defer (unless (settle)
+                 (rust-error node "the trait bound `~A: TryFrom<~A>` is not satisfied"
+                             (type-string to) (type-string from)))))
+      (make-bm :value nil (list :result to failure)
+               (lambda (x) (call-form (settle) x))))))
+
+(defun conversion-method (node recv-type name expected)
+  (string-case name
+    ("into" (into-method node recv-type expected))
+    ("try_into" (try-into-method node recv-type expected))
+    (t nil)))
+
+(defun check-into-argument (arg param)
+  "ARG is passed for a parameter declared `impl Into<PARAM>`."
+  (let* ((actual (check-expr arg))
+         (conversion (find-conversion actual param)))
+    (unless conversion
+      (rust-error arg "the trait bound `~A: Into<~A>` is not satisfied"
+                  (type-string actual) (type-string param)))
+    (setf (info arg :coerce) (list :into conversion param))))
+
+(defun from-str-method (ty)
+  "The `from_str` of TY's own `impl FromStr`, if it has one."
+  (let ((candidates (and (not (tv-p (prune ty)))
+                         (trait-function-candidates ty "from_str" (std-trait "FromStr")))))
+    (and candidates (cdr (first candidates)))))
+
+(defun default-impl (ty)
+  "The `default` of TY's own `impl Default`, if it has one."
+  (let ((candidates (and (not (tv-p (prune ty)))
+                         (trait-function-candidates ty "default" (std-trait "Default")))))
+    (and candidates (cdr (first candidates)))))
+
+(defun adt-default-form (ty)
+  "A form for the default value of the struct or enum TY, or NIL."
+  (let ((yours (default-impl ty)) (adt (adt-of ty)))
+    (cond (yours (call-form yours))
+          ((not (and adt (member "Default" (adt-derives adt) :test #'string=))) nil)
+          ((eq (adt-kind adt) :struct)
+           `(,(adt-ctor adt) ,@(mapcar (lambda (f) (default-form (field-type f))) (adt-fields adt))))
+          (t (let ((v (find-if #'variant-default (adt-variants adt)))) ; the one marked #[default]
+               (and v (variant-keyword v)))))))
+
+;;; ------------------------------------------------------------------
+;;; Operators, comparison and indexing through impls
+
+(defparameter *operator-traits*
+  '(:add ("Add" "add") :sub ("Sub" "sub") :mul ("Mul" "mul") :div ("Div" "div") :rem ("Rem" "rem")
+    :bit-and ("BitAnd" "bitand") :bit-or ("BitOr" "bitor") :bit-xor ("BitXor" "bitxor")
+    :shl ("Shl" "shl") :shr ("Shr" "shr") :neg ("Neg" "neg") :not ("Not" "not")))
+
+(defun primitive-operand-p (ty)
+  "Is TY a type whose operators are built in (or one not known yet)?"
+  (let ((ty (prune ty)))
+    (or (tv-p ty) (int-type-p ty) (float-type-p ty) (eq ty :bool))))
+
+(defun operator-method (op l &key (r nil binary) assign)
+  "The method of your `impl Add<R> for L` -- or of whichever trait OP belongs
+to -- if there is one for these operand types, which it then settles. With
+ASSIGN, of `impl AddAssign<R> for L`."
+  (destructuring-bind (trait-name method) (getf *operator-traits* op)
+    (let* ((trait (std-trait (if assign (format nil "~AAssign" trait-name) trait-name)))
+           (method (if assign (format nil "~A_assign" method) method))
+           (impl (find-if (lambda (impl)
+                            (and (could-unify (timpl-self-type impl) l)
+                                 (or (not binary) (could-unify (first (timpl-args impl)) r))))
+                          (trait-impls trait))))
+      (when impl
+        (unify (timpl-self-type impl) l)
+        (when binary (unify (first (timpl-args impl)) r))
+        (gethash method (timpl-methods impl))))))
+
+(defun comparison-method (op l r)
+  "The `eq` of your `impl PartialEq<R> for L`, or the `partial_cmp` of your
+`impl PartialOrd<R> for L`, whichever OP needs, if there is one."
+  (let ((l (prune l)))
+    (when (eq (type-head l) :adt)
+      (let* ((equality (member op '(:eq :ne)))
+             (impl (find-if (lambda (impl)
+                              (and (could-unify (timpl-self-type impl) l)
+                                   (could-unify (first (timpl-args impl)) r)))
+                            (trait-impls (std-trait (if equality "PartialEq" "PartialOrd"))))))
+        (when impl
+          (unify (first (timpl-args impl)) r)
+          (gethash (if equality "eq" "partial_cmp") (timpl-methods impl)))))))
+
+(defun index-method (node base-type index)
+  "For `base[index]` where the base is a type of yours that implements
+Index. Checks INDEX and returns the type of the element; NIL if BASE-TYPE has
+no such impl."
+  (let ((impls (and (eq (type-head (prune base-type)) :adt)
+                    (trait-impls-for (std-trait "Index") base-type))))
+    (when impls
+      (let ((impl (first impls)))
+        (cond ((cdr impls)
+               (let ((ty (check-expr index)))
+                 (setf impl (or (find-if (lambda (impl) (fits-p ty (first (timpl-args impl)))) impls)
+                                (rust-error index "the type `~A` cannot be indexed by `~A`"
+                                            (type-string base-type) (type-string ty))))
+                 (coerce-to index ty (first (timpl-args impl)))))
+              (t (check-expr index (first (timpl-args impl)))))
+        (setf (info node :index-impl) (gethash "index" (timpl-methods impl))
+              (info node :index-by) impl)
+        (cdr (assoc "Output" (timpl-assoc impl) :test #'string=))))))
+
+(defun require-index-mut (node place)
+  "PLACE is `base[index]` through an Index impl of yours, about to be written
+to: that takes IndexMut."
+  (let* ((by (info place :index-by))
+         (impl (find-if (lambda (impl)
+                          (and (could-unify (timpl-self-type impl) (timpl-self-type by))
+                               (could-unify (first (timpl-args impl)) (first (timpl-args by)))))
+                        (trait-impls (std-trait "IndexMut")))))
+    (unless impl
+      (rust-error node "cannot assign through `[]`: `~A` implements `Index` but not `IndexMut`"
+                  (type-string (timpl-self-type by))))
+    (setf (info place :index-mut-impl) (gethash "index_mut" (timpl-methods impl)))))
+
+;;; ------------------------------------------------------------------
+;;; Becoming a trait object
+
+(defun require-implements (node ty trait)
+  "A value of type TY is about to pass as a `dyn TRAIT`: TY has to implement
+TRAIT. Where TY is not pinned down yet -- the 1 of Box::new(1) -- it is
+settled the way rustc would settle it."
+  (let ((candidates (trait-impls-for trait ty)))
+    (cond ((and candidates (null (cdr candidates)))
+           (unify (timpl-self-type (first candidates)) ty))
+          (t
+           (default-literal-types ty)
+           (flet ((verify ()
+                    (unless (type-implements-p ty trait)
+                      (rust-error node "the trait bound `~A: ~A` is not satisfied"
+                                  (type-string ty) (trait-name trait)))))
+             (if (type-vars-in ty) (defer (verify)) (verify)))))))
+
+(defun unsize-coercion (node actual target)
+  "TARGET is a trait object type, or `impl Iterator<Item = T>`; ACTUAL the
+type of the expression NODE. True if NODE fits as it is or after a change of
+representation, which is then noted for GEN. NIL leaves it to unification."
+  (let ((actual (prune actual)) (target (prune target)))
+    (loop while (eq (type-head actual) :box)
+          do (setf actual (prune (second actual))))
+    (ecase (car target)
+      (:iter
+       (let ((impl (iterator-impl actual)))
+         (when impl
+           (must-unify node (second target) (iterator-item-type impl))
+           (setf (info node :coerce) (list :iter impl))
+           t)))
+      (:dyn
+       (cond ((and (tv-p actual) (eq (tv-kind actual) :any)) nil)
+             ((eq (type-head actual) :dyn)
+              (cond ((equal (second actual) (second target)) nil)
+                    ((let ((closure (trait-closure (second actual))))
+                       (every (lambda (sym) (member (get sym 'trait) closure)) (second target)))
+                     ;; &dyn Polite as &dyn Greeter: the same object
+                     (setf (info node :coerce) (list :upcast))
+                     t)
+                    (t (type-mismatch node target actual))))
+             (t
+              (dolist (sym (second target))
+                (require-implements node actual (get sym 'trait)))
+              (setf (info node :coerce) (list :dyn actual))
+              t))))))
+
+;;; ------------------------------------------------------------------
+;;; Calls that name the trait: Shape::area(&c), Default::default(),
+;;; <Lorry as Vehicle>::parked("LRY 1")
+
+(defun check-trait-call (node trait name args expected)
+  (let ((tm (or (gethash name (trait-methods trait))
+                (rust-error node "cannot find function `~A` in trait `~A`" name (trait-name trait))))
+        (x (and expected (prune expected)))
+        (what (format nil "function `~A::~A`" (trait-name trait) name)))
+    (flet ((call (sig)
+             (setf (info node :call) :fn (info node :fsig) sig)
+             (fsig-ret sig))
+           (unsatisfied (where ty)
+             (rust-error where "the trait bound `~A: ~A` is not satisfied"
+                         (type-string ty) (trait-name trait))))
+      (cond
+        ((tmethod-self-kind tm)
+         ;; Self is the type of the first argument
+         (unless args
+           (rust-error node "`~A::~A` takes the value to call it on as its first argument"
+                       (trait-name trait) name))
+         (let* ((recv (first args))
+                (recv-type (check-expr recv))
+                (self (peel recv-type))
+                (sig (if (eq (type-head self) :dyn)
+                         (and (tmethod-sym tm)
+                              (member trait (trait-closure (second self)))
+                              (dyn-signature trait tm))
+                         (let ((candidates (trait-function-candidates self name trait)))
+                           (cond ((null candidates) nil)
+                                 ((cdr candidates)
+                                  (cdr (choose-candidate node (rest args) candidates what
+                                                         :params #'fsig-params)))
+                                 (t (unify (timpl-self-type (car (first candidates))) self)
+                                    (cdr (first candidates))))))))
+           (unless sig (unsatisfied recv self))
+           (coerce-to recv recv-type (first (fsig-all-params sig)))
+           (check-args node (rest args) (fsig-params sig) what (fsig-conv sig))
+           (call sig)))
+        ((and (eq trait (std-trait "Default")) (null args))
+         ;; Default::default(): whatever is wanted here, which may not be known yet
+         (let ((ty (or x (fresh))))
+           (defer (unless (has-default-p ty)
+                    (if (tv-p (prune ty))
+                        (rust-error node "type annotations needed: cannot tell what `Default::default()` should make here")
+                        (rust-error node "the trait bound `~A: Default` is not satisfied" (type-string ty)))))
+           (setf (info node :call) :builtin
+                 (info node :bm) (make-bm nil nil ty (lambda () (default-form ty))))
+           ty))
+        ((and (eq trait (std-trait "From")) (string= name "from") (= (length args) 1)
+              (or (null x) (tv-p x) (null (trait-function-candidates x name trait))))
+         ;; From::from(x): a conversion that is built in, or one to a type
+         ;; that only becomes known later
+         (let ((bm (from-function node x)))
+           (check-args node args (bm-params bm) what)
+           (setf (info node :call) :builtin (info node :bm) bm)
+           (bm-ret bm)))
+        (t
+         ;; no receiver to go by: Self is the type that is wanted
+         (when (or (null x) (tv-p x))
+           (rust-error node "type annotations needed: `~A::~A(..)` does not say whose implementation it means; ~
+                             write `<Type as ~:*~:*~A>::~A(..)`" (trait-name trait) name))
+         (let ((candidates (trait-function-candidates x name trait)))
+           (unless candidates (unsatisfied node x))
+           (call (cdr (choose-candidate node args candidates what)))))))))
+
+(defun qualified-candidates (ty-syn trait-syn name)
+  "For <Type as Trait>::name: the (impl . fsig) pairs it may mean, the type,
+and the trait."
+  (let* ((self (resolve (resolve-type ty-syn)))
+         (trait (and trait-syn (trait-named trait-syn)))
+         (given (and trait-syn
+                     (let ((*self-type* self))
+                       (mapcar (lambda (arg) (resolve (resolve-type arg)))
+                               (remove :t-binding (third trait-syn) :key #'car)))))
+         (candidates (remove-if-not (lambda (candidate)
+                                      (every #'could-unify given (timpl-args (car candidate))))
+                                    (trait-function-candidates self name trait))))
+    (values candidates self trait)))
+
+(defun check-qualified-call (node callee args)
+  (destructuring-bind (ty-syn trait-syn name) (cdr callee)
+    (multiple-value-bind (candidates self trait) (qualified-candidates ty-syn trait-syn name)
+      (unless candidates
+        (rust-error node "cannot find function `~A` in `<~A~@[ as ~A~]>`"
+                    name (type-string self) (and trait (trait-name trait))))
+      (let ((chosen (choose-candidate node args candidates
+                                      (format nil "function `~A`" (fsig-name (cdr (first candidates)))))))
+        (setf (info node :call) :fn (info node :fsig) (cdr chosen))
+        (fsig-ret (cdr chosen))))))
+
+(defcheck (:qpath ty-syn trait-syn name)
+  ;; as a value: an associated constant, or a function not being called
+  (multiple-value-bind (candidates self trait) (qualified-candidates ty-syn trait-syn name)
+    (let ((const (trait-const self name trait)))
+      (cond (const
+             (setf (info node :kind) :global (info node :gvar) const)
+             (gvar-type const))
+            ((and candidates (null (cdr candidates)))
+             (setf (info node :kind) :fn (info node :fsig) (cdr (first candidates)))
+             (fn-value-type (cdr (first candidates))))
+            (t (rust-error node "cannot find `~A` in `<~A~@[ as ~A~]>`"
+                           name (type-string self) (and trait (trait-name trait))))))))
+
+;;; ------------------------------------------------------------------
+;;; Checking
+
+(defmacro compiles-p (&body body)
+  "Run BODY, which type-checks something that is allowed not to. True if it
+did; otherwise nothing it settled stays settled, and nothing is reported."
+  `(let ((*trail* (list nil)) (*warnings* nil) (done nil))
+     (unwind-protect
+          (setf done (handler-case (progn ,@body t)
+                       (rust-compile-error () nil)))
+       (unless done
+         (dolist (v (car *trail*)) (setf (tv-ref v) nil))))
+     done))
+
+(defun check-work (work)
+  (dolist (entry work)
+    (destructuring-bind (impl kind &rest data) entry
+      (let ((*type-env* (impl-env impl)))
+        (ecase kind
+          (:fn
+           (destructuring-bind (member sig tm) data
+             (let ((*default-self*
+                     (and (member (tmethod-name tm) (timpl-defaults impl) :test #'string=)
+                          (cons (resolve (timpl-self-type impl)) (timpl-trait impl)))))
+               (check-fn member sig))))
+          (:const (check-global (first data) (timpl-self-type impl))))))))
+
+(defun inherited-default-p (impl sig tm)
+  "Is SIG, IMPL's version of the trait method TM, simply the trait's default,
+which a struct gets from the generic function's method for any receiver?"
+  (and (tmethod-default tm)
+       (eq (fsig-sym sig) (tmethod-sym tm))
+       (member (tmethod-name tm) (timpl-defaults impl) :test #'string=)
+       t))
+
+(defun check-trait (item)
+  "Try each default method with `Self = dyn Trait`. One that checks is
+compiled for any receiver at all: what a Lisp class that joins the trait
+inherits. One that does not (it says Self::new(), say) only exists per impl."
+  (let ((trait (info item :trait)))
+    (when (gf-trait-p trait)
+      (dolist (member (getf (cdr item) :items))
+        (when (and (eq (car member) :fn) (getf (cdr member) :body) (getf (cdr member) :self))
+          (let* ((tm (gethash (getf (cdr member) :name) (trait-methods trait)))
+                 (copy (copy-ast member))
+                 (sig nil))
+            (when (compiles-p
+                    (setf sig (let ((*type-env* nil))
+                                (make-signature copy (format nil "~A::~A" (trait-name trait) (tmethod-name tm))
+                                                (tmethod-sym tm)
+                                                :self-type (trait-object-type trait))))
+                    (check-fn copy sig))
+              (setf (tmethod-default tm) (cons copy sig)))))))
+    (check-work (info item :work))))
+
+;;; ------------------------------------------------------------------
+;;; The standard library's traits
+
+(defparameter *std-traits-source* "
+trait Display { fn fmt(&self, f: &mut Formatter) -> fmt::Result; }
+trait Debug { fn fmt(&self, f: &mut Formatter) -> fmt::Result; }
+trait Clone { fn clone(&self) -> Self; }
+trait Copy {}
+trait Default { fn default() -> Self; }
+trait PartialEq<Rhs = Self> { fn eq(&self, other: &Rhs) -> bool; }
+trait Eq {}
+trait PartialOrd<Rhs = Self> { fn partial_cmp(&self, other: &Rhs) -> Option<Ordering>; }
+trait Ord { fn cmp(&self, other: &Self) -> Ordering; }
+trait Hash {}
+trait Error: std::fmt::Debug + std::fmt::Display {
+    fn source(&self) -> Option<&dyn std::error::Error> { None }
+}
+trait Drop { fn drop(&mut self); }
+
+trait Add<Rhs = Self> { type Output; fn add(self, rhs: Rhs) -> Self::Output; }
+trait Sub<Rhs = Self> { type Output; fn sub(self, rhs: Rhs) -> Self::Output; }
+trait Mul<Rhs = Self> { type Output; fn mul(self, rhs: Rhs) -> Self::Output; }
+trait Div<Rhs = Self> { type Output; fn div(self, rhs: Rhs) -> Self::Output; }
+trait Rem<Rhs = Self> { type Output; fn rem(self, rhs: Rhs) -> Self::Output; }
+trait BitAnd<Rhs = Self> { type Output; fn bitand(self, rhs: Rhs) -> Self::Output; }
+trait BitOr<Rhs = Self> { type Output; fn bitor(self, rhs: Rhs) -> Self::Output; }
+trait BitXor<Rhs = Self> { type Output; fn bitxor(self, rhs: Rhs) -> Self::Output; }
+trait Shl<Rhs = Self> { type Output; fn shl(self, rhs: Rhs) -> Self::Output; }
+trait Shr<Rhs = Self> { type Output; fn shr(self, rhs: Rhs) -> Self::Output; }
+trait Neg { type Output; fn neg(self) -> Self::Output; }
+trait Not { type Output; fn not(self) -> Self::Output; }
+
+trait AddAssign<Rhs = Self> { fn add_assign(&mut self, rhs: Rhs); }
+trait SubAssign<Rhs = Self> { fn sub_assign(&mut self, rhs: Rhs); }
+trait MulAssign<Rhs = Self> { fn mul_assign(&mut self, rhs: Rhs); }
+trait DivAssign<Rhs = Self> { fn div_assign(&mut self, rhs: Rhs); }
+trait RemAssign<Rhs = Self> { fn rem_assign(&mut self, rhs: Rhs); }
+trait BitAndAssign<Rhs = Self> { fn bitand_assign(&mut self, rhs: Rhs); }
+trait BitOrAssign<Rhs = Self> { fn bitor_assign(&mut self, rhs: Rhs); }
+trait BitXorAssign<Rhs = Self> { fn bitxor_assign(&mut self, rhs: Rhs); }
+trait ShlAssign<Rhs = Self> { fn shl_assign(&mut self, rhs: Rhs); }
+trait ShrAssign<Rhs = Self> { fn shr_assign(&mut self, rhs: Rhs); }
+
+trait Index<Idx> { type Output; fn index(&self, index: Idx) -> &Self::Output; }
+trait IndexMut<Idx>: std::ops::Index<Idx> { fn index_mut(&mut self, index: Idx) -> &mut Self::Output; }
+
+trait From<T> { fn from(value: T) -> Self; }
+trait Into<T> { fn into(self) -> T; }
+trait TryFrom<T> { type Error; fn try_from(value: T) -> Result<Self, Self::Error>; }
+trait FromStr { type Err; fn from_str(s: &str) -> Result<Self, Self::Err>; }
+trait Iterator { type Item; fn next(&mut self) -> Option<Self::Item>; }
+"
+  "The traits of the standard library that a program may implement, declared
+the way the standard library declares them.")
+
+(defun declare-std-traits ()
+  (let ((*crate* *std-crate*)
+        (*node-types* (make-hash-table :test 'eq))
+        (*node-info* (make-hash-table :test 'eq))
+        (*undo-log* '())
+        (*warnings* '()))
+    (clrhash (crate-traits *std-crate*))
+    (let ((items (parse-program *std-traits-source*)))
+      (dolist (item items) (declare-trait-shell item))
+      (dolist (item items) (declare-trait-members item)))
+    (values)))
+
+(declare-std-traits)

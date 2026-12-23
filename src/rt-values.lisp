@@ -46,6 +46,14 @@
 (defun list-iter (list)
   (make-iter (lambda () (if list (pop list) '%done))))
 
+(defun user-iter (next object)
+  "An `impl Iterator` of yours as one of ours: NEXT is its `next` method,
+which returns an Option, and OBJECT the value that keeps its state."
+  (declare (type function next))
+  (make-iter (lambda ()
+               (let ((item (funcall next object)))
+                 (if (some-p item) (some-value item) '%done)))))
+
 (defun as-iter (x)
   (etypecase x
     (iter x)
@@ -422,7 +430,7 @@ Option (zero or one item) or a Result."
     (t x)))
 
 (defun clone-value (x)
-  "#[derive(Clone)] for everything."
+  "#[derive(Clone)] for everything; an `impl Clone` of yours where there is one."
   (typecase x
     (string (to-string x))
     (simple-vector (map 'simple-vector #'clone-value x))
@@ -430,11 +438,13 @@ Option (zero or one item) or a Result."
               (loop for e across x do (vector-push-extend (clone-value e) v))
               v))
     ((or loc iter) x)
-    (structure-object (map-struct x #'clone-value))
+    (structure-object
+     (let ((own (impl-of x :clone)))
+       (if own (funcall own x) (map-struct x #'clone-value))))
     (t x)))
 
 (defun rust-equal (a b)
-  "#[derive(PartialEq)] for everything."
+  "#[derive(PartialEq)] for everything; an `impl PartialEq` of yours where there is one."
   (typecase a
     (number (and (numberp b) (= a b)))
     (character (and (characterp b) (char= a b)))
@@ -442,13 +452,48 @@ Option (zero or one item) or a Result."
     (vector (and (vectorp b) (= (length a) (length b)) (every #'rust-equal a b)))
     (loc (rust-equal (loc-value a) (if (loc-p b) (loc-value b) b)))
     (structure-object
-     (and (eq (type-of a) (type-of b))
-          (every (lambda (name) (rust-equal (slot-value a name) (slot-value b name)))
-                 (struct-slot-names a))))
+     (let ((own (impl-of a :eq)))
+       (cond (own (and (funcall own a b) t))
+             (t (and (eq (type-of a) (type-of b))
+                     (every (lambda (name) (rust-equal (slot-value a name) (slot-value b name)))
+                            (struct-slot-names a)))))))
     (t (eq a b))))
 
+;;; The variants of an enum are ordered as they were declared. A variant with
+;;; fields is a struct that knows its enum; a unit variant is a bare keyword,
+;;; which only knows the enums that have a variant by that name.
+
+(defun enums-of (x)
+  (cond ((keywordp x) (get x 'rust-enums))
+        ((typep x 'structure-object)
+         (let ((adt (get (type-of x) 'variant-of)))
+           (and adt (list (adt-sym adt)))))))
+
+(defun common-enum (a b)
+  "The enum both A and B are variants of, if there is one."
+  (let* ((theirs (enums-of b))
+         (sym (find-if (lambda (sym) (member sym theirs)) (enums-of a))))
+    (and sym (find-adt sym))))
+
+(defun variant-rank (x adt)
+  (or (position-if (lambda (v)
+                     (if (variant-keyword v)
+                         (eq x (variant-keyword v))
+                         (typep x (variant-sym v))))
+                   (adt-variants adt))
+      0))
+
+(defun compare-fields (a b)
+  (dolist (name (struct-slot-names a) 0)
+    (let ((c (rust-compare (slot-value a name) (slot-value b name))))
+      (unless (zerop c) (return c)))))
+
+(defun ordering-sign (ordering)
+  (ecase ordering (:less -1) (:equal 0) (:greater 1)))
+
 (defun rust-compare (a b)
-  "-1, 0 or 1: #[derive(PartialOrd)], roughly."
+  "-1, 0 or 1: #[derive(PartialOrd)] for everything; an `impl Ord` or
+`impl PartialOrd` of yours where there is one."
   (typecase a
     (real (cond ((< a b) -1) ((> a b) 1) (t 0)))
     (character (cond ((char< a b) -1) ((char> a b) 1) (t 0)))
@@ -460,18 +505,42 @@ Option (zero or one item) or a Result."
     (null (if (null b) 0 -1))
     ((eql t) (if (eq b t) 0 1))
     (keyword (cond ((eq a b) 0)
-                   ((eq a :none) -1)
-                   ((member a '(:less :equal :greater)) ; an Ordering
-                    (if (or (eq a :less) (eq b :greater)) -1 1))
-                   (t 1)))
+                   (t (let ((adt (common-enum a b)))
+                        (cond (adt (if (< (variant-rank a adt) (variant-rank b adt)) -1 1))
+                              ((eq a :none) -1)
+                              (t 1))))))
     (loc (rust-compare (loc-value a) (if (loc-p b) (loc-value b) b)))
     (structure-object
-     (cond ((keywordp b) 1)
-           ((not (eq (type-of a) (type-of b))) 0)
-           (t (dolist (name (struct-slot-names a) 0)
-                (let ((c (rust-compare (slot-value a name) (slot-value b name))))
-                  (unless (zerop c) (return c)))))))
+     (let ((cmp (impl-of a :cmp)) (partial (impl-of a :partial-cmp)))
+       (cond (cmp (ordering-sign (funcall cmp a b)))
+             (partial (let ((o (funcall partial a b)))
+                        (if (some-p o) (ordering-sign (some-value o)) 0)))
+             ((eq (type-of a) (type-of b)) (compare-fields a b))
+             (t (let ((adt (common-enum a b)))
+                  (cond (adt (if (< (variant-rank a adt) (variant-rank b adt)) -1 1))
+                        ((keywordp b) 1)
+                        (t 0)))))))
     (t 0)))
+
+(defun enum-compare (sym a b)
+  "A and B are values of the enum named SYM: -1, 0 or 1 under #[derive(PartialOrd)]."
+  (let* ((adt (find-adt sym))
+         (ra (variant-rank a adt))
+         (rb (variant-rank b adt)))
+    (cond ((< ra rb) -1)
+          ((> ra rb) 1)
+          ((keywordp a) 0)
+          (t (compare-fields a b)))))
+
+(defun ordering-test (op ordering)
+  "For `a < b` on a type with its own `partial_cmp`, whose result ORDERING is."
+  (and (some-p ordering)
+       (let ((o (some-value ordering)))
+         (ecase op
+           (:lt (eq o :less))
+           (:gt (eq o :greater))
+           (:le (not (eq o :greater)))
+           (:ge (not (eq o :less)))))))
 
 (defun rust-less (a b) (minusp (rust-compare a b)))
 

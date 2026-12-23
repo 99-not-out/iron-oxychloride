@@ -50,6 +50,11 @@ the format spec SPEC. Returns (values directive argument-form)."
         ((eq ty :char) (if layout (text `(string ,form)) (values "~A" form)))
         ((member ty '(:str :string)) (text form))
         ((char-iter-type-p ty) (text `(iter-collect-string ,form)))
+        ((user-display-p ty)
+         ;; an `impl Display` of yours is handed the spec, and makes of it what
+         ;; it will: write! ignores {:>8}, Formatter::pad honours it
+         (let ((asked (spec-options spec :fill :align :width :precision :plus :zero :alternate)))
+           (values "~A" `(display-string ,form ',(resolve ty) ,@(when asked `(',asked))))))
         (t (text `(display-string ,form ',(resolve ty))))))))
 
 (defun gen-format (node)
@@ -132,6 +137,15 @@ interpolated."
        (if literal
            `(to-string ,literal)
            (with-bindings bindings `(fmt ,control ,@arg-forms)))))
+    (("write" "writeln")
+     (let ((target (operand (first args)))
+           (newline (string= name "writeln")))
+       (if (null (rest args))
+           `(fmt-write ,target ,(if newline "~%" ""))
+           (multiple-value-bind (control arg-forms bindings) (gen-format node)
+             (with-bindings bindings
+               `(fmt-write ,target ,(if newline (concatenate 'string control "~%") control)
+                           ,@arg-forms))))))
     ("panic" `(panic ,(if args (gen-message node) "explicit panic")))
     ("unreachable"
      `(panic ,(gen-message node "internal error: entered unreachable code")))
@@ -273,6 +287,14 @@ file is loaded into a fresh image."
   (let ((ty (prune ty)))
     (if (member ty '(:unit :never)) t (cl-type ty))))
 
+(defun mentions-symbol-p (symbol tree)
+  "Does SYMBOL occur anywhere in the Lisp code TREE?"
+  (loop
+    (cond ((eq tree symbol) (return t))
+          ((atom tree) (return nil))
+          ((mentions-symbol-p symbol (car tree)) (return t))
+          (t (setf tree (cdr tree))))))
+
 (defun gen-fn (item sig)
   "=> the forms defining the function ITEM."
   (with-codegen-state
@@ -290,6 +312,9 @@ file is loaded into a fresh image."
       (setf vars (nreverse vars))
       (let ((forms (or (block-forms (getf plist :body)) (list nil))))
         (dolist (wrap wrappers) (setf forms (funcall wrap forms)))
+        ;; Rust has nothing to say about a method that never looks at `self`
+        (when (and (fsig-self-kind sig) (not (mentions-symbol-p (first vars) forms)))
+          (push (first vars) ignored))
         (list `(declaim (ftype (function ,(mapcar #'cl-type (fsig-all-params sig))
                                          ,(return-cl-type (fsig-ret sig)))
                                ,name))

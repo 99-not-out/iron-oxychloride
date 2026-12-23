@@ -122,7 +122,17 @@
             ((accept-punct "!") (list :t-never))
             ((at-ident "_") (next) (list :t-infer))
             ((accept-punct "*") (rust-error tok "raw pointers are not supported; this is a garbage-collected Rust"))
-            ((or (at-kw "dyn") (at-kw "impl")) (next) (parse-type))
+            ((or (at-kw "dyn") (at-kw "impl"))
+             ;; dyn Shape + Send, impl Fn(i32) -> i32, impl Iterator<Item = u32>
+             (let ((impl (string= (tok-val (next)) "impl")))
+               (list :t-dyn (parse-bounds) impl)))
+            ((accept-punct "<")
+             ;; <Type as Trait>::Name
+             (let* ((ty (parse-type))
+                    (trait (and (accept-kw "as") (parse-type))))
+               (expect-close-angle)
+               (expect-punct "::")
+               (list :t-qpath ty trait (expect-ident))))
             ((at-kw "fn") (next) (parse-fn-type-tail))
             ((at-ident)
              (let ((segs (list (expect-ident))) (args nil))
@@ -138,11 +148,27 @@
                                  (accept-punct "<"))
                         (loop
                           (cond ((tok-is (cur) :lifetime) (next))
+                                ((and (at-ident) (tok-is (la) :punct "="))
+                                 ;; Iterator<Item = u32>
+                                 (let ((name (expect-ident)))
+                                   (next)
+                                   (push (list :t-binding name (parse-type)) args)))
                                 (t (push (parse-type) args)))
                           (unless (accept-punct ",") (return)))
                         (expect-close-angle))
                       (list :t-path segs (nreverse args))))))
             (t (rust-error tok "expected a type, found ~A" (describe-tok tok)))))))
+
+(defun parse-bounds ()
+  "Shape + Send + 'a  =>  the bounds as a list of types. Lifetimes say nothing
+here, and neither does `?Sized`."
+  (let ((bounds '()))
+    (loop
+      (cond ((tok-is (cur) :lifetime) (next))
+            ((accept-punct "?") (parse-type))
+            (t (push (parse-type) bounds)))
+      (unless (accept-punct "+") (return)))
+    (nreverse bounds)))
 
 (defun parse-fn-type-tail ()
   (expect-punct "(")
@@ -307,6 +333,44 @@ e.g. #[derive(Debug, Clone)] => (\"derive\" \"Debug\" \"Clone\")."
               ((accept-punct ">") (return))
               (t (rust-error tok "generics are not supported yet (only lifetimes, which are ignored)")))))))
 
+(defun parse-alias-params ()
+  "The parameters of `type Pair<'a, T, U = T> = ...`, each as (name default).
+\(An alias is only another way to write a type, so parameters here need none
+of what generic functions and structs would.)"
+  (let ((params '()))
+    (when (accept-punct "<")
+      (loop
+        (cond ((tok-is (cur) :lifetime) (next))
+              ((at-ident)
+               (let ((name (expect-ident)))
+                 (push (list name (and (accept-punct "=") (parse-type))) params)))
+              (t (return)))
+        (unless (accept-punct ",") (return)))
+      (expect-close-angle))
+    (nreverse params)))
+
+(defun parse-use-tree (prefix)
+  "The rest of a `use` declaration after the path PREFIX, flattened: a list
+of (segments alias glob-p). `use a::{b, c as d, e::*};` is three of them."
+  (let ((segs (copy-list prefix)))
+    (loop
+      (cond ((accept-punct "*") (return (list (list segs nil t))))
+            ((accept-punct "{")
+             (let ((all '()))
+               (loop until (accept-punct "}")
+                     do (setf all (append all (parse-use-tree segs)))
+                        (unless (accept-punct ",")
+                          (expect-punct "}")
+                          (return)))
+               (return all)))
+            ((member (tok-kind (cur)) '(:ident :kw))
+             (setf segs (append segs (list (tok-val (next)))))
+             (cond ((accept-punct "::"))
+                   ((accept-kw "as")
+                    (return (list (list segs (tok-val (next)) nil))))
+                   (t (return (list (list segs nil nil))))))
+            (t (rust-error (cur) "expected a path in this `use`, found ~A" (describe-tok (cur))))))))
+
 (defun item-start-p ()
   (or (some-kw '("fn" "struct" "enum" "impl" "const" "static" "extern" "use" "mod" "trait" "type" "pub"))
       (and (at-ident "macro_rules") (tok-is (la) :punct "!"))
@@ -335,18 +399,21 @@ e.g. #[derive(Debug, Clone)] => (\"derive\" \"Debug\" \"Clone\")."
              (parse-const-tail :static attrs pub (and (accept-kw "mut") t)))
             ((at-kw "extern") (parse-extern))
             ((at-kw "use")
-             (loop until (or (at-punct ";") (tok-is (cur) :eof)) do (next))
-             (expect-punct ";")
-             (list :use))
+             (next)
+             (accept-punct "::")
+             (let ((imports (parse-use-tree '())))
+               (expect-punct ";")
+               (list :use :imports imports)))
             ((at-kw "type")
              (next)
-             (let ((name (expect-ident)))
+             (let* ((name (expect-ident))
+                    (params (parse-alias-params)))
                (expect-punct "=")
                (let ((ty (parse-type)))
                  (expect-punct ";")
-                 (list :type-alias :name name :type ty))))
+                 (list :type-alias :name name :params params :type ty))))
             ((at-kw "mod") (rust-error tok "modules are not supported yet; keep everything in one crate"))
-            ((at-kw "trait") (rust-error tok "traits are not supported yet"))
+            ((at-kw "trait") (parse-trait attrs pub))
             ((at-ident "macro_rules")
              (rust-error tok "`macro_rules!` is not supported; a macro here is written in Lisp, with rust:define-rust-macro"))
             (t (rust-error tok "expected an item (fn, struct, enum, impl, ...), found ~A"
@@ -377,14 +444,26 @@ e.g. #[derive(Debug, Clone)] => (\"derive\" \"Debug\" \"Clone\")."
              (unless (at-punct ")") (expect-punct ",")))
     (values (nreverse params) self-kind)))
 
+(defun skip-where-clause ()
+  "`where Self: Sized` changes nothing here. Any other where clause needs generics."
+  (let ((tok (next)))
+    (unless (and (at-ident "Self") (tok-is (la) :punct ":"))
+      (rust-error tok "where clauses are not supported yet (there are no generics)"))
+    (next) (next)
+    (parse-bounds)
+    (accept-punct ",")))
+
 (defun parse-fn (attrs pub &key signature-only)
+  "SIGNATURE-ONLY is true for a declaration that ends in `;`, and :MAYBE inside
+a trait, where the body is optional."
   (expect-kw "fn")
   (let ((name (expect-ident)))
     (skip-generics-if-lifetimes)
     (multiple-value-bind (params self-kind) (parse-params)
       (let ((ret (and (accept-punct "->") (parse-type))))
-        (when (at-kw "where") (rust-error (cur) "where clauses are not supported yet"))
-        (let ((body (cond (signature-only (expect-punct ";") nil)
+        (when (at-kw "where") (skip-where-clause))
+        (let ((body (cond ((and (eq signature-only :maybe) (not (at-punct ";"))) (parse-block))
+                          (signature-only (expect-punct ";") nil)
                           (t (parse-block)))))
           (list :fn :name name :params params :ret ret :body body
                     :self self-kind :pub pub :attrs attrs))))))
@@ -426,23 +505,39 @@ e.g. #[derive(Debug, Clone)] => (\"derive\" \"Debug\" \"Clone\")."
     (expect-punct "{")
     (let ((variants
             (comma-list ("}")
-              (parse-attributes)
-              (let ((vname (expect-ident)))
-                (cond ((accept-punct "(")
-                       (list :name vname :style :tuple :fields (parse-tuple-fields)))
-                      ((accept-punct "{")
-                       (list :name vname :style :named :fields (parse-field-list)))
-                      ((accept-punct "=")
-                       (list :name vname :style :unit :fields nil :disc (parse-expr)))
-                      (t (list :name vname :style :unit :fields nil)))))))
+              (let* ((vattrs (parse-attributes))
+                     (vname (expect-ident)))
+                (append
+                 (cond ((accept-punct "(")
+                        (list :name vname :style :tuple :fields (parse-tuple-fields)))
+                       ((accept-punct "{")
+                        (list :name vname :style :named :fields (parse-field-list)))
+                       ((accept-punct "=")
+                        (list :name vname :style :unit :fields nil :disc (parse-expr)))
+                       (t (list :name vname :style :unit :fields nil)))
+                 ;; #[default] marks the variant that #[derive(Default)] makes
+                 (list :attrs vattrs))))))
       (list :enum :name name :variants variants :pub pub :attrs attrs))))
 
+(defun parse-associated-type ()
+  "After `type`, inside a trait or an impl: Name [: Bounds] [= Type];"
+  (let ((name (expect-ident)))
+    (when (accept-punct ":") (parse-bounds))
+    (let ((ty (and (accept-punct "=") (parse-type))))
+      (expect-punct ";")
+      (list :assoc-type :name name :type ty))))
+
 (defun parse-impl ()
+  "impl Type { ... }, or impl Trait for Type { ... }"
   (expect-kw "impl")
   (skip-generics-if-lifetimes)
-  (let ((tok (cur)) (ty (parse-type)))
-    (when (at-kw "for")
-      (rust-error tok "`impl Trait for Type` is not supported yet (no traits); use an inherent `impl Type { ... }`"))
+  (let* ((tok (cur))
+         (first (parse-type))
+         (trait (and (accept-kw "for") first))
+         (ty (if trait (parse-type) first)))
+    (when (and trait (not (eq (car trait) :t-path)))
+      (rust-error tok "expected the name of a trait before `for`"))
+    (when (at-kw "where") (skip-where-clause))
     (expect-punct "{")
     (let ((items '()))
       (loop until (accept-punct "}")
@@ -454,19 +549,57 @@ e.g. #[derive(Debug, Clone)] => (\"derive\" \"Debug\" \"Clone\")."
                  (push (mark itok
                              (cond ((at-kw "fn") (parse-fn attrs pub))
                                    ((accept-kw "const") (parse-const-tail :const attrs pub nil))
-                                   (t (rust-error itok "expected `fn` or `const` in impl block, found ~A"
-                                                  (describe-tok itok)))))
+                                   ((and trait (accept-kw "type")) (parse-associated-type))
+                                   (t (rust-error itok "expected `fn`~:[ or `const`~;, `const` or `type`~] in impl block, found ~A"
+                                                  trait (describe-tok itok)))))
                        items)))
-      (list :impl :type ty :items (nreverse items)))))
+      (list :impl :type ty :trait trait :items (nreverse items)))))
 
-(defun parse-const-tail (kind attrs pub mut)
+(defun parse-trait-params ()
+  "<T, Rhs = Self>  =>  ((name default-type) ...)"
+  (when (accept-punct "<")
+    (let ((params '()))
+      (loop
+        (cond ((tok-is (cur) :lifetime) (next))
+              (t (let ((name (expect-ident)))
+                   (when (accept-punct ":") (parse-bounds))
+                   (push (list name (and (accept-punct "=") (parse-type))) params))))
+        (unless (accept-punct ",") (return)))
+      (expect-close-angle)
+      (nreverse params))))
+
+(defun parse-trait (attrs pub)
+  "trait Name<Params>: Supertraits { fn ...; fn ... { default } const X: T; type Y; }"
+  (expect-kw "trait")
+  (let* ((name (expect-ident))
+         (params (parse-trait-params))
+         (supers (and (accept-punct ":") (parse-bounds)))
+         (items '()))
+    (when (at-kw "where") (skip-where-clause))
+    (expect-punct "{")
+    (loop until (accept-punct "}")
+          do (let ((member-attrs (parse-attributes)) (itok (cur)))
+               (accept-kw "unsafe")
+               (push (mark itok
+                           (cond ((at-kw "fn") (parse-fn member-attrs nil :signature-only :maybe))
+                                 ((accept-kw "const")
+                                  (parse-const-tail :const member-attrs nil nil :value-optional t))
+                                 ((accept-kw "type") (parse-associated-type))
+                                 (t (rust-error itok "expected `fn`, `const` or `type` in a trait, found ~A"
+                                                (describe-tok itok)))))
+                     items)))
+    (list :trait :name name :params params :supers supers :items (nreverse items)
+                 :pub pub :attrs attrs)))
+
+(defun parse-const-tail (kind attrs pub mut &key value-optional)
   (let ((name (expect-ident)))
     (expect-punct ":")
-    (let ((ty (parse-type)))
-      (expect-punct "=")
-      (let ((value (parse-expr)))
-        (expect-punct ";")
-        (list kind :name name :type ty :value value :pub pub :mut mut :attrs attrs)))))
+    (let* ((ty (parse-type))
+           (value (if (and value-optional (at-punct ";"))
+                      nil
+                      (progn (expect-punct "=") (parse-expr)))))
+      (expect-punct ";")
+      (list kind :name name :type ty :value value :pub pub :mut mut :attrs attrs))))
 
 (defun parse-extern ()
   (expect-kw "extern")

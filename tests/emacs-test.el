@@ -118,6 +118,55 @@
                         (string-match-p "fib(30) = 832040" (buffer-string)))))
   (princ "ok   main's output arrives in the REPL\n"))
 
+;; traits: an impl for a struct is a method of the trait's generic function
+(find-file (expand-file-name "examples/solids.rs" clrust-home))
+(clrust-test-command "C-c C-k compiles a file with traits"
+    "solids.rs: [0-9]+ definitions compiled into RUST-USER"
+  (clrust-compile-buffer))
+(clrust-test-check "a trait method is a generic function: (solid.volume (make-brick ...)) => 6.0"
+                   (and (slime-eval '(cl:typep (cl:function rust-user::solid.volume) 'cl:generic-function))
+                        (equal (slime-eval '(rust-user::solid.volume
+                                             (rust-user::make-brick :width 2d0 :depth 3d0 :height 1d0)))
+                               6.0)))
+
+(clrust-test-goto "self.width * self.depth")
+(clrust-test-command "C-c C-c in an impl compiles its methods"
+    "fn <Brick as Solid>::volume(&self) -> f64  =>  a method of #'RUST-USER::SOLID.VOLUME"
+  (clrust-compile-defun))
+
+(clrust-expand)
+(clrust-test-wait "C-c RET to show the methods"
+                  (lambda ()
+                    (let ((buffer (get-buffer "*clrust lisp*")))
+                      (and buffer
+                           (with-current-buffer buffer
+                             (string-match-p "(defmethod solid.volume ((self brick))" (buffer-string)))))))
+(princ "ok   C-c RET shows an impl as methods\n")
+
+(clrust-test-command "C-c C-t in an impl traces the generic function" "solid.volume is traced"
+  (clrust-toggle-trace))
+(clrust-test-command "and untraces it" "solid.volume is no longer traced"
+  (clrust-toggle-trace))
+
+(clrust-disassemble)
+(clrust-test-wait "C-c M-d to disassemble a method"
+                  (lambda ()
+                    (let ((buffer (get-buffer "*clrust disassembly*")))
+                      (and buffer
+                           (with-current-buffer buffer
+                             (string-match-p "FAST-METHOD RUST-USER::SOLID\\.VOLUME[ \n]+(RUST-USER::BRICK)"
+                                             (buffer-string)))))))
+(princ "ok   C-c M-d shows the machine code of that impl's method\n")
+
+(clrust-test-goto "self.pence / 100")
+(clrust-call-defun)
+(clrust-test-wait "C-c C-y in the impl of a standard trait"
+                  (lambda ()
+                    (with-current-buffer (slime-output-buffer)
+                      (string-match-p "(money\\.display\\.fmt \\'" (buffer-string)))))
+(princ "ok   C-c C-y names the function of an `impl fmt::Display`\n")
+(with-current-buffer (slime-output-buffer) (slime-repl-kill-input))
+
 ;; a compile error: reported, and the cursor put on it
 (with-temp-buffer
   (insert "fn fine() -> i32 { 1 }\n\nfn broken(a: i32) -> i32 {\n    a + nothing\n}\n")

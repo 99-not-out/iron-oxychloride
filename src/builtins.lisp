@@ -71,7 +71,28 @@ call's NODE for error messages, once the arguments are checked."
                (:vec '(make-vec))
                (:option :none)
                (:tuple (let ((parts (mapcar #'default-form (cdr ty)))) `(vector ,@parts)))
+               (:array `(array-repeat ,(default-form (second ty)) ,(third ty)))
+               (:box (default-form (second ty)))
                (:ref (and (eq (prune (third ty)) :str) ""))
+               (:adt (adt-default-form ty)) ; `impl Default`, or #[derive(Default)]
+               (t nil))))))
+
+(defun has-default-p (ty)
+  "Does TY implement Default?"
+  (let ((ty (prune ty)))
+    (cond ((tv-p ty) (and (member (tv-kind ty) '(:int :float)) t))
+          ((numeric-type-p ty) t)
+          ((member ty '(:bool :char :string :unit)) t)
+          ((atom ty) nil)
+          (t (case (car ty)
+               ((:vec :option) t)
+               (:tuple (every #'has-default-p (cdr ty)))
+               ((:array :box) (has-default-p (second ty)))
+               (:ref (eq (prune (third ty)) :str))
+               (:adt (let ((adt (adt-of ty)))
+                       (and (or (default-impl ty)
+                                (and adt (member "Default" (adt-derives adt) :test #'string=)))
+                            t)))
                (t nil))))))
 
 ;;; ------------------------------------------------------------------
@@ -294,6 +315,8 @@ dividing by zero gives NaN rather than an error."
       ("len" (rt :ref nil :usize 'str-len))
       ("is_empty" (builtin :ref nil :bool (s) `(zerop (length ,s))))
       ("push_str" (and owned (rt :mut (list (str-ref)) :unit 'push-str)))
+      ("write_str" (and owned (rt :mut (list (str-ref)) (list :result :unit :fmt-error)
+                                  'fmt-write-str)))
       ("push" (and owned (builtin :mut (list :char) :unit (s c) `(progn (vector-push-extend ,c ,s) nil))))
       ("pop" (and owned (builtin :mut nil (list :option :char) (s)
                           `(let ((s ,s)) (if (zerop (length s)) :none (some (vector-pop s)))))))
@@ -358,8 +381,11 @@ dividing by zero gives NaN rather than an error."
          ;; The error type follows from the target, which may only become
          ;; known later: let n: u16 = text.parse().unwrap();
          (flet ((settle ()
-                  (let ((target (prune target)))
-                    (cond ((or (float-type-p target)
+                  (let* ((target (prune target))
+                         (yours (from-str-method target)))
+                    (cond (yours        ; Result<Self, Self::Err>
+                           (unify failure (third (fsig-ret yours))))
+                          ((or (float-type-p target)
                                (and (tv-p target) (eq (tv-kind target) :float)))
                            (unify failure :parse-float-error))
                           ((integral-type-p target) (unify failure :parse-int-error))
@@ -367,11 +393,13 @@ dividing by zero gives NaN rather than an error."
            (unless (settle)
              (defer (unless (settle)
                       (rust-error nil "cannot tell what `.parse()` should produce here: ~
-                                       write `.parse::<i32>()`, say (integers and floats ~
-                                       are the types it can parse)")))))
+                                       write `.parse::<i32>()`, say (it can parse integers, ~
+                                       floats, and types that implement `FromStr`)")))))
          (builtin :ref nil (list :result target failure) (s)
-           (let ((target (prune target)))
-             (cond ((int-type-p target) `(parse-int ,s ,(int-bits target) ,(int-signed-p target)))
+           (let* ((target (prune target))
+                  (yours (from-str-method target)))
+             (cond (yours (call-form yours s))
+                   ((int-type-p target) `(parse-int ,s ,(int-bits target) ,(int-signed-p target)))
                    ((float-type-p target) `(parse-float ,s ,(float-zero target)))
                    ((integral-type-p target) `(parse-int ,s 32 t))
                    (t `(parse-float ,s 0d0))))))))))
@@ -657,11 +685,14 @@ dividing by zero gives NaN rather than an error."
 ;;; Dispatch
 
 (defun displayable-p (ty)
+  "Does TY implement Display: can `{}` print it?"
   (let ((ty (peel ty)))
     (or (numeric-type-p ty)
-        (member ty '(:bool :char :str :string :parse-int-error :parse-float-error))
+        (member ty '(:bool :char :str :string :parse-int-error :parse-float-error :fmt-error))
         ;; char::to_uppercase() gives an iterator that can also be printed
-        (char-iter-type-p ty))))
+        (char-iter-type-p ty)
+        ;; a type with an `impl Display` of yours, or a `dyn Display`
+        (user-display-p ty))))
 
 (defun char-iter-type-p (ty)
   (let ((ty (prune ty)))
@@ -709,6 +740,36 @@ dividing by zero gives NaN rather than an error."
         ("is_le" (test :less :equal))
         ("is_ge" (test :greater :equal))))))
 
+(defun formatter-method (name)
+  "Methods of fmt::Formatter, as an `impl Display` uses them."
+  (let ((result (list :result :unit :fmt-error)))
+    (string-case name
+      ("write_str" (rt :mut (list (str-ref)) result 'fmt-write-str))
+      ("pad" (rt :mut (list (str-ref)) result 'fmt-pad))
+      ("alternate" (builtin :ref nil :bool (f) (bool `(getf (formatter-spec ,f) :alternate))))
+      ("sign_plus" (builtin :ref nil :bool (f) (bool `(getf (formatter-spec ,f) :plus))))
+      ("width" (builtin :ref nil (list :option :usize) (f)
+                 `(option-of (getf (formatter-spec ,f) :width))))
+      ("precision" (builtin :ref nil (list :option :usize) (f)
+                     `(option-of (getf (formatter-spec ,f) :precision))))
+      ("fill" (builtin :ref nil :char (f) `(or (getf (formatter-spec ,f) :fill) #\Space))))))
+
+(defun box-method (ty name)
+  "Methods of Box<T> itself; everything else is a method of the T inside."
+  (let ((inner (second ty)))
+    (string-case name
+      ("as_ref" (builtin :ref nil (list :ref nil inner) (b) b))
+      ("as_mut" (builtin :mut nil (list :ref t inner) (b) b)))))
+
+(defun error-object-method (name)
+  "Methods of `dyn Error`."
+  (string-case name
+    ("source" (builtin :ref nil
+                  (list :option (list :ref nil (trait-object-type (std-trait "Error"))))
+                  (e)
+                `(error-source ,e)))
+    (t nil)))
+
 (defun find-builtin-method (ty name targs expected)
   "The built-in method NAME on the (already auto-dereferenced) type TY, or NIL."
   (let ((ty (prune ty)))
@@ -716,13 +777,16 @@ dividing by zero gives NaN rather than an error."
           ((numeric-type-p ty) (float-method ty name))
           ((eq ty :char) (char-method name))
           ((member ty '(:str :string)) (string-method ty name targs expected))
+          ((eq ty :formatter) (formatter-method name))
           ((atom ty) nil)
           (t (case (car ty)
+               (:box (box-method ty name))
                ((:vec :slice :array) (vec-method ty name))
                (:option (option-method ty name))
                (:result (result-method ty name))
                (:iter (iter-method ty name targs expected))
                (:adt (and (eq (second ty) 'ordering) (ordering-method name)))
+               (:dyn (and (error-object-p ty) (error-object-method name)))
                (t nil))))))
 
 ;;; ------------------------------------------------------------------
@@ -797,6 +861,12 @@ Box::new, std::mem::swap... Returns a BM whose SELF is NIL."
                                   (if c (some (char-downcase c)) :none)))))))
         ((and prim (int-type-p prim) (string= last "from"))
          (fn (list (fresh :int)) prim (lambda (x) x)))
+        ((and prim (int-type-p prim) (string= last "from_str")) ; FromStr, as `parse` uses it
+         (fn (list (str-ref)) (list :result prim :parse-int-error)
+             (lambda (s) `(parse-int ,s ,(int-bits prim) ,(int-signed-p prim)))))
+        ((and prim (float-type-p prim) (string= last "from_str"))
+         (fn (list (str-ref)) (list :result prim :parse-float-error)
+             (lambda (s) `(parse-float ,s ,(float-zero prim)))))
         ((and prim (int-type-p prim) (string= last "from_str_radix"))
          (fn (list (str-ref) :u32) (list :result prim :parse-int-error)
              (lambda (s radix) `(parse-int ,s ,(int-bits prim) ,(int-signed-p prim) ,radix))))

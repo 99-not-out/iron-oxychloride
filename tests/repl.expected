@@ -51,5 +51,56 @@ rust> hello, world!
 rust> (1, "two", 3.0) : (i32, &str, f64)
 rust> ; enum Color  =>  RUST-USER::COLOR
 rust> Red : Color
+rust> ; trait Loud  =>  #'RUST-USER::LOUD.SAY, #'RUST-USER::LOUD.SHOUT
+rust> ; fn <Point as Loud>::say(&self) -> String  =>  a method of #'RUST-USER::LOUD.SAY
+rust> ; fn <i32 as Loud>::say(&self) -> String  =>  #'RUST-USER::I32.LOUD.SAY
+; fn <i32 as Loud>::shout(&self) -> String  =>  #'RUST-USER::I32.LOUD.SHOUT
+rust> "POINT 3" : String
+rust> rust> ["POINT 1", "INT 7"] : Vec<String>
+rust> Vec<Box<dyn Loud>>
+rust> (defmethod loud.say ((self point))
+  "fn <Point as Loud>::say(&self) -> String"
+  (fmt "point ~D" (point-x self)))
+rust> (defgeneric loud.shout
+    (self)
+  (:documentation "fn Loud::shout(&self) -> String")
+  (:method ((self dyn-box))
+   (funcall (dyn-impl 'loud.shout self) (dyn-receiver self nil))))
+(defmethod loud.shout (self)
+  "fn Loud::shout(&self) -> String"
+  (to-string (uppercase (loud.say self))))
+rust> "<POINT 3>"
+rust> "<point 1>" : String
+rust> "int 7" : String
+rust> rust> "go" : &str
+rust> ; type Checked<T> = Result<T, Box<dyn Error>>
+rust> ; fn halve(s: &str) -> Result<i32, Box<dyn Error>>  =>  #'RUST-USER::HALVE
+rust> Ok(5) : Result<i32, Box<dyn Error>>
+rust> Err("odd") : Result<i32, Box<dyn Error>>
+rust> Err(ParseIntError { kind: InvalidDigit }) : Result<i32, Box<dyn Error>>
+rust> "invalid digit found in string"
+rust> enum Color  =>  COLOR
+struct Point  =>  POINT
+    fn Point::norm1(&self) -> i32  =>  #'POINT.NORM1
+type Checked<T> = Result<T, Box<dyn Error>>
+trait Loud
+    fn Loud::say(&self) -> String  =>  #'LOUD.SAY
+    fn Loud::shout(&self) -> String  =>  #'LOUD.SHOUT
+impl Loud for Point
+    fn <Point as Loud>::say(&self) -> String  =>  a method of #'LOUD.SAY
+    fn <Point as Loud>::shout(&self) -> String  =>  a method of #'LOUD.SHOUT
+impl Loud for i32
+    fn <i32 as Loud>::say(&self) -> String  =>  #'I32.LOUD.SAY
+    fn <i32 as Loud>::shout(&self) -> String  =>  #'I32.LOUD.SHOUT
+fn add(a: u32, b: u32) -> u32  =>  #'ADD
+fn halve(s: &str) -> Result<i32, Box<dyn Error>>  =>  #'HALVE
+let n: u8
+let name: &str
+let o: Option<i32>
+let p: Point
+let things: Vec<Box<dyn Loud>>
+let v: Vec<i32>
+let x: i32
+let y: i32
 rust> unknown command :nonsense -- try :help
 rust> 

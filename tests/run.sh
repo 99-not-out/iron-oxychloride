@@ -3,9 +3,9 @@
 #
 #   tests/run.sh            run everything
 #   tests/run.sh --rustc    first regenerate the .expected files with rustc
-#   tests/run.sh NAME       run one of the Rust programs (tests/NAME.rs)
+#   tests/run.sh NAME       run one of the Rust programs (tests/NAME.rs, or examples/NAME.rs)
 #
-# 1. Every tests/*.rs, and examples/demo.rs, is run through clrust and compared
+# 1. Every tests/*.rs, and examples/demo.rs and solids.rs, is run through clrust and compared
 #    with what the same program prints when real Rust compiles it. A .expected
 #    file is rustc's stdout plus a line "exit: N"; a .panic file is the message
 #    rustc's program panicked with, which ours has to match as well.
@@ -33,8 +33,9 @@ if [ "$1" = "--rustc" ]; then regenerate=1; shift; fi
 
 if [ -n "$1" ]; then
   sources="$here/tests/$1.rs"
+  [ -f "$sources" ] || sources="$here/examples/$1.rs"
 else
-  sources="$(ls "$here"/tests/*.rs) $here/examples/demo.rs"
+  sources="$(ls "$here"/tests/*.rs) $here/examples/demo.rs $here/examples/solids.rs"
 fi
 
 for src in $sources; do

@@ -8,5 +8,7 @@ emacs/auto-save-list/
 emacs/slime-history.eld
 emacs/custom.el
 *.fasl
+# what Python leaves beside conformance/run.py
+__pycache__/
 # local Claude Code settings
 .claude/settings.local.json

@@ -1,0 +1,46 @@
+(1, "one") (7, 7) [[1, 2], [3]] Some(1) None
+Ok(12)
+a student, starting out
+a teacher of 12 years, starting out
+a guest for 3 days, starting out
+a teacher of 1 years, well on the way
+Advanced Beginner true
+Teacher(4)
+Celsius(100.0) Celsius(-5.0) 95.0
+Name("ADA") Name("BOB") Len(3) Len(3) Len(2) Len(200)
+208
+text 7 2.5
+["a", "b"] [Name("X"), Name("Y")]
+Ok(12) Ok(100)
+Err(NoDie) Err(Count(ParseIntError { kind: InvalidDigit }))
+xd6: how many dice? because: invalid digit found in string
+2dx: how many sides? because: invalid digit found in string
+3d1: no die has 1 sides and that is all
+d: how many dice? because: cannot parse integer from empty string
+true
+expected something like 2d6
+how many sides? <- cannot parse integer from empty string
+         2d6 = 12
+       3d8 4 = 28
+             ! nothing to roll
+        pair ! expected something like 2d6
+       2d6 x ! invalid digit found in string
+ 1d20 5 more ! one roll to a line
+         0d6 ! nothing to roll
+      9d12 1 ! 109 is more than the table goes up to
+          d4 ! how many dice? (cannot parse integer from empty string)
+          +3 = 3
+       three ! invalid digit found in string
+       first = 2
+        none ! nothing to roll
+         bad ! invalid digit found in string
+how many sides? <- invalid digit found in string
+a message is an error too / "a message is an error too"
+expected something like 2d6 / NoDie / 27
+owned / sendable
+Ok(42) true
+Ok(2.5) true
+Ok(Perms(7, 5, 0)) Ok(Perms(6, 4, 4))
+Err(ParseIntError { kind: InvalidDigit }) true
+78
+exit: 0

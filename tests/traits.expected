@@ -1,0 +1,76 @@
+shapes:
+  circle with area 12.57
+  a 3x4 rectangle
+  inherent rect / rect
+  true false
+  circle with area 3.14
+  a 6x8 rectangle
+  dot with area 0.00
+  larger: rect
+  total 58.283
+  ["circle", "rect", "dot", "circle", "rect"]
+  total 5828.3
+  biggest 4800.0
+  big ones: 4
+  <dot> <rect>
+  true false
+  circle with area 3.14
+  a 3x3 rectangle
+  a 3x3 rectangle
+  maybe dot
+builtins:
+  the integer 42
+  yes
+  the str "abc"
+  the string "owned"
+  3 numbers
+  the pair 1 and 2
+  maybe 7
+  blink 3 times
+  THE INTEGER 7 1 NUMBERS! GO
+  THE INTEGER 5 STOP
+  2 NUMBERS! THE STRING "TEXT"
+  - the integer 1
+  - no
+  - the string "s"
+  - 2 numbers
+  - the pair 3 and 4
+  - nothing
+  - stop
+  - blink 2 times
+  THE INTEGER 1 | NO | THE STRING "S" | 2 NUMBERS! | THE PAIR 3 AND 4 | NOTHING | STOP | BLINK 2 TIMES
+vehicles:
+  LRY 1: 900 km on diesel
+  S-22 (80% charged, 40 km of electricity)
+  LRY 2 has 3 axles, scooter S-22 has 1
+  6 2 8
+  diesel electricity
+  900
+  S-22 (80% charged, 40 km of electricity)
+  Hello, Ada!
+  GREETINGS FROM UNIT 7
+  Ada / Hello, Ada! Goodbye, Ada.
+  unit 7 / GREETINGS FROM UNIT 7 Goodbye, unit 7.
+  Ada -> Hello, Ada!
+  unit 7 -> GREETINGS FROM UNIT 7
+ambiguity:
+  in the tent ropes, again
+  twelve, with the wind behind
+  a bowline and two half hitches
+  a bowline and two half hitches
+counters:
+  2 On 7
+  5 0 4
+  5 Off 4
+  [8, 8, 0, 37]
+  [0, 1, 1, 99]
+  101
+labels:
+  a tin of my own / TIN / tin
+  tin tin / TIN
+  a jar of my own / JAR OF 3 / jar of 3
+  empty jar empty jar / jar of 3 jar of 3
+  tin -> TIN
+  empty jar -> EMPTY JAR
+  jar of 3 -> JAR OF 3
+exit: 0

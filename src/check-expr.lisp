@@ -34,7 +34,9 @@
   (cond ((string= name "Self") *self-type*)
         ((type-name-keyword name))
         ((string= name "String") :string)
-        ((gethash name (crate-aliases *crate*)))
+        ((string= name "str") :str)
+        ((cdr (assoc name *type-env* :test #'string=)))
+        ((alias-type name))
         ((find-type-def name) (list :adt (adt-sym (find-type-def name))))))
 
 (defun fn-value-type (sig) (list :fn (fsig-all-params sig) (fsig-ret sig)))
@@ -42,9 +44,16 @@
 (defun resolve-value-path (node segs)
   "Type of a path used as a value (not a local variable); sets NODE's info."
   (let* ((n (length segs)) (name (car (last segs))) (builtin (builtin-variant segs)))
-    (flet ((found (kind &rest more)
-             (setf (info node :kind) kind)
-             (loop for (k v) on more by #'cddr do (setf (info node k) v))))
+    (labels ((found (kind &rest more)
+               (setf (info node :kind) kind)
+               (loop for (k v) on more by #'cddr do (setf (info node k) v)))
+             (variant-value (adt variant)
+               (ecase (variant-style variant)
+                 (:unit (found :variant :variant variant) (list :adt (adt-sym adt)))
+                 (:tuple (found :variant-fn :variant variant)
+                  (list :fn (mapcar #'field-type (variant-fields variant))
+                        (list :adt (adt-sym adt))))
+                 (:named (rust-error node "`~{~A~^::~}` is a struct-like variant; write `~:*~{~A~^::~} { .. }`" segs)))))
       (cond
         ((eq builtin :none)
          (found :none)
@@ -66,26 +75,40 @@
                  ((and adt (eq (adt-kind adt) :struct) (eq (adt-style adt) :tuple))
                   (found :struct-fn :adt adt)
                   (list :fn (mapcar #'field-type (adt-fields adt)) (list :adt (adt-sym adt))))
-                 (t (rust-error node "cannot find value `~A` in this scope" name)))))
+                 (t
+                  ;; a variant that `use` brought into scope
+                  (multiple-value-bind (adt variant) (imported-variant name)
+                    (if variant
+                        (variant-value adt variant)
+                        (rust-error node "cannot find value `~A` in this scope" name)))))))
         (t
          (multiple-value-bind (const-type const-value) (builtin-const segs)
            (if const-type
                (progn (found :literal :value const-value) const-type)
                (multiple-value-bind (adt variant) (resolve-adt-path segs node)
                  (cond
-                   (variant
-                    (ecase (variant-style variant)
-                      (:unit (found :variant :variant variant) (list :adt (adt-sym adt)))
-                      (:tuple (found :variant-fn :variant variant)
-                       (list :fn (mapcar #'field-type (variant-fields variant))
-                             (list :adt (adt-sym adt))))
-                      (:named (rust-error node "`~{~A~^::~}` is a struct-like variant; write `~:*~{~A~^::~} { .. }`" segs))))
+                   (variant (variant-value adt variant))
                    (t
-                    (let* ((owner (adt-of (type-named (nth (- n 2) segs))))
+                    (let* ((owner-type (type-named (nth (- n 2) segs)))
+                           (owner (and (not (default-self-path-p (nth (- n 2) segs)))
+                                       (adt-of owner-type)))
                            (method (and owner (gethash name (adt-methods owner))))
-                           (const (and owner (gethash name (adt-consts owner)))))
+                           ;; Lorry::WHEELS may be the trait's: `impl Vehicle for Lorry`
+                           (const (or (and owner (gethash name (adt-consts owner)))
+                                      (and owner-type (trait-const owner-type name))))
+                           (candidates (and owner-type (not method) (not const)
+                                            (trait-function-candidates owner-type name))))
                       (cond (method (found :fn :fsig method) (fn-value-type method))
                             (const (found :global :gvar const) (gvar-type const))
+                            ((and candidates (null (cdr candidates)))
+                             (found :fn :fsig (cdr (first candidates)))
+                             (fn-value-type (cdr (first candidates))))
+                            ((and (= n 2) (null owner-type) (string= name "from")
+                                  (eq (find-trait (first segs)) (std-trait "From")))
+                             ;; .map_err(From::from)
+                             (let ((bm (from-function node)))
+                               (found :builtin-fn :bm bm)
+                               (list :fn (bm-params bm) (bm-ret bm))))
                             (t
                              ;; a built-in function used as a value: .map(String::from)
                              (let ((bm (find-builtin-fn segs (mapcar #'resolve-type (third node)))))
@@ -94,6 +117,13 @@
                                             (notany (lambda (p)
                                                       (member (type-head p) '(:into-iter :range-bounds)))
                                                     (bm-params bm)))
+                                 (let* ((trait (and (= n 2) (null owner-type) (find-trait (first segs))))
+                                        (tm (and trait (gethash name (trait-methods trait)))))
+                                   ;; Solid::volume, not called: whose volume?
+                                   (when tm
+                                     (rust-error node "`~{~A~^::~}` cannot be used as a value here, only called; write ~
+                                                       ~:[`<Type as ~A>::~A`~;a closure, `|x| x.~*~A()`~]"
+                                                 segs (tmethod-self-kind tm) (trait-name trait) name)))
                                  (rust-error node "cannot find `~{~A~^::~}` in this scope" segs))
                                (found :builtin-fn :bm bm)
                                (list :fn (bm-params bm) (bm-ret bm))))))))))))))))
@@ -106,17 +136,26 @@
 ;;; ------------------------------------------------------------------
 ;;; Calls
 
+(defun fit-iterable (arg ty item)
+  "ARG, of type TY, stands where anything `for` could loop over is wanted,
+with items of the type ITEM."
+  (let ((ty (prune ty)))
+    (loop while (eq (type-head ty) :box) do (setf ty (prune (second ty))))
+    (case (type-head ty)
+      ((:iter :vec :array :slice) (must-unify arg item (second ty)))
+      (:ref (let ((inner (prune (third ty))))
+              (if (member (type-head inner) '(:vec :array :slice))
+                  (must-unify arg item (list :ref nil (second inner)))
+                  (rust-error arg "`~A` is not an iterator" (type-string ty)))))
+      (t (let ((impl (iterator-impl ty)))  ; a type of yours with `impl Iterator`
+           (unless impl (rust-error arg "`~A` is not an iterator" (type-string ty)))
+           (must-unify arg item (iterator-item-type impl))
+           (setf (info arg :coerce) (list :iter impl)))))))
+
 (defun check-arg (arg param)
   (cond ((and (consp param) (eq (car param) :into-iter))
          ;; anything `for` could loop over
-         (let ((ty (prune (check-expr arg))) (item (second param)))
-           (case (type-head ty)
-             ((:iter :vec :array :slice) (must-unify arg item (second ty)))
-             (:ref (let ((inner (prune (third ty))))
-                     (if (member (type-head inner) '(:vec :array :slice))
-                         (must-unify arg item (list :ref nil (second inner)))
-                         (rust-error arg "`~A` is not an iterator" (type-string ty)))))
-             (t (rust-error arg "`~A` is not an iterator" (type-string ty))))))
+         (fit-iterable arg (check-expr arg) (second param)))
         ((and (consp param) (eq (car param) :peeled))
          ;; a value of this type behind any number of references
          (let ((actual (check-expr arg nil (second param))))
@@ -133,11 +172,31 @@
                  (info arg :bounds) t)))
         (t (check-expr arg param))))
 
-(defun check-args (node args params what)
+(defun coerce-args (args params)
+  "ARGS were checked already, with nothing expected of them (to see which of
+several functions they fit). Hold each to its parameter type."
+  (loop for arg in args
+        for param in params
+        do (cond ((and (consp param) (eq (car param) :into-iter))
+                  (fit-iterable arg (ty-of arg) (second param)))
+                 ((and (consp param) (eq (car param) :peeled))
+                  (must-unify arg (second param) (peel (ty-of arg))))
+                 ((equal param '(:range-bounds)) (check-arg arg param))
+                 (t (coerce-to arg (ty-of arg) param)))))
+
+(defun check-args (node args params what &optional conversions)
+  "Check the arguments ARGS of the call NODE against the parameter types
+PARAMS. CONVERSIONS says which parameters were declared `impl Into<T>`."
   (unless (= (length args) (length params))
     (rust-error node "~A takes ~D argument~:P but ~D ~:*~[were~;was~:;were~] supplied"
                 what (length params) (length args)))
-  (loop for arg in args for param in params do (check-arg arg param)))
+  (if (info node :args-checked)
+      (coerce-args args params)
+      (loop for arg in args
+            for param in params
+            do (if (eq (pop conversions) :into)
+                   (check-into-argument arg param)
+                   (check-arg arg param)))))
 
 (defun check-indirect-call (node callee args)
   "Calling a closure or function value."
@@ -184,7 +243,8 @@
            (list :result a b)))
         ((and (= n 1) (find-fn name))
          (let ((sig (find-fn name)))
-           (check-args node args (fsig-params sig) (format nil "function `~A`" name))
+           (check-args node args (fsig-params sig) (format nil "function `~A`" name)
+                       (fsig-conv sig))
            (called :fn :fsig sig)
            (fsig-ret sig)))
         (t
@@ -205,16 +265,37 @@
               (called :struct :adt adt)
               (list :adt (adt-sym adt)))
              (t
-              (let* ((owner-type (and (> n 1) (type-named (nth (- n 2) segs))))
-                     (owner (adt-of owner-type))
+              (let* ((owner-name (and (> n 1) (nth (- n 2) segs)))
+                     (owner-type (and owner-name (type-named owner-name)))
+                     (owner (and (not (default-self-path-p owner-name)) (adt-of owner-type)))
                      (method (and owner (gethash name (adt-methods owner))))
-                     (bfn (and (not method) (find-builtin-fn segs targs))))
+                     ;; Shape::area(&c): the path names a trait
+                     (trait (and owner-name (not owner-type) (find-trait owner-name)))
+                     ;; Point::from(x), Lorry::parked("LRY 1"): a function of one of the type's traits
+                     (candidates (and owner-type (not method)
+                                      (trait-function-candidates owner-type name)))
+                     (chosen (and candidates
+                                  (choose-candidate node args candidates
+                                                    (format nil "function `~{~A~^::~}`" segs)
+                                                    :optional (and (find-builtin-fn segs targs) t))))
+                     (bfn (and (not method) (not chosen) (not trait) (find-builtin-fn segs targs))))
                 (cond
                   (method
                    (check-args node args (fsig-all-params method)
-                               (format nil "function `~A`" (fsig-name method)))
+                               (format nil "function `~A`" (fsig-name method))
+                               (fsig-all-conv method))
                    (called :fn :fsig method)
                    (fsig-ret method))
+                  (chosen
+                   (called :fn :fsig (cdr chosen))
+                   (fsig-ret (cdr chosen)))
+                  (trait (check-trait-call node trait name args expected))
+                  ((and owner-type (null args) (string= name "default") (null bfn)
+                        (has-default-p owner-type))
+                   ;; Settings::default(), by way of #[derive(Default)]
+                   (called :builtin :bm (make-bm nil nil owner-type
+                                                 (lambda () (default-form owner-type))))
+                   owner-type)
                   (bfn
                    (check-args node args (bm-params bfn) (format nil "`~{~A~^::~}`" segs))
                    (called :builtin :bm bfn)
@@ -231,9 +312,11 @@
                   (t (rust-error node "cannot find function `~{~A~^::~}` in this scope" segs))))))))))))
 
 (defcheck (:call callee args)
-  (if (eq (car callee) :path)
-      (check-path-call node callee args expected)
-      (check-indirect-call node callee args)))
+  (setf (info node :args-checked) nil)
+  (case (car callee)
+    (:path (check-path-call node callee args expected))
+    (:qpath (check-qualified-call node callee args)) ; <Lorry as Vehicle>::parked("LRY 1")
+    (t (check-indirect-call node callee args))))
 
 ;;; ------------------------------------------------------------------
 ;;; Places and mutability
@@ -283,26 +366,50 @@
                   (deref-chain (if (eq (car ty) :ref) (third ty) (second ty)))))))
 
 (defun lookup-method (node recv-type name targs expected)
-  "Returns (values callee self-type): CALLEE is an FSIG or a BM."
-  (let ((chain (deref-chain recv-type)))
+  "Returns (values callee self-type): CALLEE is an FSIG or a BM. A method of
+the type itself comes first, then one a trait gives it, at each step of the
+auto-deref; last, what every type can do (clone, to_string...)."
+  (let* ((chain (deref-chain recv-type))
+         (inner (car (last chain))))
+    (when (and (member name '("into" "try_into") :test #'string=)
+               (not (let ((adt (adt-of inner))) (and adt (gethash name (adt-methods adt))))))
+      ;; which conversion this is depends on the type wanted, not on the receiver's
+      (return-from lookup-method
+        (values (conversion-method node recv-type name expected) inner)))
     (dolist (ty chain)
       (when (and (tv-p ty) (eq (tv-kind ty) :any))
         (rust-error node "type annotations needed: the receiver's type must be known to call `.~A()`" name))
       (let* ((adt (adt-of ty))
-             (found (or (and adt (gethash name (adt-methods adt)))
-                        (find-builtin-method ty name targs expected))))
+             (found (or (default-self-method ty name)
+                        (and adt (gethash name (adt-methods adt)))
+                        (find-builtin-method ty name targs expected)
+                        (and (not (member (type-head ty) '(:ref :box)))
+                             (or (trait-method node ty name)
+                                 (iterator-bridge ty name targs expected))))))
         (when found
           (when (and (fsig-p found) (null (fsig-self-kind found)))
             (rust-error node "`~A` is an associated function, not a method; call it as `~A(..)`"
                         name (fsig-name found)))
           (return-from lookup-method (values found ty)))))
-    (let* ((inner (car (last chain)))
-           (universal (universal-method inner name)))
+    (let ((universal (or (and (eq inner :string) (trait-method node :str name)) ; String derefs to str
+                         (universal-method inner name))))
       (if universal
-          (values universal inner)
+          (values universal (if (fsig-p universal) :str inner))
           (rust-error node "no method named `~A` found for type `~A`" name (type-string recv-type))))))
 
+(defun require-index-mut-through (node expr)
+  "EXPR is about to be written to, or borrowed mutably. Wherever it goes
+through `x[i]` on a type of yours, that takes IndexMut."
+  (loop
+    (case (car expr)
+      (:field (setf expr (second expr)))
+      (:index (when (info expr :index-impl) (require-index-mut node expr))
+       (setf expr (second expr)))
+      (:unary (if (eq (second expr) :deref) (setf expr (third expr)) (return)))
+      (t (return)))))
+
 (defcheck (:method-call recv name targs args)
+  (setf (info node :args-checked) nil)
   (let ((recv-type (check-expr recv))
         (targs (mapcar #'resolve-type targs)))
     (multiple-value-bind (callee self-type) (lookup-method node recv-type name targs expected)
@@ -311,9 +418,11 @@
         (when (eq self-kind :mut)
           (let ((problem (reach-problem recv)))
             (when problem
-              (rust-error node "cannot call `.~A()`, which needs `&mut self`: ~A" name problem))))
+              (rust-error node "cannot call `.~A()`, which needs `&mut self`: ~A" name problem)))
+          (require-index-mut-through node recv))
         (check-args node args (if user (fsig-params callee) (bm-params callee))
-                    (format nil "method `~A`" name))
+                    (format nil "method `~A`" name)
+                    (and user (fsig-conv callee)))
         (setf (info node :callee) callee
               (info node :self-type) self-type
               (info node :self-kind) self-kind)
@@ -359,6 +468,7 @@
           ((member (type-head inner) '(:vec :array :slice))
            (check-expr index :usize)
            (second inner))
+          ((index-method node inner index)) ; a type of yours with `impl Index`
           (t (rust-error node "cannot index into a value of type `~A`" (type-string base-type))))))
 
 ;;; ------------------------------------------------------------------
@@ -369,31 +479,49 @@
     :shl "<<" :shr ">>" :eq "==" :ne "!=" :lt "<" :gt ">" :le "<=" :ge ">=" :and "&&" :or "||"))
 
 (defun orderable-p (ty)
+  "Can values of TY be compared with `<`? Yes if it is PartialOrd: built in,
+derived, or implemented by hand."
   (let ((ty (peel ty)))
     (or (numeric-type-p ty) (member ty '(:char :bool :str :string :unit))
         (and (consp ty)
              (case (car ty)
                ((:tuple) (every #'orderable-p (cdr ty)))
                ((:vec :array :slice :option) (orderable-p (second ty)))
+               (:adt (let ((adt (adt-of ty)))
+                       (and adt
+                            (or (intersection '("PartialOrd" "Ord") (adt-derives adt) :test #'string=)
+                                (trait-impls-for (std-trait "PartialOrd") ty)
+                                (trait-impls-for (std-trait "Ord") ty))
+                            t)))
                (t nil))))))
 
 (defcheck (:unary op operand)
   (ecase op
     (:neg
-     (let ((ty (peel (check-expr operand nil (numeric-hint expected)))))
+     (let* ((ty (peel (check-expr operand nil (numeric-hint expected))))
+            (method (and (not (primitive-operand-p ty)) (operator-method :neg ty))))
        (when (eq (car operand) :lit-int)
          (let ((entry (assoc operand *int-literals*))) (when entry (setf (third entry) t))))
-       (defer (let ((ty (prune ty)))
-                (unless (or (float-type-p ty) (and (int-type-p ty) (int-signed-p ty)))
-                  (rust-error node "cannot apply unary operator `-` to type `~A`" (type-string ty)))))
-       ty))
+       (cond (method                    ; your `impl Neg`
+              (setf (info node :op-method) method)
+              (fsig-ret method))
+             (t
+              (defer (let ((ty (prune ty)))
+                       (unless (or (float-type-p ty) (and (int-type-p ty) (int-signed-p ty)))
+                         (rust-error node "cannot apply unary operator `-` to type `~A`" (type-string ty)))))
+              ty))))
     (:not
-     (let ((ty (peel (check-expr operand nil (and expected (not (eq (type-head (prune expected)) :ref))
-                                                 expected)))))
-       (defer (let ((ty (prune ty)))
-                (unless (or (eq ty :bool) (int-type-p ty))
-                  (rust-error node "cannot apply unary operator `!` to type `~A`" (type-string ty)))))
-       ty))
+     (let* ((ty (peel (check-expr operand nil (and expected (not (eq (type-head (prune expected)) :ref))
+                                                  expected))))
+            (method (and (not (primitive-operand-p ty)) (operator-method :not ty))))
+       (cond (method                    ; your `impl Not`
+              (setf (info node :op-method) method)
+              (fsig-ret method))
+             (t
+              (defer (let ((ty (prune ty)))
+                       (unless (or (eq ty :bool) (int-type-p ty))
+                         (rust-error node "cannot apply unary operator `!` to type `~A`" (type-string ty)))))
+              ty))))
     (:deref
      (let ((ty (prune (check-expr operand))))
        (case (type-head ty)
@@ -408,7 +536,8 @@
          (inner (check-expr operand nil (and (ref-type-p x) (third x)))))
     (when mut
       (let ((problem (and (place-expr-p operand) (place-problem operand))))
-        (when problem (rust-error node "cannot borrow as mutable: ~A" problem))))
+        (when problem (rust-error node "cannot borrow as mutable: ~A" problem)))
+      (require-index-mut-through node operand))
     (list :ref mut inner)))
 
 (defcheck (:binary op lhs rhs)
@@ -417,15 +546,20 @@
       ((:and :or) (check-expr lhs :bool) (check-expr rhs :bool) :bool)
       ((:eq :ne :lt :gt :le :ge)
        (let* ((l (peel (check-expr lhs)))
-              (r (peel (check-expr rhs nil l))))
-         (unless (or (and (member l '(:str :string)) (member r '(:str :string)))
-                     (unify l r))
-           (rust-error node "mismatched types: cannot compare `~A` with `~A`"
-                       (type-string l) (type-string r)))
-         (unless (member op '(:eq :ne))
-           (defer (unless (orderable-p l)
-                    (rust-error node "binary operation `~A` cannot be applied to type `~A`"
-                                op-name (type-string l)))))
+              (r (peel (check-expr rhs nil l)))
+              (method (comparison-method op l r)))
+         (cond
+           (method                      ; your `impl PartialEq` or `impl PartialOrd`
+            (setf (info node :cmp-method) method))
+           (t
+            (unless (or (and (member l '(:str :string)) (member r '(:str :string)))
+                        (unify l r))
+              (rust-error node "mismatched types: cannot compare `~A` with `~A`"
+                          (type-string l) (type-string r)))
+            (unless (member op '(:eq :ne))
+              (defer (unless (orderable-p l)
+                       (rust-error node "binary operation `~A` cannot be applied to type `~A`"
+                                   op-name (type-string l)))))))
          :bool))
       ((:shl :shr)
        (let ((l (peel (check-expr lhs nil (numeric-hint expected))))
@@ -440,8 +574,14 @@
                 (check-expr rhs (str-ref))
                 (setf (info node :op) :concat)
                 :string)
+               ((let* ((r (peel (check-expr rhs nil l)))
+                       (method (and (not (and (primitive-operand-p l) (primitive-operand-p r)))
+                                    (operator-method op l :r r))))
+                  (when method          ; your `impl Add<R> for L`
+                    (setf (info node :op-method) method)
+                    (fsig-ret method))))
                (t
-                (let ((r (peel (check-expr rhs nil l))))
+                (let ((r (peel (ty-of rhs))))
                   (unless (unify l r)
                     (rust-error node "mismatched types: cannot apply `~A` to `~A` and `~A`"
                                 op-name (type-string l) (type-string r)))
@@ -462,7 +602,8 @@
   (unless (place-expr-p lhs)
     (rust-error node "invalid left-hand side of assignment"))
   (let ((problem (place-problem lhs)))
-    (when problem (rust-error node "cannot assign to this: ~A" problem))))
+    (when problem (rust-error node "cannot assign to this: ~A" problem)))
+  (require-index-mut-through node lhs))
 
 (defcheck (:assign lhs rhs)
   (cond ((equal lhs '(:path ("_") nil))
@@ -483,6 +624,14 @@
     (cond ((and (eq op :add) (eq ty :string))
            (check-expr rhs (str-ref))
            (setf (info node :op) :concat))
+          ((not (primitive-operand-p ty))
+           ;; only your `impl AddAssign` can make sense of this
+           (let* ((r (peel (check-expr rhs)))
+                  (method (operator-method op ty :r r :assign t)))
+             (unless method
+               (rust-error node "binary assignment operation `~A=` cannot be applied to type `~A`"
+                           op-name (type-string ty)))
+             (setf (info node :op-method) method)))
           ((member op '(:shl :shr))
            (let ((r (check-expr rhs)))
              (defer (unless (and (int-type-p (prune ty)) (int-type-p (peel r)))
