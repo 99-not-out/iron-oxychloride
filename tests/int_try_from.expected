@@ -1,0 +1,21 @@
+Ok(200) Err(TryFromIntError(PosOverflow)) Err(TryFromIntError(NegOverflow))
+Ok(255) Err(TryFromIntError(PosOverflow))
+Ok(-128) Err(TryFromIntError(NegOverflow))
+Err(TryFromIntError(NegOverflow)) Err(TryFromIntError(NegOverflow))
+Err(TryFromIntError(PosOverflow)) Ok(9223372036854775807)
+Ok(4294967295) Err(TryFromIntError(PosOverflow))
+Err(TryFromIntError(PosOverflow)) Err(TryFromIntError(NegOverflow))
+Some(3) None Ok(18446744073709551615)
+Err(TryFromIntError(PosOverflow)) Ok(18446744073709551615)
+Err(TryFromIntError(PosOverflow)) Ok(70000)
+200 127
+0
+number too large to fit in target type / TryFromIntError(PosOverflow)
+does not fit: number too large to fit in target type
+Ok([1, -2, 30000])
+Err(TryFromIntError(PosOverflow))
+Some(6)
+checksum failed: number too large to fit in target type
+true
+44 Err(TryFromIntError(PosOverflow))
+exit: 0

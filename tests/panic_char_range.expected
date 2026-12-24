@@ -1,0 +1,3 @@
+Some('\u{10fffd}')
+Some('\u{10fffe}')
+exit: 101

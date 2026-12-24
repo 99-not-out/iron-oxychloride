@@ -1,0 +1,22 @@
+b-a ["first", "second"]
+1 2 2 1 2
+["p", "q"]
+3 3 4
+["twice", "once"]
+o m n
+["plain", "named first", "named last"]
+[0.12] [     5] [ox   ]
+["places", "ratio", "five", "word", "wide"]
+[  ab] [ab  ]
+["width", "text"]
+[a] [6] [     c]
+["a", "six", "c"]
+zyx [2] Some(1)
+["x", "y", "z", "left", "right"]
+[7, 0, 9, 0] ["value", "index", "value", "slot"]
+(3, "three") ["number", "corner", "text", "corner"]
+["ash", "oak"] [[0, 0], [8, 0]] ["value", "index", "byte", "row", "column"]
+[0, 40, 42] ["weigh", "index_mut", "index_mut"]
+[7, -2, 9, 5] [3.0, 2.5] ["value", "index", "value", "slot", "by", "which"]
+["ashen", "oak"] [Tally(1), Tally(12)] ["index", "text", "tally", "more"]
+exit: 0

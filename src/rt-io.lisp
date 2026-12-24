@@ -1482,6 +1482,74 @@ is taken away, not followed."
   "std::env::current_dir"
   (io-result (make-fs-path (sb-unix:posix-getcwd))))
 
+;;; std::env's variables. VarError says why one could not be read: it is
+;;; :NOT-PRESENT, or a NotUnicode around what the variable held instead of
+;;; text. (An OsString is text here, so that is as much of it as text can be.)
+
+(defstruct (var-error-not-unicode (:include rust-object) (:conc-name nil)
+                                  (:constructor %make-var-error-not-unicode (var-error-not-unicode-0))
+                                  (:predicate nil) (:copier nil))
+  (var-error-not-unicode-0 (missing-field) :type string))
+
+(deftype var-error () '(or (member :not-present) var-error-not-unicode))
+
+(defun var-error-display (e formatter)
+  "`impl Display for VarError`: found through the registry, as one of yours is."
+  (let ((stream (formatter-stream formatter)))
+    (cond ((eq e :not-present) (write-string "environment variable not found" stream))
+          (t (write-string "environment variable was not valid unicode: " stream)
+             (write-quoted (var-error-not-unicode-0 e) stream))))
+  (ok nil))
+
+(setf (getf (get 'var-error 'rust-impls) :display) 'var-error-display
+      ;; (and where PRINC looks, which is under the name of what it is given)
+      (getf (get 'var-error-not-unicode 'rust-impls) :display) 'var-error-display)
+
+(defun env-octets (name)
+  "The bytes that the environment has for the variable NAME, or NIL."
+  (let ((found (sb-alien:alien-funcall
+                (sb-alien:extern-alien "getenv" (function sb-sys:system-area-pointer
+                                                          (sb-alien:c-string :external-format :utf-8)))
+                name)))
+    (unless (zerop (sb-sys:sap-int found))
+      (let* ((size (loop for i from 0 until (zerop (sb-sys:sap-ref-8 found i)) finally (return i)))
+             (octets (make-array size :element-type '(unsigned-byte 8))))
+        (dotimes (i size octets)
+          (setf (aref octets i) (sb-sys:sap-ref-8 found i)))))))
+
+(defun env-var (name)
+  "std::env::var: what the variable NAME is set to, as a Result<String,
+VarError>. A name with a NUL in it is the name of no variable."
+  (let* ((name (os-text name))
+         (octets (and (not (find (code-char 0) name))
+                      (env-octets (coerce name 'simple-string)))))
+    (cond ((null octets) (err :not-present))
+          ((utf8-decode octets) (ok (to-string (utf8-decode octets))))
+          (t (err (%make-var-error-not-unicode (to-string (utf8-lossy octets))))))))
+
+(defun env-set-var (name value)
+  "std::env::set_var, which panics where the system will not have it."
+  (handler-case
+      (libc ("setenv" sb-alien:int (sb-alien:c-string :external-format :utf-8)
+                      (sb-alien:c-string :external-format :utf-8) sb-alien:int)
+            (native-path name) (native-path value) 1)
+    (io-failure (failure)
+      (panic "failed to set environment variable `~A` to `~A`: ~A"
+             (debug-string (os-text name) :str) (debug-string (os-text value) :str)
+             (io-error-text (io-failure-error failure)))))
+  nil)
+
+(defun env-remove-var (name)
+  "std::env::remove_var: no failure if there was no such variable."
+  (handler-case
+      (libc ("unsetenv" sb-alien:int (sb-alien:c-string :external-format :utf-8))
+            (native-path name))
+    (io-failure (failure)
+      (panic "failed to remove environment variable `~A`: ~A"
+             (debug-string (os-text name) :str)
+             (io-error-text (io-failure-error failure)))))
+  nil)
+
 #+darwin
 (defun darwin-temp-dir ()
   "The user's own directory for temporary files, as confstr(3) reports it, or NIL."

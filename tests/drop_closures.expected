@@ -227,5 +227,15 @@ lent where one is wanted to keep
   binnacle goes dark
   16
   1 holds the oil
+lent by `&mut`, to one that changes it
+  masthead is lit
+  40
+  2 hold the oil
+  80
+  55
+  2 hold the oil
+  masthead goes dark
+  140
+  1 holds the oil
 done
 exit: 0

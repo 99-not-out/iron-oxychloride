@@ -202,5 +202,39 @@ a default, where one is needed
   0 spare
   the new bung is thrown away
   the old bung is thrown away
+a Result lets go of the half that is not wanted
+  2 hold it
+  5 litres, and 1 holds it
+  None, and 1 holds it
+  None, and 1 holds it
+  0 litres, and 1 holds it
+  0 casks, and 1 holds it
+  2 hold ullage
+and hands the other half to a closure
+  tasting the mead
+  mead emptied
+  MEAD
+  dregs emptied
+  nothing
+  measuring 3
+  spare emptied
+  poured the measured
+  drawing 4
+  standby emptied
+  drew the drawn
+  perry emptied
+  true
+  lees emptied
+  false
+  cider emptied
+  false
+  must emptied
+  true
+  marc emptied
+  4
+  sack emptied
+  40
+  drawn emptied
+  measured emptied
 done
 exit: 0

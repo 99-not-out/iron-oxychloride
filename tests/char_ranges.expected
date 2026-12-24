@@ -1,0 +1,32 @@
+abcde
+w x y 
+bcdfghjklmnpqrstvwxyz
+['A', 'B', 'C', 'D']
+26
+9876543210
+['A', 'F', 'K', 'P', 'U', 'Z']
+Some(10)
+None Some('x')
+[]
+Some('7') Some('8') Some('9') None
+ibm
+αβγδεζηθικλμνξοπρςστυφχψω
+[55294, 55295, 57344, 57345]
+[57345, 57344, 55295, 55294]
+1
+1112064 1114111
+[('a', "anchor"), ('b', "buoy"), ('c', "chart")]
+A1 B2 C3 
+klmno
+true false false
+3
+true false true
+false true false
+true false
+[9, 4]
+true
+Some('k') Some('o') Some('n')
+Some('l') Some('m') None None
+Some(4) Some(1) [2, 3]
+Some("stern") Some("bow") Some("waist") None
+exit: 0

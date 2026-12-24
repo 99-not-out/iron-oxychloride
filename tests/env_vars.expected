@@ -1,0 +1,29 @@
+Err(NotPresent)
+true
+environment variable not found / NotPresent
+true
+not set
+default
+Err("environment variable not found")
+Ok(" 8080 ")
+Ok(8080)
+Err("invalid digit found in string")
+grüß dich
+Ok(9)
+Ok("")
+None false
+Err(NotPresent) Err(NotPresent)
+Ok("whole") Err(NotPresent)
+Ok("left=right=centre")
+0
+3
+true false
+NotUnicode("résumé") / environment variable was not valid unicode: "résumé"
+NotUnicode(
+    "résumé",
+)
+[Err(NotUnicode("résumé")), Err(NotPresent), Ok("set")]
+environment variable not found
+true
+true
+exit: 0

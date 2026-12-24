@@ -139,17 +139,31 @@ iterator, which goes on calling the closure."
              ((locative-ref-p recv-type) (gen recv))
              (t (gen-locative recv)))))))
 
+(defun range-contains-form (range item)
+  "`(lo..hi).contains(&x)`: the ends are worked out first, then x."
+  (destructuring-bind (lo hi inclusive) (cdr range)
+    (multiple-value-bind (item-form ty) (deref-all (gen item) (ty-of item))
+      (let ((low (gensym "LOW")) (high (gensym "HIGH")) (x (gensym "X")))
+        `(let* (,@(when lo `((,low ,(operand lo))))
+                ,@(when hi `((,high ,(operand hi))))
+                (,x ,item-form))
+           (declare (ignorable ,x))
+           (and ,@(when lo (list (compare-values :le low x ty)))
+                ,@(when hi (list (compare-values (if inclusive :le :lt) x high ty)))))))))
+
 (defgen (:method-call recv name targs args)
-  (let* ((callee (info node :callee))
-         (recv-form (gen-receiver recv (info node :self-kind) (info node :self-type)))
-         (arg-forms (mapcar #'gen-value args)))
-    (when (or (mentions-float-p (ty-of recv)) (mentions-float-p (ty-of node)))
-      (setf *uses-floats* t))
-    (cond ((fsig-p callee)
-           (setf *calls-functions* t)
-           `(,(fsig-sym callee) ,recv-form ,@arg-forms))
-          (t (with-closures-dropped node callee args arg-forms
-               (lambda (forms) (apply (bm-emit callee) recv-form forms)))))))
+  (if (info node :range-contains)
+      (range-contains-form recv (first args))
+      (let* ((callee (info node :callee))
+             (recv-form (gen-receiver recv (info node :self-kind) (info node :self-type)))
+             (arg-forms (mapcar #'gen-value args)))
+        (when (or (mentions-float-p (ty-of recv)) (mentions-float-p (ty-of node)))
+          (setf *uses-floats* t))
+        (cond ((fsig-p callee)
+               (setf *calls-functions* t)
+               `(,(fsig-sym callee) ,recv-form ,@arg-forms))
+              (t (with-closures-dropped node callee args arg-forms
+                   (lambda (forms) (apply (bm-emit callee) recv-form forms))))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Fields, indexing, references
@@ -260,7 +274,9 @@ looked through, and copied where Rust would copy."
          (:and `(and ,(gen lhs) ,(gen rhs)))
          (:or `(or ,(gen lhs) ,(gen rhs)))
          ((:eq :ne :lt :gt :le :ge) (compare-form op lhs rhs))
-         (t (case (info node :op)
+         (t (case (if (info node :library-op) :library (info node :op))
+              ;; a Duration or an Instant: see TIME-OPERATOR
+              (:library `(,(info node :library-op) ,(operand lhs) ,(operand rhs)))
               (:concat `(str-concat ,(gen lhs) ,(operand rhs)))
               ((nil) (arith-form op (ty-of node) (operand lhs) (operand rhs)))
               ;; two HashSets: a new one, of clones
@@ -285,24 +301,37 @@ looked through, and copied where Rust would copy."
                  (t `(ldb (byte ,(int-bits ty) 0) (lognot ,x))))))
         (:deref (place-form node)))))
 
+(defun value-first (value assign)
+  "The form that ASSIGN makes of a form for the value of an assignment, VALUE
+having been evaluated before anything in it: Rust works out the value of an
+assignment, and then the place that the value goes to."
+  (if (simple-form-p value)
+      (funcall assign value)
+      (let ((new (gensym "NEW")))
+        `(let ((,new ,value)) ,(funcall assign new)))))
+
 (defgen (:assign lhs rhs)
   (cond ((info node :discard) (gen rhs))
         ((and (eq (car lhs) :unary) (eq (second lhs) :deref)
               (let ((inner (prune (ty-of (third lhs)))))
                 (and (ref-type-p inner) (not (locative-ref-p inner)))))
          ;; *r = value, where r refers to a heap object: overwrite it in place
-         (assign-into-form (gen (third lhs)) (gen-value rhs) (ty-of lhs)))
+         (value-first (gen-value rhs)
+                      (lambda (new) (assign-into-form (gen (third lhs)) new (ty-of lhs)))))
         ((and (eq (car lhs) :index) (info lhs :index-mut-impl) (container-type-p (ty-of lhs)))
          ;; x[i] = value, where `index_mut` hands back a heap object
-         (assign-into-form (place-form lhs) (gen-value rhs) (ty-of lhs)))
+         (value-first (gen-value rhs)
+                      (lambda (new) (assign-into-form (place-form lhs) new (ty-of lhs)))))
         ((needs-drop-p (ty-of lhs))
          ;; what was there is dropped. (The new value first: `x = f(x)` moves
          ;; out of the place, and then there is nothing in it to drop.)
          (let ((new (gensym "NEW")))
            `(let ((,new ,(gen-value rhs)))
               ,(drop-form `(shiftf ,(place-form lhs) ,new) (ty-of lhs)))))
-        (t (let ((place (place-form lhs)))
-             `(,(if (symbolp place) 'setq 'setf) ,place ,(gen-value rhs))))))
+        (t (value-first (gen-value rhs)
+                        (lambda (new)
+                          (let ((place (place-form lhs)))
+                            (if (symbolp place) `(setq ,place ,new) `(setf ,place ,new))))))))
 
 (defun assign-into-form (target value type)
   "The form that overwrites the heap object computed by TARGET, of the type
@@ -316,14 +345,23 @@ TYPE, with VALUE. What it held is dropped first, if it has to be."
 
 (defgen (:op-assign op lhs rhs)
   (let ((method (info node :op-method)))
-    (if method                          ; your `impl AddAssign`
-        (call-form method (gen-receiver lhs :mut (fsig-self-type method)) (owned-operand rhs))
-        (multiple-value-bind (bindings place) (gen-place lhs t)
-          (let ((form (if (eq (info node :op) :concat)
-                          `(push-str ,place ,(operand rhs))
-                          `(,(if (symbolp place) 'setq 'setf) ,place
-                            ,(arith-form op (ty-of lhs) place (operand rhs))))))
-            (if bindings `(let* ,bindings ,form) form))))))
+    (cond (method                       ; your `impl AddAssign`
+           (call-form method (gen-receiver lhs :mut (fsig-self-type method)) (owned-operand rhs)))
+          ((or (eq (info node :op) :concat) (info node :library-op))
+           ;; `+=` that the library gives a meaning to: the place, then what is added
+           (multiple-value-bind (bindings place) (gen-place lhs t)
+             (with-bindings bindings
+               (if (eq (info node :op) :concat)
+                   `(push-str ,place ,(operand rhs))
+                   `(,(if (symbolp place) 'setq 'setf) ,place
+                     (,(info node :library-op) ,place ,(operand rhs)))))))
+          (t                            ; on numbers: what is added, then the place
+           (value-first (operand rhs)
+                        (lambda (by)
+                          (multiple-value-bind (bindings place) (gen-place lhs t)
+                            (with-bindings bindings
+                              `(,(if (symbolp place) 'setq 'setf) ,place
+                                ,(arith-form op (ty-of lhs) place by))))))))))
 
 (defgen (:cast operand syn)
   (let ((from (prune (ty-of operand))) (to (prune (ty-of node))) (x (gen operand)))
@@ -388,6 +426,8 @@ x, and it is dropped."
   (cond ((info node :bounds)            ; indices for drain(): (start . end)
          `(cons ,(and lo (gen lo))
                 ,(cond ((null hi) nil) (inclusive `(1+ ,(gen hi))) (t (gen hi)))))
+        ((eq (prune (second (prune (ty-of node)))) :char)
+         `(char-range-iter ,(gen lo) ,(and hi (gen hi)) ,inclusive))
         ((null hi) `(range-from-iter ,(gen lo)))
         (inclusive `(range-iter ,(gen lo) (1+ ,(gen hi))))
         (t `(range-iter ,(gen lo) ,(gen hi)))))

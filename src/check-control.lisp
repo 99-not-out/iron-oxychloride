@@ -86,12 +86,37 @@ sight of its size or of what it is: a `&[T; 3]` as a `&[T]`, a `&String` as a
       (setf (info node :adt) adt (info node :variant) variant)
       ty)))
 
+(defcheck (:rest)                       ; `Name { field, .. }` that is not assigned to
+  (rust-error node "expected an expression, found `}`"))
+
+(defun range-item-type (lo hi)
+  "Check LO and HI, the ends of a range that is stepped through; HI may be
+missing. Returns the type of what the range holds: an integer type, or char."
+  (let* ((int (fresh :int))
+         (ty (check-expr lo nil int))
+         (item (if (eq (prune ty) :char) :char int)))
+    (coerce-to lo ty item)
+    (when hi (check-expr hi item))
+    item))
+
 (defcheck (:range lo hi inclusive)
-  (let ((ty (fresh :int)))
-    (unless lo (rust-error node "a range used as a value needs a starting point"))
-    (check-expr lo ty)
-    (when hi (check-expr hi ty))
-    (list :iter ty)))
+  (unless lo (rust-error node "a range used as a value needs a starting point"))
+  (list :iter (range-item-type lo hi)))
+
+(defun check-range-contains (node range item)
+  "`(lo..hi).contains(&x)`, asked of a range where it is written: does x lie
+between its ends, either of which may be missing?"
+  (destructuring-bind (lo hi inclusive) (cdr range)
+    (declare (ignore inclusive))
+    (let ((ty (fresh)))
+      (when lo (check-expr lo ty))
+      (when hi (check-expr hi ty))
+      (check-expr item (list :ref nil ty))
+      (defer (unless (orderable-p ty)
+               (rust-error node "binary operation `<` cannot be applied to type `~A`"
+                           (type-string ty))))
+      (setf (info node :range-contains) t)
+      :bool)))
 
 (defcheck (:cast operand syn)
   (let ((target (resolve-type syn))
@@ -364,12 +389,11 @@ generator, when the arms provably cover everything."
       ((eq (car iter) :range)
        (destructuring-bind (lo hi inclusive) (cdr iter)
          (declare (ignore inclusive))
-         (let ((ty (fresh :int)))
-           (unless lo (rust-error iter "a `for` range needs a starting point"))
-           (check-expr lo ty)
-           (when hi (check-expr hi ty))
+         (unless lo (rust-error iter "a `for` range needs a starting point"))
+         (let ((ty (range-item-type lo hi)))
            (setf (ty-of iter) (list :iter ty))
-           (how :range)
+           ;; (integers are counted through; characters come from an iterator)
+           (how (if (eq ty :char) :iter :range))
            ty)))
       (t
        (let ((ty (prune (check-expr iter))))
@@ -477,10 +501,27 @@ generator, when the arms provably cover everything."
 ;;; Format strings: println!("{:>8.2} {name:?}", x)
 
 (defun parse-format-spec (node spec)
-  "The part after the colon in {arg:spec}. Returns a plist."
+  "The part after the colon in {arg:spec}. Returns a plist. A width or a
+precision that is not written there but taken from an argument, as in
+`{:width$}`, `{:.2$}` or `{:.*}`, is (:arg which): WHICH is a position, a
+name, or :next for the `*`."
   (let ((i 0) (n (length spec)) (result '()))
-    (flet ((peek (&optional (k 0)) (and (< (+ i k) n) (char spec (+ i k))))
-           (put (key value) (setf (getf result key) value)))
+    (labels ((peek (&optional (k 0)) (and (< (+ i k) n) (char spec (+ i k))))
+             (put (key value) (setf (getf result key) value))
+             (name-char-p (c) (or (alphanumericp c) (char= c #\_)))
+             (amount ()
+               ;; a number; or `2$` or `name$`, the argument that holds one
+               (let ((start i))
+                 (loop while (and (peek) (digit-char-p (peek))) do (incf i))
+                 (if (> i start)
+                     (let ((number (parse-integer spec :start start :end i)))
+                       (cond ((eql (peek) #\$) (incf i) (list :arg number))
+                             (t number)))
+                     (let ((end (or (position-if-not #'name-char-p spec :start start) n)))
+                       ;; (a name with no `$` after it is the trait: `x`, `e`)
+                       (when (and (> end start) (< end n) (char= (char spec end) #\$))
+                         (setf i (1+ end))
+                         (list :arg (subseq spec start end))))))))
       (let ((aligns '((#\< . :left) (#\^ . :center) (#\> . :right))))
         (cond ((and (peek 1) (assoc (peek 1) aligns))
                (put :fill (peek)) (put :align (cdr (assoc (peek 1) aligns))) (incf i 2))
@@ -489,15 +530,14 @@ generator, when the arms provably cover everything."
       (when (eql (peek) #\+) (put :plus t) (incf i))
       (when (eql (peek) #\-) (incf i))
       (when (eql (peek) #\#) (put :alternate t) (incf i))
-      (when (and (eql (peek) #\0) (peek 1) (digit-char-p (peek 1))) (put :zero t) (incf i))
-      (flet ((digits ()
-               (let ((start i))
-                 (loop while (and (peek) (digit-char-p (peek))) do (incf i))
-                 (and (> i start) (parse-integer spec :start start :end i)))))
-        (let ((width (digits))) (when width (put :width width)))
-        (when (eql (peek) #\.)
-          (incf i)
-          (put :precision (or (digits) (rust-error node "unsupported format precision in `{:~A}`" spec)))))
+      ;; (`0$` is a width, the one that the first argument holds)
+      (when (and (eql (peek) #\0) (not (eql (peek 1) #\$))) (put :zero t) (incf i))
+      (let ((width (amount))) (when width (put :width width)))
+      (when (eql (peek) #\.)
+        (incf i)
+        (put :precision (cond ((eql (peek) #\*) (incf i) (list :arg :next))
+                              ((amount))
+                              (t (rust-error node "unsupported format precision in `{:~A}`" spec)))))
       (let ((kind (subseq spec i)))
         (put :kind (string-case kind
                      ("" :display)
@@ -552,49 +592,69 @@ generator, when the arms provably cover everything."
           (push (cons (first (second (second arg))) (third arg)) named)
           (push arg positional)))
     (setf positional (nreverse positional))
-    (let ((resolved
-            (loop for piece in pieces
-                  collect
-                  (if (stringp piece)
-                      piece
-                      (destructuring-bind (which spec) (cdr piece)
-                        (let ((expr
-                                (cond ((eq which :next)
-                                       (or (nth (prog1 next (incf next)) positional)
-                                           (rust-error node "the format string wants more arguments than were given")))
-                                      ((integerp which)
-                                       (or (nth which positional)
-                                           (rust-error node "invalid reference to positional argument ~D" which)))
-                                      ((cdr (assoc which named :test #'string=)))
-                                      (t ;; {name}: capture a variable in scope
-                                       (let ((path (list :path (list which) nil)))
-                                         (setf (gethash path *locs*) (node-loc node))
-                                         (push (cons which path) named)
-                                         path)))))
-                          (unless (member expr used)
-                            (check-expr expr)
-                            (push expr used))
-                          (let ((kind (getf spec :kind)) (ty (ty-of expr)))
-                            (defer
-                              (let ((ty (peel ty)))
-                                (case kind
-                                  (:display
-                                   (unless (displayable-p ty)
-                                     (rust-error expr "`~A` doesn't implement `Display`; try ~:[~;`.display()`, or ~]~
-                                                       `{:?}` instead"
-                                                 (type-string ty) (member ty '(:path :path-buf)))))
-                                  ((:debug :pretty-debug) (known-type expr))
-                                  ((:hex :upper-hex :binary :octal)
-                                   (unless (int-type-p ty)
-                                     (rust-error expr "`~A` cannot be formatted as hex, binary or octal"
-                                                 (type-string ty))))
-                                  ((:exp :upper-exp)
-                                   (unless (numeric-type-p ty)
-                                     (rust-error expr "`~A` cannot be formatted with `{:e}`" (type-string ty))))))))
-                          (list :arg expr spec)))))))
-      (dolist (arg positional)
-        (unless (member arg used) (rust-error arg "argument never used in the format string")))
-      (setf (info node :format) resolved))))
+    ;; the arguments as they are written, which is the order they are evaluated in
+    (setf (info node :format-args) (append positional (reverse (mapcar #'cdr named))))
+    (labels ((argument (which)
+               (cond ((eq which :next)
+                      (or (nth (prog1 next (incf next)) positional)
+                          (rust-error node "the format string wants more arguments than were given")))
+                     ((integerp which)
+                      (or (nth which positional)
+                          (rust-error node "invalid reference to positional argument ~D" which)))
+                     ((cdr (assoc which named :test #'string=)))
+                     (t ;; {name}: capture a variable in scope
+                      (let ((path (list :path (list which) nil)))
+                        (setf (gethash path *locs*) (node-loc node))
+                        (push (cons which path) named)
+                        path))))
+             (counted (count)
+               ;; a width or a precision: as written, or (:arg expr) for the
+               ;; argument that holds it, which has to be a usize
+               (if (consp count)
+                   (let ((expr (argument (second count))))
+                     (cond ((member expr used) (must-unify expr :usize (ty-of expr)))
+                           (t (check-expr expr :usize)
+                              (push expr used)))
+                     (list :arg expr))
+                   count)))
+      (let ((resolved
+              (loop for piece in pieces
+                    collect
+                    (if (stringp piece)
+                        piece
+                        (destructuring-bind (which spec) (cdr piece)
+                          (let* ((spec (copy-list spec))
+                                 ;; `.*` takes its precision from the argument
+                                 ;; before the one that is printed
+                                 (precision (counted (getf spec :precision)))
+                                 (expr (argument which)))
+                            (when precision (setf (getf spec :precision) precision))
+                            (when (getf spec :width)
+                              (setf (getf spec :width) (counted (getf spec :width))))
+                            (unless (member expr used)
+                              (check-expr expr)
+                              (push expr used))
+                            (let ((kind (getf spec :kind)) (ty (ty-of expr)))
+                              (defer
+                                (let ((ty (peel ty)))
+                                  (case kind
+                                    (:display
+                                     (unless (displayable-p ty)
+                                       (rust-error expr "`~A` doesn't implement `Display`; try ~:[~;`.display()`, or ~]~
+                                                         `{:?}` instead"
+                                                   (type-string ty) (member ty '(:path :path-buf)))))
+                                    ((:debug :pretty-debug) (known-type expr))
+                                    ((:hex :upper-hex :binary :octal)
+                                     (unless (int-type-p ty)
+                                       (rust-error expr "`~A` cannot be formatted as hex, binary or octal"
+                                                   (type-string ty))))
+                                    ((:exp :upper-exp)
+                                     (unless (numeric-type-p ty)
+                                       (rust-error expr "`~A` cannot be formatted with `{:e}`" (type-string ty))))))))
+                            (list :arg expr spec)))))))
+        (dolist (arg positional)
+          (unless (member arg used) (rust-error arg "argument never used in the format string")))
+        (setf (info node :format) resolved)))))
 
 ;;; ------------------------------------------------------------------
 ;;; Macros

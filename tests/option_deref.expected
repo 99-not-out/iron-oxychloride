@@ -1,0 +1,19 @@
+Good day, captain / Good day
+Some("captain") None
+captain
+stranger
+true
+aye aye
+Some("captain")
+12 0
+Some(3)
+3 then [4, 5]
+None
+["ring", "swivel", "shackle"]
+Some("ring")
+ring > swivel > shackle
+ahoy, Ünder
+["ring (new)", "swivel", "shackle"] Some("LOW TIDE") Some([0, 7, 9]) Some(42) None
+Ok("quay nine") Err("harbour full")
+109
+exit: 0

@@ -701,7 +701,9 @@ a built-in type, or by way of #[derive]?"
            ("Iterator" (eq (type-head (prune ty)) :iter))
            ("Error" (and (member (prune ty) '(:parse-int-error :parse-float-error :fmt-error
                                              :strip-prefix-error :io-error :utf8-error
-                                             :from-utf8-error))
+                                             :from-utf8-error :try-from-int-error
+                                             (:adt var-error))
+                                 :test #'equal)
                          t))
            (("Read" "BufRead" "Write") (and (member name (io-traits-of ty) :test #'string=) t))
            (t nil)))))
@@ -1060,17 +1062,25 @@ they follow from how it is used. A BM that takes the value to convert."
                                               (and (could-unify (timpl-self-type impl) to)
                                                    (could-unify (first (timpl-args impl)) from)))
                                             (impls-of (std-trait "TryFrom") to)))))
-                   (when impl
-                     (unify (first (timpl-args impl)) from)
-                     (setf sig (note-chosen (gethash "try_from" (timpl-methods impl))))
-                     (must-unify node failure (third (fsig-ret sig)))
-                     sig)))))
+                   (cond (impl
+                          (unify (first (timpl-args impl)) from)
+                          (setf sig (note-chosen (gethash "try_from" (timpl-methods impl))))
+                          (must-unify node failure (third (fsig-ret sig)))
+                          sig)
+                         ;; from one integer type to another: the number fits, or it does not
+                         ((and (int-type-p to) (integral-type-p from))
+                          (must-unify node failure :try-from-int-error)
+                          (setf sig to)))))))
       (unless (settle)
         (defer (unless (settle)
                  (rust-error node "the trait bound `~A: TryFrom<~A>` is not satisfied"
                              (type-string to) (type-string from)))))
       (make-bm :value nil (list :result to failure)
-               (lambda (x) (call-form (settle) x))))))
+               (lambda (x)
+                 (let ((how (settle)))
+                   (if (fsig-p how)
+                       (call-form how x)
+                       `(int-try-from ,x ,(int-bits how) ,(int-signed-p how)))))))))
 
 (defun conversion-method (node recv-type name expected)
   (string-case name

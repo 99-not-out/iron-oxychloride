@@ -379,5 +379,60 @@ fn main() {
         let none: [Bung; 0] = [Bung("spare"); 0];
         println!("  {} spare", none.len());
     }
+
+    println!("a Result lets go of the half that is not wanted");
+    {
+        let shared = Rc::new(String::from("ullage"));
+        let lost: Result<u32, Rc<String>> = Err(Rc::clone(&shared));
+        println!("  {} hold it", Rc::strong_count(&shared));
+        println!("  {} litres, and {} holds it", lost.unwrap_or(5), Rc::strong_count(&shared));
+        let lost: Result<u32, Rc<String>> = Err(Rc::clone(&shared));
+        println!("  {:?}, and {} holds it", lost.ok(), Rc::strong_count(&shared));
+        let found: Result<Rc<String>, u32> = Ok(Rc::clone(&shared));
+        println!("  {:?}, and {} holds it", found.err(), Rc::strong_count(&shared));
+        let lost: Result<u8, Rc<String>> = Err(Rc::clone(&shared));
+        println!("  {} litres, and {} holds it", lost.unwrap_or_default(), Rc::strong_count(&shared));
+        let both: Result<Vec<Rc<String>>, (Rc<String>, u8)> = Err((Rc::clone(&shared), 1));
+        println!("  {} casks, and {} holds it", both.unwrap_or(Vec::new()).len(), Rc::strong_count(&shared));
+        let kept: Result<Rc<String>, Rc<String>> = Ok(Rc::clone(&shared));
+        let still = kept.unwrap_or(Rc::new(String::from("spare")));
+        println!("  {} hold {}", Rc::strong_count(&shared), still);
+    }
+
+    println!("and hands the other half to a closure");
+    {
+        let full: Result<Cask, Cask> = Ok(Cask("mead"));
+        let dry: Result<Cask, Cask> = Err(Cask("dregs"));
+        let label = full.map_or(String::from("nothing"), |cask| {
+            println!("  tasting the {}", cask.0);
+            cask.0.to_uppercase()
+        });
+        println!("  {}", label);
+        println!("  {}", dry.map_or(String::from("nothing"), |cask| cask.0.to_uppercase()));
+        let gauged: Result<u32, Cask> = Ok(3);
+        let poured = gauged.map_or(Cask("spare"), |litres| {
+            println!("  measuring {}", litres);
+            Cask("measured")
+        });
+        println!("  poured the {}", poured.0);
+        let maybe: Option<u32> = Some(4);
+        let drawn = maybe.map_or(Cask("standby"), |litres| {
+            println!("  drawing {}", litres);
+            Cask("drawn")
+        });
+        println!("  drew the {}", drawn.0);
+        let full: Result<Cask, Cask> = Ok(Cask("perry"));
+        println!("  {}", full.is_ok_and(|cask| cask.0.len() == 5));
+        let dry: Result<Cask, Cask> = Err(Cask("lees"));
+        println!("  {}", dry.is_ok_and(|cask| cask.0.len() == 4));
+        let full: Result<Cask, Cask> = Ok(Cask("cider"));
+        println!("  {}", full.is_err_and(|cask| cask.0.len() == 5));
+        let dry: Result<Cask, Cask> = Err(Cask("must"));
+        println!("  {}", dry.is_err_and(|cask| cask.0.len() == 4));
+        let dry: Result<Cask, Cask> = Err(Cask("marc"));
+        println!("  {}", dry.map_or_else(|bad| bad.0.len(), |good| good.0.len() * 10));
+        let full: Result<Cask, Cask> = Ok(Cask("sack"));
+        println!("  {}", full.map_or_else(|bad| bad.0.len(), |good| good.0.len() * 10));
+    }
     println!("done");
 }

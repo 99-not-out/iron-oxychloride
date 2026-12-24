@@ -1,0 +1,21 @@
+'é' 'ß' '→' '字' '😀'
+"naïve café → 東京 😀"
+'\n' '\t' '\r' '\0' '\\'
+'\'' '"' "it's" "say \"when\""
+'\u{1}' '\u{1b}' '\u{7f}' '\u{85}'
+"bell\u{7}, escape\u{1b}[0m, delete\u{7f}"
+' ' '\u{a0}' '\u{2003}' '\u{3000}' '\u{2028}'
+"non\u{a0}breaking and zero\u{200b}width"
+'\u{301}' '\u{20dd}' '\u{ad}' '\u{feff}'
+"cafe\u{301}" "left\u{200f}to\u{200e}right"
+'\u{115f}' '\u{1160}' '\u{3164}' '\u{ffa0}'
+'ﾞ' 'ﾟ' "ｶﾞ and \u{9be}"
+'\u{e000}' '\u{f8ff}' '\u{10fffd}' '\u{10ffff}'
+[Some('\u{a0}'), None, Some('a')] ("soft\u{ad}hyphen", '\u{2029}')
+[
+    "tab\there",
+    "nb\u{a0}sp",
+]
+"zero\u{200b}width" 10
+2 1
+exit: 0

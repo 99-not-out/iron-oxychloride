@@ -47,6 +47,13 @@ away: dropped, if a value of that type has to be."
       `(progn ,(drop-form form type) ,then)
       then))
 
+(defun discard-after (type form first)
+  "The form FIRST, after which the value of FORM, of the type TYPE, is thrown
+away: its value is what FIRST gave."
+  (if (needs-drop-p type)
+      `(prog1 ,first ,(drop-form form type))
+      first))
+
 (defun rt-dropping (type self params ret fn dropping)
   "A method that is a call to the runtime function FN, which throws values of
 the type TYPE away; or to DROPPING, where those have to be dropped: it is told
@@ -84,6 +91,7 @@ how, after its other arguments (see DROP-DESCRIPTOR)."
           ((member ty '(:string :os-string)) '(new-string))
           ((eq ty :path-buf) '(make-fs-path ""))
           ((eq ty :unit) nil)
+          ((eq ty :duration) 0)
           ((atom ty) nil)
           (t (case (car ty)
                (:vec '(make-vec))
@@ -103,7 +111,7 @@ how, after its other arguments (see DROP-DESCRIPTOR)."
   (let ((ty (prune ty)))
     (cond ((tv-p ty) (and (member (tv-kind ty) '(:int :float)) t))
           ((numeric-type-p ty) t)
-          ((member ty '(:bool :char :string :unit :path-buf :os-string)) t)
+          ((member ty '(:bool :char :string :unit :path-buf :os-string :duration)) t)
           ((atom ty) nil)
           (t (case (car ty)
                ((:vec :option) t)
@@ -366,6 +374,13 @@ dividing by zero gives NaN rather than an error."
                               `(to-string (map 'string #'char-ascii-upcase ,s))))
       ("to_ascii_lowercase" (builtin :ref nil :string (s)
                               `(to-string (map 'string #'char-ascii-downcase ,s))))
+      (("make_ascii_uppercase" "make_ascii_lowercase") ; the text itself is changed
+       (builtin :mut nil :unit (s)
+         `(progn (map-into ,s #',(if (string= name "make_ascii_uppercase")
+                                     'char-ascii-upcase
+                                     'char-ascii-downcase)
+                           ,s)
+                 nil)))
       ("eq_ignore_ascii_case" (builtin :ref (list (str-ref)) :bool (a b)
                                 `(string= (map 'string #'char-ascii-upcase ,a)
                                           (map 'string #'char-ascii-upcase ,b))))
@@ -583,9 +598,26 @@ what MAKE returns. Either way, give back the `&mut` to what is in it."
         ((eq (ok-value r) :none) :none)
         (t (some (ok (some-value (ok-value r)))))))
 
+(defun deref-target (ty)
+  "What a `&T` to the type TY derefs to: a str for a String, a slice for a
+Vec, what is in it for a Box. NIL for any other type."
+  (let ((ty (prune ty)))
+    (if (eq ty :string)
+        :str
+        (case (type-head ty)
+          (:vec (list :slice (second ty)))
+          (:box (second ty))))))
+
 (defun option-method (ty name)
   (let* ((inner (second ty)) (u (fresh)) (e (fresh)))
     (string-case name
+      ;; Option<String> -> Option<&str>, Option<Box<T>> -> Option<&T>
+      ("as_deref" (let ((target (deref-target inner)))
+                    (and target (builtin :ref nil (list :option (list :ref nil target)) (o) o))))
+      ("as_deref_mut" (let ((target (deref-target inner)))
+                        (and target
+                             (builtin :mut nil (list :option (list :ref t target)) (o)
+                               `(option-as-mut ,o ,(container-type-p target))))))
       ("unwrap" (builtin :value nil inner (o)
                   (let ((type (cl-type inner)))
                     (if (eq type t) `(unwrap ,o) `(unwrap ,o ',type)))))
@@ -602,7 +634,7 @@ what MAKE returns. Either way, give back the `&mut` to what is in it."
       ("map" (rt :value (list (list :fn (list inner) u)) (list :option u) 'option-map))
       ("map_or" (builtin :value (list u (list :fn (list inner) u)) u (o default f)
                   `(let ((o ,o) (d ,default))
-                     (if (some-p o) ,(discard u 'd `(funcall ,f (some-value o))) d))))
+                     (if (some-p o) ,(discard-after u 'd `(funcall ,f (some-value o))) d))))
       ("and_then" (rt :value (list (list :fn (list inner) (list :option u))) (list :option u)
                       'option-and-then))
       ("filter" (builtin :value (list (list :fn (list (list :ref nil inner)) :bool)) ty (o f)
@@ -676,18 +708,32 @@ what MAKE returns. Either way, give back the `&mut` to what is in it."
         ("unwrap_err" (builtin :value nil errt (r) `(unwrap-err ,r ,(dbg okt))))
         ("unwrap_or" (builtin :value (list okt) okt (r d)
                        `(let ((r ,r) (d ,d))
-                          (if (ok-p r) ,(discard okt 'd '(ok-value r)) ,(discard errt 'r 'd)))))
+                          (if (ok-p r) ,(discard okt 'd '(ok-value r)) ,(discard errt '(err-value r) 'd)))))
         ("unwrap_or_default" (builtin :value nil okt (r)
                                `(let ((r ,r))
-                                  (if (ok-p r) (ok-value r) ,(discard errt 'r (default-form okt))))))
+                                  (if (ok-p r) (ok-value r) ,(discard errt '(err-value r) (default-form okt))))))
         ("unwrap_or_else" (builtin :value (list (list :fn (list errt) okt)) okt (r f)
                             `(let ((r ,r)) (if (ok-p r) (ok-value r) (funcall ,f (err-value r))))))
         ("is_ok" (builtin :ref nil :bool (r) `(ok-p ,r)))
         ("is_err" (builtin :ref nil :bool (r) `(err-p ,r)))
+        ("is_ok_and" (builtin :value (list (list :fn (list okt) :bool)) :bool (r f)
+                       `(let ((r ,r))
+                          (if (ok-p r) (funcall ,f (ok-value r)) ,(discard errt '(err-value r) nil)))))
+        ("is_err_and" (builtin :value (list (list :fn (list errt) :bool)) :bool (r f)
+                        `(let ((r ,r))
+                           (if (err-p r) (funcall ,f (err-value r)) ,(discard okt '(ok-value r) nil)))))
+        ("map_or" (builtin :value (list u (list :fn (list okt) u)) u (r default f)
+                    `(let ((r ,r) (d ,default))
+                       (if (ok-p r)
+                           ,(discard-after u 'd `(funcall ,f (ok-value r)))
+                           ,(discard errt '(err-value r) 'd)))))
+        ("map_or_else" (builtin :value (list (list :fn (list errt) u) (list :fn (list okt) u)) u (r d f)
+                         `(let ((r ,r))
+                            (if (ok-p r) (funcall ,f (ok-value r)) (funcall ,d (err-value r))))))
         ("ok" (builtin :value nil (list :option okt) (r)
-                `(let ((r ,r)) (if (ok-p r) (some (ok-value r)) ,(discard errt 'r :none)))))
+                `(let ((r ,r)) (if (ok-p r) (some (ok-value r)) ,(discard errt '(err-value r) :none)))))
         ("err" (builtin :value nil (list :option errt) (r)
-                 `(let ((r ,r)) (if (err-p r) (some (err-value r)) ,(discard okt 'r :none)))))
+                 `(let ((r ,r)) (if (err-p r) (some (err-value r)) ,(discard okt '(ok-value r) :none)))))
         ("map" (builtin :value (list (list :fn (list okt) u)) (list :result u errt) (r f)
                  `(let ((r ,r)) (if (ok-p r) (ok (funcall ,f (ok-value r))) r))))
         ("map_err" (builtin :value (list (list :fn (list errt) u)) (list :result okt u) (r f)
@@ -696,6 +742,12 @@ what MAKE returns. Either way, give back the `&mut` to what is in it."
                         (list :result u errt) (r f)
                       `(let ((r ,r)) (if (ok-p r) (funcall ,f (ok-value r)) r))))
         ("as_ref" (builtin :ref nil (list :result (list :ref nil okt) (list :ref nil errt)) (r) r))
+        ;; Result<String, E> -> Result<&str, &E>
+        ("as_deref" (let ((target (deref-target okt)))
+                      (and target
+                           (builtin :ref nil (list :result (list :ref nil target) (list :ref nil errt))
+                               (r)
+                             r))))
         ("transpose" (let ((option (prune okt)))
                        (and (eq (type-head option) :option)
                             (rt :value nil (list :option (list :result (second option) errt))
@@ -712,6 +764,7 @@ what MAKE returns. Either way, give back the `&mut` to what is in it."
                (builtin :value nil ret (it)
                  (let ((final (prune ret)))
                    (cond ((float-type-p final) `(,fn ,it ,(float identity (float-zero final))))
+                         ((and (eq final :duration) (eq fn 'iter-sum)) `(duration-sum ,it))
                          (t (let ((int (final-int final)))
                               `(,fn ,it ,identity ,(int-bits int) ,(int-signed-p int))))))))))
       (string-case name
@@ -773,6 +826,7 @@ what MAKE returns. Either way, give back the `&mut` to what is in it."
         ("max_by" (adaptor (list (list :fn (list item-ref item-ref) (ordering-type))) (list :option item)
                            'iter-max-by))
         ("next" (rt :mut nil (list :option item) 'iter-next-opt))
+        ("next_back" (rt :mut nil (list :option item) 'iter-next-back-opt))
         ("count" (rt :value nil :usize 'iter-count))
         ("sum" (numeric-fold 'iter-sum 0))
         ("product" (numeric-fold 'iter-product 1))
@@ -844,8 +898,9 @@ form that collects it. NIL if such items do not collect into that."
   (let ((ty (peel ty)))
     (or (numeric-type-p ty)
         (member ty '(:bool :char :str :string :parse-int-error :parse-float-error :fmt-error
-                     :path-display :strip-prefix-error :io-error :utf8-error :from-utf8-error))
-        (equal ty '(:adt error-kind))   ; io::ErrorKind
+                     :path-display :strip-prefix-error :io-error :utf8-error :from-utf8-error
+                     :try-from-int-error))
+        (member ty '((:adt error-kind) (:adt var-error)) :test #'equal) ; io::ErrorKind, env::VarError
         ;; char::to_uppercase() gives an iterator that can also be printed
         (char-iter-type-p ty)
         ;; a type with an `impl Display` of yours, or a `dyn Display`
@@ -947,6 +1002,7 @@ form that collects it. NIL if such items do not collect into that."
           ((eq ty :char) (char-method name))
           ((member ty '(:str :string)) (string-method ty name targs expected))
           ((eq ty :formatter) (formatter-method name))
+          ((member ty '(:duration :instant)) (time-method ty name))
           ((opaque-type-p ty) (io-method ty name expected))
           ((atom ty) nil)
           (t (case (car ty)
@@ -1132,6 +1188,7 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
        (io-function segs)
        (hash-function segs targs)
        (rc-function segs targs)
+       (time-function segs)
        (cond
         ((equal head "String")
          (string-case last
@@ -1165,6 +1222,18 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
         ((equal head "env")
          (string-case last
            ("args" (fn nil (list :iter :string) (lambda () '(list-iter (program-args)))))))
+        ;; std::iter: iterators made from a value or a closure
+        ((equal head "iter")
+         (string-case last
+           ("once" (fn (list a) (list :iter a) (lambda (x) `(vec-iter (vector ,x)))))
+           ("empty" (fn nil (list :iter (if targs (first targs) a)) (lambda () '(vec-iter (vector)))))
+           ("repeat" (fn (list a) (list :iter a) (lambda (x) `(iter-repeat ,x ,@(clone-how a)))))
+           ("repeat_with" (fn (list (list :fn nil a)) (list :iter a) (lambda (f) `(forward-only ,f))))
+           ("from_fn" (fn (list (list :fn nil (list :option a))) (list :iter a)
+                          (lambda (f) `(iter-from-fn ,f))))
+           ("successors" (fn (list (list :option a) (list :fn (list (list :ref nil a)) (list :option a)))
+                             (list :iter a)
+                             (lambda (first f) `(iter-successors ,first ,f))))))
         ((equal head "process")
          (string-case last
            ("exit" (fn (list :i32) :never (lambda (code) `(sb-ext:exit :code ,code :abort t))))))
@@ -1194,6 +1263,9 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
                                   (if c (some (char-downcase c)) :none)))))))
         ((and prim (int-type-p prim) (string= last "from"))
          (fn (list (fresh :int)) prim (lambda (x) x)))
+        ((and prim (int-type-p prim) (string= last "try_from")) ; from another integer type
+         (fn (list (fresh :int)) (list :result prim :try-from-int-error)
+             (lambda (x) `(int-try-from ,x ,(int-bits prim) ,(int-signed-p prim)))))
         ((and prim (int-type-p prim) (string= last "from_str")) ; FromStr, as `parse` uses it
          (fn (list (str-ref)) (list :result prim :parse-int-error)
              (lambda (s) `(parse-int ,s ,(int-bits prim) ,(int-signed-p prim)))))
@@ -1264,6 +1336,10 @@ NIL. SEGS is the path as written, or as a `use` lets it be written."
                ("NAN" (values prim (if double
                                        (sb-kernel:make-double-float -524288 0)
                                        (sb-kernel:make-single-float -4194304)))))))
+          ((eq prim :char)
+           (string-case last
+             ("MAX" (values :char (code-char #x10FFFF)))))
+          ((and (equal head "Duration") (library-time-path-p segs)) (duration-constant last))
           ((equal head "consts")
            (let* ((single (member "f32" segs :test #'string=))
                   (prototype (if single 1f0 1d0))

@@ -50,7 +50,8 @@ asked for more: a trait object, an iterator, another type by way of Into."
           ;; (a trait object made from a reference has been lent what it holds)
           (:dyn (dyn-form form (second coerce) (not (ref-type-p (prune (ty-of node))))))
           (:io (io-object-form form (second coerce) node))
-          (:lent-fn (lent-fn-form form (peel (ty-of node))))
+          ;; (a `&mut` to a closure is a locative: the closure is what is in it)
+          (:lent-fn (lent-fn-form (values (deref-all form (ty-of node))) (peel (ty-of node))))
           (:upcast form)
           (:iter (user-iter-form form (second coerce)))
           (:as-iter `(as-iter ,form))
@@ -529,6 +530,15 @@ WRAPPER turns body forms into body forms that destructure the variable."
        (if init
            (append (call-with-temps (lambda () (list (gen init)))) (funcall rest))
            (funcall rest)))
+      ((null init)
+       ;; `let (a, b);`: variables that are given their values later
+       (labels ((declared (vars)
+                  (if vars
+                      (list (merge-let (list (var-sym (first vars)) nil)
+                                       (owned-forms (var-sym (first vars)) (var-type (first vars))
+                                                    (declared (rest vars)))))
+                      (funcall rest))))
+         (declared (remove nil (mapcar (lambda (binder) (info binder :var)) (pattern-binders pat))))))
       (t
        (let* ((tmp (gensym "V"))
               (frame (cons (gensym "TEMPS") nil))

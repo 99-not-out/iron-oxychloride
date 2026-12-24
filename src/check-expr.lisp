@@ -66,11 +66,13 @@ written for it, `u64::from`: what the built-in functions are found by."
 (defun path-owner-type (segs type-targs)
   "The type that SEGS, the path of a function, says it belongs to: the Vec of
 `Vec::new`. `io::Error::new` is the standard library's, whatever else the
-program calls Error."
+program calls Error, and so is `std::time::Duration::new`."
   (let* ((written (butlast segs))
          (full (imported-path written)))
     (or (and (cdr full)
-             (opaque-type-named (car (last full)) (nth (- (length full) 2) full) t))
+             (or (opaque-type-named (car (last full)) (nth (- (length full) 2) full) t)
+                 (and (member (first full) '("std" "core") :test #'string=)
+                      (opaque-type-named (car (last full))))))
         (type-named (car (last written)) type-targs))))
 
 (defun type-named (name &optional targs)
@@ -567,7 +569,7 @@ through `x[i]` on a type of yours, that takes IndexMut."
       (:unary (if (eq (second expr) :deref) (setf expr (third expr)) (return)))
       (t (return)))))
 
-(defcheck (:method-call recv name targs args)
+(defun check-method-call (node expected recv name targs args)
   (setf (info node :args-checked) nil)
   (let ((recv-type (check-expr recv))
         (targs (mapcar #'resolve-type targs)))
@@ -593,6 +595,13 @@ through `x[i]` on a type of yours, that takes IndexMut."
               (info node :self-type) self-type
               (info node :self-kind) self-kind)
         (if user (fsig-ret callee) (bm-result callee node))))))
+
+(defcheck (:method-call recv name targs args)
+  ;; a range is an iterator here, and has forgotten its ends by the time it
+  ;; is one: `contains` is answered where the range is written
+  (if (and (eq (car recv) :range) (string= name "contains") (= (length args) 1))
+      (check-range-contains node recv (first args))
+      (check-method-call node expected recv name targs args)))
 
 ;;; ------------------------------------------------------------------
 ;;; Fields and indexing
@@ -653,7 +662,8 @@ through `x[i]` on a type of yours, that takes IndexMut."
 derived, or implemented by hand."
   (let ((ty (peel ty)))
     (or (numeric-type-p ty)
-        (member ty '(:char :bool :str :string :unit :path :path-buf :os-str :os-string))
+        (member ty '(:char :bool :str :string :unit :path :path-buf :os-str :os-string
+                     :duration :instant))
         (and (consp ty)
              (case (car ty)
                ((:tuple) (every #'orderable-p (cdr ty)))
@@ -778,6 +788,11 @@ compare do so in any pairing."
                   (when method          ; your `impl Add<R> for L`
                     (setf (info node :op-method) method)
                     (fsig-ret method))))
+               ;; a Duration or an Instant: the library's own operators
+               ((multiple-value-bind (type function) (time-operator op l (peel (ty-of rhs)))
+                  (when type
+                    (setf (info node :library-op) function)
+                    type)))
                (t
                 (let ((r (peel (ty-of rhs))))
                   (unless (unify l r)
@@ -822,6 +837,14 @@ compare do so in any pairing."
     (cond ((and (eq op :add) (eq ty :string))
            (check-expr rhs (str-ref))
            (setf (info node :op) :concat))
+          ((member ty '(:duration :instant))
+           ;; `total += lap`, `deadline -= grace`: what `+` or `-` makes of the
+           ;; two has to be what is assigned to
+           (multiple-value-bind (type function) (time-operator op ty (peel (check-expr rhs)))
+             (unless (eq type ty)
+               (rust-error node "binary assignment operation `~A=` cannot be applied to type `~A`"
+                           op-name (type-string ty)))
+             (setf (info node :library-op) function)))
           ((not (primitive-operand-p ty))
            ;; only your `impl AddAssign` can make sense of this
            (let* ((r (peel (check-expr rhs)))

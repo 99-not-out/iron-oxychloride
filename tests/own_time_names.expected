@@ -1,0 +1,8 @@
+Duration { beats: 6 } 3 false
+Duration { beats: 9 } Duration { beats: 64 }
+Duration { beats: 12 } true
+Now true Duration { beats: 12 }
+3s 3000 0ns
+6.0000005s true
+true
+exit: 0

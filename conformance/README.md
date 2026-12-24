@@ -1,6 +1,6 @@
 # Conformance
 
-**Rust by Example: 227 of 253 programs run identically (90%).**
+**Rust by Example: 228 of 253 programs run identically (90%).**
 
 A program is a Rust code block of [Rust by Example](https://github.com/rust-lang/rust-by-example) at commit `dcc14f9`; a block with no
 `fn main` gets one, as rustdoc would give it. It counts when rustc (1.100.1) compiles it and it
@@ -34,7 +34,6 @@ Each failing program is listed once, under the first thing clrust complains abou
 | 3 | Something missing from the standard library: `Command::new` (3) |
 | 1 | Panics where Rust does not: this iterator cannot be reversed (it is not double-ended) |
 | 1 | prints something different |
-| 1 | unknown format trait `width$` in `{:0>width$}` |
 
 ## By chapter
 
@@ -50,7 +49,7 @@ Each failing program is listed once, under the first thing clrust complains abou
 | flow_control | 28 | 28 | 100% |
 | fn | 19 | 19 | 100% |
 | generics | 17 | 17 | 100% |
-| hello | 10 | 11 | 91% |
+| hello | 11 | 11 | 100% |
 | macros | 0 | 7 | 0% |
 | meta | 2 | 3 | 67% |
 | mod | 2 | 7 | 29% |
@@ -77,6 +76,7 @@ changes that were not yet committed.
 | 2026-12-23 | `d0f94cf+` | 207 | 253 | 82% | cfg, cfg! and cfg_attr answered for this machine; try!; Option insert, get_or_insert and transpose; methods of built-in types as functions; the iterators by name; mem::drop; to_int_unchecked; env::args |
 | 2026-12-24 | `d72788b+` | 221 | 253 | 87% | Files, paths, readers and writers as Lisp streams; io::Error; stdin; byte strings; size_of_val |
 | 2026-12-24 | `ebbae61+` | 227 | 253 | 90% | HashMap and HashSet as Lisp hash tables; Rc, Weak, RefCell and Cell; impl Drop, with values dropped where their owners are done with them |
+| 2026-12-24 | `c4d5f6e+` | 228 | 253 | 90% | env::var, Duration and Instant, the iterators of std::iter, char ranges, try_from between integers, a width or precision from an argument; arguments and assignments worked out in rustc's order |
 
 ## Left out
 

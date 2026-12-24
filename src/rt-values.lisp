@@ -96,6 +96,30 @@ descriptor TYPE has of its own: see REGISTER-IMPL."
     (make-iter (lambda () (if (< i j) (prog1 i (incf i)) '%done))
                (lambda () (if (< i j) (decf j) '%done)))))
 
+(defun char-rank (c)
+  "Where the character C comes among all the characters, counting from
+nought: its code, less the 2048 codes in the middle of Unicode that are no
+character's (the surrogates, U+D800 to U+DFFF)."
+  (let ((code (char-code c)))
+    (if (< code #xD800) code (- code #x800))))
+
+(defun rank-char (i)
+  (code-char (if (< i #xD800) i (+ i #x800))))
+
+(defun char-range-iter (lo hi inclusive)
+  "lo..hi over characters, or lo..=hi when INCLUSIVE; lo.. when HI is NIL."
+  (let ((i (char-rank lo)))
+    (if hi
+        (let ((j (+ (char-rank hi) (if inclusive 1 0))))
+          (make-iter (lambda () (if (< i j) (prog1 (rank-char i) (incf i)) '%done))
+                     (lambda () (if (< i j) (rank-char (decf j)) '%done))))
+        ;; Rust works out the character after as it hands one out, and there
+        ;; is none after the last
+        (let ((last (char-rank (code-char #x10FFFF))))
+          (forward-only (lambda ()
+                          (when (>= i last) (panic "overflow in `Step::forward`"))
+                          (prog1 (rank-char i) (incf i))))))))
+
 (defun range-from-iter (lo)
   "lo.."
   (let ((i lo))
@@ -123,6 +147,31 @@ which returns an Option, and OBJECT the value that keeps its state."
   (make-iter (lambda ()
                (let ((item (funcall next object)))
                  (if (some-p item) (some-value item) '%done)))))
+
+(defun iter-repeat (item &optional (how t))
+  "std::iter::repeat: clones of ITEM for ever, each made as HOW says (see
+CLONE-AS)."
+  (flet ((another () (clone-as item how)))
+    (make-iter #'another #'another)))
+
+(defun iter-from-fn (next)
+  "std::iter::from_fn: NEXT is called for each item, and gives an Option."
+  (declare (type function next))
+  (forward-only (lambda ()
+                  (let ((item (funcall next)))
+                    (if (some-p item) (some-value item) '%done)))))
+
+(defun iter-successors (first next)
+  "std::iter::successors: FIRST, an Option, then what NEXT makes of each item
+as it is handed out."
+  (declare (type function next))
+  (let ((ahead first))
+    (forward-only (lambda ()
+                    (if (some-p ahead)
+                        (let ((item (some-value ahead)))
+                          (setf ahead (funcall next item))
+                          item)
+                        '%done)))))
 
 (defun as-iter (x)
   (etypecase x
@@ -248,6 +297,11 @@ the same body, fetching from the other end, drives the reversed iterator."
 
 (defun iter-next-opt (it)
   (let ((x (funcall (iter-next it)))) (if (eq x '%done) :none (some x))))
+
+(defun iter-next-back-opt (it)
+  "DoubleEndedIterator::next_back"
+  (unless (iter-back it) (panic "this iterator cannot be taken from the back (it is not double-ended)"))
+  (let ((x (funcall (iter-back it)))) (if (eq x '%done) :none (some x))))
 
 (defun iter-collect (it)
   (let ((v (make-vec)))

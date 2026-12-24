@@ -134,7 +134,7 @@ NODE's info under :COERCE, for GEN to carry out."
                    (t (type-mismatch node x a)))
              (when (and am (not xm))    ; &mut T -> &T
                (setf (info node :coerce) :shared))))
-          ((and (ref-type-p a) (not (second a)) ; &F is callable where F is: apply(&f)
+          ((and (ref-type-p a)          ; &F is callable where F is: apply(&f), feed(&mut f)
                 (eq (type-head x) :fn)
                 (eq (type-head (peel a)) :fn)
                 (unify (peel a) x))
@@ -1200,6 +1200,12 @@ the fields of what is returned have the types that go with them."
 ;;; ------------------------------------------------------------------
 ;;; Statements and blocks
 
+(defun pattern-binders (pat)
+  "The `:p-bind` nodes of the pattern PAT, in the order they are written."
+  (cond ((atom pat) nil)
+        ((eq (car pat) :p-bind) (cons pat (pattern-binders (fifth pat))))
+        (t (loop for part in pat append (pattern-binders part)))))
+
 (defun check-statement (stmt)
   "Check one statement. Returns true if it diverges (never completes)."
   (ecase (car stmt)
@@ -1217,8 +1223,10 @@ the fields of what is returned have the types that go with them."
              (unless (eq (prune (check-expr else-block)) :never)
                (rust-error else-block "the `else` block of `let ... else` must diverge (return, break, panic...)"))))
          (check-pattern pat ty)
-         (when (and (null init) (eq (car pat) :p-bind) (info pat :var))
-           (setf (var-mut (info pat :var)) (or (var-mut (info pat :var)) :late)))
+         (unless init                   ; `let x;`, `let (a, b);`: given a value later
+           (dolist (binder (pattern-binders pat))
+             (let ((var (info binder :var)))
+               (when var (setf (var-mut var) (or (var-mut var) :late))))))
          (and init (eq (prune (ty-of init)) :never)))))))
 
 (defun check-block-contents (stmts tail expected)

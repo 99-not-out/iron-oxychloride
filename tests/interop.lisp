@@ -1221,6 +1221,80 @@ fn lent(step: u32) -> String {
 impl Drop for Tide { fn drop(&mut self) {} }")
        "error: `impl Drop` for an enum with a variant that has no fields is not supported: such a variant is a Lisp keyword, which does not know what enum it belongs to")
 
+;;; ------------------------------------------------------------------
+;;; A Duration is a number of nanoseconds, and the environment is Lisp's own
+
+(rust:rust "
+use std::env;
+use std::time::{Duration, Instant};
+
+fn lingered(pause: Duration) -> Duration { pause * 2 }
+fn quarter() -> Duration { Duration::from_millis(250) }
+fn longest(pauses: &[Duration]) -> Option<Duration> { pauses.iter().copied().max() }
+fn cast_off() -> Instant { Instant::now() }
+fn under_way(since: Instant) -> Duration { since.elapsed() }
+fn later(start: Instant, by: Duration) -> Instant { start + by }
+fn begun(at: Instant) -> bool { at <= Instant::now() }
+fn from_the_back() -> Option<u32> {
+    let mut ones = std::iter::from_fn(|| Some(1u32));
+    ones.next_back()
+}
+
+fn berth() -> Result<String, env::VarError> { env::var(\"CLRUST_INTEROP_BERTH\") }
+fn make_fast(at: &str) { env::set_var(\"CLRUST_INTEROP_BERTH\", at) }
+fn slip() { env::remove_var(\"CLRUST_INTEROP_BERTH\") }
+")
+
+(check "a Duration is an integer of nanoseconds, in and out"
+       (list (lingered 1500000000) (quarter) (longest (vector 5 900 40)) (longest (vector)))
+       (list 3000000000 250000000 (rust:some 900) :none))
+(check "and only that: a negative number or a float is a type error at the call"
+       (flet ((refused (pause) (handler-case (lingered pause) (type-error () :type-error))))
+         (list (refused -1) (refused 1.5d0) (refused "soon")))
+       '(:type-error :type-error :type-error))
+(check "an Instant is an integer too: nanoseconds on the monotonic clock"
+       (let ((start (cast-off)))
+         (list (integerp start) (<= start (cast-off))
+               (typep (under-way start) '(integer 0))
+               (- (later start 2000) start)
+               (begun start)
+               (handler-case (begun 0.5) (type-error () :type-error))))
+       '(t t t 2000 t :type-error))
+(check "env::var reads the environment of the Lisp process"
+       (progn (sb-posix:setenv "CLRUST_INTEROP_BERTH" "east quay" 1)
+              (prog1 (berth) (sb-posix:unsetenv "CLRUST_INTEROP_BERTH")))
+       (rust:ok "east quay"))
+(check "a variable that is not there is the keyword :NOT-PRESENT"
+       (berth)
+       (rust:err :not-present))
+(check "one that is not text is a NotUnicode around what could be read of it, and PRINC shows what {} does"
+       (progn (sb-alien:alien-funcall
+               (sb-alien:extern-alien "setenv" (function sb-alien:int
+                                                         (sb-alien:c-string :external-format :latin-1)
+                                                         (sb-alien:c-string :external-format :latin-1)
+                                                         sb-alien:int))
+               "CLRUST_INTEROP_BERTH" (coerce (list #\q (code-char #xFF) #\y) 'string) 1)
+              (let ((found (berth)))
+                (sb-posix:unsetenv "CLRUST_INTEROP_BERTH")
+                (list (rust:err-p found)
+                      (princ-to-string (rust:err-value found))
+                      (prin1-to-string (rust:err-value found)))))
+       (list t
+             (format nil "environment variable was not valid unicode: \"q~Ay\"" (code-char #xFFFD))
+             (format nil "#<NotUnicode(\"q~Ay\")>" (code-char #xFFFD))))
+(check "what Rust sets and removes, Lisp sees set and removed"
+       (list (progn (make-fast "west quay") (sb-ext:posix-getenv "CLRUST_INTEROP_BERTH"))
+             (progn (slip) (sb-ext:posix-getenv "CLRUST_INTEROP_BERTH")))
+       '("west quay" nil))
+
+(check "a range of what has no order cannot be asked what it contains"
+       (compile-error "struct Unranked(u8);
+fn between(low: Unranked, high: Unranked, it: Unranked) -> bool { (low..high).contains(&it) }")
+       "error: binary operation `<` cannot be applied to type `Unranked`")
+(check "next_back on an iterator that only goes forwards is a panic: rustc would not have compiled it"
+       (panic-message (from-the-back))
+       "this iterator cannot be taken from the back (it is not double-ended)")
+
 (check "a Rust fn does not clobber the Lisp function of the same name"
        (progn (handler-bind ((warning #'muffle-warning))
                 (let ((*error-output* (make-broadcast-stream)))

@@ -1,0 +1,69 @@
+83 83250 83250000 83250000000
+250 250000 250000000
+83.25 83.25
+3.5s 3 500000000
+750ms 1.5s
+90s 1.25ms 999ns
+0ns  1ns  1.5µs  2ms  2.05s  3600s  1.000000001s  5.12s  
+1.2s 1.999ms 2s 15.00ns 4s
+[      15ms] [2s        ] [  2.8ms   ] [1.00s   ]
+1s 1ms 1µs
+Some(40ms)
+(
+    1s,
+    [
+        7ns,
+    ],
+)
+6.5s 3.5s 4.5s 1.25s 3s
+0ns 3ns Some(3ns) None
+5s true true false
+None Some(3.5s)
+0ns Some(6.5s)
+7.5s 375ms
+3.5s 3.5s 5s
+5s 0ns
+208.12
+[1.5s, 2s, 5s] 8.5s
+0ns 18446744073709551615.999999999s
+true
+6.5s 6s 21595s
+0ns 1ns 3ns 0ns
+100.000001ms 16777216s
+999.4995ms 1ns
+18446744073709552000 0.000000001
+1 0.25
+1000.000ms 1000.00s 1.500000000000s 1000ms
++3s +1.2s [+5µs    ]
+[****7ms*****] [----1.5ms] [12345s] [0ns   ]
+Some(4294967295)
+None None
+Some(2.5s) Some(333.333334ms)
+true 1.001s
+true 18446744073709551615000000000
+2s Greater
+Some("a second") None
+Split { lap: 1, time: 61.5s } true true
+Split { lap: 0, time: 0ns }
+Split {
+    lap: 1,
+    time: 59s,
+}
+14.5s
+Some(59s) Some(59)
+true true
+true true
+true
+true true
+true
+Some(0ns) 0ns
+0ns
+true
+true
+true
+Some(5s)
+1.5s true
+true true
+true
+true true
+exit: 0

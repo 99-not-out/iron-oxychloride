@@ -541,6 +541,21 @@ S for the offset just past its end."
             "cannot parse float from empty string"
             "invalid float literal"))))
 
+;;; TryFromIntError: what `u8::try_from(300)` fails with. Here it is the
+;;; keyword that says which way the number does not fit.
+
+(defun int-try-from (n bits signed)
+  "T::try_from(n), T being an integer type of BITS bits: Ok(n) if N fits."
+  (cond ((< n (if signed (- (ash 1 (1- bits))) 0)) (err :neg-overflow))
+        ((>= n (ash 1 (if signed (1- bits) bits))) (err :pos-overflow))
+        (t (ok n))))
+
+(setf (get :try-from-int-error 'display-text)
+      (lambda (kind)
+        (if (eq kind :pos-overflow)
+            "number too large to fit in target type"
+            "number too small to fit in target type")))
+
 (defmethod print-object ((e parse-failure) stream)
   (print-unreadable-object (e stream)
     (format stream "~A { kind: ~A }" (parse-failure-type e) (parse-failure-kind e))))

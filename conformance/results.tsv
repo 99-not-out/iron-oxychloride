@@ -141,7 +141,7 @@ generics/where#1	skip	rustc does not compile it
 generics/where#2	pass	
 hello#1	pass	
 hello/comment#1	pass	
-hello/print#1	fail	error: unknown format trait `width$` in `{:0>width$}`
+hello/print#1	pass	
 hello/print/fmt#1	pass	
 hello/print/print_debug#1	pass	
 hello/print/print_debug#2	pass	

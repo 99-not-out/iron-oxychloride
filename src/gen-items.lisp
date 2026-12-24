@@ -31,9 +31,8 @@ the format spec SPEC. Returns (values directive argument-form)."
                       :bits (int-bits ty)
                       (append (when (eq kind :upper-hex) '(:upper t))
                               (when (getf spec :alternate) '(:alternate t)))))
-        ((member kind '(:exp :upper-exp))
-         (apply #'flt (if (float-type-p ty) form `(float ,form 1d0)) :exp t
-                (when (eq kind :upper-exp) '(:upper t))))
+        ((member kind '(:exp :upper-exp)) ; of a float, or of an integer
+         (apply #'flt form :exp t (when (eq kind :upper-exp) '(:upper t))))
         ((integral-type-p ty)
          (if number-layout (int) (values "~D" form)))
         ((float-type-p ty)
@@ -42,7 +41,15 @@ the format spec SPEC. Returns (values directive argument-form)."
                (debug (values "~A" `(debug-float ,form)))
                (t (values "~A" `(display-float ,form)))))
         (debug
-         (text `(debug-string ,form ',(resolve ty) ,@(when (eq kind :pretty-debug) '(t)))))
+         ;; a width or a precision is for the numbers in the value, which may be
+         ;; deep inside it: the runtime sees to each (see *DEBUG-SPEC*)
+         (let ((asked (spec-options spec :fill :align :width :precision :plus :zero))
+               (pretty (eq kind :pretty-debug)))
+           (values "~A" `(debug-string ,form ',(resolve ty)
+                                       ,@(cond ((null asked) (and pretty '(t)))
+                                               ((every #'constantp asked) `(,pretty ',asked))
+                                               ;; (a width that an argument gives)
+                                               (t `(,pretty (list ,@asked))))))))
         ((eq ty :bool)
          (if layout
              (text `(if ,form "true" "false"))
@@ -54,39 +61,86 @@ the format spec SPEC. Returns (values directive argument-form)."
          ;; an `impl Display` of yours is handed the spec, and makes of it what
          ;; it will: write! ignores {:>8}, Formatter::pad honours it
          (let ((asked (spec-options spec :fill :align :width :precision :plus :zero :alternate)))
-           (values "~A" `(display-string ,form ',(resolve ty) ,@(when asked `(',asked))))))
+           (values "~A" `(display-string ,form ',(resolve ty)
+                                         ,@(cond ((null asked) nil)
+                                                 ((every #'constantp asked) `(',asked))
+                                                 ;; (a width that an argument gives)
+                                                 (t `((list ,@asked))))))))
         (t (text `(display-string ,form ',(resolve ty))))))))
+
+(defun format-argument (expr)
+  "(expr form type) for EXPR, an argument of a formatting macro: the form
+for what is printed, and its type."
+  (multiple-value-bind (form ty) (deref-all (gen expr) (ty-of expr))
+    (list expr form ty)))
 
 (defun gen-format (node)
   "For a formatting macro. Returns (values control-string argument-forms
 bindings literal-text), where LITERAL-TEXT is non-NIL when nothing is
-interpolated."
-  (let ((pieces (info node :format))
-        (control (make-string-output-stream))
-        (args '()) (temps '()))
-    (flet ((value (expr)
-             (multiple-value-bind (form ty) (deref-all (gen expr) (ty-of expr))
-               (if (and (not (simple-form-p form))
-                        (> (count expr pieces :key (lambda (p) (and (consp p) (second p)))) 1))
-                   ;; an argument mentioned twice is still evaluated once
-                   (let ((entry (or (assoc expr temps)
-                                    (first (push (list expr (gensym "ARG") form) temps)))))
-                     (values (second entry) ty))
-                   (values form ty)))))
-      (dolist (piece pieces)
-        (if (stringp piece)
-            (loop for c across piece
-                  do (when (char= c #\~) (write-char #\~ control))
-                     (write-char c control))
-            (destructuring-bind (expr spec) (cdr piece)
-              (multiple-value-bind (form ty) (value expr)
-                (multiple-value-bind (directive argument) (format-directive form ty spec)
-                  (write-string directive control)
-                  (push argument args)))))))
-    (values (get-output-stream-string control)
-            (nreverse args)
-            (mapcar #'cdr (reverse temps))
-            (and (every #'stringp pieces) (apply #'concatenate 'string pieces)))))
+interpolated. The arguments are evaluated in the order they are written,
+each of them once, whatever order the string uses them in and however often:
+where the argument forms alone would not do that, BINDINGS does."
+  (let* ((pieces (info node :format))
+         (control (make-string-output-stream))
+         (args '()) (temps '())
+         ;; (expr form type) for each argument, as they are written
+         (written (mapcar #'format-argument (info node :format-args)))
+         ;; those that have something to evaluate
+         (effects (remove-if #'simple-form-p written :key #'second)))
+    (labels ((counts (piece)
+               ;; the arguments that are the width and the precision of PIECE
+               (loop for key in '(:width :precision)
+                     for count = (getf (third piece) key)
+                     when (consp count) collect (second count)))
+             (mentions (expr)
+               ;; how often EXPR is printed, or is the width or precision of something
+               (loop for piece in pieces
+                     when (consp piece)
+                       sum (+ (if (eq (second piece) expr) 1 0) (count expr (counts piece)))))
+             (in-turn-p ()
+               ;; are those arguments printed once each, in the order they are written?
+               (and (equal (mapcar #'first effects)
+                           (loop for piece in pieces
+                                 when (and (consp piece) (assoc (second piece) effects))
+                                   collect (second piece)))
+                    (loop for piece in pieces
+                          never (and (consp piece)
+                                     (loop for expr in (counts piece)
+                                             thereis (assoc expr effects)))))))
+      (let ((bind-all (and (rest effects) (not (in-turn-p)))))
+        (labels ((value (expr)
+                   (destructuring-bind (form ty)
+                       (rest (or (assoc expr written)
+                                 (format-argument expr))) ; {name}: a variable the string names
+                     (if (and (not (simple-form-p form))
+                              ;; an argument mentioned twice is still evaluated once
+                              (or bind-all (> (mentions expr) 1)))
+                         (let ((entry (or (assoc expr temps)
+                                          (first (push (list expr (gensym "ARG") form) temps)))))
+                           (values (second entry) ty))
+                         (values form ty))))
+                 (counted (spec)
+                   ;; SPEC, with the form for a width or precision that an argument gives
+                   (let ((spec (copy-list spec)))
+                     (dolist (key '(:width :precision) spec)
+                       (when (consp (getf spec key))
+                         (setf (getf spec key) (value (second (getf spec key)))))))))
+          (dolist (piece pieces)
+            (if (stringp piece)
+                (loop for c across piece
+                      do (when (char= c #\~) (write-char #\~ control))
+                         (write-char c control))
+                (destructuring-bind (expr spec) (cdr piece)
+                  (multiple-value-bind (form ty) (value expr)
+                    (multiple-value-bind (directive argument) (format-directive form ty (counted spec))
+                      (write-string directive control)
+                      (push argument args))))))
+          (values (get-output-stream-string control)
+                  (nreverse args)
+                  (loop for (expr) in written   ; in the order they are written
+                        for temp = (assoc expr temps)
+                        when temp collect (rest temp))
+                  (and (every #'stringp pieces) (apply #'concatenate 'string pieces))))))))
 
 (defun with-bindings (bindings form)
   (if bindings `(let* ,bindings ,form) form))

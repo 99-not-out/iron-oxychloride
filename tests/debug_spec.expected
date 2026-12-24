@@ -1,0 +1,41 @@
+[1.00, 2.50, 3.14]
+(0.2, 1.8) Some(2) [[0.500, 0.500], [0.500, 0.500]]
+Sounding { place: "bar", depth: 20.2, casts: 3, firm: t }
+Unlit Buoy(1.2) Beacon { height: 2.3, flashes: 4 }
+"left as it is" 'q'
+    7|7    |  7  |    7
+"ab"|'c'| true|()   
+[   1,   22,  333]
+[  0.50,  10.00]
+[001, -02] [+1, -2] (+1.0, -2.0) (**8**, **9**)
+Sounding { place: "spit", depth:    0.5, casts:      3, firm: false  }
+Unlit|Fathoms(    3)|Fathoms(-12)
+Some(       1)|None|Ok(       2)|Err("no")
+"own"|["a"]|
+  2.2     4     6
+{     6:   3.88}
+Leg { took: 92.75s, marks: [Buoy(0.125), Unlit, Beacon { height: 11.5, flashes: 2 }], note: Some("fog") }
+Leg { took: 92.8s, marks: [Buoy(0.1), Unlit, Beacon { height: 11.5, flashes: 2 }], note: Some("fog") }
+(92.75s , Some(1.50ms ), [0.00ns ])
+[
+    (
+        1.2,
+        "a",
+    ),
+]
+Some(
+        3,
+)
+Sounding {
+    place: "bar",
+    depth:  20.25,
+    casts:     12,
+    firm: tr    ,
+}
+45T 00045T [7T, 310T]
+[0007T] Some(
+    0090T,
+)
+<1.25 | 1.25> <1.2 | 1.25> [<0.50 | 0.5>]
+[   5]|(1.00, 2) ( 1, "x")
+exit: 0

@@ -255,10 +255,12 @@ A macro receives its arguments as syntax trees and returns one:
 | closures, `impl Fn`, `Box<dyn Fn>` | functions; pass `#'1+` where Rust wants an `impl Fn(i32) -> i32` |
 | `&mut i32` | a locative: `(bump (rust:locative x))` |
 | `std::cmp::Ordering` | `:less`, `:equal`, `:greater` |
+| `Duration`, `Instant` | integers, counting nanoseconds: `(lingered 1500000000)` |
 | `File`, `io::stdout()`, `impl Read`, `&mut dyn Write` | Lisp streams; see [below](#files-and-streams-are-lisp-streams) |
 | `&Path`, `PathBuf` | a path object, `#<Path "a/b.txt">`; a Lisp pathname or string is taken as one |
 | `#[cfg(unix)]`, `cfg!(...)` | asked of the list `rust:*cfg*` when the Rust is compiled; see [below](#cfg-is-answered-by-lisp) |
 | `std::env::args()` | the strings in `rust:*args*`; while that is `nil`, the command line of the Lisp process |
+| `std::env::var`, `set_var`, `remove_var` | the environment of the Lisp process, which `sb-ext:posix-getenv` reads too |
 
 Rust functions declare their parameter types, so a Lisp caller that passes
 the wrong thing gets SBCL's type error at the call.
@@ -797,18 +799,34 @@ Rust's guarantees stop at what this version implements:
   prompt or by an earlier `rust:rust`, drops nothing until it is compiled
   again. `Arc`, `mem::forget` and `ManuallyDrop` are not there.
 - **No modules, no `macro_rules!`, no collections but `Vec`, `HashMap` and
-  `HashSet`**, no
-  threads, no `std::process::Command`, no `async`. A `use` brings into scope
+  `HashSet`**, no threads (of `std::thread` there is `sleep`), no
+  `std::process::Command`, no `async`. A `use` brings into scope
   the variants of an enum (`use Shape::*;`) and the standard library's
   functions, constants and types, under other names if it says so (`use
   std::fmt::Result as Written;`); any other `use` is accepted and ignored,
   since nothing lives in a module.
 - The standard library is a subset: the common methods of integers, floats,
   `char`, `str`/`String`, slices/`Vec`, `Option`, `Result`, `Ordering`,
-  iterators, `HashMap`, `HashSet`, `Rc`, `Weak`, `RefCell` and `Cell`; `swap`,
-  `replace`, `take`, `drop`, `size_of` and `align_of` from `std::mem`; `std::fs`, `std::path` and the readers and writers of
-  `std::io`; and `args`, `current_dir` and `temp_dir` from `std::env`. A
-  missing one is a compile error naming the method.
+  iterators, `HashMap`, `HashSet`, `Rc`, `Weak`, `RefCell`, `Cell`,
+  `Duration` and `Instant`; `swap`, `replace`, `take`, `drop`, `size_of`,
+  `size_of_val` and `align_of` from `std::mem`; `once`, `empty`, `repeat`,
+  `repeat_with`, `from_fn` and `successors` from `std::iter`; `std::fs`,
+  `std::path` and the readers and writers of `std::io`; `args`, `var`,
+  `set_var`, `remove_var`, `current_dir` and `temp_dir` from `std::env`; and
+  `thread::sleep`. A missing one is a compile error naming the method.
+- **A range is an iterator and no more.** `(1..=9).contains(&n)` works where
+  the range is written out. A range that is in a variable has no `contains`,
+  `len`, `start` or `end`, and `Range<i32>` is not a type that can be named.
+  `next_back()` or `rev()` on an iterator that cannot be taken from the back
+  is a panic when it runs; rustc refuses to compile it.
+- **Time and the environment stop short of** `SystemTime` and `UNIX_EPOCH`,
+  `env::vars` and `env::var_os`. The `OsString` in a `VarError::NotUnicode`
+  is the text that the bytes decode to, with U+FFFD where they are not UTF-8:
+  an `OsString` is text here.
+- `{:x?}`, `{:X?}` and `{:p}` are not there. Which characters `{:?}` shows by
+  number, as it does `'\u{a0}'`, is asked of SBCL's Unicode tables. Those of
+  SBCL 2.6.11 and rustc 1.100 give the same answer for every character; a
+  character that is new to one of two other versions may be shown differently.
 - **Files and streams stop short of** `Seek` (so of `seek`, `rewind` and
   `SeekFrom`), `try_clone`, `set_current_dir`, `LineWriter`, `Read::take` and
   `chain`, `io::sink` and `io::empty`, and a file's permissions and times. A
@@ -862,7 +880,7 @@ Everything Lisp does to Rust values is unchecked: Lisp can put a string in a
 ## Tests
 
 ```sh
-tests/run.sh           # 92 checks
+tests/run.sh           # 123 checks
 tests/run.sh --rustc   # first regenerate the expected output with rustc
 tests/emacs.sh         # 41 checks through a real SLIME session, in batch
 ```
@@ -878,14 +896,15 @@ another system's differ. `tests/interop.lisp`
 covers what rustc cannot: calls in both directions, restarts, macros,
 redefinition, traits as generic functions, generics as Lisp sees them,
 files, streams and hash tables shared between Lisp and Rust, what Lisp owns
-and drops, and what `rust:*cfg*` and `rust:*args*` decide.
+and drops, durations and the environment, and what `rust:*cfg*` and
+`rust:*args*` decide.
 `tests/repl.in` is a transcript of the prompt. `tests/compiled.lisp` is Rust
 inside a Lisp file, which is compiled to a fasl in one Lisp and loaded into
 another.
 
 ## Conformance
 
-<!-- conformance -->Rust by Example: 227 of 253 programs run identically (90%)<!-- /conformance -->.
+<!-- conformance -->Rust by Example: 228 of 253 programs run identically (90%)<!-- /conformance -->.
 
 ```sh
 conformance/run.py          # score the whole book, rewrite conformance/README.md
@@ -912,7 +931,7 @@ src/cfg                         what #[cfg] asks: rust:*cfg*, from Lisp's *featu
 src/types, typeck, check-*      type inference and checking
 src/traits                      traits, impls, trait objects, conversions
 src/generics                    type parameters: a function, struct or impl for each set of types
-src/builtins, builtins-*        the standard library's methods; files and std::io; HashMap; Rc and RefCell
+src/builtins, builtins-*        the standard library's methods; files and std::io; HashMap; Rc and RefCell; std::time
 src/drops                       when a value is dropped, and what a closure takes
 src/codegen, gen-*              s-expressions to Lisp
 src/runtime, rt-*               what compiled code calls at run time

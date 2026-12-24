@@ -28,10 +28,59 @@
              (member (tok-val tok) '(")" "]" "}" "," ";" "=>") :test #'string=))
         (and *no-struct* (at-punct "{")))))
 
+(defun assignee-pattern-p (lhs)
+  "Is LHS, the left-hand side of an `=`, a pattern that takes a value apart:
+a tuple, an array, or a struct with its fields?"
+  (case (car lhs)
+    ((:tuple :array :struct-lit) t)
+    (:call (let ((callee (second lhs)))
+             (and (eq (car callee) :path)
+                  (upper-case-p (char (car (last (second callee))) 0)))))))
+
+(defun destructuring-assignment (tok lhs rhs)
+  "`(a, b) = rhs` as the block that Rust makes of it: a `let` that takes RHS
+apart into variables of its own, `%0` and `%1`, then an assignment to each
+place from its variable, from left to right."
+  (let ((places '()))
+    (labels ((place (expr)
+               (let ((name (format nil "%~D" (length places))))
+                 (push (cons name expr) places)
+                 (list :p-bind name nil nil nil)))
+             (pattern (expr)
+               (mark expr
+                     (cond ((equal expr '(:path ("_") nil)) (list :p-wild))
+                           ((equal expr '(:range nil nil nil)) (list :p-rest))
+                           ((not (assignee-pattern-p expr)) (place expr))
+                           (t (ecase (car expr)
+                                (:tuple (list :p-tuple (mapcar #'pattern (second expr))))
+                                (:array (list :p-slice (mapcar #'pattern (second expr))))
+                                (:call (list :p-tuple-struct (second (second expr))
+                                             (mapcar #'pattern (third expr))))
+                                (:struct-lit
+                                 (destructuring-bind (segs fields base &optional targs) (cdr expr)
+                                   (declare (ignore targs))
+                                   (when (and base (not (eq (car base) :rest)))
+                                     (rust-error base "a struct that is assigned to cannot take its ~
+                                                       other fields from a value: write `..` alone"))
+                                   (list :p-struct segs
+                                         (loop for (name value) in fields
+                                               collect (list name (pattern value)))
+                                         (and base t)))))))))
+             (store (name place)
+               (mark place (list :expr (mark place (list :assign place
+                                                         (mark place (list :path (list name) nil))))))))
+      (let ((taken (mark tok (list :let (pattern lhs) nil rhs nil))))
+        (list :block
+              (cons taken (loop for (name . place) in (reverse places) collect (store name place)))
+              nil)))))
+
 (defun parse-assign ()
   (let* ((lhs (parse-range)) (tok (cur)))
     (cond ((accept-punct "=")
-           (mark tok (list :assign lhs (parse-assign))))
+           (let ((rhs (parse-assign)))
+             (mark tok (if (assignee-pattern-p lhs)
+                           (destructuring-assignment tok lhs rhs)
+                           (list :assign lhs rhs)))))
           ((and (eq (tok-kind tok) :punct) (assoc (tok-val tok) *assign-ops* :test #'string=))
            (next)
            (mark tok (list :op-assign (second (assoc (tok-val tok) *assign-ops* :test #'string=))
@@ -293,7 +342,10 @@
        (next)
        (let ((fields '()) (base nil) (*no-struct* nil))
          (loop until (accept-punct "}")
-               do (cond ((accept-punct "..") (setf base (parse-expr)))
+               do (cond ((accept-punct "..")
+                         ;; `..` and no more: the rest of the fields, where the
+                         ;; struct is one that is assigned to
+                         (setf base (if (at-punct "}") (mark (cur) (list :rest)) (parse-expr))))
                         (t (let* ((attrs (parse-attributes))
                                   (ftok (cur))
                                   (name (if (tok-is ftok :int)

@@ -130,6 +130,10 @@ fn passed_along(job: &dyn Fn() -> u32) -> u32 {
     shown(job) + 10
 }
 
+fn wound(mut turn: impl FnMut() -> u32) -> u32 {
+    turn() + turn()
+}
+
 fn advance(steps: &mut (i32, i32), by: i32) -> i32 {
     steps.0 += 1;
     steps.1 += by;
@@ -517,6 +521,25 @@ fn main() {
         println!("  {}", passed_along(&lit));
         println!("  {} hold the oil", Rc::strong_count(&oil));
         println!("  {}", shown(lit));
+        println!("  {} holds the oil", Rc::strong_count(&oil));
+    }
+
+    println!("lent by `&mut`, to one that changes it");
+    {
+        let lamp = light("masthead");
+        let oil = Rc::new(String::from("whale"));
+        let held = Rc::clone(&oil);
+        let mut turns = 0;
+        let mut wind = move || {
+            turns += 1;
+            lamp.glow() * turns + held.len() as u32
+        };
+        println!("  {}", wound(&mut wind));
+        println!("  {} hold the oil", Rc::strong_count(&oil));
+        println!("  {}", wound(&mut wind));
+        println!("  {}", wind());
+        println!("  {} hold the oil", Rc::strong_count(&oil));
+        println!("  {}", wound(wind));
         println!("  {} holds the oil", Rc::strong_count(&oil));
     }
     println!("done");

@@ -147,15 +147,36 @@ meaning 0.DIGITS * 10^EXPONENT."
                             (t (format nil "~A~A~:[.0~;~]" digits
                                        (make-string (- k n) :initial-element #\0) minimal)))))))))
 
-(defun float-exp (x upper)
-  "{:e} notation: 1.5e3"
-  (or (float-special x)
-      (if (zerop x)
-          (format nil "0~Ae0" "")
-          (multiple-value-bind (digits k) (shortest-digits (abs x))
-            (format nil "~:[~;-~]~A~:[.~A~;~*~]~A~D"
-                    (minusp x) (char digits 0) (= (length digits) 1) (subseq digits 1)
-                    (if upper "E" "e") (1- k))))))
+(defun exp-digits (x precision)
+  "The digits of X, a positive rational, in {:e} notation with PRECISION
+decimals, the last of them rounded half to even: (values digits exponent)."
+  ;; X is more than 2^k: so its exponent is no less than k times the logarithm
+  ;; of 2, taken a little short, and is seldom more than one above that
+  (let* ((k (- (integer-length (numerator x)) (integer-length (denominator x)) 1))
+         (exponent (floor (* k (if (minusp k) 30103 30102)) 100000)))
+    (loop while (>= x (expt 10 (1+ exponent))) do (incf exponent))
+    (let ((scaled (round x (expt 10 (- exponent precision)))))
+      (when (= scaled (expt 10 (1+ precision))) ; 9.99 that became 10.0
+        (setf scaled (expt 10 precision))
+        (incf exponent))
+      (values (format nil "~D" scaled) exponent))))
+
+(defun float-exp (x upper &optional precision)
+  "{:e} notation, 1.5e3, for X: a float, or an integer, which shows all of
+its digits but the zeros at the end. With PRECISION, to that many decimals."
+  (or (and (floatp x) (float-special x))
+      (multiple-value-bind (digits exponent)
+          (cond ((zerop x)
+                 (values (make-string (1+ (or precision 0)) :initial-element #\0) 0))
+                (precision (exp-digits (rational (abs x)) precision))
+                ((floatp x)
+                 (multiple-value-bind (digits k) (shortest-digits (abs x))
+                   (values digits (1- k))))
+                (t (let ((digits (format nil "~D" (abs x))))
+                     (values (string-right-trim "0" digits) (1- (length digits))))))
+        (format nil "~:[~;-~]~A~:[.~A~;~*~]~A~D"
+                (minusp x) (char digits 0) (= (length digits) 1) (subseq digits 1)
+                (if upper "E" "e") exponent))))
 
 (defun display-float (x) (float-plain x t))
 
@@ -219,11 +240,15 @@ binary value half-to-even."
                 width align fill zero)))
 
 (defun format-float (x &key precision plus zero width align fill debug exp upper)
-  (let* ((body (cond (exp (float-exp (abs x) upper))
+  "X as the braces ask for a float to be shown. With EXP that is {:e}, which
+an integer can be shown in as well."
+  (let* ((body (cond (exp (float-exp (abs x) upper precision))
                      (precision (float-fixed (abs x) precision))
                      (debug (debug-float (abs x)))
                      (t (display-float (abs x)))))
-         (negative (and (minusp (float-sign x)) (not (sb-ext:float-nan-p x)))))
+         (negative (if (floatp x)
+                       (and (minusp (float-sign x)) (not (sb-ext:float-nan-p x)))
+                       (minusp x))))
     (pad-number (cond (negative "-") (plus "+") (t "")) body "" width align fill zero)))
 
 (defun format-text (string &key precision width align fill)
@@ -233,6 +258,22 @@ binary value half-to-even."
 ;;; ------------------------------------------------------------------
 ;;; Debug
 
+(defun char-shown-p (c)
+  "Does {:?} print the character C as it is? Not if it is a control, a space
+other than the plain one, a mark that joins the letter before it, a filler
+that shows nothing, or a code point that means nothing or only what its users
+agree it means: those are shown by number. What a character is, SBCL's
+Unicode tables say. rustc 1.100 has its own, and they give the same answer
+for every character but the two halfwidth katakana sound marks, which rustc
+shows."
+  (let ((code (char-code c)))
+    (cond ((< code 127) (>= code 32))
+          ((<= #xFF9E code #xFF9F) t)
+          (t (not (or (member (sb-unicode:general-category c)
+                              '(:cc :cf :cs :co :cn :zl :zp :zs :mn :me))
+                      (sb-unicode:proplist-p c :other-grapheme-extend)
+                      (sb-unicode:proplist-p c :other-default-ignorable-code-point)))))))
+
 (defun write-escaped (c stream quote)
   (case c
     (#\Newline (write-string "\\n" stream))
@@ -241,8 +282,8 @@ binary value half-to-even."
     (#\\ (write-string "\\\\" stream))
     (t (cond ((char= c quote) (write-char #\\ stream) (write-char c stream))
              ((zerop (char-code c)) (write-string "\\0" stream))
-             ((< (char-code c) 32) (format stream "\\u{~(~X~)}" (char-code c)))
-             (t (write-char c stream))))))
+             ((char-shown-p c) (write-char c stream))
+             (t (format stream "\\u{~(~X~)}" (char-code c)))))))
 
 (defun write-items (stream indent open close items &key braces trailing-comma more)
   "ITEMS is a list of (label . thunk); each thunk writes one item given
@@ -297,18 +338,40 @@ With MORE, a `..` follows the items: there is more that is not shown."
                                             (field-name f)))
                   :braces t))))
 
+(defvar *debug-spec* nil
+  "What the braces asked of the value that {:?} is printing, as in {:8.2?}: a
+plist of :WIDTH, :PRECISION, :FILL, :ALIGN, :PLUS and :ZERO. It is for the
+numbers in the value, however deep they are, and for each `true`, `false`
+and `()`: the names, brackets and quoted text around them are printed as
+they are.")
+
+(defun spec-less (spec &rest keys)
+  "The plist SPEC without KEYS."
+  (loop for (key value) on spec by #'cddr
+        unless (member key keys) append (list key value)))
+
+(defun debug-padded (text)
+  "TEXT as Formatter::pad leaves it under *DEBUG-SPEC*: cut to the precision,
+then padded to the width."
+  (if *debug-spec*
+      (apply #'format-text text (spec-less *debug-spec* :plus :zero))
+      text))
+
 (defun write-debug (value type stream indent)
   (when (loc-p value) (setf value (loc-value value)))
   (if (keywordp type)
       (case type
-        ((:f32 :f64) (write-string (debug-float value) stream))
-        (:bool (write-string (if value "true" "false") stream))
+        ((:f32 :f64) (write-string (if *debug-spec*
+                                       (apply #'format-float value :debug t *debug-spec*)
+                                       (debug-float value))
+                                   stream))
+        (:bool (write-string (debug-padded (if value "true" "false")) stream))
         (:char (write-char #\' stream) (write-escaped value stream #\') (write-char #\' stream))
         ((:str :string)
          (write-char #\" stream)
          (loop for c across value do (write-escaped c stream #\"))
          (write-char #\" stream))
-        (:unit (write-string "()" stream))
+        (:unit (write-string (debug-padded "()") stream))
         (:never (write-string "!" stream))
         (:fmt-error (write-string "Error" stream))
         (:formatter (write-string "Formatter" stream))
@@ -319,9 +382,11 @@ With MORE, a `..` follows the items: there is more that is not shown."
                                            (write-string (parse-failure-kind value) stream))))
                       :braces t))
         (t (let ((writer (get type 'debug-writer))) ; a type of rt-path.lisp, say
-             (if writer
-                 (funcall writer value stream indent)
-                 (format stream "~D" value)))))
+             (cond (writer (funcall writer value stream indent))
+                   (*debug-spec*        ; (an integer has no use for a precision)
+                    (write-string (apply #'format-int value (spec-less *debug-spec* :precision))
+                                  stream))
+                   (t (format stream "~D" value))))))
       (ecase (car type)
         (:ref (write-debug value (third type) stream indent))
         (:box (write-debug value (second type) stream indent))
@@ -347,8 +412,10 @@ With MORE, a `..` follows the items: there is more that is not shown."
         (:adt
          (let ((adt (type-adt type))
                (custom (type-impl type :debug)))
-           (cond (custom
-                  (funcall custom value (make-formatter stream (and indent '(:alternate t)))))
+           (cond (custom              ; an `impl Debug` of yours sees what was asked for
+                  (funcall custom value
+                           (make-formatter stream (append (and indent '(:alternate t))
+                                                          *debug-spec*))))
                  ((null adt) (format stream "~S" value))
                  ((eq (adt-kind adt) :struct)
                   (write-fields stream indent (adt-name adt) (adt-style adt) (adt-fields adt) value))
@@ -365,10 +432,20 @@ With MORE, a `..` follows the items: there is more that is not shown."
         (:fn (write-string "<closure>" stream))
         (:iter (write-string "<iterator>" stream)))))
 
-(defun debug-string (value type &optional pretty)
-  "The {:?} (or, with PRETTY, {:#?}) rendering of VALUE, a Rust value of TYPE."
-  (with-output-to-string (s)
-    (write-debug value type s (and pretty 0))))
+(setf (get :try-from-int-error 'debug-writer)
+      (lambda (kind stream indent)
+        (write-items stream indent "TryFromIntError(" ")"
+                     (list (cons nil (lambda (stream indent)
+                                       (declare (ignore indent))
+                                       (write-string (if (eq kind :pos-overflow) "PosOverflow" "NegOverflow")
+                                                     stream)))))))
+
+(defun debug-string (value type &optional pretty spec)
+  "The {:?} (or, with PRETTY, {:#?}) rendering of VALUE, a Rust value of TYPE.
+SPEC is what else the braces asked for, as in {:8.2?}: see *DEBUG-SPEC*."
+  (let ((*debug-spec* spec))
+    (with-output-to-string (s)
+      (write-debug value type s (and pretty 0)))))
 
 (defun display-string (value type &optional spec)
   "The {} rendering of VALUE, a Rust value of TYPE. Only types with a Display

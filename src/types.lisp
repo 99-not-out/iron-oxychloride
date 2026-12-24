@@ -178,13 +178,16 @@
     (:metadata . "Metadata") (:file-type . "FileType") (:dir-entry . "DirEntry")
     (:stdin . "Stdin") (:stdout . "Stdout") (:stderr . "Stderr")
     (:stdin-lock . "StdinLock") (:stdout-lock . "StdoutLock") (:stderr-lock . "StderrLock")
-    (:utf8-error . "Utf8Error") (:from-utf8-error . "FromUtf8Error"))
+    (:utf8-error . "Utf8Error") (:from-utf8-error . "FromUtf8Error")
+    (:try-from-int-error . "TryFromIntError")
+    (:duration . "Duration") (:instant . "Instant"))
   "The types of the standard library that are a thing of their own at run
 time, with nothing for a program to see inside: keyword . Rust name. A name
 with `::` in it is one that only means the type after its module. See
 builtins-io.lisp for what can be done with each.")
 
-(defparameter *copy-opaque-types* '(:strip-prefix-error :file-type :utf8-error)
+(defparameter *copy-opaque-types*
+  '(:strip-prefix-error :file-type :utf8-error :try-from-int-error :duration :instant)
   "Those of *OPAQUE-TYPES* that are Copy, or might as well be: nothing changes one.")
 
 (defparameter *std-generics*
@@ -406,6 +409,8 @@ out of a place has to duplicate it to keep Rust's value semantics."
           ((eq ty :bool) 'boolean)
           ((eq ty :char) 'character)
           ((member ty '(:str :string)) 'string)
+          ((eq ty :duration) 'duration) ; (rt-time.lisp: both are integers of nanoseconds)
+          ((eq ty :instant) 'instant)
           ((atom ty) t)
           (t (case (car ty)
                (:ref (if (locative-ref-p ty) 'loc (cl-type (third ty))))
@@ -540,6 +545,15 @@ out of a place has to duplicate it to keep Rust's value semantics."
                       :variants ,(loop for (keyword name) in *error-kinds*
                                        for i from 0
                                        collect (list :name name :style :unit :keyword keyword :disc i)))))
+
+;;; env::VarError, whose NotUnicode holds the OsString that was not text.
+(setf (gethash "VarError" *builtin-types*)
+      (register-adt '(:name "VarError" :sym var-error :kind :enum
+                      :derives ("Debug" "PartialEq" "Eq" "Clone")
+                      :variants ((:name "NotPresent" :style :unit :keyword :not-present :disc 0)
+                                 (:name "NotUnicode" :style :tuple
+                                  :sym var-error-not-unicode :ctor %make-var-error-not-unicode :disc 1
+                                  :fields (("0" :os-string var-error-not-unicode-0)))))))
 
 (defun find-type-def (name)
   (or (gethash name (crate-types *crate*)) (gethash name *builtin-types*)))

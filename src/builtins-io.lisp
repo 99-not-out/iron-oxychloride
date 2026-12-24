@@ -676,4 +676,7 @@ has one."
                     ("new" (call (list r) (list :std 'cursor r) 'make-cursor))))
         ("env" (string-case last
                  ("current_dir" (call nil (io-result-type :path-buf) 'current-dir))
-                 ("temp_dir" (call nil :path-buf 'temp-dir))))))))
+                 ("temp_dir" (call nil :path-buf 'temp-dir))
+                 ("var" (call like (list :result :string (list :adt 'var-error)) 'env-var))
+                 ("set_var" (call both :unit 'env-set-var))
+                 ("remove_var" (call like :unit 'env-remove-var))))))))
