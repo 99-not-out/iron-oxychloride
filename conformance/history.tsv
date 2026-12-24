@@ -3,3 +3,4 @@
 2026-12-23	7dcd1a8+	150	253	Traits; Box<dyn Error> and ? through From; type aliases with parameters; use Enum::*
 2026-12-23	909a885+	171	253	Generics: a Lisp function, struct or impl for each set of types; trait methods with type parameters
 2026-12-23	d0f94cf+	207	253	cfg, cfg! and cfg_attr answered for this machine; try!; Option insert, get_or_insert and transpose; methods of built-in types as functions; the iterators by name; mem::drop; to_int_unchecked; env::args
+2026-12-24	d72788b+	221	253	Files, paths, readers and writers as Lisp streams; io::Error; stdin; byte strings; size_of_val

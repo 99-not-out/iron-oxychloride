@@ -22,6 +22,9 @@ one of the runtime's own iterators."
     (:fn (setf *calls-functions* t) `(,(fsig-sym (second conversion)) ,form))
     (:identity form)
     (:to-string `(to-string ,form))
+    (:path-buf `(fs-path-from ,form))
+    (:error-kind `(io-error-of-kind ,form))
+    (:os-string `(to-string (os-text ,form)))
     (:char-string `(to-string (string ,form)))
     (:float `(float ,form ,(float-zero to)))
     (:bool-int `(if ,form 1 0))
@@ -137,7 +140,11 @@ METHOD of IMPL: the key to register it under."
                  ((and (is "Clone") (string= method "clone")) :clone)
                  ((and (is "Display") (string= method "fmt")) :display)
                  ((and (is "Debug") (string= method "fmt")) :debug)
-                 ((and (is "Error") (string= method "source")) :source))))))
+                 ((and (is "Error") (string= method "source")) :source)
+                 ;; rt-io.lisp reads and writes through these
+                 ((and (is "Read") (string= method "read")) :io-read)
+                 ((and (is "Write") (string= method "write")) :io-write)
+                 ((and (is "Write") (string= method "flush")) :io-flush))))))
 
 (defun gen-impl-fn (impl item sig tm)
   "=> the forms for one function of a trait implementation"

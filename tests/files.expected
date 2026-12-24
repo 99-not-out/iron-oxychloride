@@ -1,0 +1,38 @@
+wrote 56 bytes
+soundings.log [56] sand at 4 fathoms\nshell at 11 fathoms\nmud at 23 fathoms\n
+> sand at 4 fathoms
+shell at 11 fathoms
+mud at 23 fathoms
+write took 18
+soundings.log [18] rock at 2 fathoms\n
+soundings.log [57] rock at 2 fathoms\nweed at 7 fathoms\n\nwreck at 31 fathoms\n
+57
+chart.txt [11] N 50<194><176> 06'\n
+empty.txt [0] 
+raw.bin [4] <0><255><16>\n
+owned.txt [10] owned text
+vec.bin [3] <7><7><7>
+lit.bin [4] lit<1>
+"N 50° 06'\n" 10 chars, 11 bytes
+[0, 255, 16, 10]
+""
+[111, 119, 110, 101, 100] then 5 more: [32, 116, 101, 120, 116]
+at the end: 0 [9, 9, 9, 9]
+[[111, 119, 110, 101], [100, 32, 116, 101], [120, 116]]
+owned.txt [10] OWNed text
+owned.txt [3] cut
+made.txt [13] made and kept
+fresh.txt [5] fresh
+newer.txt [5] newer
+anew.txt [5] first
+anew.txt [3] 2nd
+true 0
+anew.txt [2] ok
+[109, 97, 100, 101] " kept"
+made.txt [13] made!!!! kept
+13 true false
+13
+made.txt [4] made
+made.txt [6] made<0><0>
+"log: made\0\0|fresh|"
+exit: 0

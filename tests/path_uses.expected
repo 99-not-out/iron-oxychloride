@@ -1,0 +1,17 @@
+3 2 2 4 4
+AVAST BELAY
+true false true false
+"yard/slip" "/harbour/east/quay" [116, 105, 100, 101] "yard/slip" true
+["b/2", "a/9", "b/10"] Some(4) ["jib", "main"] Some("a/9")
+"spar" "/harbour/east/quay" "spar" "keel" "fore/aftspar" 12
+/harbour/east/quay 4 "/harbour/east/quay" "fore/aftspar"
+under: "quay"
+not under: prefix not found / StripPrefixError(())
+Ok("b") Ok("") true
+["/harbour/east/quay", "/harbour/east", "/harbour", "/"] [".", "x", "y", "..", "z"]
+Mooring { chart: "", label: "", visits: 0 } true
+"/harbour/east/quay/7" Mooring { chart: "", label: "visitors", visits: 1 }
+"elsewhere" "x.y" "new" Some("y")
+"" ""
+"" "/harbour/east/quay" true
+exit: 0

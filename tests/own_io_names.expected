@@ -1,0 +1,14 @@
+File { name: "draft", pages: 0 } File { name: "FAIR COPY", pages: 12 }
+Metadata(24) true
+FAIR COPY <- a line
+page 3 is torn line 7
+NotFound false
+"ink" 3
+NotFound true
+smudged InvalidInput
+Ok([3])
+19
+Ok(3)
+Err("page 1 is torn")
+cabinet: entity not found / NotFound
+exit: 0

@@ -33,7 +33,7 @@ error/abort_unwind#2	pass
 error/iter_result#1	pass	
 error/iter_result#2	pass	
 error/iter_result#3	pass	
-error/iter_result#4	fail	error: mismatched types: expected `Result<Vec<_>, _>`, found `Vec<Result<i32, ParseIntError>>`
+error/iter_result#4	pass	
 error/iter_result#5	pass	
 error/iter_result#6	pass	
 error/multiple_error_types#1	pass	
@@ -174,7 +174,7 @@ mod/use#2	fail	error: modules are not supported yet; keep everything in one crat
 mod/use#3	fail	error: modules are not supported yet; keep everything in one crate
 mod/visibility#1	fail	error: modules are not supported yet; keep everything in one crate
 primitives#1	pass	
-primitives/array#1	fail	error: cannot find function `mem::size_of_val` in this scope
+primitives/array#1	pass	
 primitives/literals#1	pass	
 primitives/tuples#1	pass	
 primitives/tuples#2	skip	rustc does not compile it
@@ -203,7 +203,7 @@ scope/move/partial_move#1	pass
 scope/raii#1	pass	
 scope/raii#2	fail	error: `Drop` is not supported: nothing here knows when a value goes out of scope (the garbage collector frees it, some time later)
 std/arc#1	skip	starts threads, so the order of what it prints is not fixed
-std/box#1	fail	error: cannot find function `mem::size_of_val` in this scope
+std/box#1	pass	
 std/hash#1	skip	prints something different each time
 std/hash/alt_key_types#1	fail	error: cannot find type `HashMap` in this scope
 std/hash/hashset#1	fail	error: cannot find type `HashSet` in this scope
@@ -215,20 +215,20 @@ std/result/question_mark#1	fail	error: modules are not supported yet; keep every
 std/str#1	fail	panics: this iterator cannot be reversed (it is not double-ended)
 std/str#2	pass	
 std/str#3	pass	
-std/str#4	fail	error: expected `;`, found string "this is a byte string"
+std/str#4	pass	
 std/vec#1	pass	
 std_misc/arg#1	fail	prints something different
 std_misc/arg/matching#1	pass	
 std_misc/channels#1	skip	starts threads, so the order of what it prints is not fixed
 std_misc/ffi#1	fail	error: only `extern "Lisp"` blocks are supported (there is no C here, only Lisp)
-std_misc/file/create#1	fail	error: cannot find function `Path::new` in this scope
-std_misc/file/open#1	fail	error: cannot find function `Path::new` in this scope
-std_misc/file/read_lines#1	fail	error: cannot find function `read_to_string` in this scope
-std_misc/file/read_lines#2	fail	error: cannot find function `read_to_string` in this scope
-std_misc/file/read_lines#3	fail	error: cannot find type `File` in this scope
-std_misc/fs#1	fail	error: cannot find type `Path` in this scope
+std_misc/file/create#1	pass	
+std_misc/file/open#1	pass	
+std_misc/file/read_lines#1	pass	
+std_misc/file/read_lines#2	pass	
+std_misc/file/read_lines#3	pass	
+std_misc/fs#1	pass	
 std_misc/fs#2	skip	rustc does not compile it
-std_misc/path#1	fail	error: cannot find function `Path::new` in this scope
+std_misc/path#1	pass	
 std_misc/process#1	fail	error: cannot find function `Command::new` in this scope
 std_misc/process/pipe#1	fail	error: cannot find function `Command::new` in this scope
 std_misc/process/wait#1	fail	error: cannot find function `Command::new` in this scope
@@ -250,10 +250,10 @@ trait/clone#1	pass
 trait/derive#1	pass	
 trait/disambiguating#1	pass	
 trait/drop#1	fail	error: `Drop` is not supported: nothing here knows when a value goes out of scope (the garbage collector frees it, some time later)
-trait/drop#2	fail	error: cannot find type `File` in this scope
+trait/drop#2	fail	error: `Drop` is not supported: nothing here knows when a value goes out of scope (the garbage collector frees it, some time later)
 trait/dyn#1	pass	
-trait/impl_trait#1	fail	error: cannot find trait `BufRead` in this scope
-trait/impl_trait#2	fail	error: cannot find trait `BufRead` in this scope
+trait/impl_trait#1	pass	
+trait/impl_trait#2	pass	
 trait/impl_trait#3	pass	
 trait/impl_trait#4	pass	
 trait/impl_trait#5	pass	
@@ -263,7 +263,7 @@ trait/supertraits#1	pass
 types/alias#1	pass	
 types/cast#1	pass	
 types/inference#1	pass	
-types/literals#1	fail	error: cannot find function `std::mem::size_of_val` in this scope
+types/literals#1	pass	
 unsafe#1	fail	error: raw pointers are not supported; this is a garbage-collected Rust
 unsafe#2	fail	error: no method named `as_ptr` found for type `Vec<{integer}>`
 unsafe#3	fail	error: expected an item (fn, struct, enum, impl, ...), found `union`

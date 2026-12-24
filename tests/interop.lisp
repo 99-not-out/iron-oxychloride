@@ -5,6 +5,7 @@
 ;;;;   sbcl --non-interactive --load tests/interop.lisp
 
 (require :asdf)
+(require :sb-posix)                     ; to look at a file's permissions
 (asdf:load-asd (merge-pathnames "../clrust.asd" (or *load-truename* *default-pathname-defaults*)))
 (handler-bind ((warning #'muffle-warning))
   (asdf:load-system :clrust))
@@ -536,6 +537,378 @@ NIL when there is no rustc to ask."
 (check "unbound, it is this process's own command line"
        (rust:eval "std::env::args().count()")
        (length sb-ext:*posix-argv*))
+
+;;; ------------------------------------------------------------------
+;;; What is asked of the standard library and cannot be answered
+
+(check "size_of says so for an enum with fields, rather than guess"
+       (compile-error "enum Signal { Flag(u8), Lamp { on: bool } }
+                       fn signal_bytes() -> usize { std::mem::size_of::<Signal>() }")
+       "error: `size_of` is not known for `Signal`: nothing here is laid out in memory the way rustc would do it, and what it would make of this type is not worked out")
+(check "... for a closure, whose size is what it captured"
+       (and (search "`size_of_val` is not known for `fn(i32) -> i32`"
+                    (compile-error "fn closure_bytes() -> usize { let twice = |x: i32| x * 2; std::mem::size_of_val(&twice) }"))
+            t))
+(check "... and for a struct that is #[repr(packed)]"
+       (and (search "`align_of` is not known for `Tight`"
+                    (compile-error "#[repr(C, packed)] struct Tight { a: u8, b: u32 }
+                                    fn tight() -> usize { std::mem::align_of::<Tight>() }"))
+            t))
+(check "size_of of nothing in particular"
+       (compile-error "fn no_bytes() -> usize { std::mem::size_of() }")
+       "error: type annotations needed: `size_of` of what? Write `size_of::<T>()`")
+(check "a size is a constant in the Lisp that is made"
+       (let ((rust:*crate-package* (find-package :clrust-interop-test)))
+         (and (search "(progn pair 16)"
+                      (with-output-to-string (out)
+                        (rust:expand "fn pair_bytes(pair: &(u64, u8)) -> usize { std::mem::size_of_val(pair) }"
+                                     :stream out)))
+              t)))
+
+;;; ------------------------------------------------------------------
+;;; Files and streams: a Rust File is a Lisp stream, and a Lisp stream is
+;;; something Rust can read from and write to
+
+(rust:rust "
+use std::fs::{self, File};
+use std::io::{self, BufRead, Read, Write};
+use std::path::Path;
+
+fn hail(out: &mut dyn Write, name: &str) -> io::Result<()> {
+    writeln!(out, \"ahoy, {}!\", name.to_uppercase())
+}
+
+fn ruled(mut out: impl Write, width: usize) -> io::Result<usize> {
+    out.write_all(\"~\".repeat(width).as_bytes())?;
+    out.write(b\"\\n\")
+}
+
+fn longest_line(input: impl BufRead) -> String {
+    input.lines().map(|l| l.unwrap()).max_by_key(|l| l.chars().count()).unwrap_or_default()
+}
+
+fn byte_sum(mut input: impl Read) -> u32 {
+    let mut bytes = Vec::new();
+    input.read_to_end(&mut bytes).unwrap();
+    bytes.iter().map(|b| *b as u32).sum()
+}
+
+fn start_log(path: &Path) -> io::Result<File> {
+    let mut log = File::create(path)?;
+    writeln!(log, \"log opened\")?;
+    Ok(log)
+}
+
+fn reopen(path: &Path) -> io::Result<File> { File::open(path) }
+fn size_of_file(path: &Path) -> io::Result<u64> { Ok(fs::metadata(path)?.len()) }
+fn third_byte(file: &mut File) -> u8 { let mut b = [0u8; 3]; file.read_exact(&mut b).unwrap(); b[2] }
+
+fn announce(n: u32) {
+    println!(\"by println: {}\", n);
+    io::stdout().write_all(b\"by write_all\\n\").unwrap();
+    let mut out = io::stdout().lock();
+    writeln!(out, \"by writeln: {}\", n + 1).unwrap();
+}
+
+fn grumble() { writeln!(io::stderr(), \"a grumble\").unwrap(); eprintln!(\"and another\"); }
+fn ask() -> String { let mut line = String::new(); io::stdin().read_line(&mut line).unwrap(); line.trim().to_string() }
+fn lost() -> io::Error { File::open(\"/no/such/place/at.all\").unwrap_err() }
+
+fn raw_line(mut input: impl BufRead) -> String {
+    let mut line = String::new();
+    let n = input.read_line(&mut line).unwrap();
+    format!(\"{}:{:?}\", n, line)
+}
+
+// the two bytes of one character, in two writes
+fn in_halves(out: &mut dyn Write) -> io::Result<()> {
+    let bytes = \"é!\".as_bytes();
+    out.write_all(&bytes[..1])?;
+    out.write_all(&bytes[1..])
+}
+
+// more files than may be open at once, none of them kept
+fn open_many(path: &Path, times: usize) -> io::Result<usize> {
+    let mut total = 0;
+    for _ in 0..times {
+        let mut file = File::open(path)?;
+        let mut first = [0u8; 3];
+        file.read_exact(&mut first)?;
+        total += first.len();
+    }
+    Ok(total)
+}
+fn kind_of(e: &io::Error) -> io::ErrorKind { e.kind() }
+fn swap_in(slot: &mut File, other: File) { *slot = other; }
+fn shown(file: &File) -> String { format!(\"{:?}\", file) }
+fn try_read(file: &mut File) -> io::Result<usize> { let mut four = [0u8; 4]; file.read(&mut four) }
+fn some_bytes(mut input: impl Read) -> io::Result<usize> { let mut eight = [0u8; 8]; input.read(&mut eight) }
+fn length_of(file: &File) -> io::Result<u64> { Ok(file.metadata()?.len()) }
+fn duplicate(from: &Path, to: &Path) -> io::Result<u64> { fs::copy(from, to) }
+
+fn line_kinds(input: impl BufRead) -> Vec<String> {
+    input.lines().map(|line| match line {
+        Ok(text) => text,
+        Err(e) => format!(\"<{:?}>\", e.kind()),
+    }).collect()
+}
+
+fn open_and_read(path: &Path) -> io::Result<Vec<u8>> {
+    let mut file = File::open(path)?;
+    let mut four = [0u8; 4];
+    let n = file.read(&mut four)?;
+    Ok(four[..n].to_vec())
+}
+
+fn temp() -> String { std::env::temp_dir().display().to_string() }
+")
+
+;; Lisp streams of the test's own: one that gives a byte at a time and never
+;; has another ready, and one that fails
+(defclass trickle (sb-gray:fundamental-binary-input-stream)
+  ((left :initarg :left :accessor trickle-left)))
+(defmethod stream-element-type ((stream trickle)) '(unsigned-byte 8))
+(defmethod sb-gray:stream-read-byte ((stream trickle))
+  (if (trickle-left stream) (pop (trickle-left stream)) :eof))
+(defmethod sb-gray:stream-listen ((stream trickle)) nil)
+
+(define-condition soaked (stream-error) ()
+  (:report (lambda (condition stream)
+             (declare (ignore condition))
+             (write-string "the paper is soaked through" stream))))
+(defclass sodden (sb-gray:fundamental-binary-input-stream) ())
+(defmethod stream-element-type ((stream sodden)) '(unsigned-byte 8))
+(defmethod sb-gray:stream-read-byte ((stream sodden)) (error 'soaked :stream stream))
+
+;; and one that ends by signalling that it has, where most just say so
+(defclass abrupt (sb-gray:fundamental-binary-input-stream) ())
+(defmethod stream-element-type ((stream abrupt)) '(unsigned-byte 8))
+(defmethod sb-gray:stream-read-byte ((stream abrupt)) (error 'end-of-file :stream stream))
+
+(defun write-octets-to (path &rest octets)
+  (with-open-file (out path :direction :output :element-type '(unsigned-byte 8)
+                            :if-exists :supersede)
+    (write-sequence octets out)))
+
+(defvar *scratch*
+  (let ((dir (merge-pathnames (format nil "clrust-interop-~36R/" (random (expt 36 8) (make-random-state t)))
+                              (uiop:temporary-directory))))
+    (ensure-directories-exist dir)
+    dir))
+(defun scratch (name) (merge-pathnames name *scratch*))
+
+(check "Rust writes to a Lisp string stream"
+       (with-output-to-string (out) (hail out "bosun"))
+       (format nil "ahoy, BOSUN!~%"))
+(check "... and answers Ok(()) as it would to Rust"
+       (let ((result (hail (make-broadcast-stream) "nobody")))
+         (list (rust:ok-p result) (rust:ok-value result)))
+       '(t nil))
+(check "a Lisp stream handed over as an `impl Write`"
+       (let (count)
+         (list (with-output-to-string (out) (setf count (rust:ok-value (ruled out 5))))
+               count))
+       (list (format nil "~~~~~~~~~~~%") 1))
+(check "text that is not ASCII goes out as the characters it is"
+       (with-output-to-string (out) (hail out "søren"))
+       (format nil "ahoy, SØREN!~%"))
+(check "Rust reads lines from a Lisp string stream"
+       (with-input-from-string (in (format nil "brig~%schooner~%yawl~%"))
+         (longest-line in))
+       "schooner")
+(check "... and bytes, which are the UTF-8 of its characters"
+       (with-input-from-string (in "aé") (byte-sum in))
+       (+ 97 #xc3 #xa9))
+(check "a Rust File is a Lisp stream"
+       (let ((log (rust:ok-value (start-log (scratch "ship.log")))))
+         (unwind-protect
+              (list (streamp log) (open-stream-p log)
+                    (progn (write-line "written by Lisp" log) (finish-output log) t))
+           (close log)))
+       '(t t t))
+(check "... which Lisp and Rust both wrote to"
+       (with-open-file (in (scratch "ship.log")) (list (read-line in) (read-line in)))
+       '("log opened" "written by Lisp"))
+(check "a Lisp pathname is a Path" (rust:ok-value (size-of-file (scratch "ship.log"))) 27)
+(check "... and so is a string" (rust:ok-value (size-of-file (namestring (scratch "ship.log")))) 27)
+(check "Lisp reads from a File that Rust opened"
+       (let ((file (rust:ok-value (reopen (scratch "ship.log")))))
+         (unwind-protect (list (read-line file) (read-char file))
+           (close file)))
+       '("log opened" #\w))
+(check "Rust reads from a file that Lisp opened"
+       (with-open-file (in (scratch "ship.log") :element-type '(unsigned-byte 8))
+         (third-byte in))
+       (char-code #\g))
+(check "... as bytes or as characters"
+       (with-open-file (in (scratch "ship.log")) (third-byte in))
+       (char-code #\g))
+(check "Rust writes to a file that Lisp opened"
+       (progn (with-open-file (out (scratch "hail.txt") :direction :output)
+                (hail out "mate"))
+              (with-open-file (in (scratch "hail.txt")) (read-line in)))
+       "ahoy, MATE!")
+(check "what Rust prints, however it prints it, goes to *standard-output*"
+       (with-output-to-string (*standard-output*) (announce 7))
+       (format nil "by println: 7~%by write_all~%by writeln: 8~%"))
+(check "... and what it grumbles, to *error-output*"
+       (with-output-to-string (*error-output*) (grumble))
+       (format nil "a grumble~%and another~%"))
+(check "a line read from a stream of characters has its newline, and its length in bytes"
+       (with-input-from-string (in (format nil "brig~%é~%yawl"))
+         (list (raw-line in) (raw-line in) (raw-line in) (raw-line in)))
+       '("5:\"brig\\n\"" "3:\"é\\n\"" "4:\"yawl\"" "0:\"\""))
+(check "bytes that make up a character between them reach a stream of characters as that character"
+       (with-output-to-string (out) (in-halves out))
+       "é!")
+(check "a File that the program has let go of is closed when the descriptors run out"
+       (let ((limit (sb-alien:make-alien sb-alien:unsigned-long 2))
+             (nofile #+darwin 8 #-darwin 7))
+         (macrolet ((rlimit (name)
+                      `(sb-alien:alien-funcall
+                        (sb-alien:extern-alien ,name (function sb-alien:int sb-alien:int
+                                                               (* sb-alien:unsigned-long)))
+                        nofile limit)))
+           (rlimit "getrlimit")
+           (let ((soft (sb-alien:deref limit 0)))
+             (unwind-protect
+                  (progn (setf (sb-alien:deref limit 0) 48)
+                         (rlimit "setrlimit")
+                         (let ((result (open-many (scratch "ship.log") 400)))
+                           (if (rust:ok-p result)
+                               (rust:ok-value result)
+                               (princ-to-string (rust:err-value result)))))
+               (setf (sb-alien:deref limit 0) soft)
+               (rlimit "setrlimit")
+               (sb-alien:free-alien limit)))))
+       1200)
+(check "a File is the stream itself, so another cannot be put in its place through a `&mut`"
+       (let ((one (rust:ok-value (reopen (scratch "ship.log"))))
+             (other (rust:ok-value (reopen (scratch "ship.log")))))
+         (unwind-protect (swap-in one other)
+           (close one)
+           (close other)))
+       '(:signaled simple-error
+         "A File cannot be replaced through a `&mut` to it: assign to the variable that holds it instead."))
+(check "a Lisp stream that stands in for a File shows as the stream it is"
+       (with-input-from-string (in "x")
+         (let ((text (shown in)))
+           (list (string= text (format nil "File { stream: ~S }" (princ-to-string in)))
+                 (search "STRING-INPUT-STREAM" text))))
+       '(t 18))
+(check "a File that Lisp has closed fails as a bad descriptor does"
+       (let ((file (rust:ok-value (reopen (scratch "ship.log")))))
+         (close file)
+         (let ((result (try-read file)))
+           (list (rust:err-p result) (princ-to-string (rust:err-value result)))))
+       '(t "Bad file descriptor (os error 9)"))
+(check "a Lisp stream with no descriptor cannot say how long its file is"
+       (with-input-from-string (in "x")
+         (let ((result (length-of in)))
+           (list (rust:err-p result) (kind-of (rust:err-value result))
+                 (and (search "is a Lisp stream with no file descriptor"
+                              (princ-to-string (rust:err-value result)))
+                      t))))
+       '(t :unsupported t))
+(check "one read takes what a stream has ready, and does not wait for more"
+       (let ((slow (make-instance 'trickle :left (list 104 111 121))))
+         (list (rust:ok-value (some-bytes slow)) (rust:ok-value (some-bytes slow))
+               (rust:ok-value (some-bytes slow)) (rust:ok-value (some-bytes slow))))
+       '(1 1 1 0))
+(check "... and all of what is ready, as far as there is room"
+       (with-input-from-string (in "a dozen bytes") (rust:ok-value (some-bytes in)))
+       8)
+(check "what a Lisp stream signals comes back as an Err of its own words"
+       (let ((result (some-bytes (make-instance 'sodden))))
+         (list (rust:err-p result) (kind-of (rust:err-value result))
+               (princ-to-string (rust:err-value result))))
+       '(t :other "the paper is soaked through"))
+(check "a Lisp stream that signals its end reads as cut short"
+       (let ((result (some-bytes (make-instance 'abrupt))))
+         (list (rust:err-p result) (kind-of (rust:err-value result))
+               (princ-to-string (rust:err-value result))))
+       '(t :unexpected-eof "failed to fill whole buffer"))
+(check "bytes that are no text, in a Lisp stream of characters, are an Err to whoever reads them"
+       (progn (write-octets-to (scratch "garbled.txt") 255 104 111 121)
+              (with-open-file (in (scratch "garbled.txt") :external-format :utf-8)
+                (let ((result (some-bytes in)))
+                  (list (rust:err-p result) (kind-of (rust:err-value result))
+                        (princ-to-string (rust:err-value result))))))
+       '(t :invalid-data "stream did not contain valid UTF-8"))
+(check "... and to lines() only the line they are in"
+       (progn (write-octets-to (scratch "garbled.txt") 111 107 10 98 255 100 10 102 105 110 101 10)
+              (with-open-file (in (scratch "garbled.txt") :external-format :utf-8)
+                (line-kinds in)))
+       #("ok" "<InvalidData>" "fine"))
+(check "text that a Lisp stream cannot encode is an Err in Lisp's own words"
+       (with-open-file (out (scratch "plain.txt") :direction :output :external-format :ascii
+                                                   :if-exists :supersede)
+         (let ((result (hail out "søren")))
+           (list (rust:err-p result) (kind-of (rust:err-value result))
+                 (and (search "cannot be encoded" (princ-to-string (rust:err-value result))) t))))
+       '(t :invalid-data t))
+(check "fs::copy gives the copy the permissions of the original"
+       (let ((from (scratch "sealed.txt")) (to (scratch "sealed-too.txt"))
+             (mask (sb-posix:umask #o077)))   ; so that making the copy does not give them by chance
+         (unwind-protect
+              (progn (with-open-file (out from :direction :output) (write-string "wax" out))
+                     (sb-posix:chmod from #o750)
+                     (list (rust:ok-value (duplicate from to))
+                           (logand (sb-posix:stat-mode (sb-posix:stat to)) #o777)
+                           (with-open-file (in to) (read-line in))))
+           (sb-posix:umask mask)))
+       (list 3 #o750 "wax"))
+(check "a File on a pipe gives one read what has arrived, and does not wait for more"
+       (let ((fifo (namestring (scratch "pipe"))))
+         (sb-posix:mkfifo fifo #o600)
+         (let ((writer (sb-posix:open fifo (logior sb-posix:o-rdwr sb-posix:o-nonblock))))
+           (unwind-protect
+                (progn (sb-unix:unix-write writer (coerce #(104 111 121) '(vector (unsigned-byte 8))) 0 3)
+                       (handler-case (sb-ext:with-timeout 10 (rust:ok-value (open-and-read fifo)))
+                         (sb-ext:timeout () :hung)))
+             (sb-posix:close writer))))
+       #(104 111 121))
+(check "env::temp_dir is $TMPDIR when that is set, even to nothing, and else the system's choice"
+       (let ((was (sb-posix:getenv "TMPDIR")))
+         (unwind-protect
+              (list (progn (sb-posix:setenv "TMPDIR" "/odd/place" 1) (temp))
+                    (progn (sb-posix:setenv "TMPDIR" "" 1) (temp))
+                    (progn (sb-posix:unsetenv "TMPDIR") (temp)))
+           (if was (sb-posix:setenv "TMPDIR" was 1) (sb-posix:unsetenv "TMPDIR"))))
+       (list "/odd/place" ""
+             #+darwin (string-right-trim '(#\Newline)
+                                         (uiop:run-program '("getconf" "DARWIN_USER_TEMP_DIR")
+                                                           :output :string))
+             #-darwin "/tmp"))
+(check "stdin is *standard-input*"
+       (with-input-from-string (*standard-input* (format nil "  aye aye  ~%more~%")) (ask))
+       "aye aye")
+(check "an io::Error prints as Rust displays it"
+       (princ-to-string (lost))
+       "No such file or directory (os error 2)")
+(check "... and its kind is a keyword" (kind-of (lost)) :not-found)
+(check "a failure comes back as an Err, not as a Lisp error"
+       (let ((result (reopen (scratch "never-written.txt"))))
+         (list (rust:err-p result) (kind-of (rust:err-value result))))
+       '(t :not-found))
+(check "Read and Write can be implemented for a struct, but not for an enum"
+       (compile-error "use std::io::{self, Write};
+                       enum Valve { Open, Shut }
+                       impl Write for Valve {
+                           fn write(&mut self, buf: &[u8]) -> io::Result<usize> { Ok(buf.len()) }
+                           fn flush(&mut self) -> io::Result<()> { Ok(()) }
+                       }")
+       "error: `Write` can only be implemented for a struct here, not for `Valve`")
+(check "... and BufRead not at all"
+       (compile-error "use std::io::{self, BufRead, Read};
+                       struct Tap;
+                       impl Read for Tap { fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> { Ok(0) } }
+                       impl BufRead for Tap {
+                           fn fill_buf(&mut self) -> io::Result<&[u8]> { Ok(&[]) }
+                           fn consume(&mut self, _amount: usize) {}
+                       }")
+       "error: `BufRead` cannot be implemented here: implement `Read`, and wrap the reader in a `BufReader`")
+(uiop:delete-directory-tree *scratch* :validate (lambda (dir) (search "clrust-interop-" (namestring dir))))
 
 ;;; ------------------------------------------------------------------
 ;;; The API

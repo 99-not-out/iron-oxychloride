@@ -1,0 +1,660 @@
+;;;; builtins-io.lisp -- more of the standard library: paths, and what is done
+;;;; with them. As in builtins.lisp, each method has a signature for the
+;;;; checker and an emitter for codegen; rt-path.lisp is what the code calls.
+
+(in-package :clrust)
+
+;;; ------------------------------------------------------------------
+;;; What does for a path
+;;;
+;;; Rust takes `P: AsRef<Path>` wherever it wants a path, and `S: AsRef<OsStr>`
+;;; where it wants part of one. The same types are both. A parameter written
+;;; (:path-like) here takes any of them, by value or behind references; at run
+;;; time OS-TEXT gets its text.
+
+(defparameter *path-likes* '(:str :string :path :path-buf :os-str :os-string))
+
+(defun require-path-like (node ty)
+  "A value of the type TY is given where a path is wanted."
+  (flet ((verdict ()
+           (let ((inner (peel ty)))
+             (cond ((member inner *path-likes*) t)
+                   ((and (tv-p inner) (eq (tv-kind inner) :any)) nil)
+                   (t (rust-error node "the trait bound `~A: AsRef<Path>` is not satisfied: what is wanted ~
+                                        here is a path, which a `&str`, a `String`, a `Path`, a `PathBuf` ~
+                                        or an `OsStr` will do for"
+                                  (type-string ty)))))))
+    (unless (verdict)
+      (defer (unless (verdict)
+               (rust-error node "type annotations needed: a path is wanted here, and nothing says ~
+                                 what this is"))))))
+
+(defun open-path-likes (params)
+  "PARAMS, the parameters of a built-in function, for when it stands as a
+value, as in `.map(PathBuf::from)`: its type has to say what it takes, so
+anything path-like becomes a type still to be found out, and held to that."
+  (mapcar (lambda (param)
+            (if (equal param '(:path-like))
+                (let ((ty (fresh)))
+                  (defer (require-path-like nil ty))
+                  ty)
+                param))
+          params))
+
+;;; ------------------------------------------------------------------
+;;; x.as_ref()
+;;;
+;;; Which AsRef that is depends on what is wanted of it: `let p: &Path =
+;;; name.as_ref();`. In a generic function it is the bound that says, as in
+;;; `fn open<P: AsRef<Path>>(at: P) { at.as_ref() ... }`; CHECK-FN notes those.
+
+(defvar *view-bounds* nil
+  "While the body of a function is checked: (type . view) for each of its
+type parameters that is bounded by AsRef<View>, TYPE being what the parameter
+stands for, references taken off.")
+
+(defun view-bounds (item)
+  "What the bounds of the fn ITEM say AsRef gives of its type parameters."
+  (let ((found '()))
+    (flet ((note (subject-syn bounds)
+             (dolist (bound bounds)
+               (when (and (eq (car bound) :t-path)
+                          (member (car (last (second bound))) '("AsRef" "Borrow") :test #'string=)
+                          (= (length (third bound)) 1))
+                 (push (cons (peel (resolve (resolve-type subject-syn)))
+                             (resolve (resolve-type (first (third bound)))))
+                       found)))))
+      (loop for (name bounds) in (getf (cdr item) :generics)
+            do (note (list :t-path (list name) nil) bounds))
+      (loop for (subject bounds) in (getf (cdr item) :where)
+            do (note subject bounds)))
+    (nreverse found)))
+
+(defun views-of (ty)
+  "What `.as_ref()` can make of a value of the type TY, each (view . emitter);
+the first is what it makes when nothing says which is wanted."
+  (flet ((same (x) x)
+         (path (x) `(as-fs-path ,x))
+         (text (x) `(os-text ,x))
+         (bytes (x) `(str-bytes ,x)))
+    (case ty
+      ((:str :string) (list (cons :str #'same) (cons :path #'path) (cons :os-str #'same)
+                            (cons '(:slice :u8) #'bytes)))
+      ((:path :path-buf) (list (cons :path #'same) (cons :os-str #'text)))
+      ((:os-str :os-string) (list (cons :os-str #'same) (cons :path #'path))))))
+
+(defun view-method (ty expected)
+  "x.as_ref(), for a value of the type TY."
+  (let* ((views (views-of ty))
+         (x (and expected (prune expected)))
+         (wanted (and (ref-type-p x) (resolve (third x))))
+         (bound (cdr (assoc ty *view-bounds* :test #'equal)))
+         (view (cond ((assoc wanted views :test #'equal) wanted)
+                     ((assoc bound views :test #'equal) bound)
+                     (t (car (first views))))))
+    (and views
+         (make-bm :ref nil (list :ref nil view) (cdr (assoc view views :test #'equal))))))
+
+(defun view-parameter (syn)
+  "For a parameter declared `impl AsRef<T>`: the syntax of T. The function
+itself is handed a `&T`, made where it is called."
+  (and (eq (car syn) :t-dyn)
+       (third syn)
+       (null (cdr (second syn)))
+       (let ((bound (first (second syn))))
+         (and (eq (car bound) :t-path)
+              (string= (car (last (second bound))) "AsRef")
+              (= (length (third bound)) 1)
+              (first (third bound))))))
+
+(defun check-view-argument (arg param)
+  "ARG is passed for a parameter declared `impl AsRef<T>`; PARAM is `&T`."
+  (let* ((actual (check-expr arg))
+         (from (peel actual))
+         (view (resolve (third param))))
+    (if (assoc view (views-of from) :test #'equal)
+        (setf (info arg :coerce) (list :view from view)) ; a String as a &Path, say
+        (coerce-to arg actual param))))
+
+;;; ------------------------------------------------------------------
+;;; Path and PathBuf
+
+(defun path-method (ty name expected)
+  (let ((owned (eq ty :path-buf))
+        (path-ref (list :ref nil :path))
+        (os-ref (list :ref nil :os-str))
+        (like (list '(:path-like))))
+    (flet ((part (fn) (rt :ref nil (list :option os-ref) fn)))
+      (string-case name
+        ("parent" (rt :ref nil (list :option path-ref) 'fs-path-parent))
+        ("file_name" (part 'fs-path-file-name))
+        ("file_stem" (part 'fs-path-file-stem))
+        ("extension" (part 'fs-path-extension))
+        (("is_absolute" "has_root") (rt :ref nil :bool 'fs-path-absolute-p))
+        ("is_relative" (builtin :ref nil :bool (p) `(not (fs-path-absolute-p ,p))))
+        ("join" (rt :ref like :path-buf 'fs-path-join))
+        ("with_file_name" (rt :ref like :path-buf 'fs-path-with-file-name))
+        ("with_extension" (rt :ref like :path-buf 'fs-path-with-extension))
+        ("starts_with" (rt :ref like :bool 'fs-path-starts-with))
+        ("ends_with" (rt :ref like :bool 'fs-path-ends-with))
+        ("strip_prefix" (rt :ref like (list :result path-ref :strip-prefix-error) 'fs-path-strip-prefix))
+        ("iter" (rt :ref nil (list :iter os-ref) 'fs-path-iter))
+        ("ancestors" (rt :ref nil (list :iter path-ref) 'fs-path-ancestors))
+        ("display" (builtin :ref nil :path-display (p) p))
+        ("to_str" (builtin :ref nil (list :option (str-ref)) (p) `(some (os-text ,p))))
+        ;; (a Cow<str> in Rust; every path here is text, so there is nothing to lose)
+        ("to_string_lossy" (builtin :ref nil :string (p) `(to-string (os-text ,p))))
+        ("as_os_str" (builtin :ref nil os-ref (p) `(os-text ,p)))
+        (("to_path_buf" "to_owned") (rt :ref nil :path-buf 'fs-path-from))
+        ;; a `&Path` is Copy: cloning one makes no PathBuf
+        ("clone" (if owned
+                     (rt :ref nil :path-buf 'fs-path-from)
+                     (builtin :ref nil path-ref (p) p)))
+        (("as_ref" "borrow") (view-method ty expected))
+        ("as_path" (and owned (builtin :ref nil path-ref (p) p)))
+        ("into_os_string" (and owned (builtin :value nil :os-string (p) `(to-string (os-text ,p)))))
+        ("push" (and owned (rt :mut like :unit 'fs-path-push)))
+        ("pop" (and owned (rt :mut nil :bool 'fs-path-pop)))
+        ("set_file_name" (and owned (rt :mut like :unit 'fs-path-set-file-name)))
+        ("set_extension" (and owned (rt :mut like :bool 'fs-path-set-extension)))
+        ("clear" (and owned (builtin :mut nil :unit (p) `(progn (setf (fs-path-text ,p) "") nil))))))))
+
+;;; ------------------------------------------------------------------
+;;; OsStr and OsString: text, as a str and a String are
+
+(defun os-str-method (ty name expected)
+  (let ((owned (eq ty :os-string))
+        (os-ref (list :ref nil :os-str)))
+    (string-case name
+      ("len" (rt :ref nil :usize 'str-len))
+      ("is_empty" (builtin :ref nil :bool (s) `(zerop (length ,s))))
+      ("to_str" (builtin :ref nil (list :option (str-ref)) (s) `(some ,s)))
+      ("to_string_lossy" (rt :ref nil :string 'to-string))
+      (("to_os_string" "to_owned") (rt :ref nil :os-string 'to-string))
+      ("clone" (if owned
+                   (rt :ref nil :os-string 'to-string)
+                   (builtin :ref nil os-ref (s) s)))
+      (("as_ref" "borrow") (view-method ty expected))
+      ("as_os_str" (and owned (builtin :ref nil os-ref (s) s)))
+      ("into_string" (and owned (builtin :value nil (list :result :string :os-string) (s) `(ok ,s))))
+      ("push" (and owned (builtin :mut (list '(:path-like)) :unit (s more) `(push-str ,s (os-text ,more)))))
+      ("clear" (and owned (builtin :mut nil :unit (s) `(progn (setf (fill-pointer ,s) 0) nil))))
+      ("eq_ignore_ascii_case"
+       (builtin :ref (list '(:path-like)) :bool (a b) `(string-equal ,a (os-text ,b)))))))
+
+;;; ------------------------------------------------------------------
+;;; std::io: what is read from, and what is written to
+;;;
+;;; At run time a reader is a Lisp stream (a File, stdin), a BYTE-READER (a
+;;; Cursor, or bytes handed over to be read), or a locative to a `&[u8]`,
+;;; which reading moves along. A writer is a Lisp stream, a Vec<u8>, or a
+;;; BYTE-READER around one. A BufReader or a BufWriter is the very thing it
+;;; was made around: nothing is held back here, so there is nothing to buffer.
+;;; A `dyn Read` is likewise the reader itself. rt-io.lisp does the reading.
+
+(defun io-result-type (ty) (list :result ty :io-error))
+
+(defun byte-type-p (ty) (eq (prune ty) :u8))
+
+(defun settle-bytes (ty)
+  "A value of the type TY is about to be read from or written to. Whatever
+it holds that is not known yet is bytes: the Vec::new() of
+BufWriter::new(Vec::new()) is a Vec<u8>. Returns TY."
+  (let ((inner (prune ty)))
+    (case (type-head inner)
+      ((:vec :slice :array)
+       (let ((element (prune (second inner))))
+         (when (tv-p element) (unify element :u8))))
+      (:ref (settle-bytes (third inner)))
+      ((:box :std) (settle-bytes (car (last inner))))))
+  ty)
+
+(defun bytes-type-p (ty)
+  "Does a value of the type TY, references aside, hold bytes: a Vec<u8>, a
+[u8], a [u8; N]?"
+  (let ((ty (peel ty)))
+    (and (member (type-head ty) '(:vec :slice :array))
+         (byte-type-p (second ty)))))
+
+(defun byte-slice-ref-p (ty)
+  "Is TY `&[u8]`? Rust reads from one by moving it along."
+  (let ((ty (prune ty)))
+    (and (ref-type-p ty)
+         (not (second ty))
+         (eq (type-head (prune (third ty))) :slice)
+         (byte-type-p (second (prune (third ty)))))))
+
+(defparameter *io-traits* '("Read" "BufRead" "Write"))
+
+(defun io-traits-of (ty)
+  "Which of Read, BufRead and Write the type TY implements: their names."
+  (let ((ty (prune ty)))
+    (cond ((eq ty :file) '("Read" "Write"))
+          ((eq ty :stdin) '("Read"))
+          ((eq ty :stdin-lock) '("Read" "BufRead"))
+          ((member ty '(:stdout :stderr :stdout-lock :stderr-lock)) '("Write"))
+          ((atom ty) nil)
+          (t (case (car ty)
+               (:std (let ((inner (prune (third ty))))
+                       (ecase (second ty)
+                         (buf-reader '("Read" "BufRead"))
+                         (buf-writer '("Write"))
+                         (cursor (append (and (or (bytes-type-p inner)
+                                                  (member (peel inner) '(:str :string)))
+                                              '("Read" "BufRead"))
+                                         ;; a Cursor writes into a Vec<u8>, its own or one lent to it
+                                         (and (eq (type-head (peel inner)) :vec)
+                                              (or (not (ref-type-p inner)) (second inner))
+                                              (byte-type-p (second (peel inner)))
+                                              '("Write")))))))
+               (:vec (and (byte-type-p (second ty)) '("Write")))
+               (:ref (cond ((second ty) (io-traits-of (third ty))) ; a `&mut R` reads as R does
+                           ((byte-slice-ref-p ty) '("Read" "BufRead"))
+                           ;; `impl Read for &File`, `impl Write for &Stdout`
+                           ((shared-handle-p ty) (io-traits-of (third ty)))))
+               (:box (io-traits-of (second ty)))
+               (:dyn (let ((closure (trait-closure (second ty))))
+                       (loop for name in *io-traits*
+                             when (member (std-trait name) closure) collect name)))
+               ;; a struct of the program's own, with an `impl Read for` it
+               (:adt (and (struct-type-p ty)
+                          (loop for name in *io-traits*
+                                when (trait-impls-for (std-trait name) ty) collect name)))
+               (t nil))))))
+
+(defun io-object-type-p (ty)
+  "Is TY a `dyn Read`, a `dyn Write` or the like: a trait object that is, at
+run time, the reader or the writer itself?"
+  (let ((ty (prune ty)))
+    (and (eq (type-head ty) :dyn)
+         (every (lambda (sym)
+                  (let ((trait (get sym 'trait)))
+                    (and trait (trait-std trait)
+                         (member (trait-name trait) *io-traits* :test #'string=))))
+                (second ty)))))
+
+(defun io-object-form (form actual node)
+  "FORM computes NODE's value, of the type ACTUAL, which is to be read from
+or written to. Bytes handed over to be read need their place in them kept;
+anything else is ready as it is."
+  (if (and (byte-slice-ref-p actual)
+           (not (locative-ref-p (ty-of node)))) ; a `&mut &[u8]` keeps its place itself
+      `(make-byte-reader ,form)
+      form))
+
+(defun require-io (node ty trait)
+  "A value of the type TY is given where TRAIT, Read or Write, is wanted."
+  (flet ((verdict ()
+           (cond ((member trait (io-traits-of ty) :test #'string=) t)
+                 ((type-vars-in ty) nil)
+                 (t (rust-error node "the trait bound `~A: ~A` is not satisfied~@[: ~A~]"
+                                (type-string ty) trait
+                                (let ((inner (prune ty)))
+                                  (and (ref-type-p inner) (not (second inner))
+                                       (io-traits-of (list :ref t (third inner)))
+                                       "it is read from and written to through a `&mut`")))))))
+    (unless (verdict)
+      (defer (unless (verdict)
+               (rust-error node "type annotations needed: something to ~:[write to~;read from~] is ~
+                                 wanted here, and nothing says what this is"
+                           (string= trait "Read")))))))
+
+(defun check-io-argument (arg param)
+  "ARG is passed where a reader or a writer is taken by value: PARAM is
+\(:reader T) or (:writer T), T being the type it turns out to have."
+  (let ((actual (settle-bytes (check-expr arg))))
+    (must-unify arg (second param) actual)
+    (require-io arg actual (if (eq (car param) :reader) "Read" "Write"))
+    (when (byte-slice-ref-p actual)
+      (setf (info arg :coerce) (list :io actual)))))
+
+(defun require-bytes-like (node ty)
+  "A value of the type TY is given where `impl AsRef<[u8]>` is wanted: what
+fs::write is to put in the file."
+  (settle-bytes (peel ty))
+  (flet ((verdict ()
+           (let ((inner (peel ty)))
+             (cond ((or (member inner '(:str :string)) (bytes-type-p inner)) t)
+                   ((type-vars-in inner) nil)
+                   (t (rust-error node "the trait bound `~A: AsRef<[u8]>` is not satisfied: what is ~
+                                        wanted here is text or bytes"
+                                  (type-string ty)))))))
+    (unless (verdict)
+      (defer (unless (verdict)
+               (rust-error node "type annotations needed: text or bytes are wanted here, and ~
+                                 nothing says what this is"))))))
+
+(defun check-error-payload (arg)
+  "ARG is what an io::Error is made from: a message, or another error."
+  (let* ((actual (check-expr arg))
+         (boxed (list :box (trait-object-type (std-trait "Error"))))
+         (conversion (find-conversion actual boxed)))
+    (unless conversion
+      (rust-error arg "the trait bound `~A: Into<Box<dyn Error + Send + Sync>>` is not satisfied: ~
+                       an `io::Error` is made from a message or from another error"
+                  (type-string actual)))
+    (setf (info arg :coerce) (list :into conversion boxed))))
+
+;;; Methods. SELF is the type of the receiver they were found for.
+
+(defun reader-method (name self)
+  "A method of Read."
+  (let ((buffer (list :ref t (list :slice :u8))))
+    (string-case name
+      ("read" (rt :mut (list buffer) (io-result-type :usize) 'io-read))
+      ("read_exact" (rt :mut (list buffer) (io-result-type :unit) 'io-read-exact))
+      ("read_to_end" (rt :mut (list (list :ref t (list :vec :u8))) (io-result-type :usize)
+                         'io-read-to-end))
+      ("read_to_string" (rt :mut (list (list :ref t :string)) (io-result-type :usize)
+                            'io-read-to-string))
+      ("bytes" (rt :value nil (list :iter (io-result-type :u8)) 'io-bytes))
+      ("by_ref" (builtin :mut nil (list :ref t self) (r) r)))))
+
+(defun buf-reader-method (name)
+  "A method of BufRead."
+  (string-case name
+    ("read_line" (rt :mut (list (list :ref t :string)) (io-result-type :usize) 'io-read-line))
+    ("lines" (rt :value nil (list :iter (io-result-type :string)) 'io-lines))
+    ("read_until" (rt :mut (list :u8 (list :ref t (list :vec :u8))) (io-result-type :usize)
+                      'io-read-until))
+    ("split" (rt :value (list :u8) (list :iter (io-result-type (list :vec :u8))) 'io-split))))
+
+(defun writer-method (name self)
+  "A method of Write."
+  (let ((bytes (list :ref nil (list :slice :u8))))
+    (string-case name
+      ("write" (rt :mut (list bytes) (io-result-type :usize) 'io-write))
+      ("write_all" (rt :mut (list bytes) (io-result-type :unit) 'io-write-all))
+      ("flush" (rt :mut nil (io-result-type :unit) 'io-flush))
+      ("by_ref" (builtin :mut nil (list :ref t self) (w) w)))))
+
+(defun io-trait-method (ty name)
+  "The method NAME that Read, BufRead or Write gives the type TY."
+  (let ((traits (io-traits-of ty)))
+    (flet ((has (trait) (member trait traits :test #'string=)))
+      (or (and (has "Read") (reader-method name ty))
+          (and (has "BufRead") (buf-reader-method name))
+          (and (has "Write") (writer-method name ty))))))
+
+(defun own-io-method (ty name)
+  "The method NAME that Read or Write provides for TY, a struct of the
+program's own that implements the trait: read_to_string, write_all and so
+on, which rt-io.lisp does by calling the struct's `read` or `write`. What
+the impl itself defines is found as any trait method is."
+  (let ((traits (io-traits-of ty)))
+    (and traits
+         (notany (lambda (trait)
+                   (cl:some (lambda (impl) (gethash name (timpl-methods impl)))
+                            (trait-impls-for (std-trait trait) ty)))
+                 traits)
+         (io-trait-method ty name))))
+
+(defun slice-reader-method (ty name)
+  "`impl Read for &[u8]`. What is read is left behind, so a method that
+takes `&mut self` takes a `&mut &[u8]`: a locative, to where the slice is
+kept. One that takes the reader whole is given its bytes."
+  (let* ((inner (prune (third ty)))
+         (method (and (not (second ty))
+                      (eq (type-head inner) :slice)
+                      (or (reader-method name ty) (buf-reader-method name))
+                      ;; (a slice's own `split` is another thing altogether)
+                      (not (vec-method inner name))
+                      (byte-slice-ref-p (settle-bytes ty))
+                      (io-trait-method ty name))))
+    (cond ((null method) nil)
+          ((eq (bm-self method) :value)
+           (make-bm :value (bm-params method) (bm-ret method)
+                    (lambda (bytes &rest arguments)
+                      (apply (bm-emit method) `(make-byte-reader ,bytes) arguments))))
+          (t method))))
+
+(defun shared-handle-method (ty name)
+  "`impl Read for &File`, `impl Write for &File` and the like. It is the
+reference that such a method borrows mutably, and the File that it uses."
+  (and (shared-handle-p ty) (io-trait-method ty name)))
+
+(defun vec-writer-method (ty name)
+  "`impl Write for Vec<u8>`: what is written goes on the end."
+  (and (eq (car ty) :vec)
+       (member name '("write" "write_all" "flush") :test #'string=)
+       (byte-type-p (second (settle-bytes ty)))
+       (writer-method name ty)))
+
+(defun std-generic-method (ty name)
+  "The method NAME of a BufReader<R>, a BufWriter<W> or a Cursor<T>."
+  (destructuring-bind (kind inner) (cdr (settle-bytes ty))
+    (let ((inner (prune inner)))
+      (flet ((whole (form-of)
+               ;; what it was made around, which a BufReader of bytes no longer has
+               (and (not (byte-slice-ref-p inner))
+                    (string-case name
+                      ("get_ref" (make-bm :ref nil (list :ref nil inner) form-of))
+                      ("get_mut" (and (container-type-p inner)
+                                      (make-bm :mut nil (list :ref t inner) form-of)))
+                      ("into_inner"
+                       (if (eq kind 'buf-writer)
+                           ;; (in Rust the error is an IntoInnerError, which holds the writer)
+                           (make-bm :value nil (io-result-type inner)
+                                    (lambda (w) `(ok ,(funcall form-of w))))
+                           (make-bm :value nil inner form-of)))))))
+        (or (ecase kind
+              (buf-reader (whole (lambda (r) `(reader-inner ,r))))
+              (buf-writer (whole #'identity))
+              (cursor
+               (or (whole (lambda (c) `(cursor-inner ,c)))
+                   (string-case name
+                     ("position" (builtin :ref nil :u64 (c) `(byte-reader-pos ,c)))
+                     ("set_position" (builtin :mut (list :u64) :unit (c to)
+                                       `(progn (setf (byte-reader-pos ,c) ,to) nil)))))))
+            (io-trait-method ty name))))))
+
+(defun io-error-method (name)
+  (string-case name
+    ("kind" (rt :ref nil (list :adt 'error-kind) 'io-error-kind))
+    ("raw_os_error" (rt :ref nil (list :option :i32) 'io-error-raw-os-error))))
+
+(defun open-options-method (name)
+  (flet ((flag (accessor)
+           ;; each gives the options back, to say more of: `.read(true).open(path)`
+           (make-bm :mut (list :bool) (list :ref t :open-options)
+                    (lambda (o on) `(let ((o ,o)) (setf (,accessor o) ,on) o)))))
+    (string-case name
+      ("read" (flag 'open-options-read))
+      ("write" (flag 'open-options-write))
+      ("append" (flag 'open-options-append))
+      ("truncate" (flag 'open-options-truncate))
+      ("create" (flag 'open-options-create))
+      ("create_new" (flag 'open-options-create-new))
+      ("open" (rt :ref (list '(:path-like)) (io-result-type :file) 'open-options-open)))))
+
+(defun file-type-test (name of)
+  "is_file, is_dir or is_symlink, asked of the form that OF makes of the receiver."
+  (let ((test (string-case name
+                ("is_file" 'file-type-file-p)
+                ("is_dir" 'file-type-dir-p)
+                ("is_symlink" 'file-type-symlink-p))))
+    (and test (make-bm :ref nil :bool (lambda (x) `(,test ,(funcall of x)))))))
+
+(defun metadata-method (name)
+  (or (file-type-test name (lambda (m) `(fs-meta-file-type ,m)))
+      (string-case name
+        ("len" (rt :ref nil :u64 'fs-meta-size))
+        ("file_type" (rt :ref nil :file-type 'fs-meta-file-type)))))
+
+(defun dir-entry-method (name)
+  (string-case name
+    ("path" (rt :ref nil :path-buf 'dir-entry-path))
+    ("file_name" (builtin :ref nil :os-string (e) `(to-string (dir-entry-name ,e))))
+    ;; (neither follows a symbolic link: an entry that is one says so)
+    ("metadata" (builtin :ref nil (io-result-type :metadata) (e)
+                  `(fs-symlink-metadata (dir-entry-path ,e))))
+    ("file_type" (builtin :ref nil (io-result-type :file-type) (e)
+                   `(fs-file-type (dir-entry-path ,e))))))
+
+(defun path-disk-method (name)
+  "What a Path can find out from the disk."
+  (let ((entries (list :iter (io-result-type :dir-entry))))
+    (flet ((test (function) (make-bm :ref nil :bool (lambda (p) `(path-type-p ,p #',function)))))
+      (string-case name
+        ("exists" (rt :ref nil :bool 'path-exists-p))
+        ("is_file" (test 'file-type-file-p))
+        ("is_dir" (test 'file-type-dir-p))
+        ("is_symlink" (builtin :ref nil :bool (p) `(path-type-p ,p #'file-type-symlink-p nil)))
+        ("try_exists" (rt :ref nil (io-result-type :bool) 'fs-exists))
+        ("metadata" (rt :ref nil (io-result-type :metadata) 'fs-metadata))
+        ("symlink_metadata" (rt :ref nil (io-result-type :metadata) 'fs-symlink-metadata))
+        ("read_dir" (rt :ref nil (io-result-type entries) 'fs-read-dir))
+        ("canonicalize" (rt :ref nil (io-result-type :path-buf) 'fs-canonicalize))
+        ("read_link" (rt :ref nil (io-result-type :path-buf) 'fs-read-link))))))
+
+(defun io-iterator-type (name module arity)
+  "The standard library's own names for what reading yields: io::Lines<B>,
+fs::ReadDir. ARITY checks how many type arguments were written."
+  (flet ((yields (ty n) (funcall arity n) (list :iter (io-result-type ty))))
+    (if (equal module "io")
+        (string-case name
+          ("Lines" (yields :string 1))
+          ("Split" (yields (list :vec :u8) 1))
+          ("Bytes" (yields :u8 1)))
+        (string-case name
+          ("ReadDir" (yields :dir-entry 0))))))
+
+;;; ------------------------------------------------------------------
+;;; Dispatch: see FIND-BUILTIN-METHOD and BUILTIN-FN-AT
+
+(defun io-method (ty name expected)
+  "The method NAME of TY, one of the standard library's types that are a
+keyword here."
+  (case ty
+    ((:path :path-buf) (or (path-method ty name expected) (path-disk-method name)))
+    ((:os-str :os-string) (os-str-method ty name expected))
+    (:io-error (io-error-method name))
+    (:open-options (open-options-method name))
+    (:metadata (metadata-method name))
+    (:file-type (file-type-test name #'identity))
+    (:dir-entry (dir-entry-method name))
+    (:utf8-error (string-case name
+                   ("valid_up_to" (rt :ref nil :usize 'utf8-error-valid-up-to))
+                   ("error_len" (builtin :ref nil (list :option :usize) (e)
+                                  `(option-of (utf8-error-error-len ,e))))))
+    (:from-utf8-error (string-case name
+                        ("utf8_error" (builtin :ref nil :utf8-error (e) e))
+                        ("as_bytes" (rt :ref nil (list :ref nil (list :slice :u8)) 'utf8-error-bytes))
+                        ("into_bytes" (rt :value nil (list :vec :u8) 'utf8-error-bytes))))
+    (t (or (case ty
+             (:file (string-case name
+                      ("metadata" (rt :ref nil (io-result-type :metadata) 'file-metadata))
+                      ("set_len" (rt :ref (list :u64) (io-result-type :unit) 'file-set-len))
+                      (("sync_all" "sync_data") (rt :ref nil (io-result-type :unit) 'file-sync))))
+             (:stdin (string-case name
+                       ;; Stdin locks itself for these, so `&self` will do
+                       ("read_line" (rt :ref (list (list :ref t :string)) (io-result-type :usize)
+                                        'io-read-line))
+                       ("lines" (rt :value nil (list :iter (io-result-type :string)) 'io-lines))
+                       ("lock" (builtin :ref nil :stdin-lock (s) s))))
+             (:stdout (and (string= name "lock") (builtin :ref nil :stdout-lock (s) s)))
+             (:stderr (and (string= name "lock") (builtin :ref nil :stderr-lock (s) s))))
+           (io-trait-method ty name)))))
+
+(defun io-function (segs)
+  "The function that the path SEGS names, if a type or a module of this file
+has one."
+  (let* ((n (length segs))
+         (last (car (last segs)))
+         (head (and (> n 1) (nth (- n 2) segs)))
+         (module (and (> n 2) (nth (- n 3) segs)))
+         (like (list '(:path-like)))
+         (both (list '(:path-like) '(:path-like)))
+         (r (fresh)))
+    (flet ((fn (params ret emit) (make-bm nil params ret emit))
+           (call (params ret function)
+             (make-bm nil params ret (lambda (&rest arguments) `(,function ,@arguments)))))
+      (string-case head
+        ("Path" (string-case last
+                  ("new" (fn like (list :ref nil :path) (lambda (s) `(as-fs-path ,s))))))
+        ("PathBuf" (string-case last
+                     ("new" (fn nil :path-buf (lambda () '(make-fs-path ""))))
+                     ("from" (fn like :path-buf (lambda (s) `(fs-path-from ,s))))))
+        ("OsStr" (string-case last
+                   ("new" (fn like (list :ref nil :os-str) (lambda (s) `(os-text ,s))))))
+        ("OsString" (string-case last
+                      ("new" (fn nil :os-string (lambda () '(new-string))))
+                      ("from" (fn like :os-string (lambda (s) `(to-string (os-text ,s)))))))
+        ;; bytes that may be text
+        ("String" (string-case last
+                    ("from_utf8" (call (list (list :vec :u8)) (list :result :string :from-utf8-error)
+                                       'string-from-utf8))
+                    ;; (a Cow<str> in Rust, which only makes a String when it has to)
+                    ("from_utf8_lossy" (call (list (list :ref nil (list :slice :u8))) :string
+                                             'string-from-utf8-lossy))))
+        ("str" (string-case last
+                 ("from_utf8" (call (list (list :ref nil (list :slice :u8)))
+                                    (list :result (str-ref) :utf8-error)
+                                    'str-from-utf8))))
+        ("File" (string-case last
+                  ("open" (call like (io-result-type :file) 'file-open))
+                  ("create" (call like (io-result-type :file) 'file-create))
+                  ("create_new" (call like (io-result-type :file) 'file-create-new))
+                  ("options" (call nil :open-options 'make-open-options))))
+        ("OpenOptions" (string-case last
+                         ("new" (call nil :open-options 'make-open-options))))
+        ("fs"
+         (if (equal module "unix")
+             ;; std::os::unix::fs
+             (string-case last
+               ("symlink" (call both (io-result-type :unit) 'fs-symlink)))
+             (string-case last
+               ("read" (call like (io-result-type (list :vec :u8)) 'fs-read))
+               ("read_to_string" (call like (io-result-type :string) 'fs-read-to-string))
+               ("write" (call (list '(:path-like) '(:bytes-like)) (io-result-type :unit) 'fs-write))
+               ("create_dir" (call like (io-result-type :unit) 'fs-create-dir))
+               ("create_dir_all" (call like (io-result-type :unit) 'fs-create-dir-all))
+               ("remove_file" (call like (io-result-type :unit) 'fs-remove-file))
+               ("remove_dir" (call like (io-result-type :unit) 'fs-remove-dir))
+               ("remove_dir_all" (call like (io-result-type :unit) 'fs-remove-dir-all))
+               ("rename" (call both (io-result-type :unit) 'fs-rename))
+               ("copy" (call both (io-result-type :u64) 'fs-copy))
+               ("hard_link" (call both (io-result-type :unit) 'fs-hard-link))
+               ("read_dir" (call like (io-result-type (list :iter (io-result-type :dir-entry)))
+                                 'fs-read-dir))
+               ("metadata" (call like (io-result-type :metadata) 'fs-metadata))
+               ("symlink_metadata" (call like (io-result-type :metadata) 'fs-symlink-metadata))
+               ("exists" (call like (io-result-type :bool) 'fs-exists))
+               ("canonicalize" (call like (io-result-type :path-buf) 'fs-canonicalize))
+               ("read_link" (call like (io-result-type :path-buf) 'fs-read-link)))))
+        ("io" (string-case last
+                ("stdin" (fn nil :stdin (lambda () '*standard-input*)))
+                ("stdout" (fn nil :stdout (lambda () '*standard-output*)))
+                ("stderr" (fn nil :stderr (lambda () '*error-output*)))
+                ;; io::copy(&mut reader, &mut writer)
+                ("copy" (let ((w (fresh)))
+                          (call (list (list :reader r) (list :writer w)) (io-result-type :u64)
+                                'io-copy)))
+                ("read_to_string" (call (list (list :reader r)) (io-result-type :string)
+                                        'io-read-all-text))))
+        ("Error"
+         (and (equal module "io")
+              (let ((kind (list :adt 'error-kind)))
+                (string-case last
+                  ("new" (call (list kind '(:error-payload)) :io-error 'io-error-custom))
+                  ("other" (fn (list '(:error-payload)) :io-error
+                               (lambda (payload) `(io-error-custom :other ,payload))))
+                  ("from" (call (list kind) :io-error 'io-error-of-kind))
+                  ("from_raw_os_error" (call (list :i32) :io-error 'os-error))
+                  ("last_os_error" (fn nil :io-error (lambda () '(os-error (sb-alien:get-errno)))))))))
+        ("BufReader" (string-case last
+                       ("new" (fn (list (list :reader r)) (list :std 'buf-reader r)
+                                  (lambda (reader) `(buffer-reader 8192 ,reader))))
+                       ("with_capacity" (call (list :usize (list :reader r))
+                                              (list :std 'buf-reader r) 'buffer-reader))))
+        ("BufWriter" (string-case last
+                       ("new" (fn (list (list :writer r)) (list :std 'buf-writer r) #'identity))
+                       ("with_capacity" (fn (list :usize (list :writer r)) (list :std 'buf-writer r)
+                                            (lambda (capacity writer)
+                                              (declare (ignore capacity))
+                                              writer)))))
+        ("Cursor" (string-case last
+                    ("new" (call (list r) (list :std 'cursor r) 'make-cursor))))
+        ("env" (string-case last
+                 ("current_dir" (call nil (io-result-type :path-buf) 'current-dir))
+                 ("temp_dir" (call nil :path-buf 'temp-dir))))))))

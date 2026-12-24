@@ -25,6 +25,8 @@
 (defcheck (:lit-bool value) :bool)
 (defcheck (:lit-char value) :char)
 (defcheck (:lit-str value) (str-ref))
+;; b"tide" is a `&[u8; 4]`
+(defcheck (:lit-bytes value) (list :ref nil (list :array :u8 (length value))))
 
 ;;; ------------------------------------------------------------------
 ;;; Paths
@@ -37,6 +39,7 @@ NIL for any other type."
            (string-downcase (symbol-name ty)))
           ((eq ty :string) "String")
           ((eq ty :str) "str")
+          ((opaque-type-p ty) (cdr (assoc ty *opaque-types*)))
           (t (case (type-head ty)
                (:vec "Vec")
                (:option "Option")
@@ -54,8 +57,21 @@ written for it, `u64::from`: what the built-in functions are found by."
                          (assoc owner-name *type-env* :test #'string=))
                      (builtin-type-name owner-type))))
     (if known
-        (append (butlast segs 2) (list known (car (last segs))))
+        (append (butlast segs 2)
+                (let ((cut (search "::" known))) ; io::Error is two names
+                  (if cut (list (subseq known 0 cut) (subseq known (+ cut 2))) (list known)))
+                (last segs))
         segs)))
+
+(defun path-owner-type (segs type-targs)
+  "The type that SEGS, the path of a function, says it belongs to: the Vec of
+`Vec::new`. `io::Error::new` is the standard library's, whatever else the
+program calls Error."
+  (let* ((written (butlast segs))
+         (full (imported-path written)))
+    (or (and (cdr full)
+             (opaque-type-named (car (last full)) (nth (- (length full) 2) full) t))
+        (type-named (car (last written)) type-targs))))
 
 (defun type-named (name &optional targs)
   "The type a path segment names: Self, a primitive, an alias, a struct or
@@ -72,7 +88,8 @@ type arguments of a generic struct or enum are otherwise left to inference."
            (loop for given in targs
                  for arg in (cddr ty)
                  do (unify arg given))
-           ty))))
+           ty))
+        ((opaque-type-named name))))
 
 (defun fn-value-type (sig) (list :fn (fsig-all-params sig) (fsig-ret sig)))
 
@@ -125,13 +142,20 @@ type arguments of a generic struct or enum are otherwise left to inference."
                     (found :struct-fn :adt adt)
                     (list :fn (mapcar #'field-type (adt-fields adt)) (turbofish ty))))
                  (t
-                  ;; a variant that `use` brought into scope
+                  ;; a variant that `use` brought into scope; or a constant or a
+                  ;; function of the standard library
                   (multiple-value-bind (adt variant) (imported-variant name)
                     (if variant
                         (multiple-value-bind (adt variant ty) (located adt variant)
                           (declare (ignore adt))
                           (variant-value variant ty))
-                        (rust-error node "cannot find value `~A` in this scope" name)))))))
+                        (multiple-value-bind (const-type const-value) (builtin-const segs)
+                          (let ((bm (and (not const-type)
+                                         (builtin-fn-value segs (mapcar #'resolve-type (third node))))))
+                            (cond (const-type (found :literal :value const-value) const-type)
+                                  (bm (found :builtin-fn :bm bm)
+                                      (list :fn (bm-params bm) (bm-ret bm)))
+                                  (t (rust-error node "cannot find value `~A` in this scope" name)))))))))))
         (t
          (multiple-value-bind (const-type const-value) (builtin-const segs)
            (if const-type
@@ -166,12 +190,8 @@ type arguments of a generic struct or enum are otherwise left to inference."
                                (list :fn (bm-params bm) (bm-ret bm))))
                             (t
                              ;; a built-in function used as a value: .map(String::from)
-                             (let ((bm (find-builtin-fn segs (mapcar #'resolve-type (third node)))))
-                               (unless (and bm
-                                            (not (functionp (bm-ret bm)))
-                                            (notany (lambda (p)
-                                                      (member (type-head p) '(:into-iter :range-bounds)))
-                                                    (bm-params bm)))
+                             (let ((bm (builtin-fn-value segs (mapcar #'resolve-type (third node)))))
+                               (unless bm
                                  (let* ((trait (and (= n 2) (null owner-type) (find-trait (first segs))))
                                         (tm (and trait (gethash name (trait-methods trait)))))
                                    ;; Solid::volume, not called: whose volume?
@@ -215,6 +235,15 @@ with items of the type ITEM."
          ;; a value of this type behind any number of references
          (let ((actual (check-expr arg nil (second param))))
            (must-unify arg (second param) (peel actual))))
+        ((equal param '(:path-like))
+         ;; whatever will do for a path: a &str, a String, a PathBuf ...
+         (require-path-like arg (check-expr arg)))
+        ((equal param '(:bytes-like))
+         ;; and for what is written to a file: text, or bytes
+         (require-bytes-like arg (check-expr arg)))
+        ((equal param '(:error-payload)) (check-error-payload arg))
+        ((and (consp param) (member (car param) '(:reader :writer)))
+         (check-io-argument arg param))
         ((equal param '(:range-bounds))
          ;; the range of indices given to Vec::drain: 1..3, 2.., ..
          (unless (eq (car arg) :range)
@@ -236,7 +265,11 @@ several functions they fit). Hold each to its parameter type."
                   (fit-iterable arg (ty-of arg) (second param)))
                  ((and (consp param) (eq (car param) :peeled))
                   (must-unify arg (second param) (peel (ty-of arg))))
-                 ((equal param '(:range-bounds)) (check-arg arg param))
+                 ((equal param '(:path-like)) (require-path-like arg (ty-of arg)))
+                 ((equal param '(:bytes-like)) (require-bytes-like arg (ty-of arg)))
+                 ((or (equal param '(:range-bounds)) (equal param '(:error-payload))
+                      (and (consp param) (member (car param) '(:reader :writer))))
+                  (check-arg arg param))
                  (t (coerce-to arg (ty-of arg) param)))))
 
 (defun check-iter-argument (arg param)
@@ -261,6 +294,7 @@ which `impl IntoIterator`."
             do (case (pop conversions)
                  (:into (check-into-argument arg param))
                  (:iter (check-iter-argument arg param))
+                 (:view (check-view-argument arg param))
                  (t (check-arg arg param))))))
 
 (defun check-indirect-call (node callee args)
@@ -317,6 +351,14 @@ which `impl IntoIterator`."
            (settle-use sig)
            (called :fn :fsig sig)
            (fsig-ret sig)))
+        ;; std::path::Path::new(..) is the standard library's, whatever the
+        ;; program calls `Path`
+        ((and (member (first segs) '("std" "core" "alloc") :test #'string=)
+              (find-builtin-fn segs targs))
+         (let ((bfn (find-builtin-fn segs targs)))
+           (check-args node args (bm-params bfn) (format nil "`~{~A~^::~}`" segs))
+           (called :builtin :bm bfn)
+           (bm-result bfn node)))
         (t
          (multiple-value-bind (adt variant adt-type) (resolve-adt-path segs node)
            ;; Wrapper::<i32>(5), Shape::<f64>::Circle(1.0)
@@ -343,11 +385,15 @@ which `impl IntoIterator`."
               adt-type)
              (t
               (let* ((owner-name (and (> n 1) (nth (- n 2) segs)))
-                     (owner-type (and owner-name (type-named owner-name type-targs)))
+                     (owner-type (and owner-name (path-owner-type segs type-targs)))
                      (owner (and (not (default-self-path-p owner-name)) (adt-of owner-type)))
                      (method (and owner (inherent-method owner-type name node targs)))
-                     ;; Shape::area(&c): the path names a trait
-                     (trait (and owner-name (not owner-type) (find-trait owner-name)))
+                     ;; Shape::area(&c): the path names a trait. std::io::Write is
+                     ;; the library's, whatever the program calls Write
+                     (trait (and owner-name (not owner-type)
+                                 (or (and (member (first segs) '("std" "core") :test #'string=)
+                                          (std-trait owner-name))
+                                     (find-trait owner-name))))
                      ;; Point::from(x), Lorry::parked("LRY 1"): a function of one of the type's traits
                      (candidates (and owner-type (not method)
                                       (trait-function-candidates owner-type name)))
@@ -373,6 +419,13 @@ which `impl IntoIterator`."
                    (settle-use (cdr chosen))
                    (called :fn :fsig (cdr chosen))
                    (fsig-ret (cdr chosen)))
+                  ((and trait args (trait-std trait)
+                        (member (trait-name trait) *io-traits* :test #'string=))
+                   ;; io::Write::flush(&mut out): a method, called the long way round
+                   (let ((rewrite (list :method-call (first args) name nil (rest args))))
+                     (setf (gethash rewrite *locs*) (node-loc node))
+                     (called :rewrite :rewrite rewrite)
+                     (check-expr rewrite expected)))
                   (trait (check-trait-call node trait name args expected))
                   ((and owner-type (null args) (string= name "default") (null bfn)
                         (has-default-p owner-type))
@@ -511,7 +564,11 @@ through `x[i]` on a type of yours, that takes IndexMut."
       (let* ((user (fsig-p callee))
              (self-kind (if user (fsig-self-kind callee) (bm-self callee))))
         (when (eq self-kind :mut)
-          (let ((problem (reach-problem recv)))
+          (let ((problem (if (and (ref-type-p self-type) (eq self-type (prune recv-type)))
+                             ;; `impl Read for &[u8]`: it is the reference itself that
+                             ;; changes, so that is what has to be mutable
+                             (place-problem recv)
+                             (reach-problem recv))))
             (when problem
               (rust-error node "cannot call `.~A()`, which needs `&mut self`: ~A" name problem)))
           (require-index-mut-through node recv))
@@ -578,7 +635,8 @@ through `x[i]` on a type of yours, that takes IndexMut."
   "Can values of TY be compared with `<`? Yes if it is PartialOrd: built in,
 derived, or implemented by hand."
   (let ((ty (peel ty)))
-    (or (numeric-type-p ty) (member ty '(:char :bool :str :string :unit))
+    (or (numeric-type-p ty)
+        (member ty '(:char :bool :str :string :unit :path :path-buf :os-str :os-string))
         (and (consp ty)
              (case (car ty)
                ((:tuple) (every #'orderable-p (cdr ty)))
@@ -636,6 +694,24 @@ derived, or implemented by hand."
       (require-index-mut-through node operand))
     (list :ref mut inner)))
 
+(defun comparable-p (l r &optional (equality t))
+  "May a value of the type L be compared with one of the type R, both with
+their references taken off? Settles what that says about the two types. A
+String compares with a str, a PathBuf with a Path, and an OsString with an
+OsStr or a str; and, for EQUALITY, a Vec, an array and a slice of things that
+compare do so in any pairing."
+  (let ((l (prune l)) (r (prune r)))
+    (or (and (member l '(:str :string)) (member r '(:str :string)))
+        (and (member l '(:path :path-buf)) (member r '(:path :path-buf)))
+        (and (member l '(:os-str :os-string)) (member r '(:os-str :os-string :str :string)))
+        (and (member l '(:str :string)) (member r '(:os-str :os-string)))
+        (and equality
+             (member (type-head l) '(:vec :array :slice))
+             (member (type-head r) '(:vec :array :slice))
+             (not (eq (car l) (car r)))
+             (comparable-p (peel (second l)) (peel (second r))))
+        (unify l r))))
+
 (defcheck (:binary op lhs rhs)
   (let ((op-name (getf *op-names* op)))
     (case op
@@ -648,8 +724,7 @@ derived, or implemented by hand."
            (method                      ; your `impl PartialEq` or `impl PartialOrd`
             (setf (info node :cmp-method) method))
            (t
-            (unless (or (and (member l '(:str :string)) (member r '(:str :string)))
-                        (unify l r))
+            (unless (comparable-p l r (member op '(:eq :ne)))
               (rust-error node "mismatched types: cannot compare `~A` with `~A`"
                           (type-string l) (type-string r)))
             (unless (member op '(:eq :ne))

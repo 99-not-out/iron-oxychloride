@@ -23,12 +23,14 @@ compiles to
 
 This is a first version. It covers functions, closures, integers, floats,
 strings, structs, enums, traits, generics, `match`, `Vec`/`Option`/`Result`,
-iterators, `println!`, and panics. A trait becomes generic functions, so
+iterators, `println!`, panics, and files, paths, readers and writers. A trait
+becomes generic functions, so
 [Lisp classes can implement Rust traits](#traits-are-generic-functions).
 Something with type parameters becomes
 [a Lisp function for each set of types](#generics-are-a-function-for-each-set-of-types)
-it is used with. It has no borrow checker; see
-[what is missing](#what-is-missing).
+it is used with. A Rust `File` is
+[a Lisp stream, and a Lisp stream is something Rust can read and write](#files-and-streams-are-lisp-streams).
+It has no borrow checker; see [what is missing](#what-is-missing).
 
 ## Quick start
 
@@ -245,6 +247,8 @@ A macro receives its arguments as syntax trees and returns one:
 | closures, `impl Fn`, `Box<dyn Fn>` | functions; pass `#'1+` where Rust wants an `impl Fn(i32) -> i32` |
 | `&mut i32` | a locative: `(bump (rust:locative x))` |
 | `std::cmp::Ordering` | `:less`, `:equal`, `:greater` |
+| `File`, `io::stdout()`, `impl Read`, `&mut dyn Write` | Lisp streams; see [below](#files-and-streams-are-lisp-streams) |
+| `&Path`, `PathBuf` | a path object, `#<Path "a/b.txt">`; a Lisp pathname or string is taken as one |
 | `#[cfg(unix)]`, `cfg!(...)` | asked of the list `rust:*cfg*` when the Rust is compiled; see [below](#cfg-is-answered-by-lisp) |
 | `std::env::args()` | the strings in `rust:*args*`; while that is `nil`, the command line of the Lisp process |
 
@@ -462,6 +466,90 @@ machine, as long as the condition on it does not hold here. A field, a
 variant or a match arm that is left out is parsed before it is dropped, so it
 has to be Rust that clrust knows: a field of type `*mut u8` is still an error.
 
+### Files and streams are Lisp streams
+
+```rust
+use std::fs::File;
+use std::io::{self, BufRead, Write};
+use std::path::Path;
+
+fn number_lines(input: impl BufRead, out: &mut dyn Write) -> io::Result<usize> {
+    let mut count = 0;
+    for line in input.lines() {
+        count += 1;
+        writeln!(out, "{:>3}  {}", count, line?)?;
+    }
+    Ok(count)
+}
+
+fn open_log(path: &Path) -> io::Result<File> {
+    let mut log = File::create(path)?;
+    writeln!(log, "log opened")?;
+    Ok(log)
+}
+```
+
+Nothing in between wraps anything. A `File` is the SBCL stream on its
+descriptor, `io::stdout()` is `*standard-output*`, and where Rust takes
+something to read from or write to, any Lisp stream will do:
+
+```lisp
+(with-input-from-string (in (format nil "brig~%yawl~%"))
+  (number-lines in *standard-output*))
+;;   1  brig
+;;   2  yawl
+;; => #S(CLRUST:OK :VALUE 2)
+
+(let ((log (rust:ok-value (open-log #p"ship.log"))))   ; a pathname is a &Path
+  (format log "written by Lisp~%")                     ; to the File that Rust opened
+  (close log))
+
+(with-open-file (in "ship.log")                        ; Rust reads what Lisp opened
+  (number-lines in (make-broadcast-stream)))           ; => #S(CLRUST:OK :VALUE 2)
+
+(open-log "/no/such/dir/ship.log")                     ; a failure is returned, not signalled
+;; => #S(CLRUST:ERR :VALUE #<io::Error Os { code: 2, kind: NotFound,
+;;                                       message: "No such file or directory" }>)
+(princ (rust:err-value *))
+;; No such file or directory (os error 2)
+```
+
+| Rust | Lisp |
+| --- | --- |
+| `File` | the SBCL `fd-stream` on its descriptor: `read-line`, `format` and `close` work on it |
+| `io::stdin()`, `io::stdout()`, `io::stderr()`, and what `println!` and `eprintln!` print to | `*standard-input*`, `*standard-output*`, `*error-output*`: bind them, and Rust is redirected |
+| `impl Read`, `impl BufRead`, `impl Write`, `&mut dyn Write`, `Box<dyn Read>` | any Lisp stream, of bytes or of characters. A stream of characters is read as the UTF-8 of its text, and is written the text that the bytes are |
+| `BufReader<R>`, `BufWriter<W>` | the reader or the writer itself. Only around a struct of the program's own does a `BufReader` hold bytes back, and is a `BUFFERED` |
+| `Cursor<T>`, and a `&[u8]` that is read from | a `BYTE-READER`: the bytes, and how far into them reading has got |
+| `&Path`, `PathBuf`, `&OsStr` | `#<Path "a/b.txt">`; a Lisp pathname or string is taken as one |
+| `io::Error` | a struct that `princ` prints as `{}` does and `prin1` as `{:?}`; its `kind()` is a keyword, `:not-found` |
+| `io::Result<T>` | `(rust:ok v)` or `(rust:err e)` |
+| a struct with `impl Read` or `impl Write` | the struct. What the trait provides (`read_to_string`, `lines`, `write_all`) calls its `read` or `write` |
+
+What follows from this:
+
+- **Output is not buffered.** What Rust has written to a `File` is in the
+  file, so Lisp and Rust can take turns on one stream, and nothing is lost if
+  it is never closed.
+- **A `File` is closed when the garbage collector finds it**, or when Lisp
+  calls `close`: there is no `Drop` to do it at the end of a scope. Should
+  the system run out of descriptors, the collector is run and the file
+  opened again.
+- **A reader of the program's own is called as rustc's library calls it.**
+  `bytes()` asks its `read` for one byte at a time; `read_to_end` for as much
+  as the vector has room for, or for 32 bytes when it has none; a `BufReader`
+  around it for 8192 at a time, stepping aside for a read that is larger. A
+  `read` that fails with `ErrorKind::Interrupted` is tried again. So a reader
+  that counts its calls counts what it would under rustc 1.100 when it is
+  read into a `Vec` or a `String` that is empty, which is the usual case. Into
+  one that holds something already, how much it is offered at a time follows
+  the room that one has to spare, and a Lisp vector need not have what Rust's
+  would: built a `push` at a time it mostly does, built with `push_str`,
+  `extend`, `collect` or `format!` it mostly does not. What is read is the
+  same either way. (Room for no more than 4 bytes in a `Vec`, or 16 in a
+  `String`, is taken as none, `with_capacity` or not.) Writers are another
+  matter: see [what is missing](#what-is-missing).
+
 ## From Rust
 
 ```rust
@@ -511,13 +599,41 @@ Rust's guarantees stop at what this version implements:
   compiles and runs. Mutability is checked (`let` versus `let mut`, `&`
   versus `&mut`).
 - **No modules, no `macro_rules!`, no `HashMap`** or other collections, no
-  file or stdin I/O, no threads, no `async`. A `use` brings the variants of
-  an enum into scope (`use Shape::*;`); any other `use` is accepted and
-  ignored, since nothing lives in a module.
+  threads, no `std::process::Command`, no `async`. A `use` brings into scope
+  the variants of an enum (`use Shape::*;`) and the standard library's
+  functions, constants and types, under other names if it says so (`use
+  std::fmt::Result as Written;`); any other `use` is accepted and ignored,
+  since nothing lives in a module.
 - The standard library is a subset: the common methods of integers, floats,
   `char`, `str`/`String`, slices/`Vec`, `Option`, `Result`, `Ordering` and
-  iterators, with `swap`, `replace`, `take` and `drop` from `std::mem`, and
-  `std::env::args`. A missing one is a compile error naming the method.
+  iterators; `swap`, `replace`, `take`, `drop`, `size_of` and `align_of` from
+  `std::mem`; `std::fs`, `std::path` and the readers and writers of
+  `std::io`; and `args`, `current_dir` and `temp_dir` from `std::env`. A
+  missing one is a compile error naming the method.
+- **Files and streams stop short of** `Seek` (so of `seek`, `rewind` and
+  `SeekFrom`), `try_clone`, `set_current_dir`, `LineWriter`, `Read::take` and
+  `chain`, `io::sink` and `io::empty`, and a file's permissions and times. A
+  program cannot implement `BufRead`: it implements `Read`, and wraps the
+  reader in a `BufReader`. `Read` and `Write` can be implemented for structs
+  only. A `File` cannot be put in another's place through a reference:
+  `*file = File::open(..)?`, where `file` is a `&mut File`, is an error when
+  it runs.
+- **Nothing is held back in a buffer**, there being no `Drop` to flush one. A
+  `BufWriter` passes every write straight on, and a `BufReader` around a
+  file, a Lisp stream or bytes reads nothing ahead: `{:?}` shows its buffer
+  as `0/8192`, and `buffer()` and `capacity()` are not there.
+  `BufWriter::into_inner` has nothing left to write, and gives a
+  `Result<W, io::Error>`. A writer of the program's own gets the same bytes
+  as under rustc, in other portions: `write!` hands it the whole text in one
+  `write_all`, where rustc's makes a call for each piece of the format.
+- `String::from_utf8_lossy` gives a `String`, not a `Cow<str>`.
+- What the system's error numbers mean as `io::ErrorKind`s is checked against
+  rustc on macOS, number by number. The table for Linux is written from the
+  kernel's numbering, and has not been run.
+- From Lisp, a `File` opened for both reading and writing has a trap that is
+  SBCL's (2.6.11): straight after a read, the first `write-char`, `terpri` or
+  `write-byte` on such an unbuffered stream is lost. `write-string` and
+  `write-sequence` are not affected, and they are what Rust's own writes use.
 - **`#[cfg]` is honoured where it is usually written:** on an item, a member
   of an impl or a trait, a field, a variant, a match arm, a field of a struct
   literal, and a statement or block. On a parameter, a type parameter, an
@@ -545,7 +661,7 @@ Everything Lisp does to Rust values is unchecked: Lisp can put a string in a
 ## Tests
 
 ```sh
-tests/run.sh           # 41 checks
+tests/run.sh           # 65 checks
 tests/run.sh --rustc   # first regenerate the expected output with rustc
 tests/emacs.sh         # 41 checks through a real SLIME session, in batch
 ```
@@ -553,17 +669,22 @@ tests/emacs.sh         # 41 checks through a real SLIME session, in batch
 `tests/*.rs`, `examples/demo.rs`, `examples/solids.rs` and `examples/ring.rs`
 are valid Rust. Each is compiled by rustc and by clrust, and the two must
 agree on standard output, exit status and panic message. A `tests/NAME.args`
-holds the arguments a program is run with, one to a line. `tests/interop.lisp`
+holds the arguments a program is run with, one to a line, and a
+`tests/NAME.stdin` what it reads from standard input. Each program runs in an
+empty directory of its own, so the files it makes are its alone. The expected
+output was recorded on macOS: where it shows the system's error numbers,
+another system's differ. `tests/interop.lisp`
 covers what rustc cannot: calls in both directions, restarts, macros,
-redefinition, traits as generic functions, generics as Lisp sees them, and
-what `rust:*cfg*` and `rust:*args*` decide.
+redefinition, traits as generic functions, generics as Lisp sees them,
+files and streams shared between Lisp and Rust, and what `rust:*cfg*` and
+`rust:*args*` decide.
 `tests/repl.in` is a transcript of the prompt. `tests/compiled.lisp` is Rust
 inside a Lisp file, which is compiled to a fasl in one Lisp and loaded into
 another.
 
 ## Conformance
 
-<!-- conformance -->Rust by Example: 207 of 253 programs run identically (82%)<!-- /conformance -->.
+<!-- conformance -->Rust by Example: 221 of 253 programs run identically (87%)<!-- /conformance -->.
 
 ```sh
 conformance/run.py          # score the whole book, rewrite conformance/README.md
@@ -590,7 +711,7 @@ src/cfg                         what #[cfg] asks: rust:*cfg*, from Lisp's *featu
 src/types, typeck, check-*      type inference and checking
 src/traits                      traits, impls, trait objects, conversions
 src/generics                    type parameters: a function, struct or impl for each set of types
-src/builtins                    the standard library's methods
+src/builtins, builtins-io       the standard library's methods; files, paths and std::io
 src/codegen, gen-*              s-expressions to Lisp
 src/runtime, rt-*               what compiled code calls at run time
 src/driver, repl, cli, emacs    loading, the prompt, the command line, SLIME's entry points

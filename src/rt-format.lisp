@@ -242,9 +242,10 @@ binary value half-to-even."
              ((< (char-code c) 32) (format stream "\\u{~(~X~)}" (char-code c)))
              (t (write-char c stream))))))
 
-(defun write-items (stream indent open close items &key braces trailing-comma)
+(defun write-items (stream indent open close items &key braces trailing-comma more)
   "ITEMS is a list of (label . thunk); each thunk writes one item given
-\(stream indent). INDENT is NIL for {:?}, or the current depth for {:#?}."
+\(stream indent). INDENT is NIL for {:?}, or the current depth for {:#?}.
+With MORE, a `..` follows the items: there is more that is not shown."
   (cond ((null items)
          (write-string open stream)
          (when braces (write-string " {" stream))
@@ -259,15 +260,20 @@ binary value half-to-even."
            (funcall (cdr item) stream (+ indent 4))
            (write-char #\, stream)
            (terpri stream))
+         (when more
+           (dotimes (i (+ indent 4)) (write-char #\Space stream))
+           (write-string ".." stream)
+           (terpri stream))
          (dotimes (i indent) (write-char #\Space stream))
          (write-string close stream))
         (t
          (write-string open stream)
          (when braces (write-string " { " stream))
-         (loop for (item . more) on items
+         (loop for (item . rest) on items
                do (when (car item) (format stream "~A: " (car item)))
                   (funcall (cdr item) stream nil)
-                  (when more (write-string ", " stream)))
+                  (when rest (write-string ", " stream)))
+         (when more (write-string ", .." stream))
          (when trailing-comma (write-char #\, stream))
          (when braces (write-char #\Space stream))
          (write-string close stream))))
@@ -310,7 +316,10 @@ binary value half-to-even."
                                            (declare (ignore indent))
                                            (write-string (parse-failure-kind value) stream))))
                       :braces t))
-        (t (format stream "~D" value)))
+        (t (let ((writer (get type 'debug-writer))) ; a type of rt-path.lisp, say
+             (if writer
+                 (funcall writer value stream indent)
+                 (format stream "~D" value)))))
       (ecase (car type)
         (:ref (write-debug value (third type) stream indent))
         (:box (write-debug value (second type) stream indent))
@@ -331,6 +340,8 @@ binary value half-to-even."
              (write-items stream indent "Ok(" ")" (list (debug-item (ok-value value) (second type))))
              (write-items stream indent "Err(" ")" (list (debug-item (err-value value) (third type))))))
         (:dyn (write-debug (dyn-value value) (dyn-type value) stream indent))
+        ;; a BufReader<File>, say: see rt-io.lisp
+        (:std (funcall (get (second type) 'debug-writer) value type stream indent))
         (:adt
          (let ((adt (type-adt type))
                (custom (type-impl type :debug)))
@@ -382,6 +393,8 @@ impl have one. SPEC is what the braces asked for, as in {:>8}: a plist."
            (laid-out (parse-failure-message value)))
           ((eq type :fmt-error)
            (laid-out "an error occurred when formatting"))
+          ((and (keywordp type) (get type 'display-text))
+           (laid-out (funcall (get type 'display-text) value)))
           ((keywordp type) (laid-out (format nil "~D" value) t))
           ((member (car type) '(:ref :box))
            (display-string value (if (eq (car type) :ref) (third type) (second type)) spec))
@@ -410,7 +423,7 @@ impl have one. SPEC is what the braces asked for, as in {:>8}: a plist."
 (defun register-adt (description)
   "Install the ADT described by DESCRIPTION; returns the ADT. Re-registering
 an identical description keeps the existing one (and its methods)."
-  (destructuring-bind (&key name sym kind style copy derives ctor fields variants params instance-of)
+  (destructuring-bind (&key name sym kind style copy derives repr ctor fields variants params instance-of)
       description
     (let* ((old (get sym 'adt))
            (adt
@@ -421,7 +434,7 @@ an identical description keeps the existing one (and its methods)."
                                 for i from 0
                                 collect (make-field :name fname :type ftype :accessor accessor :index i))))
                    (let ((adt (make-adt :name name :sym sym :kind kind :style style :copy-p copy
-                                        :derives derives :ctor ctor :shape description
+                                        :derives derives :repr repr :ctor ctor :shape description
                                         :params params :instance-of instance-of
                                         :fields (make-fields fields))))
                      (setf (adt-variants adt)

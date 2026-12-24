@@ -1,0 +1,33 @@
+"SAIL HO, TWO POINTS OFF THE BOW" in 8 calls
+4
+"SAIL HO, TWO POINTS OFF THE BOWAND " 9 1
+"3 SHIPS, 2.2 MILES\n  PORT|STBD  |\n"
+"1:ALFA, 2:BRAVO, 3:CHARLIE\n=====" 1
+"1:ECHO, 2:FOXTROT\n"
+18
+Err((StorageFull, "the cask is full"))
+"salt pork "
+Err(StorageFull)
+true [49, 58, 120]
+WriteZero: failed to write whole buffer
+true
+BrokenPipe
+Err(WriteZero)
+26 "> dot dash dot\ndash dash\ndot"
+12 "dot dash dot"
+"0123456" after 3 reads
+Err(UnexpectedEof)
+2 1 0
+['x', 'y', 'z']
+"by value"
+"by reference" 12
+16
+8
+0
+["one", "two", "", "four"]
+"first;" "second;third" 18
+ConnectionReset the lamp went out "lost at "
+Err("the lamp went out")
+[Ok(97), Err(ConnectionReset), Err(ConnectionReset)]
+18 "RELAY THIS MESSAGE"
+exit: 0

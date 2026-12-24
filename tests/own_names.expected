@@ -1,0 +1,7 @@
+4 | 4 > 9 > 2 | Some(Path { hops: [4, 9] })
+None Some(Path { hops: [4, 9, 2] })
+PathBuf(0) true
+Posix("sh") Other
+Some("hatch.cover") "deck/hatch.lid" deck/hatch.cover/bilge
+"" Some("a")
+exit: 0

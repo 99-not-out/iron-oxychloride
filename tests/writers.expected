@@ -1,0 +1,43 @@
+1186
+species    boxes     value
+herring       40    500.00
+mackerel       7    210.00
+sprat        112    476.00
+
+total 1186.00
+--------------------------
+73 bytes: species    boxes     value|herring       40    500.00||total 500.00|----|
+6
+Ok("> three 1+2=3")
+15 [102, 106, 195, 184, 114, 100, 32, 226, 137, 136, 32, 240, 159, 144, 159]
+44
+true
+"1: herring x40\n2: mackerel x7\n3: sprat x112\n"
+species    boxes     value|mackerel       7    210.00||total 210.00|
+true
+(1, "two", 3.0)
+[iced]
+"to a file: true\n---\n--\n"
+6 012abc6789
+12 012abc67XYZ!
+[48, 49, 50, 97, 98, 99, 54, 55, 88, 89, 90, 33, 0, 0, 35]
+abcdef
+["3: sprat x112", "4: cod x3", "5: none"]
+[0, 159, 146, 150, 255, 10]
+62 copied
+true
+28 [] "head\nto a file: true\n---\n--\n"
+one
+two
+three
+four five
+six
+species    boxes     value
+sprat        112    476.00
+
+total 476.00
+-----
+seven
+true
+true
+exit: 0

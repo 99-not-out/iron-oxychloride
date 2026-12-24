@@ -1,0 +1,29 @@
+path: "<here>/shown.txt", read: false, write: true }
+path: "<here>/shown.txt", read: true, write: false }
+path: "<here>/shown.txt", read: true, write: true }
+path: "<here>/shown.txt", read: false, write: true }
+path: "<here>/newer.txt", read: true, write: true }
+File {
+    path: "<here>/shown.txt",
+    read: true,
+    write: false,
+}
+true
+OpenOptions(OpenOptions { read: true, write: false, append: true, truncate: false, create: false, create_new: false, custom_flags: 0, mode: 0o000666 })
+OpenOptions(OpenOptions { read: false, write: true, append: false, truncate: true, create: true, create_new: false, custom_flags: 0, mode: 0o000666 })
+OpenOptions(OpenOptions { read: false, write: false, append: false, truncate: false, create: false, create_new: true, custom_flags: 0, mode: 0o000666 })
+true
+true true
+FileType { is_file: false, is_dir: true, is_symlink: false, .. }
+FileType {
+    is_file: true,
+    is_dir: false,
+    is_symlink: false,
+    ..
+}
+Stdin { .. } Stdout { .. } Stderr { .. }
+StdinLock { .. } StdoutLock { .. } StderrLock { .. }
+BufWriter { writer: [], buffer: 0/8192 }
+BufReader { reader: [97, 98, 99], buffer: 0/8192 }
+BufReader { reader: Cursor { inner: [1, 2], pos: 0 }, buffer: 0/8192 }
+exit: 0

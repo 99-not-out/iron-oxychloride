@@ -1,0 +1,61 @@
+"charts/solent.kap"    parent "charts"       name solent.kap   stem solent    ext kap  relative
+"/var/log/tide.log.gz" parent "/var/log"     name tide.log.gz  stem tide.log  ext gz   absolute
+"notes"                parent ""             name notes        stem notes     ext -    relative
+"/"                    parent -              name -            stem -         ext -    absolute
+""                     parent -              name -            stem -         ext -    relative
+"logs/"                parent ""             name logs         stem logs      ext -    relative
+"a//b"                 parent "a"            name b            stem b         ext -    relative
+"./rc"                 parent "."            name rc           stem rc        ext -    relative
+"../up"                parent ".."           name up           stem up        ext -    relative
+"dir/.hidden"          parent "dir"          name .hidden      stem .hidden   ext -    relative
+"dir/name."            parent "dir"          name name.        stem name      ext      relative
+".."                   parent ""             name -            stem -         ext -    relative
+"."                    parent ""             name -            stem -         ext -    relative
+"a/./b"                parent "a"            name b            stem b         ext -    relative
+"a/b/.."               parent "a/b"          name -            stem -         ext -    relative
+"/usr//local/./bin/"   parent "/usr//local"  name bin          stem bin       ext -    absolute
+".profile.bak"         parent ""             name .profile.bak stem .profile  ext bak  relative
+"/etc"                 parent "/"            name etc          stem etc       ext -    absolute
+"charts" + "solent.kap" = "charts/solent.kap"
+"charts/" + "solent.kap" = "charts/solent.kap"
+"charts" + "/etc/tides" = "/etc/tides"
+"" + "solent" = "solent"
+"charts" + "" = "charts/"
+"/" + "x" = "/x"
+"." + "a/b" = "./a/b"
+"" true
+var/log/anchor.old true
+var/log/anchor true
+var/log/drag.txt
+[var/log][var][] "" false
+"/abs/less" false
+false ".."
+"../here"
+"charts/solent.bak" "charts/solent" "charts/wight.kap" "/etc"
+true false false true false true
+true true true false true
+["/src", "Src", "src", "src/main.rs", "src-old/x", "src.bak"]
+true true Less
+"decks/fore" "decks/aft" "decks/fore" "decks/fore" "decks/fore/locker"
+Some("decks/fore") Some("héllo wörld/naïve.txt")
+"mizzen.sail" "mizzen.sail" true Some("sail")
+Some("mizzen.sail") 11
+Ok("mizzen.sail")
+[    decks/fore] [decks/fore    ] [a "b"	c]
+"a \"b\"\tc" "søk/ñ"
+solent (charts/solent.kap)
+lundy (lundy.kap)
+fore (decks/fore)
+fore (decks/fore)
+no chart in ".."
+needles.v2 (needles.v2.kap)
+"/data/charts/a.kap" "decks/fore/locker/charts/b.kap"
+3 0 2
+Berth { log: "logs/7.txt", spare: None } Berth { log: "logs/7.txt", spare: Some("logs/7.1") } false
+Berth {
+    log: "logs/7.txt",
+    spare: Some(
+        "logs/7.1",
+    ),
+}
+exit: 0

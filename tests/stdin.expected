@@ -1,0 +1,19 @@
+22 "Soundings off the bar\n"
+how many soundings? 3
+1: mean 5.00
+2: nothing in "no numbers here"
+3: mean 10.50
+["first note", "second nöte"]
+["ALPHA", "BETA"]
+[77, 65, 82, 75] "MARK"
+1 'x'
+3 vowels
+"rown fox,"
+"jumps over\n"
+"the l"
+"azy dog" then 47 bytes in 3 lines
+Some("last line without a newline")
+0 "unchanged"
+true
+0
+exit: 0

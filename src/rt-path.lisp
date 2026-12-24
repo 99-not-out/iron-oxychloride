@@ -1,0 +1,262 @@
+;;;; rt-path.lisp -- std::path and std::ffi at run time
+;;;;
+;;;; A Path or a PathBuf is an FS-PATH around its text, kept just as it was
+;;;; written: "a//b/" stays "a//b/". What a path means is its components, and
+;;;; those are what two paths are compared by: "a//b/" is the same path as
+;;;; "a/b", and sorts before "a.b". That is why a path is not simply a string
+;;;; here, the way an OsStr or an OsString is: a Vec of them has to sort, and
+;;;; a struct that holds one has to compare, as paths.
+;;;;
+;;;; The paths are Unix's: `/` separates, and nothing else is special.
+
+(in-package :clrust)
+
+(defstruct (fs-path (:constructor make-fs-path (text)) (:copier nil))
+  (text "" :type string))
+
+(defmethod print-object ((path fs-path) stream)
+  (if (or *print-escape* *print-readably*)
+      (print-unreadable-object (path stream) (format stream "Path ~S" (fs-path-text path)))
+      (write-string (fs-path-text path) stream)))
+
+(defun os-text (x)
+  "The text of X: a Path or a PathBuf, or what Rust would take for one, which
+is a str, a String, an OsStr or an OsString. Lisp may hand over a pathname."
+  (etypecase x
+    (fs-path (fs-path-text x))
+    (string x)
+    (pathname (namestring x))))
+
+(defun own-text (x)
+  "The text of X, for keeping: never the String it was read from, which may
+yet grow."
+  (coerce (os-text x) 'simple-string))
+
+(defun as-fs-path (x)
+  "Path::new: X seen as a path."
+  (if (fs-path-p x) x (make-fs-path (os-text x))))
+
+(defun fs-path-from (x)
+  "PathBuf::from, and to_path_buf: a path of its own with the text of X."
+  (make-fs-path (own-text x)))
+
+;;; ------------------------------------------------------------------
+;;; Components
+
+(defun fs-path-parts (text)
+  "The components of the path TEXT, each (kind start end): :root for the `/`
+it starts with, :cur for a `.` it starts with, :parent for a `..`, :normal
+for a name. The empty names of `a//b` and `a/` are not components, and
+neither is a `.` anywhere but at the start."
+  (let ((n (length text)) (parts '()) (start 0))
+    (cond ((zerop n))
+          ((char= (char text 0) #\/)
+           (push (list :root 0 1) parts)
+           (setf start 1))
+          ((and (char= (char text 0) #\.) (or (= n 1) (char= (char text 1) #\/)))
+           (push (list :cur 0 1) parts)
+           (setf start 1)))
+    (loop while (< start n)
+          do (let* ((end (or (position #\/ text :start start) n))
+                    (size (- end start)))
+               (cond ((zerop size))
+                     ((and (= size 1) (char= (char text start) #\.)))
+                     ((and (= size 2) (string= text ".." :start1 start :end1 end))
+                      (push (list :parent start end) parts))
+                     (t (push (list :normal start end) parts)))
+               (setf start (1+ end))))
+    (nreverse parts)))
+
+(defun fs-path-components (x)
+  "What the path X means: :root, :cur, :parent, and names."
+  (let ((text (os-text x)))
+    (loop for (kind start end) in (fs-path-parts text)
+          collect (if (eq kind :normal) (subseq text start end) kind))))
+
+(defun compare-components (a b)
+  "-1, 0 or 1. A path that is the start of another comes first; the root comes
+before `.`, that before `..`, and that before any name."
+  (flet ((rank (c) (if (stringp c) 3 (position c '(:root :cur :parent)))))
+    (loop
+      (cond ((and (null a) (null b)) (return 0))
+            ((null a) (return -1))
+            ((null b) (return 1)))
+      (let ((x (pop a)) (y (pop b)))
+        (cond ((and (stringp x) (stringp y))
+               (cond ((string< x y) (return -1))
+                     ((string> x y) (return 1))))
+              ((< (rank x) (rank y)) (return -1))
+              ((> (rank x) (rank y)) (return 1)))))))
+
+(defun fs-path-equal (a b)
+  (equal (fs-path-components a) (fs-path-components b)))
+
+(defun fs-path-ordering (a b)
+  (ordering-of (compare-components (fs-path-components a) (fs-path-components b))))
+
+;;; RUST-EQUAL, RUST-COMPARE and CLONE-VALUE ask a struct for its own way first
+(setf (get 'fs-path 'rust-impls)
+      (list :eq 'fs-path-equal :cmp 'fs-path-ordering :clone 'fs-path-from))
+
+;;; ------------------------------------------------------------------
+;;; Taking a path apart
+
+(defun parent-end (text)
+  "Where the parent of the path TEXT ends in it. NIL if it has none: it is
+empty, or the root."
+  (let* ((parts (fs-path-parts text))
+         (last (car (last parts))))
+    (and last
+         (not (eq (first last) :root))
+         (if (cdr parts) (third (car (last parts 2))) 0))))
+
+(defun fs-path-parent (path)
+  (let* ((text (os-text path)) (end (parent-end text)))
+    (if end (some (make-fs-path (subseq text 0 end))) :none)))
+
+(defun file-name-bounds (text)
+  "(values start end) of the file name in the path TEXT: its last component,
+when that is a name. NIL if it ends in `..`, or is the root, or is empty."
+  (let ((last (car (last (fs-path-parts text)))))
+    (and last (eq (first last) :normal) (values (second last) (third last)))))
+
+(defun split-file-name (name)
+  "(values stem extension): NAME before and after its last dot. EXTENSION is
+NIL if there is none, which is so of `.profile` as well."
+  (let ((dot (position #\. name :from-end t)))
+    (if (or (null dot) (zerop dot) (string= name ".."))
+        (values name nil)
+        (values (subseq name 0 dot) (subseq name (1+ dot))))))
+
+(defun fs-path-file-name (path)
+  (let ((text (os-text path)))
+    (multiple-value-bind (start end) (file-name-bounds text)
+      (if start (some (subseq text start end)) :none))))
+
+(defun fs-path-file-stem (path)
+  (let ((name (fs-path-file-name path)))
+    (if (some-p name) (some (values (split-file-name (some-value name)))) :none)))
+
+(defun fs-path-extension (path)
+  (let* ((name (fs-path-file-name path))
+         (extension (and (some-p name) (nth-value 1 (split-file-name (some-value name))))))
+    (if extension (some extension) :none)))
+
+(defun fs-path-absolute-p (path)
+  (let ((text (os-text path)))
+    (and (plusp (length text)) (char= (char text 0) #\/))))
+
+(defun fs-path-starts-with (path base)
+  (let ((mine (fs-path-components path)) (theirs (fs-path-components base)))
+    (and (<= (length theirs) (length mine))
+         (equal theirs (subseq mine 0 (length theirs))))))
+
+(defun fs-path-ends-with (path child)
+  (let ((mine (fs-path-components path)) (theirs (fs-path-components child)))
+    (and (<= (length theirs) (length mine))
+         (equal theirs (last mine (length theirs))))))
+
+(defun fs-path-strip-prefix (path base)
+  "Result<&Path, StripPrefixError>: PATH with the components of BASE taken off
+the front of it."
+  (let* ((text (os-text path))
+         (parts (fs-path-parts text))
+         (n (length (fs-path-components base))))
+    (if (fs-path-starts-with path base)
+        (let ((left (nthcdr n parts)))
+          (ok (make-fs-path (if left
+                                (subseq text (second (first left)) (third (car (last left))))
+                                ""))))
+        (err :strip-prefix-error))))
+
+(defun fs-path-iter (path)
+  "Path::iter: each component as an OsStr."
+  (let ((text (os-text path)))
+    (list-iter (loop for (kind start end) in (fs-path-parts text)
+                     collect (if (eq kind :root) "/" (subseq text start end))))))
+
+(defun fs-path-ancestors (path)
+  "Path::ancestors: the path, its parent, the parent of that, and so on."
+  (let ((text (os-text path)))
+    (list-iter (loop for end = (length text) then (parent-end (subseq text 0 end))
+                     while end
+                     collect (make-fs-path (subseq text 0 end))))))
+
+;;; ------------------------------------------------------------------
+;;; Putting one together
+
+(defun joined-text (base more)
+  "BASE with MORE pushed onto it: MORE alone, if it is absolute."
+  (cond ((and (plusp (length more)) (char= (char more 0) #\/)) more)
+        ((or (zerop (length base)) (char= (char base (1- (length base))) #\/))
+         (concatenate 'string base more))
+        (t (concatenate 'string base "/" more))))
+
+(defun fs-path-join (path more)
+  (make-fs-path (coerce (joined-text (os-text path) (os-text more)) 'simple-string)))
+
+(defun fs-path-push (path more)
+  (setf (fs-path-text path) (coerce (joined-text (fs-path-text path) (os-text more)) 'simple-string))
+  nil)
+
+(defun fs-path-pop (path)
+  "PathBuf::pop: cut the path back to its parent. False if it has none."
+  (let* ((text (fs-path-text path)) (end (parent-end text)))
+    (when end (setf (fs-path-text path) (subseq text 0 end)))
+    (and end t)))
+
+(defun fs-path-set-file-name (path name)
+  (let ((text (fs-path-text path)))
+    (setf (fs-path-text path)
+          (coerce (joined-text (if (file-name-bounds text) (subseq text 0 (parent-end text)) text)
+                               (os-text name))
+                  'simple-string))
+    nil))
+
+(defun fs-path-set-extension (path extension)
+  "PathBuf::set_extension: false, and nothing done, for a path with no file
+name. An empty EXTENSION takes the old one off."
+  (let ((text (fs-path-text path)) (extension (os-text extension)))
+    (when (find #\/ extension)
+      (panic "extension cannot contain path separators: ~S" extension))
+    (multiple-value-bind (start end) (file-name-bounds text)
+      (and start
+           (let ((stem-end (+ start (length (split-file-name (subseq text start end))))))
+             (setf (fs-path-text path)
+                   (if (zerop (length extension))
+                       (subseq text 0 stem-end)
+                       (concatenate 'string (subseq text 0 stem-end) "." extension)))
+             t)))))
+
+(defun fs-path-with-file-name (path name)
+  (let ((new (fs-path-from path)))
+    (fs-path-set-file-name new name)
+    new))
+
+(defun fs-path-with-extension (path extension)
+  (let ((new (fs-path-from path)))
+    (fs-path-set-extension new extension)
+    new))
+
+;;; ------------------------------------------------------------------
+;;; {:?} and {}: see WRITE-DEBUG and DISPLAY-STRING
+
+(defun write-quoted (text stream)
+  (write-char #\" stream)
+  (loop for c across text do (write-escaped c stream #\"))
+  (write-char #\" stream))
+
+(dolist (type '(:path :path-buf :path-display :os-str :os-string))
+  (setf (get type 'debug-writer)
+        (lambda (value stream indent)
+          (declare (ignore indent))
+          (write-quoted (os-text value) stream))))
+
+(setf (get :path-display 'display-text) 'os-text)
+
+(setf (get :strip-prefix-error 'debug-writer)
+      (lambda (value stream indent)
+        (declare (ignore value indent))
+        (write-string "StripPrefixError(())" stream)))
+(setf (get :strip-prefix-error 'display-text)
+      (lambda (value) (declare (ignore value)) "prefix not found"))

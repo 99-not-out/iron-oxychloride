@@ -64,7 +64,8 @@ call's NODE for error messages, once the arguments are checked."
           ((numeric-type-p ty) (float-zero ty))
           ((eq ty :bool) nil)
           ((eq ty :char) (code-char 0))
-          ((eq ty :string) '(new-string))
+          ((member ty '(:string :os-string)) '(new-string))
+          ((eq ty :path-buf) '(make-fs-path ""))
           ((eq ty :unit) nil)
           ((atom ty) nil)
           (t (case (car ty)
@@ -82,7 +83,7 @@ call's NODE for error messages, once the arguments are checked."
   (let ((ty (prune ty)))
     (cond ((tv-p ty) (and (member (tv-kind ty) '(:int :float)) t))
           ((numeric-type-p ty) t)
-          ((member ty '(:bool :char :string :unit)) t)
+          ((member ty '(:bool :char :string :unit :path-buf :os-string)) t)
           ((atom ty) nil)
           (t (case (car ty)
                ((:vec :option) t)
@@ -334,7 +335,9 @@ dividing by zero gives NaN rather than an error."
       ("clone" (if owned
                    (rt :ref nil :string 'to-string)
                    (builtin :ref nil (str-ref) (s) s)))
-      (("as_str" "as_ref" "borrow") (builtin :ref nil (str-ref) (s) s))
+      ("as_str" (builtin :ref nil (str-ref) (s) s))
+      ;; a &str, unless a &Path, an &OsStr or a &[u8] is what is wanted
+      (("as_ref" "borrow") (view-method ty expected))
       ("into" (rt :ref nil :string 'to-string))
       ("to_uppercase" (builtin :ref nil :string (s) `(to-string (sb-unicode:uppercase ,s))))
       ("to_lowercase" (builtin :ref nil :string (s) `(to-string (sb-unicode:lowercase ,s))))
@@ -381,6 +384,8 @@ dividing by zero gives NaN rather than an error."
       ("chars" (rt :ref nil (list :iter :char) 'vec-iter))
       ("bytes" (builtin :ref nil (list :iter :u8) (s) `(vec-iter (str-bytes ,s))))
       ("as_bytes" (builtin :ref nil (list :ref nil (list :slice :u8)) (s) `(str-bytes ,s)))
+      ("into_bytes" (and (eq ty :string)
+                         (builtin :value nil (list :vec :u8) (s) `(vec-from (str-bytes ,s)))))
       ("char_indices" (rt :ref nil (list :iter (list :tuple :usize :char)) 'str-char-indices))
       ("split" (builtin :ref (list pat) (list :iter (str-ref)) (s p) `(list-iter (str-split ,s ,p))))
       ("split_whitespace" (builtin :ref nil (list :iter (str-ref)) (s)
@@ -490,14 +495,14 @@ dividing by zero gives NaN rather than an error."
         ("into_iter" (rt :value nil (list :iter elt) 'vec-iter))
         ("iter_mut" (builtin :mut nil (list :iter (list :ref t elt)) (v)
                       (if (container-type-p elt) `(vec-iter ,v) `(vec-iter-mut ,v))))
-        ("to_vec" (rt :ref nil (list :vec elt) 'clone-value))
+        ("to_vec" (rt :ref nil (list :vec elt) 'to-vec))
         ("clone" (if (eq (car ty) :slice)
                      (builtin :ref nil (list :ref nil ty) (v) v) ; a `&[T]` is Copy
                      (rt :ref nil ty 'clone-value)))
         ("as_slice" (builtin :ref nil (list :ref nil (list :slice elt)) (v) v))
         ("capacity" (builtin :ref nil :usize (v) `(array-dimension ,v 0)))
         ("join" (rt :ref (list (str-ref)) :string 'vec-join))
-        ("concat" (let ((e (prune elt)))
+        ("concat" (let ((e (peel elt))) ; of vectors, or of slices borrowed from them
                     (cond ((member (type-head e) '(:vec :array :slice))
                            (rt :ref nil (list :vec (second e)) 'vec-concat))
                           ((member (peel e) '(:str :string))
@@ -733,14 +738,41 @@ what MAKE returns. Either way, give back the `&mut` to what is in it."
         ("last" (rt :value nil (list :option item) 'iter-last))
         ("nth" (rt :value (list :usize) (list :option item) 'iter-nth))
         ("collect"
-         (let ((ret (cond (targs (first targs))
-                          ((eq (prune expected) :string) :string)
-                          (t (list :vec item)))))
-           (unless (eq (prune ret) :string)
-             (unless (unify ret (list :vec item)) (setf ret nil)))
-           (and ret
-                (builtin :value nil ret (it)
-                  (if (eq (prune ret) :string) `(iter-collect-string ,it) `(iter-collect ,it))))))))))
+         ;; into what: the turbofish says, or else what is wanted of the call,
+         ;; where that is a String, a Result or an Option; failing that, a Vec
+         (let ((wanted (cond (targs (first targs))
+                             ((or (eq (prune expected) :string)
+                                  (member (type-head (prune expected)) '(:result :option)))
+                              expected)
+                             (t (fresh)))))
+           (multiple-value-bind (ret how) (collection-of wanted item)
+             (and ret (make-bm :value nil ret how)))))))))
+
+(defun collection-of (wanted item)
+  "What collect() makes of an iterator of ITEM when WANTED is asked of it:
+\(values type how), HOW being a function from the form of the iterator to the
+form that collects it. NIL if such items do not collect into that."
+  (let ((wanted (prune wanted)) (item (prune item)))
+    (cond ((eq wanted :string) (values :string (lambda (it) `(iter-collect-string ,it))))
+          ;; a Result of all that the Oks hold, or the first Err; and the same of Options
+          ((and (member (type-head wanted) '(:result :option))
+                (or (eq (type-head item) (car wanted))
+                    (and (tv-p item)
+                         (unify item (if (eq (car wanted) :result)
+                                         (list :result (fresh) (fresh))
+                                         (list :option (fresh))))
+                         (setf item (prune item)))))
+           (multiple-value-bind (inner how) (collection-of (second wanted) (second item))
+             (and inner
+                  (unify (second wanted) inner)
+                  (or (eq (car wanted) :option) (unify (third wanted) (third item)))
+                  (values wanted
+                          (lambda (it)
+                            (let ((items (gensym "ITEMS")))
+                              `(,(if (eq (car wanted) :result) 'iter-collect-ok 'iter-collect-some)
+                                ,it (lambda (,items) ,(funcall how items)))))))))
+          (t (let ((ret (list :vec item)))
+               (and (unify wanted ret) (values ret (lambda (it) `(iter-collect ,it)))))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Dispatch
@@ -749,7 +781,9 @@ what MAKE returns. Either way, give back the `&mut` to what is in it."
   "Does TY implement Display: can `{}` print it?"
   (let ((ty (peel ty)))
     (or (numeric-type-p ty)
-        (member ty '(:bool :char :str :string :parse-int-error :parse-float-error :fmt-error))
+        (member ty '(:bool :char :str :string :parse-int-error :parse-float-error :fmt-error
+                     :path-display :strip-prefix-error :io-error :utf8-error :from-utf8-error))
+        (equal ty '(:adt error-kind))   ; io::ErrorKind
         ;; char::to_uppercase() gives an iterator that can also be printed
         (char-iter-type-p ty)
         ;; a type with an `impl Display` of yours, or a `dyn Display`
@@ -839,16 +873,142 @@ what MAKE returns. Either way, give back the `&mut` to what is in it."
           ((eq ty :char) (char-method name))
           ((member ty '(:str :string)) (string-method ty name targs expected))
           ((eq ty :formatter) (formatter-method name))
+          ((opaque-type-p ty) (io-method ty name expected))
           ((atom ty) nil)
           (t (case (car ty)
                (:box (box-method ty name))
-               ((:vec :slice :array) (vec-method ty name))
+               ((:vec :slice :array) (or (vec-method ty name) (vec-writer-method ty name)))
                (:option (option-method ty name))
                (:result (result-method ty name))
                (:iter (iter-method ty name targs expected))
-               (:adt (and (eq (second ty) 'ordering) (ordering-method name)))
-               (:dyn (and (error-object-p ty) (error-object-method name)))
+               (:adt (if (eq (second ty) 'ordering)
+                         (ordering-method name)
+                         (own-io-method ty name)))
+               (:std (std-generic-method ty name))
+               (:ref (or (slice-reader-method ty name) ; `impl Read for &[u8]`
+                         (shared-handle-method ty name)))
+               (:dyn (or (and (error-object-p ty) (error-object-method name))
+                         (io-trait-method ty name)))
                (t nil))))))
+
+;;; ------------------------------------------------------------------
+;;; std::mem::size_of and friends. A value here is a Lisp object, laid out as
+;;; Lisp pleases; what rustc would make of its type is worked out from the
+;;; type alone, for a 64-bit machine.
+
+(defun unsized-type-p (ty)
+  "Is TY a type that is only ever met behind a pointer, which then carries
+its length, or its vtable, beside the address?"
+  (let ((ty (prune ty)))
+    (or (eq ty :str)
+        (eq (type-head ty) :slice)
+        (and (eq (type-head ty) :dyn) (not (third ty))))))
+
+(defun round-up (n unit) (* unit (ceiling n unit)))
+
+(defun struct-layout (layouts in-order)
+  "The layout of a struct whose fields have LAYOUTS. rustc puts the fields in
+whatever order wastes least; every size being a multiple of its alignment,
+that leaves no padding between them at all. IN-ORDER keeps them as they were
+declared, which is what #[repr(C)] asks for."
+  (let ((align (reduce #'max layouts :key #'second :initial-value 1))
+        (end 0))
+    (dolist (layout layouts)
+      (when in-order (setf end (round-up end (second layout))))
+      (incf end (first layout)))
+    (list (round-up end align) align (reduce #'max layouts :key #'third :initial-value 0))))
+
+(defun discriminant-layout (adt)
+  "The layout of an enum none of whose variants has fields: its discriminant,
+in the integer its #[repr] names, or else the smallest that holds them all."
+  (let* ((discs (mapcar #'variant-disc (adt-variants adt)))
+         (named (find-if (lambda (word) (let ((k (type-name-keyword word))) (and k (int-type-p k))))
+                         (adt-repr adt)))
+         (size (cond (named (/ (int-bits (type-name-keyword named)) 8))
+                     ((member "C" (adt-repr adt) :test #'string=) 4)
+                     ((null (cdr discs)) 0) ; nothing to tell apart
+                     (t (let ((lo (reduce #'min discs)) (hi (reduce #'max discs)))
+                          (find-if (lambda (bytes)
+                                     (let ((bits (* 8 bytes)))
+                                       (or (<= 0 lo hi (1- (ash 1 bits)))
+                                           (<= (- (ash 1 (1- bits))) lo hi (1- (ash 1 (1- bits)))))))
+                                   '(1 2 4 8)))))))
+    (list size (max size 1) (if (zerop size) 0 (- (ash 1 (* 8 size)) (length discs))))))
+
+(defun adt-layout (ty)
+  (let* ((adt (adt-of ty))
+         (repr (and adt (adt-repr adt))))
+    (cond ((or (null adt) (adt-view adt)) nil)
+          ((intersection repr '("packed" "align") :test #'string=) nil)
+          ((eq (adt-kind adt) :struct)
+           (let ((layouts (mapcar (lambda (field) (type-layout (field-type field))) (adt-fields adt))))
+             (and (every #'identity layouts)
+                  (struct-layout layouts (member "C" repr :test #'string=)))))
+          ((every (lambda (v) (eq (variant-style v) :unit)) (adt-variants adt))
+           (discriminant-layout adt))
+          (t nil))))
+
+(defun type-layout (ty)
+  "What rustc makes of the type TY: (size alignment niches), the first two
+in bytes. NICHES is how many bit patterns no value of TY ever has, which is
+where an Option of it puts its None. NIL for a type whose layout is not
+worked out here: an enum with fields, a closure, a trait object."
+  (let ((ty (prune ty)))
+    (flet ((pointer (to) (if (unsized-type-p to) (list 16 8 1) (list 8 8 1))))
+      (cond ((integral-type-p ty) (let ((n (/ (int-bits (final-int ty)) 8))) (list n n 0)))
+            ((numeric-type-p ty) (if (eq (final-float ty) :f32) (list 4 4 0) (list 8 8 0)))
+            ((eq ty :bool) (list 1 1 254))
+            ((eq ty :char) (list 4 4 (- (ash 1 32) #x110000)))
+            ((member ty '(:unit :never)) (list 0 1 0))
+            ((eq ty :string) (list 24 8 (ash 1 63)))
+            ((atom ty) nil)
+            (t (case (car ty)
+                 (:vec (list 24 8 (ash 1 63)))
+                 (:ref (pointer (third ty)))
+                 (:box (pointer (second ty)))
+                 (:tuple (let ((layouts (mapcar #'type-layout (cdr ty))))
+                           (and (every #'identity layouts) (struct-layout layouts nil))))
+                 (:array (let ((elt (type-layout (second ty))) (n (third ty)))
+                           (and elt (integerp n)
+                                (list (* n (first elt)) (second elt) (if (plusp n) (third elt) 0)))))
+                 (:option (let ((inner (type-layout (second ty))))
+                            (and inner
+                                 (destructuring-bind (size align niches) inner
+                                   (if (plusp niches)
+                                       (list size align (1- niches))
+                                       (list (+ size align) align 254))))))
+                 (:adt (adt-layout ty))
+                 (t nil)))))))
+
+(defun layout-function (name targs)
+  "std::mem::size_of_val(&x), size_of::<T>(), align_of_val(&x) and align_of::<T>()."
+  (let* ((of-value (member name '("size_of_val" "align_of_val") :test #'string=))
+         (size (member name '("size_of" "size_of_val") :test #'string=))
+         (subject (if of-value (fresh) (if targs (first targs) (fresh)))))
+    (flet ((answer (ty) (funcall (if size #'first #'second) (type-layout ty))))
+      (make-bm nil (and of-value (list (list :ref nil subject)))
+               (lambda (node)
+                 (defer
+                   (let ((ty (resolve subject)))
+                     (cond ((tv-p ty)
+                            (rust-error node "type annotations needed: `~A` of what? Write `~:*~A::<T>()`" name))
+                           ((and of-value (unsized-type-p ty) (not (eq (type-head ty) :dyn))))
+                           ((null (type-layout ty))
+                            (rust-error node "`~A` is not known for `~A`: nothing here is laid out in memory ~
+                                              the way rustc would do it, and what it would make of this type ~
+                                              is not worked out"
+                                        name (type-string ty))))))
+                 :usize)
+               (lambda (&optional value)
+                 (let ((ty (resolve subject)))
+                   (cond ((not of-value) (answer ty))
+                         ;; a str or a slice is as long as it is
+                         ((eq ty :str) (if size `(str-len ,value) `(progn ,value 1)))
+                         ((eq (type-head ty) :slice)
+                          (if size
+                              `(* (length ,value) ,(first (type-layout (second ty))))
+                              `(progn ,value ,(second (type-layout (second ty))))))
+                         (t `(progn ,value ,(answer ty))))))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Associated functions and constants of built-in types
@@ -859,7 +1019,26 @@ what MAKE returns. Either way, give back the `&mut` to what is in it."
 
 (defun find-builtin-fn (segs targs)
   "Built-in associated and free functions: String::new, Vec::with_capacity,
-Box::new, std::mem::swap... Returns a BM whose SELF is NIL."
+Box::new, std::mem::swap... Returns a BM whose SELF is NIL. SEGS is the path
+as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
+  (or (builtin-fn-at segs targs)
+      (loop for path in (import-expansions segs)
+              thereis (builtin-fn-at path targs))))
+
+(defun builtin-fn-value (segs targs)
+  "The built-in function SEGS, if it can stand as a value: .map(String::from)."
+  (let ((bm (find-builtin-fn segs targs)))
+    (and bm
+         (not (functionp (bm-ret bm)))
+         (notany (lambda (p)
+                   (member (type-head p) '(:into-iter :range-bounds :reader :writer :bytes-like
+                                           :error-payload)))
+                 (bm-params bm))
+         (if (member '(:path-like) (bm-params bm) :test #'equal)
+             (make-bm nil (open-path-likes (bm-params bm)) (bm-ret bm) (bm-emit bm))
+             bm))))
+
+(defun builtin-fn-at (segs targs)
   (declare (ignorable targs))
   (let* ((n (length segs))
          (last (car (last segs)))
@@ -868,6 +1047,7 @@ Box::new, std::mem::swap... Returns a BM whose SELF is NIL."
          (a (fresh)))
     (flet ((fn (params ret emit) (make-bm nil params ret emit)))
       (or
+       (io-function segs)
        (cond
         ((equal head "String")
          (string-case last
@@ -896,7 +1076,8 @@ Box::new, std::mem::swap... Returns a BM whose SELF is NIL."
                              `(let ((p ,place)) (prog1 (clone-value p) (assign-into p ,(default-form a))))
                              `(let ((p ,place))
                                 (prog1 (loc-value p) (setf (loc-value p) ,(default-form a))))))))
-           ("drop" (fn (list a) :unit (lambda (x) `(progn ,x nil))))))
+           ("drop" (fn (list a) :unit (lambda (x) `(progn ,x nil))))
+           (("size_of_val" "size_of" "align_of_val" "align_of") (layout-function last targs))))
         ((equal head "env")
          (string-case last
            ("args" (fn nil (list :iter :string) (lambda () '(list-iter (program-args)))))))
@@ -964,7 +1145,13 @@ Box::new, std::mem::swap... Returns a BM whose SELF is NIL."
                   (bm-ret method) (bm-emit method))))))))
 
 (defun builtin-const (segs)
-  "i32::MAX, f64::EPSILON, std::f64::consts::PI ... => (values type value) or NIL."
+  "i32::MAX, f64::EPSILON, std::f64::consts::PI ... => (values type value) or
+NIL. SEGS is the path as written, or as a `use` lets it be written."
+  (dolist (path (cons segs (import-expansions segs)))
+    (multiple-value-bind (type value) (builtin-const-at path)
+      (when type (return (values type value))))))
+
+(defun builtin-const-at (segs)
   (let* ((n (length segs))
          (last (car (last segs)))
          (head (and (> n 1) (nth (- n 2) segs)))

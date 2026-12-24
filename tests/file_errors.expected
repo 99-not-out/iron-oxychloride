@@ -1,0 +1,109 @@
+open: No such file or directory (os error 2)
+    Os { code: 2, kind: NotFound, message: "No such file or directory" }
+    kind NotFound, os error Some(2)
+true
+nothing there
+No such file or directory (os error 2)
+create_new: File exists (os error 17)
+    Os { code: 17, kind: AlreadyExists, message: "File exists" }
+    kind AlreadyExists, os error Some(17)
+in the way
+AlreadyExists
+read a directory: Is a directory (os error 21)
+    Os { code: 21, kind: IsADirectory, message: "Is a directory" }
+    kind IsADirectory, os error Some(21)
+write a directory: Is a directory (os error 21)
+    Os { code: 21, kind: IsADirectory, message: "Is a directory" }
+    kind IsADirectory, os error Some(21)
+a file as a directory: Not a directory (os error 20)
+    Os { code: 20, kind: NotADirectory, message: "Not a directory" }
+    kind NotADirectory, os error Some(20)
+no such directory: No such file or directory (os error 2)
+    Os { code: 2, kind: NotFound, message: "No such file or directory" }
+    kind NotFound, os error Some(2)
+write to a file open for reading: Bad file descriptor (os error 9)
+    Os { code: 9, kind: Uncategorized, message: "Bad file descriptor" }
+    kind Uncategorized, os error Some(9)
+read a file open for writing: Bad file descriptor (os error 9)
+    Os { code: 9, kind: Uncategorized, message: "Bad file descriptor" }
+    kind Uncategorized, os error Some(9)
+no access: must specify at least one of read, write, or append access
+    Custom { kind: InvalidInput, error: "must specify at least one of read, write, or append access" }
+    kind InvalidInput, os error None
+create without write: creating or truncating a file requires write or append access
+    Custom { kind: InvalidInput, error: "creating or truncating a file requires write or append access" }
+    kind InvalidInput, os error None
+truncate without write: creating or truncating a file requires write or append access
+    Custom { kind: InvalidInput, error: "creating or truncating a file requires write or append access" }
+    kind InvalidInput, os error None
+append and truncate: append and truncate cannot both be enabled
+    Custom { kind: InvalidInput, error: "append and truncate cannot both be enabled" }
+    kind InvalidInput, os error None
+copy a directory: the source path is neither a regular file nor a symlink to a regular file
+    Error { kind: InvalidInput, message: "the source path is neither a regular file nor a symlink to a regular file" }
+    kind InvalidInput, os error None
+false
+copy onto a directory: Is a directory (os error 21)
+    Os { code: 21, kind: IsADirectory, message: "Is a directory" }
+    kind IsADirectory, os error Some(21)
+copy what is not there: No such file or directory (os error 2)
+    Os { code: 2, kind: NotFound, message: "No such file or directory" }
+    kind NotFound, os error Some(2)
+a NUL in the name: file name contained an unexpected NUL byte
+    Error { kind: InvalidInput, message: "file name contained an unexpected NUL byte" }
+    kind InvalidInput, os error None
+and in a directory's: file name contained an unexpected NUL byte
+    Error { kind: InvalidInput, message: "file name contained an unexpected NUL byte" }
+    kind InvalidInput, os error None
+not UTF-8: stream did not contain valid UTF-8
+    Error { kind: InvalidData, message: "stream did not contain valid UTF-8" }
+    kind InvalidData, os error None
+InvalidData "kept"
+[111, 107, 255, 10]
+read_exact: failed to fill whole buffer
+    Error { kind: UnexpectedEof, message: "failed to fill whole buffer" }
+    kind UnexpectedEof, os error None
+made: checksum is off by 3
+    Custom { kind: InvalidData, error: "checksum is off by 3" }
+    kind InvalidData, os error None
+other: the tide went out
+    Custom { kind: Other, error: "the tide went out" }
+    kind Other, os error None
+from a kind: timed out
+    Kind(TimedOut)
+    kind TimedOut, os error None
+from a number: Permission denied (os error 13)
+    Os { code: 13, kind: PermissionDenied, message: "Permission denied" }
+    kind PermissionDenied, os error Some(13)
+into: operation interrupted
+    Kind(Interrupted)
+    kind Interrupted, os error None
+wrapping: line 4 is blank
+    Custom { kind: Other, error: Blank(4) }
+    kind Other, os error None
+Os {
+    code: 2,
+    kind: NotFound,
+    message: "No such file or directory",
+}
+Custom {
+    kind: WriteZero,
+    error: "nothing went in",
+}
+NotFound: entity not found / nothing there
+AlreadyExists: entity already exists / in the way
+UnexpectedEof: unexpected end of file / something else
+Other: other error / something else
+true
+UnexpectedEof UnexpectedEof
+Err("taken.txt is empty")
+Ok("42 fathoms")
+Err(NotFound)
+log unreadable: No such file or directory (os error 2) / Io(Os { code: 2, kind: NotFound, message: "No such file or directory" })
+line 2 is blank / Blank(2)
+Ok(2)
+ghost.txt: No such file or directory (os error 2) / Os { code: 2, kind: NotFound, message: "No such file or directory" }
+one.txt: invalid digit found in string / ParseIntError { kind: InvalidDigit }
+num.txt holds 17
+not there
+exit: 0

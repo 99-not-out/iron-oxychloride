@@ -123,17 +123,33 @@
                                 do (adv))
                 nil)
                (t (lex-error line col nil "unknown character escape: \\~A" e)))))
-         (lex-string (l c p)
+         (emit-text (text bytes l c p)
+           ;; a string, or for b"..." the bytes it spells: every character of
+           ;; one is ASCII or came from a \x escape, so its code is its byte
+           (if bytes
+               (emit :bytes (map 'simple-vector #'char-code text) l c p)
+               (emit :str text l c p)))
+         (byte-string-char (ch)
+           (when (> (char-code ch) 127)
+             (lex-error line col nil "non-ASCII character in a byte string literal: `~A` (write its ~
+                                      bytes, as in \\xc3\\xa9)"
+                        ch)))
+         (lex-string (l c p &optional bytes)
            (adv)                        ; opening quote
            (let ((out (make-string-output-stream)))
              (loop
                (when (>= pos n) (lex-error l c t "unterminated string literal"))
                (let ((ch (adv)))
                  (cond ((char= ch #\") (return))
-                       ((char= ch #\\) (let ((e (read-escape l c))) (when e (write-char e out))))
-                       (t (write-char ch out)))))
-             (emit :str (get-output-stream-string out) l c p)))
-         (lex-raw-string (l c p)
+                       ((char= ch #\\)
+                        (when (and bytes (eql (peek) #\u))
+                          (lex-error line col nil "unicode escape in a byte string literal: write the ~
+                                                   bytes, as in \\xe2\\x82\\xac"))
+                        (let ((e (read-escape l c))) (when e (write-char e out))))
+                       (t (when bytes (byte-string-char ch))
+                          (write-char ch out)))))
+             (emit-text (get-output-stream-string out) bytes l c p)))
+         (lex-raw-string (l c p &optional bytes)
            (adv)                        ; the r
            (let ((hashes 0))
              (loop while (eql (peek) #\#) do (adv) (incf hashes))
@@ -145,9 +161,10 @@
                  (when (looking-at closer)
                    (let ((s (subseq src start pos)))
                      (dotimes (i (length closer)) (adv))
-                     (emit :str s l c p)
+                     (emit-text s bytes l c p)
                      (return)))
-                 (adv)))))
+                 (let ((ch (adv)))
+                   (when bytes (byte-string-char ch)))))))
          (lex-quote (l c p)
            ;; a char literal or a lifetime
            (cond ((eql (peek 1) #\\)
@@ -224,6 +241,13 @@
             ((and (char= ch #\r) (or (eql (peek 1) #\")
                                      (and (eql (peek 1) #\#) (member (peek 2) '(#\" #\#)))))
              (lex-raw-string l c p))
+            ;; byte strings: b"..." and br"..." are the bytes of their text
+            ((and (char= ch #\b) (eql (peek 1) #\")) (adv) (lex-string l c p t))
+            ((and (char= ch #\b) (eql (peek 1) #\r)
+                  (or (eql (peek 2) #\")
+                      (and (eql (peek 2) #\#) (member (peek 3) '(#\" #\#)))))
+             (adv)
+             (lex-raw-string l c p t))
             ((and (char= ch #\b) (eql (peek 1) #\') (peek 2))
              ;; byte literal: b'a' is a u8
              (adv) (adv)

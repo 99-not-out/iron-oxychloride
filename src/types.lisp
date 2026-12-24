@@ -4,7 +4,9 @@
 ;;;;         (:ref mut-p T) (:box T) (:vec T) (:slice T) (:array T n)
 ;;;;         (:option T) (:result T E) (:tuple T...) (:adt lisp-symbol T...)
 ;;;;         (:fn (T...) R) (:iter T) (:dyn (trait-symbol...) impl-p)
-;;;;         :formatter :fmt-error, and TV structs (inference variables).
+;;;;         :formatter :fmt-error, the keywords of *OPAQUE-TYPES*,
+;;;;         (:std lisp-symbol T...) for each of *STD-GENERICS*, and TV
+;;;;         structs (inference variables).
 ;;;;
 ;;;; (:dyn (shape) nil) is `dyn Shape`; with a true third element it is the
 ;;;; `impl Shape` of a parameter or result, which is represented the same way.
@@ -82,6 +84,7 @@
     (:tuple (cons :tuple (mapcar fn (cdr ty))))
     (:array (list :array (funcall fn (second ty)) (third ty)))
     (:adt (if (cddr ty) (list* :adt (second ty) (mapcar fn (cddr ty))) ty))
+    (:std (list* :std (second ty) (mapcar fn (cddr ty))))
     ((:dyn :param) ty)
     (:proj (list :proj (funcall fn (second ty)) (third ty) (fourth ty)))
     (:fn (list :fn (mapcar fn (second ty)) (funcall fn (third ty))))))
@@ -93,7 +96,7 @@
     ((:vec :option :box :slice :iter :array :proj) (list (second ty)))
     (:result (list (second ty) (third ty)))
     (:tuple (cdr ty))
-    (:adt (cddr ty))
+    ((:adt :std) (cddr ty))
     ((:dyn :param) nil)
     (:fn (append (second ty) (list (third ty))))))
 
@@ -161,10 +164,44 @@
   work                                  ; and what there is to compile for it
   use)                                  ; while those types are being inferred: the USE
 
+(defparameter *opaque-types*
+  '((:path . "Path") (:path-buf . "PathBuf") (:os-str . "OsStr") (:os-string . "OsString")
+    (:path-display . "path::Display") (:strip-prefix-error . "StripPrefixError")
+    (:io-error . "io::Error") (:file . "File") (:open-options . "OpenOptions")
+    (:metadata . "Metadata") (:file-type . "FileType") (:dir-entry . "DirEntry")
+    (:stdin . "Stdin") (:stdout . "Stdout") (:stderr . "Stderr")
+    (:stdin-lock . "StdinLock") (:stdout-lock . "StdoutLock") (:stderr-lock . "StderrLock")
+    (:utf8-error . "Utf8Error") (:from-utf8-error . "FromUtf8Error"))
+  "The types of the standard library that are a thing of their own at run
+time, with nothing for a program to see inside: keyword . Rust name. A name
+with `::` in it is one that only means the type after its module. See
+builtins-io.lisp for what can be done with each.")
+
+(defparameter *copy-opaque-types* '(:strip-prefix-error :file-type :utf8-error)
+  "Those of *OPAQUE-TYPES* that are Copy, or might as well be: nothing changes one.")
+
+(defparameter *std-generics*
+  '((buf-reader "BufReader" 1) (buf-writer "BufWriter" 1) (cursor "Cursor" 1))
+  "The types of the standard library that are a thing of their own at run
+time and take type arguments: symbol, Rust name, how many. `BufReader<File>`
+is (:std buf-reader :file). See builtins-io.lisp for what can be done with each.")
+
+(defun std-generic-named (name) (find name *std-generics* :key #'second :test #'string=))
+
+(defun opaque-type-p (ty) (and (keywordp ty) (assoc ty *opaque-types*) t))
+
+(defun opaque-type-named (name &optional module qualified)
+  "The opaque type that NAME means, MODULE being what it was written after,
+if anything: `Path`, or the `Display` of `path::Display`. With QUALIFIED,
+only a type that takes its module to name."
+  (or (and module (car (rassoc (format nil "~A::~A" module name) *opaque-types* :test #'string=)))
+      (and (not qualified) (car (rassoc name *opaque-types* :test #'string=)))))
+
 (defun type-string (ty)
   "TY in Rust syntax, for messages."
   (let ((ty (prune ty)))
     (cond ((tv-p ty) (ecase (tv-kind ty) (:any "_") (:int "{integer}") (:float "{float}")))
+          ((opaque-type-p ty) (cdr (assoc ty *opaque-types*)))
           ((eq ty :unit) "()")
           ((eq ty :never) "!")
           ((eq ty :string) "String")
@@ -188,6 +225,8 @@
                        (format nil "~A~@[<~{~A~^, ~}>~]"
                                (if adt (adt-name adt) (string-downcase (second ty)))
                                (mapcar #'type-string (cddr ty)))))
+               (:std (format nil "~A<~{~A~^, ~}>" (second (assoc (second ty) *std-generics*))
+                             (mapcar #'type-string (cddr ty))))
                (:param (second ty))
                (:proj (let ((trait (get (third ty) 'trait)))
                         (if (eq (type-head (prune (second ty))) :param)
@@ -245,9 +284,9 @@ struct or enum whose type arguments were not known yet.")
              (:result (and (unify (second a) (second b)) (unify (third a) (third b))))
              (:tuple (and (= (length a) (length b)) (every #'unify (cdr a) (cdr b))))
              (:array (and (unify (second a) (second b)) (eql (third a) (third b))))
-             (:adt (and (eq (second a) (second b))
-                        (= (length a) (length b))
-                        (every #'unify (cddr a) (cddr b))))
+             ((:adt :std) (and (eq (second a) (second b))
+                               (= (length a) (length b))
+                               (every #'unify (cddr a) (cddr b))))
              (:dyn (equal (second a) (second b)))
              ((:param :proj) (equal a b))
              (:fn (and (= (length (second a)) (length (second b)))
@@ -278,17 +317,30 @@ generic definition with them filled in as far as they are known."
          (let ((adt (find-adt (second ty))))
            (if (and adt (cddr ty)) (adt-at adt (cddr ty)) adt)))))
 
+(defun shared-handle-p (ty)
+  "Is TY a `&File`, or a `&` to Stdin, Stdout or Stderr? Rust reads from one
+and writes to one as it does the thing itself (`impl Write for &File`), and
+here it is the thing itself: the stream."
+  (let ((ty (prune ty)))
+    (and (ref-type-p ty)
+         (not (second ty))
+         (member (prune (third ty)) '(:file :stdin :stdout :stderr))
+         t)))
+
 (defun container-type-p (ty)
   "Is a value of TY a heap object with identity, mutable in place?
 For these, `&mut T` is simply the object. For everything else it is a locative."
   (let ((ty (prune ty)))
     (cond ((member ty '(:string :str :formatter)) t)
+          ((opaque-type-p ty) (not (member ty *copy-opaque-types*)))
           ((atom ty) nil)
           (t (case (car ty)
                ;; a trait object is the object itself, or a DYN-BOX around a value
-               ((:vec :tuple :array :slice :iter :dyn) t)
+               ((:vec :tuple :array :slice :iter :dyn :std) t)
                (:box (container-type-p (second ty)))
                (:adt (let ((adt (adt-of ty))) (and adt (eq (adt-kind adt) :struct))))
+               ;; a `&mut &File` is the File still
+               (:ref (shared-handle-p ty))
                (t nil))))))
 
 (defun locative-ref-p (ty)
@@ -300,6 +352,7 @@ For these, `&mut T` is simply the object. For everything else it is a locative."
   "Rust's `Copy`."
   (let ((ty (prune ty)))
     (cond ((tv-p ty) (and (member (tv-kind ty) '(:int :float)) t))
+          ((opaque-type-p ty) (and (member ty *copy-opaque-types*) t))
           ((keywordp ty) (not (member ty '(:string :str :formatter))))
           (t (case (car ty)
                (:ref (not (second ty)))
@@ -454,6 +507,14 @@ out of a place has to duplicate it to keep Rust's value semantics."
                       :variants ((:name "Less" :style :unit :keyword :less :disc -1)
                                  (:name "Equal" :style :unit :keyword :equal :disc 0)
                                  (:name "Greater" :style :unit :keyword :greater :disc 1)))))
+
+;;; io::ErrorKind. (Its variants are listed in rt-io.lisp, which says what
+;;; each prints as.)
+(setf (gethash "ErrorKind" *builtin-types*)
+      (register-adt `(:name "ErrorKind" :sym error-kind :kind :enum :copy t
+                      :variants ,(loop for (keyword name) in *error-kinds*
+                                       for i from 0
+                                       collect (list :name name :style :unit :keyword keyword :disc i)))))
 
 (defun find-type-def (name)
   (or (gethash name (crate-types *crate*)) (gethash name *builtin-types*)))

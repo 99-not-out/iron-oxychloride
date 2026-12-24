@@ -1,0 +1,73 @@
+again: AlreadyExists
+no parent: NotFound
+["deck/", "locker/"]
+["aft/", "fore/"]
+18 bytes of manifest
+onto a file: AlreadyExists
+under a file: NotADirectory
+["rope.txt", "tar.txt"]
+true true false
+true false true
+false false false
+true false
+true false
+19
+NotFound
+true false FileType { is_file: false, is_dir: true, is_symlink: false, .. }
+FileType { is_file: true, is_dir: false, is_symlink: false, .. }
+true false
+copied 19 bytes
+"40 fathoms of hemp\n"
+copy nothing: NotFound
+copy a directory: InvalidInput
+rename nothing: NotFound
+["rope.txt"]
+["fore/", "stern/"]
+["pitch.txt", "rope.txt"]
+true true true
+true false false
+"rope.txt" "rope.txt"
+not a link: InvalidInput
+40 fathoms of hemp
+"rope, tar\nbiscuit\n"
+true false
+NotFound
+true
+["biscuit.txt"]
+true true
+deck/stern/store/biscuit.txt
+locker/rope.txt
+NotFound
+true true
+true
+deck/
+  fore/
+    pitch.txt (12)
+    rope.txt (19)
+  stern/
+    store/
+      biscuit.txt (8)
+locker/
+  dangling -> nothing.txt
+  line.txt -> rope.txt
+  manifest-too.txt (18)
+  rope.txt (19)
+  stern -> ../deck/stern
+manifest.txt (18)
+94 bytes in files
+DirEntry("deck/fore/pitch.txt") "deck/fore/pitch.txt" "pitch.txt" 12
+DirEntry("deck/fore/rope.txt") "deck/fore/rope.txt" "rope.txt" 19
+2 directories on deck
+list nothing: NotFound
+list a file: NotADirectory
+not empty: DirectoryNotEmpty
+a directory: true
+a file: NotADirectory
+gone already: NotFound
+["line.txt", "manifest-too.txt", "rope.txt"]
+["biscuit.txt"]
+false true
+nothing to remove: NotFound
+[] true
+no such directory: No such file or directory (os error 2)
+exit: 0

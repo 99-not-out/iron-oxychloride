@@ -139,13 +139,14 @@ interpolated."
            (with-bindings bindings `(fmt ,control ,@arg-forms)))))
     (("write" "writeln")
      (let ((target (operand (first args)))
-           (newline (string= name "writeln")))
+           (newline (string= name "writeln"))
+           (write (if (info node :io) 'io-write-fmt 'fmt-write)))
        (if (null (rest args))
-           `(fmt-write ,target ,(if newline "~%" ""))
+           `(,write ,target ,(if newline "~%" ""))
            (multiple-value-bind (control arg-forms bindings) (gen-format node)
              (with-bindings bindings
-               `(fmt-write ,target ,(if newline (concatenate 'string control "~%") control)
-                           ,@arg-forms))))))
+               `(,write ,target ,(if newline (concatenate 'string control "~%") control)
+                        ,@arg-forms))))))
     ("panic" `(panic ,(if args (gen-message node) "explicit panic")))
     ("unreachable"
      `(panic ,(gen-message node "internal error: entered unreachable code")))

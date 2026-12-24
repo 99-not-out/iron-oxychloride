@@ -48,10 +48,13 @@ asked for more: a trait object, an iterator, another type by way of Into."
     (if (consp coerce)
         (ecase (first coerce)
           (:dyn (dyn-form form (second coerce)))
+          (:io (io-object-form form (second coerce) node))
           (:upcast form)
           (:iter (user-iter-form form (second coerce)))
           (:as-iter `(as-iter ,form))
-          (:into (conversion-form (second coerce) form (third coerce))))
+          (:into (conversion-form (second coerce) form (third coerce)))
+          ;; passed as `impl AsRef<Path>`: a String seen as a path
+          (:view (funcall (cdr (assoc (third coerce) (views-of (second coerce)) :test #'equal)) form)))
         form)))
 
 (defun gen (node)

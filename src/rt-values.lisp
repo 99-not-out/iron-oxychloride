@@ -24,6 +24,7 @@
   variants                              ; enums: list of VARIANT
   copy-p                                ; #[derive(Copy)]
   derives                               ; names of the traits in #[derive(...)]
+  repr                                  ; the words of its #[repr(...)], if it has one
   ctor                                  ; internal positional constructor
   shape                                 ; for spotting redefinitions
   (methods (make-hash-table :test 'equal))   ; name -> FSIG
@@ -257,6 +258,23 @@ the same body, fetching from the other end, drives the reversed iterator."
   (let ((s (new-string)))
     (do-iter (x it) (if (characterp x) (vector-push-extend x s) (push-str s x)))
     s))
+
+(defun iter-collect-ok (it collect)
+  "collect() into a Result: what the Oks hold, collected by COLLECT, or the
+first Err that comes. Nothing after it is asked for."
+  (declare (type function collect))
+  (let ((values '()))
+    (do-iter (r it)
+      (if (ok-p r) (push (ok-value r) values) (return-from iter-collect-ok r)))
+    (ok (funcall collect (list-iter (nreverse values))))))
+
+(defun iter-collect-some (it collect)
+  "collect() into an Option: what the Somes hold, or None as soon as one comes."
+  (declare (type function collect))
+  (let ((values '()))
+    (do-iter (o it)
+      (if (some-p o) (push (some-value o) values) (return-from iter-collect-some :none)))
+    (some (funcall collect (list-iter (nreverse values))))))
 
 (defun iter-count (it) (let ((n 0)) (do-iter (x it) (incf n)) n))
 
@@ -494,7 +512,7 @@ Option (zero or one item) or a Result."
   "What a Rust copy (of a `Copy` type) does: duplicate the value, not the pointer."
   (typecase x
     (simple-vector (map 'simple-vector #'copy-value x))
-    ((or loc iter) x)
+    ((or loc iter stream) x)
     (structure-object (map-struct x #'copy-value))
     (t x)))
 
@@ -506,7 +524,7 @@ Option (zero or one item) or a Result."
     (vector (let ((v (make-vec (length x))))
               (loop for e across x do (vector-push-extend (clone-value e) v))
               v))
-    ((or loc iter) x)
+    ((or loc iter stream) x)
     (structure-object
      (let ((own (impl-of x :clone)))
        (if own (funcall own x) (map-struct x #'clone-value))))
@@ -620,6 +638,9 @@ Option (zero or one item) or a Result."
     (simple-vector (replace target source))
     (vector (setf (fill-pointer target) 0)
      (loop for x across source do (vector-push-extend x target)))
+    ;; a File is the stream that Lisp made, and one stream cannot become another
+    (stream (error "A File cannot be replaced through a `&mut` to it: assign to the variable ~
+                    that holds it instead."))
     (structure-object
      (dolist (name (struct-slot-names target))
        (setf (slot-value target name) (slot-value source name)))))

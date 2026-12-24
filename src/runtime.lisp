@@ -652,6 +652,12 @@ and an optional exponent."
     (replace v sequence)
     v))
 
+(defun to-vec (items)
+  "[T]::to_vec: a Vec of clones of ITEMS, which may be an array or a slice."
+  (let ((v (make-vec (length items))))
+    (loop for item across items do (vector-push-extend (clone-value item) v))
+    v))
+
 (declaim (inline vref (setf vref)))
 
 (defun index-out-of-bounds (v i)

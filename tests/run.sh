@@ -9,8 +9,10 @@
 #    compared with what the same program prints when real Rust compiles it. A .expected
 #    file is rustc's stdout plus a line "exit: N"; a .panic file is the message
 #    rustc's program panicked with, which ours has to match as well. A .args file
-#    holds the arguments the program is run with, one to a line. A program whose
-#    first line is `// edition:2015` is compiled as that edition of Rust.
+#    holds the arguments the program is run with, one to a line, and a .stdin
+#    file what it reads from standard input. A program whose first line is
+#    `// edition:2015` is compiled as that edition of Rust. Each program runs
+#    in an empty directory of its own, so the files it makes are its alone.
 # 2. tests/interop.lisp checks what rustc cannot: calls between Lisp and Rust,
 #    restarts, macros, redefinition.
 # 3. tests/repl.in is fed to the rust> prompt and compared with tests/repl.expected.
@@ -50,10 +52,13 @@ for src in $sources; do
   if [ -f "$here/tests/$name.args" ]; then
     while IFS= read -r arg; do set -- "$@" "$arg"; done < "$here/tests/$name.args"
   fi
+  input=/dev/null
+  [ -f "$here/tests/$name.stdin" ] && input="$here/tests/$name.stdin"
   if [ -n "$regenerate" ]; then
     edition="$(sed -n '1s|^// edition:||p' "$src")"
     if rustc --edition "${edition:-2021}" -A warnings -o "$tmp/$name" "$src" 2> "$tmp/$name.rustc"; then
-      "$tmp/$name" "$@" > "$tmp/$name.out" 2> "$tmp/$name.stderr"
+      mkdir "$tmp/$name.rustc-dir"
+      (cd "$tmp/$name.rustc-dir" && "$tmp/$name" "$@") < "$input" > "$tmp/$name.out" 2> "$tmp/$name.stderr"
       echo "exit: $?" >> "$tmp/$name.out"
       cp "$tmp/$name.out" "$here/tests/$name.expected"
       rm -f "$here/tests/$name.panic"
@@ -66,7 +71,8 @@ for src in $sources; do
     fi
   fi
   [ -f "$here/tests/$name.expected" ] || { echo "SKIP $name (no .expected)"; continue; }
-  "$here/bin/clrust" run "$src" "$@" > "$tmp/$name.got" 2> "$tmp/$name.err"
+  mkdir "$tmp/$name.dir"
+  (cd "$tmp/$name.dir" && "$here/bin/clrust" run "$src" "$@") < "$input" > "$tmp/$name.got" 2> "$tmp/$name.err"
   echo "exit: $?" >> "$tmp/$name.got"
   if ! diff -u "$here/tests/$name.expected" "$tmp/$name.got" > "$tmp/$name.diff"; then
     echo "FAIL $name"; head -40 "$tmp/$name.diff"; head -12 "$tmp/$name.err"; fail=$((fail + 1))

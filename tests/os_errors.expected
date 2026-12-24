@@ -1,0 +1,61 @@
+  1 PermissionDenied: permission denied
+  2 NotFound: entity not found
+  4 Interrupted: operation interrupted
+  5 InputOutputError: input/output error
+  7 ArgumentListTooLong: argument list too long
+ 11 Deadlock: deadlock
+ 12 OutOfMemory: out of memory
+ 13 PermissionDenied: permission denied
+ 16 ResourceBusy: resource busy
+ 17 AlreadyExists: entity already exists
+ 18 CrossesDevices: cross-device link or rename
+ 20 NotADirectory: not a directory
+ 21 IsADirectory: is a directory
+ 22 InvalidInput: invalid input parameter
+ 23 TooManyOpenFiles: too many open files
+ 24 TooManyOpenFiles: too many open files
+ 26 ExecutableFileBusy: executable file busy
+ 27 FileTooLarge: file too large
+ 28 StorageFull: no storage space
+ 29 NotSeekable: seek on unseekable file
+ 30 ReadOnlyFilesystem: read-only filesystem or storage medium
+ 31 TooManyLinks: too many links
+ 32 BrokenPipe: broken pipe
+ 35 WouldBlock: operation would block
+ 36 InProgress: in progress
+ 45 Unsupported: unsupported
+ 48 AddrInUse: address in use
+ 49 AddrNotAvailable: address not available
+ 50 NetworkDown: network down
+ 51 NetworkUnreachable: network unreachable
+ 53 ConnectionAborted: connection aborted
+ 54 ConnectionReset: connection reset
+ 57 NotConnected: not connected
+ 60 TimedOut: timed out
+ 61 ConnectionRefused: connection refused
+ 62 FilesystemLoop: filesystem loop or indirection limit (e.g. symlink loop)
+ 63 InvalidFilename: invalid filename
+ 65 HostUnreachable: host unreachable
+ 66 DirectoryNotEmpty: directory not empty
+ 69 QuotaExceeded: quota exceeded
+ 70 StaleNetworkFileHandle: stale network file handle
+ 78 Unsupported: unsupported
+102 Unsupported: unsupported
+of no kind in particular: [3, 6, 8, 9, 10, 14, 15, 19, 25, 33, 34, 37, 38, 39, 40, 41, 42, 43, 44, 46, 47, 52, 55, 56, 58, 59, 64, 67, 68, 71, 72, 73, 74, 75, 76, 77, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 103, 104, 105, 106, 107, 108, 109, 110]
+Uncategorized
+InvalidData: invalid data
+    Kind(InvalidData)
+WriteZero: write zero
+    Kind(WriteZero)
+UnexpectedEof: unexpected end of file
+    Kind(UnexpectedEof)
+Other: other error
+    Kind(Other)
+Operation not permitted (os error 1) / Some(1)
+Bad file descriptor (os error 9) / Some(9)
+No space left on device (os error 28) / Some(28)
+Too many levels of symbolic links (os error 62) / Some(62)
+Undefined error: 0 (os error 0) / Some(0)
+Capabilities insufficient (os error 107) / Some(107)
+Unknown error: 5000 (os error 5000) / Some(5000)
+exit: 0

@@ -113,6 +113,8 @@ NODE's info under :COERCE, for GEN to carry out."
                      do (setf ai (prune (third ai)))))
              (cond ((and xm (not am)) (type-mismatch node x a))
                    ((and (eq xi :str) (eq ai :string)))             ; &String -> &str
+                   ((and (eq xi :path) (eq ai :path-buf)))          ; &PathBuf -> &Path
+                   ((and (eq xi :os-str) (eq ai :os-string)))       ; &OsString -> &OsStr
                    ((and (eq (type-head xi) :slice)                 ; &Vec<T> -> &[T]
                          (member (type-head ai) '(:vec :array))
                          (unify (second xi) (second ai))))
@@ -276,15 +278,43 @@ NIL if there is no such alias."
         (when explicit (look-in (car explicit) (cdr explicit))))
       ;; use Role::*;
       (loop for key being the hash-keys of imports
-            do (when (consp key) (look-in (second key) name)))
+            do (when (and (consp key) (eq (car key) :all)) (look-in (second key) name)))
       nil)))
+
+(defun import-expansions (segs)
+  "The paths in the standard library that SEGS, as written, may stand for by
+way of a `use`: what its first name was imported as, and then SEGS in each
+module that was imported whole. `use std::mem::swap as exchange;` makes
+`exchange` mean `std::mem::swap`; `use std::f64::consts::*;` makes `PI` mean
+`std::f64::consts::PI`, if there is such a thing."
+  (let* ((imports (crate-imports *crate*))
+         (named (gethash (list :path (first segs)) imports))
+         (found '()))
+    (when named (push (append named (rest segs)) found))
+    (loop for key being the hash-keys of imports using (hash-value module)
+          do (when (and (consp key) (eq (car key) :glob))
+               (push (append module segs) found)))
+    (nreverse found)))
+
+(defun imported-path (segs)
+  "SEGS as written, or the path its first name was imported as."
+  (let ((named (and *crate* (gethash (list :path (first segs)) (crate-imports *crate*)))))
+    (if named (append named (rest segs)) segs)))
 
 (defun declare-use (item)
   "`use Stage::{Beginner, Advanced};` and `use Role::*;` bring the variants of
-an enum into scope. Any other `use` names something that is found by its last
-name anyway, so it has nothing to say here."
+an enum into scope. A `use` of something in the standard library is noted for
+IMPORT-EXPANSIONS. Any other names something of yours, which is found by its
+last name anyway."
   (dolist (import (getf (cdr item) :imports))
     (destructuring-bind (segs alias glob) import
+      ;; use std::fmt::{self, Write as _}: `self` is the module, `_` is no name at all
+      (let ((path (if (equal (car (last segs)) "self") (butlast segs) segs)))
+        (when (and (cdr path) (member (first path) '("std" "core" "alloc") :test #'string=)
+                   (not (equal alias "_")))
+          (set-table (crate-imports *crate*)
+                     (if glob (cons :glob path) (list :path (or alias (car (last path)))))
+                     path)))
       (let* ((segs (member-if-not (lambda (seg) (member seg '("crate" "self" "super") :test #'string=))
                                   segs))
              (enum-name (if glob
@@ -340,7 +370,7 @@ library's own names for an iterator: std::iter::Rev<I>, Chain<A, B>, ..."
      (rust-error syn "`~A = ...` only means something in a trait bound such as `impl Iterator<Item = u32>`"
                  (second syn)))
     (:t-path
-     (let* ((segs (second syn))
+     (let* ((segs (imported-path (second syn))) ; `use std::io::Result;` makes `Result<T>` that one
             (name (car (last segs)))
             (head (and (cdr segs) (nth (- (length segs) 2) segs)))
             (args (mapcar #'resolve-type (third syn)))
@@ -382,6 +412,15 @@ library's own names for an iterator: std::iter::Rev<I>, Chain<A, B>, ..."
                   (or (alias-type name args syn)
                       (let ((adt (gethash name (crate-types *crate*))))
                         (and adt (applied adt)))))
+             ;; Path, OsString, path::Display ...
+             (let ((opaque (opaque-type-named name head))) (and opaque (progn (arity 0) opaque)))
+             ;; BufReader<File>
+             (let ((generic (std-generic-named name)))
+               (and generic
+                    (progn (arity (third generic))
+                           (list* :std (first generic)
+                                  (loop for i below (third generic) collect (arg i))))))
+             (io-iterator-type name head #'arity)
              (string-case name
                ("String" (arity 0) :string)
                ("str" (arity 0) :str)
@@ -389,10 +428,11 @@ library's own names for an iterator: std::iter::Rev<I>, Chain<A, B>, ..."
                ("ParseFloatError" (arity 0) :parse-float-error)
                ("Vec" (arity 1) (list :vec (arg 0)))
                ("Option" (arity 1) (list :option (arg 0)))
-               ("Result" (arity 2)
-                (if (and (equal head "fmt") (null args))
-                    (list :result :unit :fmt-error) ; fmt::Result
-                    (list :result (arg 0) (arg 1))))
+               ("Result"
+                (cond ((and (equal head "fmt") (null args))
+                       (list :result :unit :fmt-error)) ; fmt::Result
+                      ((equal head "io") (arity 1) (list :result (arg 0) :io-error)) ; io::Result<T>
+                      (t (arity 2) (list :result (arg 0) (arg 1)))))
                ("Box" (arity 1) (list :box (arg 0)))
                ("Formatter" (arity 0) :formatter)
                ("Error" (and (equal head "fmt") :fmt-error))
@@ -527,7 +567,11 @@ which are what the parameters mean in *TYPE-ENV*."
                     name))
          (generic (cond (instance-of (list :instance-of instance-of))
                         ((getf plist :generics)
-                         (list :params (mapcar #'first (getf plist :generics)))))))
+                         (list :params (mapcar #'first (getf plist :generics))))))
+         ;; #[repr(C)], #[repr(u8)]: what std::mem::size_of goes by
+         (repr (loop for attr in (getf plist :attrs)
+                     when (equal (first attr) "repr") append (rest attr)))
+         (generic (if repr (list* :repr repr generic) generic)))
     (flet ((internal (fmt &rest args) (global-symbol (apply #'format nil fmt args))))
       (ecase (car item)
         (:struct
@@ -655,12 +699,16 @@ then over (:param ...) types."
            (params (getf plist :params))
            (conv (mapcar (lambda (p)
                            (cond ((into-parameter (second p)) :into)
+                                 ((view-parameter (second p)) :view)
                                  ((iterable-parameter-p item (second p)) :iter)))
                          params)))
       (make-fsig :name rust-path :sym sym
                  :conv (and (cl:some #'identity conv) conv)
                  :params (mapcar (lambda (p)
-                                   (resolve (resolve-type (or (into-parameter (second p)) (second p)))))
+                                   (let ((view (view-parameter (second p))))
+                                     (resolve (resolve-type (cond (view (list :t-ref nil view))
+                                                                  ((into-parameter (second p)))
+                                                                  (t (second p)))))))
                                  params)
                  :param-names (mapcar (lambda (p)
                                         (if (eq (car (first p)) :p-bind) (second (first p)) "_"))
@@ -919,7 +967,14 @@ the fields of what is returned have the types that go with them."
                  ((assoc name *type-env* :test #'string=)
                   (adt-of (cdr (assoc name *type-env* :test #'string=))))
                  (t (let ((alias (alias-type name)))
-                      (if alias (adt-of alias) (find-type-def name)))))))
+                      (if alias (adt-of alias) (find-type-def name))))))
+         (library-type (owner)
+           ;; std::io::ErrorKind::NotFound is the standard library's, whatever
+           ;; the program has called ErrorKind
+           (let ((full (imported-path owner)))
+             (and (cdr full)
+                  (member (first full) '("std" "core") :test #'string=)
+                  (gethash (car (last full)) *builtin-types*)))))
     (multiple-value-bind (adt variant)
         (let ((n (length segs)))
           (cond ((= n 1)
@@ -929,7 +984,8 @@ the fields of what is returned have the types that go with them."
                        ;; a variant that `use` brought into scope
                        (imported-variant (first segs)))))
                 (t
-                 (let* ((adt (type-named (nth (- n 2) segs)))
+                 (let* ((adt (or (library-type (butlast segs))
+                                 (type-named (nth (- n 2) segs))))
                         (variant (and adt (eq (adt-kind adt) :enum)
                                       (find (car (last segs)) (adt-variants adt)
                                             :key #'variant-name :test #'string=))))

@@ -55,6 +55,7 @@
   (case (tok-kind tok)
     (:eof "end of input")
     (:str (format nil "string ~S" (tok-val tok)))
+    (:bytes "a byte string")
     (:int (format nil "`~D`" (car (tok-val tok))))
     (:float "a float literal")
     (:char (format nil "character `~A`" (tok-val tok)))

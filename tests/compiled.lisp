@@ -53,6 +53,33 @@ fn second_run() -> f64 {
 }
 ")
 
+;;; Readers and writers, their errors, and a string of bytes: all of it has
+;;; to be something a fasl can hold.
+(rust:rust "
+use std::io::{self, Read, Write};
+
+fn stamp(out: &mut dyn Write, n: u32) -> io::Result<()> {
+    out.write_all(b\"no. \")?;
+    writeln!(out, \"{:04}\", n)
+}
+
+fn kind_name(e: &io::Error) -> &'static str {
+    match e.kind() {
+        io::ErrorKind::NotFound => \"missing\",
+        io::ErrorKind::InvalidData => \"garbled\",
+        _ => \"other\",
+    }
+}
+
+fn garbled() -> io::Error {
+    let mut text = String::new();
+    let mut bytes: &[u8] = &[b'a', 0xff];
+    bytes.read_to_string(&mut text).unwrap_err()
+}
+
+fn absent() -> io::Error { std::fs::read(\"no/such/file/as.this\").unwrap_err() }
+")
+
 (defvar *failures* 0)
 (defvar *checks* 0)
 
@@ -97,6 +124,16 @@ fn second_run() -> f64 {
              (let ((text (princ-to-string e)))
                (subseq text 0 (position #\Newline text)))))
          "error: the trait bound `String: Copy` is not satisfied; `mid` requires it")
+  (check "readers, writers and their errors come through a fasl"
+         (list (with-output-to-string (out) (stamp out 42))
+               (kind-name (garbled)) (princ-to-string (garbled))
+               (kind-name (absent)) (princ-to-string (absent)))
+         (list (format nil "no. 0042~%")
+               "garbled" "stream did not contain valid UTF-8"
+               "missing" "No such file or directory (os error 2)"))
+  (check "and new Rust uses them"
+         (rust "{ let mut out: Vec<u8> = Vec::new(); stamp(&mut out, 7).unwrap(); out.len() }")
+         9)
   (format t "~:[FAIL~;ok  ~] compiled (~D checks~@[, ~D failed~])~%"
           (zerop *failures*) *checks* (and (plusp *failures*) *failures*))
   (sb-ext:exit :code (if (zerop *failures*) 0 1)))

@@ -11,6 +11,7 @@
 (defgen (:lit-bool value) value)
 (defgen (:lit-char value) value)
 (defgen (:lit-str value) value)
+(defgen (:lit-bytes value) `(quote ,value))
 
 (defun global-form (g)
   "A form for the value of the const or static G."

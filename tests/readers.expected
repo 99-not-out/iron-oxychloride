@@ -1,0 +1,63 @@
+1 "Dover, 6.7, 0.8" Some("Dover")
+2 "Oban,4.0,0.7" Some("Oban")
+3 "" None
+4 "not a line" None
+5 "Avonmouth, 13.2, 0.6" Some("Avonmouth")
+6 "Leith,5.6,0.9" Some("Leith")
+a line from another system: "Oban,4.0,0.7\r\n"
+[16, 14, 1, 11, 21, 13] then 0
+"> Dover, 6.7, 0.8\nOban,4.0,0.7\r\n"
+Some(("Avonmouth", 12.6))
+Some(("Hull", 6.3999999999999995))
+Some(("Cobh", 3.6999999999999997))
+None
+6
+4
+0
+"Dover, 6.7, 0.8"
+"Oban,4.0,0.7"
+"hi"
+"borrowed"
+(76, 37459)
+(76, 37459)
+(76, 37459)
+(76, 37459)
+(0, 0)
+(76, 37459)
+(0, 0)
+["Dover", "Oban", "Avonmouth", "Leith"]
+true
+6
+5 "keel\n" 9
+[109, 97, 115] [116, 10, 115, 97, 105, 108]
+6 [116, 10, 115, 97, 105, 108] []
+0 true
+13 "was: café au lait"
+[Ok("ab")]
+6 "alpha;"
+5 "beta;"
+1 ";"
+5 "gamma"
+[49] [50, 50] [] [51, 51, 51] 
+12 vowels
+[104, 195, 169, 33]
+[48, 49, 50, 51] at 4
+2 "89" at 10
+0 at 20
+10 Cursor { inner: [48, 49, 50, 51, 52, 53, 54, 55, 56, 57], pos: 20 }
+10
+"one two" "one two" 7
+["Dover, 6.7, 0.8", "Oban,4.0,0.7"] then 46 more bytes
+-: 11 bytes, Some("from memory")
+tides.csv: 76 bytes, Some("Dover, 6.7, 0.8")
+ghost.csv: No such file or directory (os error 2)
+Some("Leith,5.6,0.9")
+"ok"
+InvalidData: stream did not contain valid UTF-8
+"end"
+3
+true "so far: ok\n"
+4 "so far: ok\nend\n"
+76
+"Dover"
+exit: 0

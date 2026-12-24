@@ -1,0 +1,9 @@
+array and slice: true true
+vec and array: true true
+vec and slice: true true
+slices: true false
+lengths count: false true
+empty: true true
+nested: true false
+held
+exit: 0

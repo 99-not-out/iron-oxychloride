@@ -6,12 +6,37 @@
 ;;; ------------------------------------------------------------------
 ;;; Aggregates
 
+(defun unsizes-to-p (ty wanted)
+  "Does a value of the type TY fit where WANTED is wanted only by losing
+sight of its size or of what it is: a `&[T; 3]` as a `&[T]`, a `&String` as a
+`&str`, a `Box<Circle>` as a `Box<dyn Shape>`?"
+  (let ((ty (prune ty)) (wanted (prune wanted)))
+    (flet ((loses-p (from to)
+             (let ((from (prune from)) (to (prune to)))
+               (or (and (eq (type-head to) :slice) (member (type-head from) '(:array :vec)))
+                   (and (eq (type-head to) :dyn) (consp from) (not (eq (car from) :dyn)))
+                   (and (eq (type-head to) :dyn) (keywordp from))
+                   (and (eq to :str) (eq from :string))
+                   (and (eq to :path) (eq from :path-buf))
+                   (and (eq to :os-str) (eq from :os-string))))))
+      (cond ((and (ref-type-p ty) (ref-type-p wanted)) (loses-p (third ty) (third wanted)))
+            ((and (eq (type-head ty) :box) (eq (type-head wanted) :box))
+             (loses-p (second ty) (second wanted)))))))
+
 (defcheck (:tuple elements)
   (let* ((x (and expected (prune expected)))
          (hints (and (eq (type-head x) :tuple) (= (length (cdr x)) (length elements)) (cdr x))))
     (tuple-type (loop for e in elements
                       for i from 0
-                      collect (check-expr e nil (nth i hints))))))
+                      collect (let* ((hint (nth i hints))
+                                     (ty (check-expr e nil hint)))
+                                ;; where the tuple's type is known, each element is
+                                ;; coerced to its place in it, as Rust does:
+                                ;; ("keel", &[1, 2, 3]) as a (&str, &[u8])
+                                (cond ((and hint (unsizes-to-p ty hint))
+                                       (coerce-to e ty hint)
+                                       hint)
+                                      (t ty)))))))
 
 (defun element-hint (expected heads)
   (let ((x (and expected (prune expected))))
@@ -548,8 +573,9 @@ generator, when the arms provably cover everything."
                                 (case kind
                                   (:display
                                    (unless (displayable-p ty)
-                                     (rust-error expr "`~A` doesn't implement `Display`; try `{:?}` instead"
-                                                 (type-string ty))))
+                                     (rust-error expr "`~A` doesn't implement `Display`; try ~:[~;`.display()`, or ~]~
+                                                       `{:?}` instead"
+                                                 (type-string ty) (member ty '(:path :path-buf)))))
                                   ((:debug :pretty-debug) (known-type expr))
                                   ((:hex :upper-hex :binary :octal)
                                    (unless (int-type-p ty)
@@ -576,14 +602,20 @@ generator, when the arms provably cover everything."
      :unit)
     ("format" (check-format node args) :string)
     (("write" "writeln")
-     ;; write!(f, "...", args): into a Formatter, or onto the end of a String
+     ;; write!(f, "...", args): into a Formatter, onto the end of a String, or
+     ;; to anything of std::io that is written to, a File or a Vec<u8>
      (unless args (rust-error node "`~A!` needs something to write to" name))
-     (let ((target (peel (check-expr (first args)))))
-       (unless (member target '(:formatter :string))
-         (rust-error (first args) "`~A!` writes to a `Formatter` or a `String`, not to `~A`"
-                     name (type-string target))))
-     (when (rest args) (check-format node (rest args)))
-     (list :result :unit :fmt-error))
+     (let* ((target (peel (check-expr (first args))))
+            (text (member target '(:formatter :string))))
+       (unless (or text (member "Write" (io-traits-of (settle-bytes target)) :test #'string=))
+         (rust-error (first args) "`~A!` writes to a `Formatter`, a `String` or something that ~
+                                   implements `io::Write`, not to `~A`"
+                     name (type-string target)))
+       (setf (info node :io) (not text))
+       (when (rest args) (check-format node (rest args)))
+       (if text
+           (list :result :unit :fmt-error)
+           (io-result-type :unit))))
     (("panic" "unreachable" "todo" "unimplemented")
      (when args (check-format node args))
      :never)
@@ -598,8 +630,7 @@ generator, when the arms provably cover everything."
      (unless (>= (length args) 2) (rust-error node "`~A!` needs two values to compare" name))
      (let* ((left (peel (check-expr (first args))))
             (right (peel (check-expr (second args) nil left))))
-       (unless (or (and (member left '(:str :string)) (member right '(:str :string)))
-                   (unify left right))
+       (unless (comparable-p left right)
          (rust-error node "mismatched types: cannot compare `~A` with `~A`"
                      (type-string left) (type-string right)))
        (defer (known-type (first args)))
@@ -652,9 +683,10 @@ generator, when the arms provably cover everything."
 
 (defun check-fn (item sig)
   (with-inference
-    (let ((plist (cdr item))
-          ;; what the type parameters in scope mean in this body
-          (*type-env* (append (fsig-env sig) *type-env*)))
+    (let* ((plist (cdr item))
+           ;; what the type parameters in scope mean in this body
+           (*type-env* (append (fsig-env sig) *type-env*))
+           (*view-bounds* (view-bounds item)))
       (setf *fn-ret* (fsig-ret sig)
             *self-type* (fsig-self-type sig))
       (when (fsig-self-kind sig)

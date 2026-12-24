@@ -1,0 +1,23 @@
+2 entries, 93 bytes
+oats: 12
+rye: 7
+barley: 30
+-- counted --
+hops: 1
+malt: 4
+yeast: 2
+salt: 9
+spelt: 5
+millet: 3
+"oats"
+5 ": 12\n"
+total 61
+0 more
+9 colons in 93 bytes
+0 left
+copied 93 of 93
+"oats" "2\n"
+Some("oats = 2")
+-- shown --
+written through a shared Stdout
+exit: 0

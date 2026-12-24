@@ -361,6 +361,15 @@ here (the item then says which template it comes from)."
       (when (and (eq trait (std-trait "Iterator")) (not (struct-type-p self-type)))
         (rust-error item "`Iterator` can only be implemented for a struct here, not for `~A`"
                     (type-string self-type)))
+      ;; rt-io.lisp finds a reader's `read` and a writer's `write` by what the
+      ;; object is, and only a struct says that of itself
+      (when (and (member trait (list (std-trait "Read") (std-trait "Write")))
+                 (not (struct-type-p self-type)))
+        (rust-error item "`~A` can only be implemented for a struct here, not for `~A`"
+                    (trait-name trait) (type-string self-type)))
+      (when (eq trait (std-trait "BufRead"))
+        (rust-error item "`BufRead` cannot be implemented here: implement `Read`, and wrap the ~
+                          reader in a `BufReader`"))
       (multiple-value-bind (args explicit) (trait-arguments trait trait-syn self-type)
         (let ((impl (make-timpl :trait trait :self-type self-type :args args
                                 :explicit-args explicit :item item
@@ -683,7 +692,11 @@ a built-in type, or by way of #[derive]?"
            (("PartialOrd" "Ord") (orderable-p ty))
            ("Default" (has-default-p ty))
            ("Iterator" (eq (type-head (prune ty)) :iter))
-           ("Error" (and (member (prune ty) '(:parse-int-error :parse-float-error :fmt-error)) t))
+           ("Error" (and (member (prune ty) '(:parse-int-error :parse-float-error :fmt-error
+                                             :strip-prefix-error :io-error :utf8-error
+                                             :from-utf8-error))
+                         t))
+           (("Read" "BufRead" "Write") (and (member name (io-traits-of ty) :test #'string=) t))
            (t nil)))))
 
 (defun type-implements-p (ty trait)
@@ -966,6 +979,10 @@ not known yet. Settles what the answer depends on."
                 (list :dyn from))
                (t nil)))
         ((and (eq to :string) (member from '(:str :string))) (list :to-string))
+        ;; PathBuf and OsString are made From whatever holds the text of one
+        ((and (eq to :io-error) (equal from '(:adt error-kind))) (list :error-kind))
+        ((and (eq to :path-buf) (member from *path-likes*)) (list :path-buf))
+        ((and (eq to :os-string) (member from *path-likes*)) (list :os-string))
         ((and (eq to :string) (eq from :char)) (list :char-string))
         ((and (int-type-p to) (tv-p from) (eq (tv-kind from) :int) (unify from to))
          (list :identity))
@@ -1199,9 +1216,12 @@ representation, which is then noted for GEN. NIL leaves it to unification."
                      t)
                     (t (type-mismatch node target actual))))
              (t
-              (dolist (sym (second target))
-                (require-implements node actual (get sym 'trait)))
-              (setf (info node :coerce) (list :dyn actual))
+              (let ((io (io-object-type-p target)))
+                (when io (settle-bytes actual)) ; Box::new(Vec::new()) as a Box<dyn Write>
+                (dolist (sym (second target))
+                  (require-implements node actual (get sym 'trait)))
+                ;; a `dyn Read` is the reader itself: see builtins-io.lisp
+                (setf (info node :coerce) (list (if io :io :dyn) actual)))
               t))))))
 
 ;;; ------------------------------------------------------------------
@@ -1393,6 +1413,12 @@ trait Error: std::fmt::Debug + std::fmt::Display {
     fn source(&self) -> Option<&dyn std::error::Error> { None }
 }
 trait Drop { fn drop(&mut self); }
+trait Read { fn read(&mut self, buf: &mut [u8]) -> io::Result<usize>; }
+trait BufRead: std::io::Read {}
+trait Write {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize>;
+    fn flush(&mut self) -> io::Result<()>;
+}
 
 trait Add<Rhs = Self> { type Output; fn add(self, rhs: Rhs) -> Self::Output; }
 trait Sub<Rhs = Self> { type Output; fn sub(self, rhs: Rhs) -> Self::Output; }

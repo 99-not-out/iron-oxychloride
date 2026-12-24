@@ -116,6 +116,7 @@
             (:int (next) (list :lit-int (car (tok-val tok)) (cdr (tok-val tok))))
             (:float (next) (list :lit-float (car (tok-val tok)) (cdr (tok-val tok))))
             (:str (next) (list :lit-str (tok-val tok)))
+            (:bytes (next) (list :lit-bytes (tok-val tok)))
             (:char (next) (list :lit-char (tok-val tok)))
             (:lifetime
              (next)
