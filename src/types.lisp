@@ -87,7 +87,14 @@
     (:std (list* :std (second ty) (mapcar fn (cddr ty))))
     ((:dyn :param) ty)
     (:proj (list :proj (funcall fn (second ty)) (third ty) (fourth ty)))
-    (:fn (list :fn (mapcar fn (second ty)) (funcall fn (third ty))))))
+    ;; (what follows the result says how it may be called: see FN-ONCE-TYPE-P)
+    (:fn (list* :fn (mapcar fn (second ty)) (funcall fn (third ty)) (cdddr ty)))))
+
+(defun fn-once-type-p (ty)
+  "Is TY an `FnOnce`, boxed or not: a closure that calling uses up?"
+  (let ((ty (prune ty)))
+    (when (eq (type-head ty) :box) (setf ty (prune (second ty))))
+    (and (eq (type-head ty) :fn) (fourth ty) t)))
 
 (defun type-parts (ty)
   "The types that TY, which is not atomic, is made of."
@@ -181,10 +188,13 @@ builtins-io.lisp for what can be done with each.")
   "Those of *OPAQUE-TYPES* that are Copy, or might as well be: nothing changes one.")
 
 (defparameter *std-generics*
-  '((buf-reader "BufReader" 1) (buf-writer "BufWriter" 1) (cursor "Cursor" 1))
+  '((buf-reader "BufReader" 1) (buf-writer "BufWriter" 1) (cursor "Cursor" 1)
+    (hash-map "HashMap" 2) (hash-set "HashSet" 1) (map-entry "Entry" 2)
+    (rc "Rc" 1) (weak "Weak" 1) (ref-cell "RefCell" 1) (cell "Cell" 1))
   "The types of the standard library that are a thing of their own at run
 time and take type arguments: symbol, Rust name, how many. `BufReader<File>`
-is (:std buf-reader :file). See builtins-io.lisp for what can be done with each.")
+is (:std buf-reader :file). See builtins-io.lisp and builtins-hash.lisp for
+what can be done with each.")
 
 (defun std-generic-named (name) (find name *std-generics* :key #'second :test #'string=))
 
@@ -298,11 +308,18 @@ struct or enum whose type arguments were not known yet.")
   "Would A and B unify? Nothing is bound."
   (with-trial-unification (unify a b)))
 
+(defun rc-inner (ty)
+  "What the type TY points at, when it is an `Rc<T>`. TY is pruned."
+  (and (eq (type-head ty) :std) (eq (second ty) 'rc) (third ty)))
+
 (defun peel (ty)
-  "Strip every reference and Box layer: the type auto-deref arrives at."
+  "Strip every reference, Box and Rc layer: the type auto-deref arrives at."
   (let ((ty (prune ty)))
-    (loop while (member (type-head ty) '(:ref :box))
-          do (setf ty (prune (if (eq (car ty) :ref) (third ty) (second ty)))))
+    (loop
+      (setf ty (prune (case (type-head ty)
+                        (:ref (third ty))
+                        (:box (second ty))
+                        (t (or (rc-inner ty) (return)))))))
     ty))
 
 ;;; ------------------------------------------------------------------
@@ -336,7 +353,9 @@ For these, `&mut T` is simply the object. For everything else it is a locative."
           ((atom ty) nil)
           (t (case (car ty)
                ;; a trait object is the object itself, or a DYN-BOX around a value
-               ((:vec :tuple :array :slice :iter :dyn :std) t)
+               ((:vec :tuple :array :slice :iter :dyn) t)
+               ;; (an Rc is the pointer, and it is the pointer that `*r = ..` replaces)
+               (:std (not (member (second ty) '(rc weak))))
                (:box (container-type-p (second ty)))
                (:adt (let ((adt (adt-of ty))) (and adt (eq (adt-kind adt) :struct))))
                ;; a `&mut &File` is the File still
@@ -401,6 +420,7 @@ out of a place has to duplicate it to keep Rust's value semantics."
                          (second ty)))
                (:fn 'function)
                (:iter 'iter)
+               (:std (if (member (second ty) '(hash-map hash-set)) 'hash-table t))
                (t t))))))
 
 ;;; ------------------------------------------------------------------
@@ -446,7 +466,11 @@ out of a place has to duplicate it to keep Rust's value semantics."
   assoc)                                ; alist: associated type name -> type
 
 (defstruct gvar name sym type mutable kind value)  ; consts and statics
-(defstruct var name sym type mut kind)             ; locals; KIND is :local or :repl
+(defstruct var
+  name sym type mut
+  kind                                  ; :local or :repl
+  (depth 0)                             ; how many closures it was declared inside
+  once)                                 ; holds a closure that calling uses up
 
 (defun fsig-all-params (f)
   "Parameter types including the receiver, as Lisp sees the function."
@@ -480,7 +504,8 @@ out of a place has to duplicate it to keep Rust's value semantics."
   (traits (make-hash-table :test 'equal))    ; "Shape" -> TRAIT
   (imports (make-hash-table :test 'equal))   ; variants brought in by `use`: see IMPORTED-VARIANT
   (repl-vars (make-hash-table :test 'equal)) ; "x" -> VAR
-  (owners (make-hash-table :test 'equal)))   ; (symbol . namespace) -> Rust path
+  (owners (make-hash-table :test 'equal))    ; (symbol . namespace) -> Rust path
+  drops)                                     ; has it an Rc or an `impl Drop`? See drops.lisp
 
 (defvar *crate-package* (find-package :rust-user)
   "The package Rust definitions are compiled into by default.")

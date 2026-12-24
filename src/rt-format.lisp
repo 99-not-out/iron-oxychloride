@@ -12,10 +12,12 @@
 ;;; enum...) says nothing about which Rust type it is, so it travels in a
 ;;; DYN-BOX that does.
 
-(defstruct (dyn-box (:constructor make-dyn-box (type value heap)) (:copier nil))
+(defstruct (dyn-box (:constructor make-dyn-box (type value heap &optional drop)) (:copier nil))
   type                                  ; the Rust type of VALUE, e.g. :i32 or (:vec :i32)
   value                                 ; the value, or a locative to it when made from `&mut x`
-  heap)                                 ; true if VALUE is a heap object, mutable in place
+  heap                                  ; true if VALUE is a heap object, mutable in place
+  drop)                                 ; how VALUE is dropped when the trait object is, as DROP-AS
+                                        ; (rt-rc.lisp) is told: NIL for a value that was only lent
 
 (defun dyn-value (object)
   "The value a trait object stands for."
@@ -399,6 +401,10 @@ impl have one. SPEC is what the braces asked for, as in {:>8}: a plist."
           ((member (car type) '(:ref :box))
            (display-string value (if (eq (car type) :ref) (third type) (second type)) spec))
           ((eq (car type) :dyn) (display-string (dyn-value value) (dyn-type value) spec))
+          ((and (eq (car type) :std) (get (second type) 'shown-as))
+           ;; an Rc shows as what it points to: rt-rc.lisp says which value that is
+           (multiple-value-bind (inner inner-type) (funcall (get (second type) 'shown-as) value type)
+             (display-string inner inner-type spec)))
           ((and (eq (car type) :adt) (type-impl type :display))
            ;; an `impl Display` of yours: it sees the spec, and decides what to do with it
            (with-output-to-string (s)

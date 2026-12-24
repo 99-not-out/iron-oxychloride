@@ -1,0 +1,37 @@
+3 entries in the deck log
+Some(Entry { hour: 22, note: "first: light on the port bow" })
+2 readings, 3 holders
+  2100 first: all quiet
+  2200 first: light on the port bow
+  2300 relieved
+[21, 22, 23]
+Log { title: "deck log", entries: RefCell { value: [Entry { hour: 21, note: "first: all quiet" }, Entry { hour: 22, note: "first: light on the port bow" }, Entry { hour: 23, note: "relieved" }] }, reads: Cell { value: 2 } }
+[1, 2, 3] 3
+[1, 2, 3] then RefCell { value: [9] }
+[9] then []
+RefCell { value: [6] } RefCell { value: [4, 5] }
+[6]
+soundings
+30 RefCell { value: 30 }
+8 12 Cell { value: 12 }
+3 12 12
+0 3
+true
+2.5
+["cables", "fathoms"] Some(13) 2
+true false true
+false 5 4
+true 11 8
+2 1
+1 2
+1
+1 2 1
+0 2 2
+true 2 2
+true 3 2
+1 1
+RefCell { value: [1, 2] } RefCell { value: [1, 2, 3] } false
+true false Some(Less)
+4 9 false
+[Cell { value: 1 }, Cell { value: 2 }, Cell { value: 3 }]
+exit: 0

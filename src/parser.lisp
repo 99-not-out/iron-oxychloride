@@ -142,7 +142,7 @@
                (setf segs (nreverse segs))
                (cond ((and (member (car (last segs)) '("Fn" "FnMut" "FnOnce") :test #'string=)
                            (at-punct "("))
-                      (parse-fn-type-tail))
+                      (parse-fn-type-tail (car (last segs))))
                      (t
                       (when (at-punct "::") (next)) ; Vec::<T> in type position
                       (when (and (not (member (car (last segs)) *primitive-type-names* :test #'string=))
@@ -179,11 +179,12 @@ here, and neither does `?Sized`."
       (unless (accept-punct "+") (return)))
     (nreverse bounds)))
 
-(defun parse-fn-type-tail ()
+(defun parse-fn-type-tail (&optional trait)
+  "TRAIT: \"Fn\", \"FnMut\" or \"FnOnce\", for a closure type; NIL for `fn(..)`."
   (expect-punct "(")
   (let ((params (comma-list (")") (parse-type)))
         (ret (if (accept-punct "->") (parse-type) (list :t-tuple nil))))
-    (list :t-fn params ret)))
+    (list :t-fn params ret trait)))
 
 ;;; ------------------------------------------------------------------
 ;;; Patterns

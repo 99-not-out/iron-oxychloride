@@ -1,0 +1,231 @@
+a closure that was given a lamp
+  anchor is lit
+  stern is lit
+  10 10
+  anchor goes dark
+  the closure is gone, stern burns on
+  stern goes dark
+a closure that only took a number
+  bow is lit
+  6
+  the closure is gone, bow burns on
+  bow goes dark
+a closure that took the wick, and the lamp with it
+  cabin is lit
+  6
+  cabin goes dark
+  the closure is gone
+out of the function that made it
+  masthead is lit
+  back with the closure
+  10
+  deck is lit
+  6
+  masthead goes dark
+  one closure left
+  engine room is lit
+  engine room goes dark
+  6
+  forepeak is lit
+  about to snuff
+  forepeak goes dark
+  forepeak was snuffed
+  hold is lit
+  this one is never called
+  hold goes dark
+  deck goes dark
+part of a pair
+  port is lit
+  starboard is lit
+  5
+  nothing was taken
+  6
+  starboard goes dark
+  one lamp was taken, and port+starboard is still here
+  port goes dark
+in the order they are named, fields in their own order
+  x is lit
+  y is lit
+  left is lit
+  right is lit
+  z is lit
+  50
+  z goes dark
+  left goes dark
+  right goes dark
+  x goes dark
+  y goes dark
+  the closure is gone, left+right is still here
+a closure that uses up what it took
+  galley is lit
+  heads is lit
+  about to snuff
+  galley goes dark
+  snuffed
+  this one is never called
+  heads goes dark
+a closure that uses up part of what it was near
+  inner is lit
+  outer is lit
+  outer is still here
+  inner goes dark
+  never called
+  jib is lit
+  kedge is lit
+  jib is still here
+  kedge goes dark
+  5
+  called
+  jib goes dark
+  outer goes dark
+used once: what is left goes when the call is over
+  locker is lit
+  mess is lit
+  made
+  locker goes dark
+  mess goes dark
+  called: 10
+handed to a function
+  navigation is lit
+  running
+  navigation goes dark
+  ran
+  10
+  orlop is lit
+  running
+  orlop goes dark
+  ran
+  10
+  pantry is lit
+  holding
+  held
+  pantry goes dark
+  20
+  quarterdeck is lit
+  boxed
+  quarterdeck goes dark
+  10
+  unboxed
+counted
+  7 with 2 holders
+  7 with 1 holders
+  4 holders
+  bridge reads [8, 10, 13]
+  3 holders
+  1 holders
+functions that own nothing can be used again and again
+  rudder is lit
+  18 27
+  8 10
+  14 16
+  2 4
+  rudder goes dark
+a closure with a count of its own
+  4 10
+  outside it is still 0
+  and now 1 here, 10 there
+one closure inside another
+  saloon is lit
+  made
+  running
+  saloon goes dark
+  ran
+  11
+  done
+  tiller is lit
+  upper deck is lit
+  15
+  tiller goes dark
+  the outer closure is gone
+  upper deck goes dark
+a clone of a closure has its own of everything
+  2 holders
+  3 holders
+  6 from the one that is left, of 2
+  3 holders
+  5 holders of 4 closures
+  3 holders, and 6
+  6 6 9
+  5 holders
+  921
+  4 holders
+  riding light is lit
+  another riding light is lit
+  10 and 12
+  stern light is lit
+  18 and 18
+  1 hold the watch, 6 the tally
+  stern light goes dark
+  riding light goes dark
+  riding light goes dark
+given to the library
+  Some(14) with 1 holders
+  10 with 1 holders
+  not yet asked for
+  [11, 12, 13]
+a part and the whole
+  binnacle is lit
+  chartroom is lit
+  made
+  binnacle goes dark
+  chartroom goes dark
+  never called
+  fog signal is lit
+  storm signal is lit
+  30
+  another fog signal is lit
+  another storm signal is lit
+  36
+  fog signal goes dark
+  storm signal goes dark
+  the first is gone
+  fog signal goes dark
+  storm signal goes dark
+a closure kept by another
+  wheelhouse is lit
+  the inner one is made
+  and the outer
+  11
+  lazarette is lit
+  the inner one is made
+  handed on
+  lazarette goes dark
+  12
+  2 with 2 holders
+  4 with 3 holders
+  2 holders
+  212 212 313
+  4 holders
+  wheelhouse goes dark
+moved to a place that outlasts the one it was made in
+  false false false
+  riding light is lit
+  port light is lit
+  starboard light is lit
+  stern light is lit
+  masthead light is lit
+  deck light is lit
+  all of them are made
+  and all of them are kept
+  10 20
+  10 20
+  deck light goes dark
+  masthead light goes dark
+  stern light goes dark
+  port light goes dark
+  starboard light goes dark
+  riding light goes dark
+lent where one is wanted to keep
+  binnacle is lit
+  16
+  2 hold the oil
+  holding
+  held
+  30
+  26
+  2 hold the oil
+  binnacle goes dark
+  16
+  1 holds the oil
+done
+exit: 0

@@ -156,8 +156,8 @@ the same body, fetching from the other end, drives the reversed iterator."
                      (let ((y (funcall f x)))
                        (when (some-p y) (return (some-value y))))))))
 
-(define-adaptor iter-cloned (it)
-  (lambda () (let ((x (pull))) (if (eq x '%done) x (clone-value x)))))
+(define-adaptor iter-cloned (it &optional (how t))
+  (lambda () (let ((x (pull))) (if (eq x '%done) x (clone-as x how)))))
 
 (define-adaptor iter-inspect (it f)
   (lambda () (let ((x (pull))) (unless (eq x '%done) (funcall f x)) x)))
@@ -508,12 +508,22 @@ Option (zero or one item) or a Result."
         (when (or (vectorp v) (typep v 'structure-object))
           (setf (slot-value copy name) (funcall fn v)))))))
 
+(defun copy-struct-p (x)
+  "Is the struct X a value of a struct or enum that is `Copy`?"
+  (let* ((type (type-of x))
+         (adt (or (get type 'adt) (get type 'variant-of))))
+    (and adt (adt-copy-p adt) t)))
+
 (defun copy-value (x)
-  "What a Rust copy (of a `Copy` type) does: duplicate the value, not the pointer."
+  "What a Rust copy (of a `Copy` type) does: duplicate the value, not the
+pointer. A struct in it that is not of a `Copy` type is there by reference --
+`Option<&Rc<T>>`, `(&Cell<u8>, u8)` -- and a reference is copied by pointing
+at the same thing."
   (typecase x
     (simple-vector (map 'simple-vector #'copy-value x))
-    ((or loc iter stream) x)
-    (structure-object (map-struct x #'copy-value))
+    ((or loc iter stream hash-table) x)
+    ((or some ok err) (map-struct x #'copy-value))
+    (structure-object (if (copy-struct-p x) (map-struct x #'copy-value) x))
     (t x)))
 
 (defun clone-value (x)
@@ -525,10 +535,30 @@ Option (zero or one item) or a Result."
               (loop for e across x do (vector-push-extend (clone-value e) v))
               v))
     ((or loc iter stream) x)
+    (function (clone-closure x))        ; see rt-rc.lisp
+    (hash-table (clone-hash-table x))   ; a HashMap or a HashSet: see rt-hash.lisp
     (structure-object
      (let ((own (impl-of x :clone)))
-       (if own (funcall own x) (map-struct x #'clone-value))))
+       (cond (own (funcall own x))
+             ;; (the clone of a `Copy` struct is a copy: what it refers to is not cloned)
+             ((copy-struct-p x) (copy-value x))
+             (t (clone-struct x)))))
     (t x)))
+
+(defun clone-struct (x)
+  "#[derive(Clone)]: a struct like X, with a clone of each field. A field
+that is a reference, or has one in it, is cloned as the struct's CLONE-PLAN
+says (drops.lisp): a reference is cloned by referring to the same thing."
+  (let ((plan (get (type-of x) 'clone-plan)))
+    (if (null plan)
+        (map-struct x #'clone-value)
+        (let ((copy (copy-structure x)))
+          (dolist (name (struct-slot-names x) copy)
+            (let ((value (slot-value x name))
+                  (entry (assoc name plan)))
+              (cond (entry (setf (slot-value copy name) (clone-as value (cdr entry))))
+                    ((or (vectorp value) (typep value 'structure-object))
+                     (setf (slot-value copy name) (clone-value value))))))))))
 
 (defun rust-equal (a b)
   "#[derive(PartialEq)] for everything; an `impl PartialEq` of yours where there is one."
@@ -538,6 +568,7 @@ Option (zero or one item) or a Result."
     (string (and (stringp b) (string= a b)))
     (vector (and (vectorp b) (= (length a) (length b)) (every #'rust-equal a b)))
     (loc (rust-equal (loc-value a) (if (loc-p b) (loc-value b) b)))
+    (hash-table (and (hash-table-p b) (hash-tables-equal a b)))
     (structure-object
      (let ((own (impl-of a :eq)))
        (cond (own (and (funcall own a b) t))
@@ -641,16 +672,34 @@ Option (zero or one item) or a Result."
     ;; a File is the stream that Lisp made, and one stream cannot become another
     (stream (error "A File cannot be replaced through a `&mut` to it: assign to the variable ~
                     that holds it instead."))
+    (hash-table (assign-hash-table target source))
     (structure-object
      (dolist (name (struct-slot-names target))
        (setf (slot-value target name) (slot-value source name)))))
   nil)
 
+(defun moved-out (object)
+  "A new heap object that holds what OBJECT holds. `mem::replace(&mut x, y)`
+gives back what `x` held, and `x` goes on being the object it was: so what is
+given back is this. Nothing in it is cloned."
+  (typecase object
+    (string (to-string object))
+    (simple-vector (copy-seq object))
+    (vector (let ((v (make-vec (length object))))
+              (loop for item across object do (vector-push-extend item v))
+              v))
+    (hash-table (let ((table (make-table-like object)))
+                  (assign-hash-table table object)
+                  table))
+    (stream object)
+    (structure-object (copy-structure object))
+    (t object)))
+
 (defun swap-values (a b)
   "std::mem::swap on two `&mut`s."
   (cond ((loc-p a) (let ((tmp (loc-value a)))
                      (setf (loc-value a) (loc-value b) (loc-value b) tmp)))
-        (t (let ((tmp (clone-value a)))
+        (t (let ((tmp (moved-out a)))
              (assign-into a b)
              (assign-into b tmp))))
   nil)

@@ -1,0 +1,33 @@
+one guard
+  2 hold the mate, 0 lines
+  true is his own
+  1 holds the mate, ["the first watch ends, relieved by the mate"]
+guards in a vector
+  3 hold the mate
+  2 lent
+  1 line
+  1 holds the mate, 3 lines
+guards in an enum
+  3 duties, 1 below, 4 hold the mate
+  2 hold the mate, 6 lines
+  1 holds the mate, 7 lines
+a guard that nothing holds
+  7 letters, 8 lines
+  2 bells for the mate, 8 lines
+  9 lines
+a guard that is passed on
+  9 lines
+  Some(4), 9 lines
+  10 lines, 1 holds the mate
+the log
+  the first watch ends, relieved by the mate
+  the middle watch ends, relieved by the mate
+  the morning watch ends, relieved by the mate
+  the forenoon watch ends, relieved by the mate
+  the afternoon watch ends, relieved by the mate
+  8 bells
+  the dog watch ends, relieved by the mate
+  the passing watch ends, relieved by the mate
+  2 bells
+  the last watch ends, relieved by the mate
+exit: 0

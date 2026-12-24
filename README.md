@@ -23,13 +23,17 @@ compiles to
 
 This is a first version. It covers functions, closures, integers, floats,
 strings, structs, enums, traits, generics, `match`, `Vec`/`Option`/`Result`,
-iterators, `println!`, panics, and files, paths, readers and writers. A trait
+`HashMap`/`HashSet`, `Rc`/`RefCell` and `Drop`, iterators, `println!`,
+panics, and files, paths, readers and writers. A trait
 becomes generic functions, so
 [Lisp classes can implement Rust traits](#traits-are-generic-functions).
 Something with type parameters becomes
 [a Lisp function for each set of types](#generics-are-a-function-for-each-set-of-types)
 it is used with. A Rust `File` is
 [a Lisp stream, and a Lisp stream is something Rust can read and write](#files-and-streams-are-lisp-streams).
+A `HashMap` is [a Lisp hash table](#a-hashmap-is-a-lisp-hash-table). A value is
+[dropped when its owner is done with it](#a-value-is-dropped-when-its-owner-is-done-with-it),
+and Lisp can be an owner.
 It has no borrow checker; see [what is missing](#what-is-missing).
 
 ## Quick start
@@ -244,6 +248,10 @@ A macro receives its arguments as syntax trees and returns one:
 | `Vec<T>`, tuples, arrays, slices | vectors: `(total #(1 2 3))` |
 | `Option<T>` | `:none` or `(rust:some v)` |
 | `Result<T, E>` | `(rust:ok v)` or `(rust:err e)` |
+| `HashMap<K, V>`, `HashSet<T>` | hash tables: `gethash`, `maphash`, `(rust:make-hash-map)`, `(rust:make-hash-set)`; see [below](#a-hashmap-is-a-lisp-hash-table) |
+| `Rc<T>` | a cell with the value and the count of its owners: `(rust:make-rc v)`, `rust:rc-value`, `rust:rc-strong-count`. Every clone is that same cell |
+| `RefCell<T>`, `Cell<T>` | a box: `(rust:make-ref-cell v)`, `rust:ref-cell-value` |
+| `impl Drop`, and the end of a scope | `(rust:drop-value x)`, when Lisp is done with what Rust gave it; see [below](#a-value-is-dropped-when-its-owner-is-done-with-it) |
 | closures, `impl Fn`, `Box<dyn Fn>` | functions; pass `#'1+` where Rust wants an `impl Fn(i32) -> i32` |
 | `&mut i32` | a locative: `(bump (rust:locative x))` |
 | `std::cmp::Ordering` | `:less`, `:equal`, `:greater` |
@@ -532,8 +540,9 @@ What follows from this:
   file, so Lisp and Rust can take turns on one stream, and nothing is lost if
   it is never closed.
 - **A `File` is closed when the garbage collector finds it**, or when Lisp
-  calls `close`: there is no `Drop` to do it at the end of a scope. Should
-  the system run out of descriptors, the collector is run and the file
+  calls `close`: it is not closed at the end of its scope, as
+  [a value with a `Drop` is](#a-value-is-dropped-when-its-owner-is-done-with-it).
+  Should the system run out of descriptors, the collector is run and the file
   opened again.
 - **A reader of the program's own is called as rustc's library calls it.**
   `bytes()` asks its `read` for one byte at a time; `read_to_end` for as much
@@ -549,6 +558,172 @@ What follows from this:
   same either way. (Room for no more than 4 bytes in a `Vec`, or 16 in a
   `String`, is taken as none, `with_capacity` or not.) Writers are another
   matter: see [what is missing](#what-is-missing).
+
+### A `HashMap` is a Lisp hash table
+
+```rust
+use std::collections::{HashMap, HashSet};
+
+fn stow(hold: &mut HashMap<String, u32>, cargo: &str, tons: u32) -> u32 {
+    let aboard = hold.entry(cargo.to_string()).or_insert(0);
+    *aboard += tons;
+    *aboard
+}
+
+fn heaviest(hold: &HashMap<String, u32>) -> Option<&String> {
+    hold.iter().max_by_key(|(_, tons)| **tons).map(|(cargo, _)| cargo)
+}
+
+fn ports(calls: &[(&str, &str)]) -> HashSet<String> {
+    calls.iter().map(|(_, port)| port.to_string()).collect()
+}
+```
+
+```lisp
+(let ((hold (rust:make-hash-map)))          ; or a table that Rust made
+  (stow hold "coal" 40)                     ; => 40
+  (stow hold "coal" 15)                     ; => 55
+  (setf (gethash "salt" hold) 7)            ; Lisp puts one in
+  (heaviest hold))                          ; => #S(CLRUST:SOME :VALUE "coal")
+
+(let ((seen (ports (vector (vector "brig" "Leith") (vector "yawl" "Hull")
+                           (vector "ketch" "Leith")))))
+  (list (hash-table-count seen) (gethash "Hull" seen)))   ; => (2 "Hull")
+```
+
+A `HashMap` is a hash table whose test is Rust's `==`. A `String` key is found
+by any string with the same characters, and a key that is a struct by a struct
+whose fields are equal. `gethash`, `remhash`, `maphash` and
+`hash-table-count` work on it. Where the keys are strings, numbers or
+characters, an `equal` hash table that Lisp has already will do in its place.
+A `HashSet` is a table that holds each element under itself.
+
+What follows from this:
+
+- **Entries come out in the order they went in**, until one is removed.
+  rustc's order is a different one each time a program runs. A program must
+  not count on either, and the tests sort before they print.
+- **A set is known by how it was made**, not by what is in it:
+  `(rust:make-hash-set)`, where a map is `(rust:make-hash-map)`. That is how
+  the two are told apart when one is cloned or dropped, since a map may hold
+  a value under itself too.
+- **`#[derive(Hash)]` hashes every field**, as a derived `==` compares every
+  field. An `impl Hash` written by hand is refused: `Hasher`, `DefaultHasher`
+  and `BuildHasher` are not there.
+
+### A value is dropped when its owner is done with it
+
+Lisp frees a value some time after the last reference to it has gone. Rust
+promises more than that: `Rc::strong_count` goes down, and `Drop::drop` runs,
+at the moment an owner goes out of scope. So for the types where the
+difference can be seen (an `Rc`, a `Weak`, a type with an `impl Drop`, and
+whatever holds one of those) the Lisp that clrust writes keeps track of who
+owns what:
+
+```rust
+fn relight(old: Lamp, name: &str) -> Lamp {
+    let new = light(name);
+    println!("{} for {}", new.name, old.name);
+    new
+}
+```
+
+compiles, where `Lamp` has an `impl Drop`, to
+
+```lisp
+(defun relight (old name)
+  "fn relight(old: Lamp, name: &str) -> Lamp"
+  (declare (type lamp old)
+           (type string name))
+  (let ((old old))
+    (unwind-protect
+        (let ((new (light name)))
+          (unwind-protect
+              (progn
+               (format t "~A for ~A~%" (lamp-name new) (lamp-name old))
+               (shiftf new '%moved))
+            (drop-value new)))
+      (drop-value old))))
+```
+
+- **A variable drops what it holds when its scope is left**, however it is
+  left: at the end, by a `return`, a `?` or a `break`, by a panic, or by a
+  Lisp `throw` or restart that unwinds through it.
+- **A move leaves a mark.** rustc knows when it compiles whether a variable
+  still holds its value. Here the place that a value is moved out of is left
+  holding the symbol `%MOVED`, which nothing is done to: whether something
+  was moved is found out as the program runs.
+- **A value that no variable was given is dropped when its statement is
+  over**, as the lamp in `glance(&light("mast"))` is.
+- **Assignment drops what was there**, once the new value is made. And what
+  the library throws away, it drops: what `truncate`, `clear` and `retain`
+  remove, the value an `insert` puts another in place of, the loser of a
+  `max`.
+- **A value is dropped by its type**, not by what is found in it. A
+  `(&Lamp, Rc<Log>)` owns its second part and has only borrowed the first,
+  and the two are just the elements of a Lisp vector. A struct knows which
+  of its fields are its own, and a `Box<dyn Trait>` what it was made from.
+  Clones and copies go by the type in the same way: the clone of a
+  `Vec<&Lamp>` refers to the same lamps.
+- **What is lent is not dropped by the one it was lent to**, even where the
+  type no longer says that it was lent. `shown(&lit)` for a `job: impl Fn()`
+  and `drain(&mut tap)` for a `from: impl Read` hand over a Lisp function and
+  a struct, as `shown(lit)` and `drain(tap)` do: so the borrowed one goes
+  there as something that calls it, or reads from it, and owns nothing.
+- **A closure owns what it takes by value.** It takes places, as rustc has
+  since the 2021 edition: `move || boat.chart.len()` takes `boat.chart`, and
+  leaves the rest of `boat` where it is. What it owns is dropped when the
+  closure is; an `FnOnce` is used up by being called; and a clone of a
+  closure has clones of what it owns.
+- **A program that has none of these types pays nothing.** For a crate with
+  no `Rc` and no `impl Drop`, the Lisp is what it would be without any of
+  this.
+
+Lisp is an owner too:
+
+```rust
+use std::cell::RefCell;
+use std::rc::Rc;
+
+struct Lamp { name: String }
+
+impl Drop for Lamp {
+    fn drop(&mut self) { println!("the {} lamp goes out", self.name); }
+}
+
+fn light(name: &str) -> Lamp { Lamp { name: name.to_string() } }
+fn glance(lamp: &Lamp) -> usize { lamp.name.len() }
+fn snuff(_lamp: Lamp) {}
+
+type Journal = Rc<RefCell<Vec<String>>>;
+
+fn journal() -> Journal { Rc::new(RefCell::new(Vec::new())) }
+fn second_hand(journal: &Journal) -> Journal { Rc::clone(journal) }
+fn enter(journal: &Journal, line: &str) { journal.borrow_mut().push(line.to_string()); }
+```
+
+```lisp
+(let ((lamp (light "stern")))      ; Rust gave it to Lisp
+  (glance lamp)                    ; => 5. It was lent, and is still Lisp's
+  (snuff lamp))                    ; given back by value: the stern lamp goes out
+
+(let* ((mine (journal)) (yours (second-hand mine)))
+  (enter yours "under way")
+  (list (eq mine yours)                            ; one cell, however many own it
+        (rust:rc-strong-count mine)
+        (rust:ref-cell-value (rust:rc-value mine))
+        (progn (rust:drop-value yours)             ; Lisp is done with one share
+               (rust:rc-strong-count mine))))
+;; => (T 2 #("under way") 1)
+```
+
+What a Rust function returns is Lisp's. Until Lisp calls `rust:drop-value` on
+it, or passes it by value to a Rust function, its count stays up and its
+`Drop` does not run; nothing else goes wrong, for the memory is the
+collector's as it always was. `rust:drop-value` has no type to go by, so it
+takes all it finds in a vector, an `Option` or a table to be that value's
+own. A struct still knows its own fields. `(rust:make-rc v)` and
+`(rust:make-ref-cell v)` make what Rust expects to be given.
 
 ## From Rust
 
@@ -585,9 +760,9 @@ Rust's guarantees stop at what this version implements:
   and `dyn Trait<T>` for a trait with type parameters. Lifetime parameters
   are parsed and ignored, and so is `for<'a>` in a bound.
 - **Traits stop short, too.** A trait cannot be implemented for `&T`, for
-  a `dyn` type or for a closure. `Drop` is refused, because nothing here knows
-  when a value goes out of scope. `Iterator` can be implemented by structs
-  only. A trait's method is not a value: write `|s| s.volume()`, not
+  a `dyn` type or for a closure. A trait object is a `&dyn Trait`, a
+  `Box<dyn Trait>` or an `impl Trait`: there is no `Rc<dyn Trait>`.
+  `Iterator` can be implemented by structs only. A trait's method is not a value: write `|s| s.volume()`, not
   `Solid::volume`. (A method of a built-in type is one under the type's name,
   `Result::is_ok` or `str::trim`, but not under a trait's:
   `ToString::to_string`.) `f.debug_struct()` and the other `Formatter`
@@ -596,18 +771,42 @@ Rust's guarantees stop at what this version implements:
   `{:?}`, `.clone()` and `==` work on every struct and enum, whether or not
   it derives `Debug`, `Clone` and `PartialEq`.
 - **No borrow checker and no move checking.** Using a value after moving it
-  compiles and runs. Mutability is checked (`let` versus `let mut`, `&`
-  versus `&mut`).
-- **No modules, no `macro_rules!`, no `HashMap`** or other collections, no
+  compiles. It runs, too, unless the value is of a type that is
+  [dropped](#a-value-is-dropped-when-its-owner-is-done-with-it): then what is
+  found there is the symbol `%MOVED`, and Lisp signals an error where it is
+  used. Mutability is checked (`let` versus `let mut`, `&` versus `&mut`). A
+  `RefCell` does not count its borrows: a second `borrow_mut()` while the
+  first is alive does not panic, and `try_borrow` is not there.
+- **Dropping stops short of iterators.** An iterator that owns what it gives
+  out (`v.into_iter()`, `drain(..)`) and is left before its end does not drop
+  the rest, though a `for` over a `Vec` does. An adaptor that throws items
+  away (`filter`, `skip`, `step_by`, `count`, `last`, `nth`) does not drop
+  them, nor does `into_keys` drop the values. A closure that owns something
+  and is handed to a lazy adaptor such as `map` is never dropped.
+- **And of a few other things.** An `impl Drop` for an enum that has a
+  variant without fields is refused: such a variant is a Lisp keyword, which
+  does not know what enum it belongs to. A closure that moves a field out
+  from behind a `Box` takes the whole `Box`, and `let _ = x;` in a `move`
+  closure still takes `x`. An `FnOnce` that is called as anything but a
+  variable or a field, the result of another call for one, is dropped at the
+  end of its statement or with its owner. A clone or a copy of a closure that
+  owns nothing shares the variables it took by value with the original, which
+  shows only if it changes them. A `map.entry(key)` that is never used does
+  not drop its key. Variables of the `rust>` prompt are never dropped. And
+  what was compiled before a crate had its first `Rc` or `impl Drop`, at the
+  prompt or by an earlier `rust:rust`, drops nothing until it is compiled
+  again. `Arc`, `mem::forget` and `ManuallyDrop` are not there.
+- **No modules, no `macro_rules!`, no collections but `Vec`, `HashMap` and
+  `HashSet`**, no
   threads, no `std::process::Command`, no `async`. A `use` brings into scope
   the variants of an enum (`use Shape::*;`) and the standard library's
   functions, constants and types, under other names if it says so (`use
   std::fmt::Result as Written;`); any other `use` is accepted and ignored,
   since nothing lives in a module.
 - The standard library is a subset: the common methods of integers, floats,
-  `char`, `str`/`String`, slices/`Vec`, `Option`, `Result`, `Ordering` and
-  iterators; `swap`, `replace`, `take`, `drop`, `size_of` and `align_of` from
-  `std::mem`; `std::fs`, `std::path` and the readers and writers of
+  `char`, `str`/`String`, slices/`Vec`, `Option`, `Result`, `Ordering`,
+  iterators, `HashMap`, `HashSet`, `Rc`, `Weak`, `RefCell` and `Cell`; `swap`,
+  `replace`, `take`, `drop`, `size_of` and `align_of` from `std::mem`; `std::fs`, `std::path` and the readers and writers of
   `std::io`; and `args`, `current_dir` and `temp_dir` from `std::env`. A
   missing one is a compile error naming the method.
 - **Files and streams stop short of** `Seek` (so of `seek`, `rewind` and
@@ -617,11 +816,13 @@ Rust's guarantees stop at what this version implements:
   reader in a `BufReader`. `Read` and `Write` can be implemented for structs
   only. A `File` cannot be put in another's place through a reference:
   `*file = File::open(..)?`, where `file` is a `&mut File`, is an error when
-  it runs.
-- **Nothing is held back in a buffer**, there being no `Drop` to flush one. A
-  `BufWriter` passes every write straight on, and a `BufReader` around a
-  file, a Lisp stream or bytes reads nothing ahead: `{:?}` shows its buffer
-  as `0/8192`, and `buffer()` and `capacity()` are not there.
+  it runs. `write!` gives a writer of your own its text in one piece, where
+  Rust gives it part by part.
+- **Nothing is held back in a buffer**, since a `BufWriter` is not flushed
+  when it goes out of scope. It passes every write straight on, and a
+  `BufReader` around a file, a Lisp stream or bytes reads nothing ahead:
+  `{:?}` shows its buffer as `0/8192`, and `buffer()` and `capacity()` are
+  not there.
   `BufWriter::into_inner` has nothing left to write, and gives a
   `Result<W, io::Error>`. A writer of the program's own gets the same bytes
   as under rustc, in other portions: `write!` hands it the whole text in one
@@ -661,7 +862,7 @@ Everything Lisp does to Rust values is unchecked: Lisp can put a string in a
 ## Tests
 
 ```sh
-tests/run.sh           # 65 checks
+tests/run.sh           # 92 checks
 tests/run.sh --rustc   # first regenerate the expected output with rustc
 tests/emacs.sh         # 41 checks through a real SLIME session, in batch
 ```
@@ -676,15 +877,15 @@ output was recorded on macOS: where it shows the system's error numbers,
 another system's differ. `tests/interop.lisp`
 covers what rustc cannot: calls in both directions, restarts, macros,
 redefinition, traits as generic functions, generics as Lisp sees them,
-files and streams shared between Lisp and Rust, and what `rust:*cfg*` and
-`rust:*args*` decide.
+files, streams and hash tables shared between Lisp and Rust, what Lisp owns
+and drops, and what `rust:*cfg*` and `rust:*args*` decide.
 `tests/repl.in` is a transcript of the prompt. `tests/compiled.lisp` is Rust
 inside a Lisp file, which is compiled to a fasl in one Lisp and loaded into
 another.
 
 ## Conformance
 
-<!-- conformance -->Rust by Example: 221 of 253 programs run identically (87%)<!-- /conformance -->.
+<!-- conformance -->Rust by Example: 227 of 253 programs run identically (90%)<!-- /conformance -->.
 
 ```sh
 conformance/run.py          # score the whole book, rewrite conformance/README.md
@@ -711,7 +912,8 @@ src/cfg                         what #[cfg] asks: rust:*cfg*, from Lisp's *featu
 src/types, typeck, check-*      type inference and checking
 src/traits                      traits, impls, trait objects, conversions
 src/generics                    type parameters: a function, struct or impl for each set of types
-src/builtins, builtins-io       the standard library's methods; files, paths and std::io
+src/builtins, builtins-*        the standard library's methods; files and std::io; HashMap; Rc and RefCell
+src/drops                       when a value is dropped, and what a closure takes
 src/codegen, gen-*              s-expressions to Lisp
 src/runtime, rt-*               what compiled code calls at run time
 src/driver, repl, cli, emacs    loading, the prompt, the command line, SLIME's entry points

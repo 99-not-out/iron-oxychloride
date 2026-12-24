@@ -1,0 +1,64 @@
+a struct that borrows
+  (another deck lamp)
+  2 and 3 in the rigging
+  true false true true
+  ["twin"], 1 hold the ensign
+  true and 2 lit
+an enum that borrows
+  shown: port
+  (another masthead lamp)
+  kept: masthead
+  (another anchor lamp)
+  paired: stern and anchor
+  dark
+  (another masthead lamp)
+  (another anchor lamp)
+  4 signals again
+pairs, in a vector
+  (another bow lamp)
+  (another quarter lamp)
+  true false 2
+  (another bow lamp)
+  (another bow lamp)
+  (another quarter lamp)
+  (another spare lamp)
+  (another spare lamp)
+  1 5
+  (another bow lamp)
+  (another quarter lamp)
+  2
+  (another riding lamp)
+  (another riding lamp)
+  true 3
+options, results, maps, sets, cells
+  3 hold the ensign
+  (another lost lamp)
+  true true
+  (another found lamp)
+  true
+  5 hold the ensign, 1 flown
+  (another quay lamp)
+  false 1
+  3 hold the ensign, 1 hoisted
+  (another binnacle lamp)
+  false
+  (another bow lamp)
+  true
+  1 holds the ensign
+behind a counted pointer
+  (another lantern lamp)
+  false true
+  (another lantern lamp)
+  true 1
+arrays, boxes, sets joined
+  (another fore lamp)
+  (another aft lamp)
+  (another hold lamp)
+  2 hold
+  (another crate lamp)
+  1 stern
+  1 0 1
+which of them is the first
+  [1, 1, 0, 5, 1, 1, 0]
+done
+exit: 0

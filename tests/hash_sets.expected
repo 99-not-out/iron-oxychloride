@@ -1,0 +1,41 @@
+0 true {}
+true true false
+2 false
+true false
+["pilot", "quarantine"]
+true false
+{"quarantine"} {
+    "quarantine",
+}
+Some("quarantine") None
+Some("quarantine") None 0
+7 [1, 2, 3, 4, 5, 6, 9]
+['i', 'm', 'p', 's']
+[1, 2, 3, 5, 7, 9]
+[3, 5, 7]
+[2] [1, 9]
+[1, 2, 9]
+[1, 2, 3, 5, 7, 9] [3, 5, 7]
+[2] [1, 2, 9]
+true 9
+true false true
+true false true
+false true
+true false
+true 3 4
+["bosun", "cook", "mate", "purser"]
+true false
+["bosun", "purser"]
+Some("bosun") None
+6
+["bosun", "gunner", "purser"]
+true false
+[(0, 0), (4, -2)] 0
+{}
+{Some(true)}
+{
+    Some(
+        true,
+    ),
+}
+exit: 0

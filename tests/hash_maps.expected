@@ -1,0 +1,38 @@
+0 true {}
+None
+{"Curlew": 4}
+None
+Some(4)
+2 false
+[("Curlew", 6), ("Petrel", 9)]
+Some(9) Some(6) None
+true false
+Some(("Curlew", 6))
+15
+None
+Some(19)
+[("Curlew", 601), ("Petrel", 20)]
+["Curlew", "Petrel"] [20, 601] 621
+Some(601) None
+Some(("Petrel", 20)) 0
+{}
+6
+[('a', [1, 2, 0]), ('b', [0]), ('c', [3, 0])]
+3 Some(7.31) None
+["lead", "tin"]
+Some(9) None 4
+true
+false true 2
+true
+[("nails", 900), ("rope", 40), ("tar", 5)]
+[("rope", 40), ("tar", 5)]
+0 {}
+{"origin": (0, 0)}
+{
+    "origin": (
+        0,
+        0,
+    ),
+}
+{}
+exit: 0

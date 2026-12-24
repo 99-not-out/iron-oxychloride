@@ -1,0 +1,26 @@
+shown as it is
+  Longsand 42 2.5
+   Longsand|42  |  2.50|
+shown through a reference to a trait object
+  <Longsand> <42> <2.5>
+  "Longsand" 42
+  1
+shown by one that is given it
+  <Longsand>
+  <       x>
+  <    true>
+  <Longsand>
+  1
+in a box
+  Longsand 2
+  ["Longsand", "7", "42"] 3 2
+  1 1
+one inside another
+  Longsand <Longsand> 2
+  1
+a trait of its own
+  9 16
+  9 1
+  16 2
+  1 1
+exit: 0

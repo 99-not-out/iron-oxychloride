@@ -1,0 +1,206 @@
+generic types and functions
+  weighed Cask("brine")
+  brine emptied
+  13 characters
+  kept oil
+  slings: Cask("rum") and 2
+  sling lowered with [Cask("tar"), Cask("pitch")]
+  tar emptied
+  pitch emptied
+  oil emptied
+  sling lowered with Cask("rum")
+  rum emptied
+behind a trait
+  cask of lime
+  bale of 90 lb
+  cask of salt
+  bale of 40 lb
+  bale of 40 lb cut open
+  end of the block
+  lime emptied
+  bale of 90 lb cut open
+  salt emptied
+an enum with a Drop of its own
+  berth cleared of ale
+  ale emptied
+  one berth left
+  berth cleared of pork and peas
+  pork emptied
+  peas emptied
+the rest of a struct
+  after holds sugar and rice
+  forward still has flour
+  sugar emptied
+  rice emptied
+  flour emptied
+options that choose
+  water emptied
+  chose cider
+  fell back on tea
+  perry emptied
+  either: Some("mead")
+  sack emptied
+  both: Some("port")
+  gin emptied
+  filtered: true
+  stout emptied
+  ok: Some("stout")
+  dregs emptied
+  ok: None
+  lees emptied
+  named: true
+  hock emptied
+  slot refilled
+  replaced Some("malmsey")
+  tokay emptied
+  the slot kept its canary
+  malmsey emptied
+  canary emptied
+  claret emptied
+  port emptied
+  mead emptied
+  tea emptied
+  cider emptied
+more choosing
+  kvass emptied
+  kumis emptied
+  neither: true
+  one: Some("toddy")
+  grog emptied
+  lost: true
+  negus emptied
+  half: true
+  flip emptied
+  other half: true
+  full: true
+  purl emptied
+  mapped: bishop
+  defaulted: caudle
+  verjuice emptied
+  sound: posset
+  vinegar emptied
+  made do with small beer
+  syllabub emptied
+  no error: true
+  bilge emptied
+  error: Some("bilge")
+  slops emptied
+  nought: 0
+  small beer emptied
+  posset emptied
+  caudle emptied
+  bishop emptied
+  shrub emptied
+  punch emptied
+  toddy emptied
+the larger and the smaller
+  lot a is knocked down
+  the larger: b
+  lot d is knocked down
+  the smaller: c
+  lot f is knocked down
+  the most: e
+  lot h is knocked down
+  the least: g
+  lot r is knocked down
+  the larger: q
+  lot s is knocked down
+  the smaller: t
+  lot u is knocked down
+  the most: v
+  lot w is knocked down
+  the least: x
+  lot i is knocked down
+  lot l is knocked down
+  lot m is knocked down
+  lot p is knocked down
+  j k n o
+  r is the wider
+  q is the narrower
+  r again
+  lot r is knocked down
+  lot q is knocked down
+  lot o is knocked down
+  lot n is knocked down
+  lot k is knocked down
+  lot j is knocked down
+  lot x is knocked down
+  lot v is knocked down
+  lot t is knocked down
+  lot q is knocked down
+  lot g is knocked down
+  lot e is knocked down
+  lot c is knocked down
+  lot b is knocked down
+a row of casks
+  e emptied
+  truncated to 4
+  b emptied
+  retained 3
+  removed a
+  c emptied
+  replaced the first
+  swapped out g
+  d emptied
+  f emptied
+  cleared: true
+  split: 1 and 2
+  k emptied
+  deduped to 2
+  k emptied
+  l emptied
+  drained ["k", "l"]
+  i emptied
+  j emptied
+  g emptied
+  a emptied
+  h emptied
+a store of casks
+  first x emptied
+  two keys: 2
+  was Some("only y")
+  second x emptied
+  x is gone
+  unwanted emptied
+  2 keys
+  wanted z emptied
+  kept 1
+  new y emptied
+  cleared
+  only y emptied
+cells and swaps
+  one emptied
+  set
+  took Some("two")
+  right left
+  middle replaced right
+  0 1
+  m emptied
+  right emptied
+  left emptied
+  middle emptied
+  two emptied
+copies of a pointer
+  4 holders
+  6 holders
+  3 holders
+  3 holders, 0 of them here
+  7 holders
+  9 holders
+  5 holders
+  9 holders
+  5 holders, 4
+a default, where one is needed
+  kept the old one
+  a bung is cut
+  made a new one
+  a bung is cut
+  sound and new
+  the new bung is thrown away
+  the sound bung is thrown away
+  the spare bung is thrown away
+  0 spare
+  the new bung is thrown away
+  the old bung is thrown away
+done
+exit: 0

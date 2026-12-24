@@ -201,15 +201,15 @@ scope/move#1	pass
 scope/move/mut#1	pass	
 scope/move/partial_move#1	pass	
 scope/raii#1	pass	
-scope/raii#2	fail	error: `Drop` is not supported: nothing here knows when a value goes out of scope (the garbage collector frees it, some time later)
+scope/raii#2	pass	
 std/arc#1	skip	starts threads, so the order of what it prints is not fixed
 std/box#1	pass	
 std/hash#1	skip	prints something different each time
-std/hash/alt_key_types#1	fail	error: cannot find type `HashMap` in this scope
-std/hash/hashset#1	fail	error: cannot find type `HashSet` in this scope
+std/hash/alt_key_types#1	pass	
+std/hash/hashset#1	pass	
 std/option#1	pass	
 std/panic#1	pass	
-std/rc#1	fail	error: cannot find type `Rc` in this scope
+std/rc#1	pass	
 std/result#1	fail	error: modules are not supported yet; keep everything in one crate
 std/result/question_mark#1	fail	error: modules are not supported yet; keep everything in one crate
 std/str#1	fail	panics: this iterator cannot be reversed (it is not double-ended)
@@ -249,8 +249,8 @@ trait#1	pass
 trait/clone#1	pass	
 trait/derive#1	pass	
 trait/disambiguating#1	pass	
-trait/drop#1	fail	error: `Drop` is not supported: nothing here knows when a value goes out of scope (the garbage collector frees it, some time later)
-trait/drop#2	fail	error: `Drop` is not supported: nothing here knows when a value goes out of scope (the garbage collector frees it, some time later)
+trait/drop#1	pass	
+trait/drop#2	pass	
 trait/dyn#1	pass	
 trait/impl_trait#1	pass	
 trait/impl_trait#2	pass	

@@ -1,0 +1,68 @@
+a struct in the box
+  3
+  keg of ale is staved in
+a vector in the box
+  9
+  keg of rum is staved in
+  keg of brandy is staved in
+a pair in the box
+  15
+  keg of cider is staved in
+an option in the box
+  5 0
+  keg of perry is staved in
+a share in the box
+  2 2
+  1
+an enum in the box
+  [0, 10, 6] 2
+  keg of port is staved in
+  keg of sherry is staved in
+  1
+what the box was lent
+  12
+  2
+  keg of stout is staved in
+  the vinegar is still here
+lent as a trait object
+  8 8
+  12
+  keg of porter is staved in
+  2 on the shelf
+lent to one that owns its trait object
+  [a keg of vinegar]
+  [a keg of vinegar]
+  [Keg("mead"), Keg("sack")]
+  (Keg("vinegar"), 2)
+  ["a keg of vinegar", "a keg of gin and water", "a keg of vinegar"]
+  keg of gin and water is staved in
+  a keg of vinegar and 2 are still here
+given to one that owns its trait object
+  keg of rum and water is staved in
+  [a keg of rum and water]
+  keg of shrub is staved in
+  [Keg("shrub")]
+  Some("bonded")
+  1
+made by a function
+  16
+  6 2
+  22
+  keg of small beer is staved in
+  keg of bitter is staved in
+  2
+  keg of small beer is staved in
+  keg of bitter is staved in
+  1
+moved out, and replaced
+  keg of gin is staved in
+  keg of hock is staved in
+  8
+  1 left
+  keg of claret is staved in
+  keg of malmsey is staved in
+the end
+  keg of mead is staved in
+  keg of sack is staved in
+  keg of vinegar is staved in
+exit: 0

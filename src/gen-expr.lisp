@@ -18,13 +18,16 @@
   (pushnew g *referenced-globals*)
   ;; every use of a `const` is a fresh value
   (if (and (eq (gvar-kind g) :const) (not (copy-type-p (gvar-type g))))
-      `(clone-value ,(gvar-sym g))
+      (clone-form (gvar-sym g) (gvar-type g))
       (gvar-sym g)))
 
 (defgen (:path segs targs &optional type-targs)
   (let ((var (info node :var)))
     (if var
-        (var-ref var)
+        (let ((path (list var)))
+          (unless *in-place* (note-path path))
+          (or (captured path)           ; the closure being written took it
+              (var-ref var)))
         (ecase (info node :kind)
           (:none :none)
           (:global (global-form (info node :gvar)))
@@ -59,7 +62,7 @@ harmless, converted) to be a value of the Rust type TY."
 
 (defgen (:call callee args)
   (if (eq (info node :call) :rewrite)
-      (gen (info node :rewrite))
+      (gen-forward (info node :rewrite))
       (let ((arg-forms (mapcar #'gen-value args)))
         (ecase (info node :call)
           (:fn (let ((sig (info node :fsig)))
@@ -67,21 +70,67 @@ harmless, converted) to be a value of the Rust type TY."
                  (if (eq (fsig-kind sig) :extern)
                      (from-lisp `(,(fsig-sym sig) ,@arg-forms) (fsig-ret sig))
                      `(,(fsig-sym sig) ,@arg-forms))))
-          (:funcall `(funcall ,(operand callee) ,@arg-forms))
+          (:funcall
+           (if (consumed-callee-p callee)
+               ;; an FnOnce: the call is the end of the closure, and of what it owned
+               (let ((f (gensym "F")))
+                 `(let ((,f ,(gen-value callee)))
+                    (unwind-protect (funcall ,f ,@arg-forms)
+                      (drop-value ,f))))
+               `(funcall ,(operand callee) ,@arg-forms)))
           (:some `(some ,@arg-forms))
           (:ok `(ok ,@arg-forms))
           (:err `(err ,@arg-forms))
           (:variant `(,(variant-ctor (info node :variant)) ,@arg-forms))
           (:struct `(,(adt-ctor (info node :adt)) ,@arg-forms))
-          (:builtin (apply (bm-emit (info node :bm)) arg-forms))))))
+          (:builtin (with-closures-dropped node (info node :bm) args arg-forms
+                      (lambda (forms) (apply (bm-emit (info node :bm)) forms))))))))
+
+(defun consumed-callee-p (callee)
+  "Is CALLEE, the function of a call, a closure that the call uses up?"
+  (and (drops-in-use-p)
+       (place-expr-p callee)
+       (or (fn-once-type-p (ty-of callee))
+           (let ((var (and (eq (car callee) :path) (info callee :var))))
+             (and var (var-once var))))))
+
+(defun with-closures-dropped (node bm args arg-forms call)
+  "The form of NODE, a call to BM, which is something of the library's: CALL
+makes it from the forms of its arguments. A closure written among ARGS for
+the library to call, and which owns what it captured, is dropped when the
+call is over, for the library will not do it; unless the result is an
+iterator, which goes on calling the closure."
+  (let ((bindings '()) (forms '()))
+    (loop for arg in args
+          for form in arg-forms
+          for spec in (bm-params bm)
+          do (cond ((and (eq (car arg) :closure) (info arg :owning)
+                         (consp spec) (eq (car spec) :fn)) ; (not `Box::new(|| ..)`, which keeps it)
+                    (let ((closure (gensym "CLOSURE")))
+                      (push (list closure form) bindings)
+                      (push closure forms)))
+                   (t (push form forms))))
+    (if (or (null bindings) (eq (type-head (prune (ty-of node))) :iter))
+        (funcall call arg-forms)
+        `(let ,(reverse bindings)
+           (unwind-protect ,(funcall call (reverse forms))
+             ,@(mapcar (lambda (binding) `(drop-value ,(first binding))) (reverse bindings)))))))
 
 (defun gen-receiver (recv self-kind self-type)
   "The form passed as `self`."
-  (let ((recv-type (prune (ty-of recv))))
+  (let ((recv-type (prune (ty-of recv)))
+        ;; a method of the Rc itself, `rc.clone()`, is given the Rc
+        (to-rc (and self-type (rc-inner (prune self-type)) t)))
     (ecase self-kind
-      (:ref (values (deref-all (gen recv) recv-type)))
+      (:ref (values (deref-all (gen recv) recv-type to-rc)))
       (:value
-       (multiple-value-bind (form inner) (deref-all (gen recv) recv-type)
+       (multiple-value-bind (form inner)
+           ;; taken by value, the receiver is the method's now, unless it is
+           ;; reached through a reference or an Rc (and so is a copy of what is there)
+           (deref-all (if (or (ref-type-p recv-type) (and (rc-inner recv-type) (not to-rc)))
+                          (gen recv)
+                          (gen-value recv))
+                      recv-type to-rc)
          (if (and (needs-copy-p inner) (or (place-expr-p recv) (ref-type-p recv-type)))
              `(copy-value ,form)
              form)))
@@ -99,7 +148,8 @@ harmless, converted) to be a value of the Rust type TY."
     (cond ((fsig-p callee)
            (setf *calls-functions* t)
            `(,(fsig-sym callee) ,recv-form ,@arg-forms))
-          (t (apply (bm-emit callee) recv-form arg-forms)))))
+          (t (with-closures-dropped node callee args arg-forms
+               (lambda (forms) (apply (bm-emit callee) recv-form forms)))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Fields, indexing, references
@@ -210,9 +260,13 @@ looked through, and copied where Rust would copy."
          (:and `(and ,(gen lhs) ,(gen rhs)))
          (:or `(or ,(gen lhs) ,(gen rhs)))
          ((:eq :ne :lt :gt :le :ge) (compare-form op lhs rhs))
-         (t (if (eq (info node :op) :concat)
-                `(str-concat ,(gen lhs) ,(operand rhs))
-                (arith-form op (ty-of node) (operand lhs) (operand rhs)))))))))
+         (t (case (info node :op)
+              (:concat `(str-concat ,(gen lhs) ,(operand rhs)))
+              ((nil) (arith-form op (ty-of node) (operand lhs) (operand rhs)))
+              ;; two HashSets: a new one, of clones
+              (t `(iter-collect-set
+                   (iter-cloned (,(info node :op) ,(operand lhs) ,(operand rhs))
+                                ,@(clone-how (third (prune (ty-of node))))))))))))))
 
 (defgen (:unary op operand)
   (if (info node :op-method)            ; your `impl Neg`, `impl Not`
@@ -237,12 +291,28 @@ looked through, and copied where Rust would copy."
               (let ((inner (prune (ty-of (third lhs)))))
                 (and (ref-type-p inner) (not (locative-ref-p inner)))))
          ;; *r = value, where r refers to a heap object: overwrite it in place
-         `(assign-into ,(gen (third lhs)) ,(gen-value rhs)))
+         (assign-into-form (gen (third lhs)) (gen-value rhs) (ty-of lhs)))
         ((and (eq (car lhs) :index) (info lhs :index-mut-impl) (container-type-p (ty-of lhs)))
          ;; x[i] = value, where `index_mut` hands back a heap object
-         `(assign-into ,(place-form lhs) ,(gen-value rhs)))
+         (assign-into-form (place-form lhs) (gen-value rhs) (ty-of lhs)))
+        ((needs-drop-p (ty-of lhs))
+         ;; what was there is dropped. (The new value first: `x = f(x)` moves
+         ;; out of the place, and then there is nothing in it to drop.)
+         (let ((new (gensym "NEW")))
+           `(let ((,new ,(gen-value rhs)))
+              ,(drop-form `(shiftf ,(place-form lhs) ,new) (ty-of lhs)))))
         (t (let ((place (place-form lhs)))
              `(,(if (symbolp place) 'setq 'setf) ,place ,(gen-value rhs))))))
+
+(defun assign-into-form (target value type)
+  "The form that overwrites the heap object computed by TARGET, of the type
+TYPE, with VALUE. What it held is dropped first, if it has to be."
+  (if (needs-drop-p type)
+      (let ((object (gensym "TARGET")) (new (gensym "NEW")))
+        `(let ((,object ,target) (,new ,value))
+           ,(drop-form object type)
+           (assign-into ,object ,new)))
+      `(assign-into ,target ,value)))
 
 (defgen (:op-assign op lhs rhs)
   (let ((method (info node :op-method)))
@@ -301,8 +371,18 @@ looked through, and copied where Rust would copy."
   (and elements `(vector ,@(mapcar #'gen-value elements))))
 
 (defgen (:array elements) `(vector ,@(mapcar #'gen-value elements)))
-(defgen (:array-repeat element count) `(array-repeat ,(gen-value element) ,(const-usize count)))
-(defgen (:vec-repeat element count) `(vec-repeat ,(gen-value element) ,(gen count)))
+(defun repeated-form (function element count)
+  "[x; n], or vec![x; n]: x and clones of it. Where n is nought, nothing takes
+x, and it is dropped."
+  (let* ((type (ty-of element))
+         (drop (drop-descriptor type))
+         (clone (clone-how type)))
+    `(,function ,(gen-value element) ,count
+                ,@(cond (clone `(',drop ,@clone))
+                        (drop `(',drop))))))
+
+(defgen (:array-repeat element count) (repeated-form 'array-repeat element (const-usize count)))
+(defgen (:vec-repeat element count) (repeated-form 'vec-repeat element (gen count)))
 
 (defgen (:range lo hi inclusive)
   (cond ((info node :bounds)            ; indices for drain(): (start . end)
@@ -330,8 +410,18 @@ looked through, and copied where Rust would copy."
                    ,@(when base `((,base-tmp ,(gen base)))))
                (,ctor ,@(mapcar (lambda (def)
                                   (or (value-of def temps)
-                                      (let ((form `(,(field-accessor def) ,base-tmp)))
-                                        (if (needs-copy-p (field-type def)) `(copy-value ,form) form))))
+                                      ;; `..base`: the rest is moved out of the base,
+                                      ;; which keeps what was not wanted of it
+                                      (let ((form `(,(field-accessor def) ,base-tmp))
+                                            (ty (field-type def))
+                                            (path (and base (place-path base))))
+                                        (when (and path (not (copy-type-p ty)))
+                                          (note-path (append path (list def)) :move))
+                                        (cond ((maybe-owning-p ty)
+                                               `(take-if-owning ,form ,(needs-copy-p ty)))
+                                              ((needs-copy-p ty) `(copy-value ,form))
+                                              ((needs-drop-p ty) `(shiftf ,form '%moved))
+                                              (t form)))))
                                 defs))))))))
 
 ;;; ------------------------------------------------------------------
@@ -342,10 +432,10 @@ looked through, and copied where Rust would copy."
 (defun clause-forms (node) (or (block-forms node) (list nil)))
 
 (defgen (:if condition then else)
-  (let ((clauses (list (cons (gen condition) then))) (rest else))
+  (let ((clauses (list (cons (with-temps (gen condition)) then))) (rest else))
     ;; an else-if chain becomes one COND
     (loop while (and rest (eq (car rest) :if))
-          do (push (cons (gen (second rest)) (third rest)) clauses)
+          do (push (cons (with-temps (gen (second rest))) (third rest)) clauses)
              (setf rest (fourth rest)))
     (setf clauses (nreverse clauses))
     (cond ((and (null (cdr clauses)) (null rest))
@@ -365,11 +455,12 @@ looked through, and copied where Rust would copy."
 (defgen (:if-let pat scrutinee then else)
   (call-with-scrutinee scrutinee
     (lambda (m)
-      (multiple-value-bind (tests bindings) (compile-pattern pat m)
-        (let ((then-forms (bind-forms bindings (block-forms then))))
+      (multiple-value-bind (tests bindings) (compile-pattern-at pat m scrutinee)
+        (let ((then-forms (bind-forms bindings (block-forms then) :owning t)))
           (if else
               `(if ,(and-form tests) ,(progn-form then-forms) ,(progn-form (block-forms else)))
-              `(when ,(and-form tests) ,@then-forms)))))))
+              `(when ,(and-form tests) ,@then-forms)))))
+    (binds-whole-p pat)))
 
 (defun case-keys (pat)
   "If PAT matches by EQL against constants: the list of them. T for a
@@ -414,14 +505,15 @@ catch-all. Otherwise :NO."
                `(cond ,@(loop for arm in arms
                              collect
                              (destructuring-bind (pat guard body) arm
-                               (multiple-value-bind (tests bindings) (compile-pattern pat m)
+                               (multiple-value-bind (tests bindings) (compile-pattern-at pat m scrutinee)
                                  (when (and (null tests) (null guard)) (setf exhausted t))
                                  ;; when the arms cover every case, the last needs no test
                                  (when (and exhaustive (eq arm last-arm) (null guard))
                                    (setf tests nil exhausted t))
                                  `(,(guarded-test tests bindings guard)
-                                   ,@(bind-forms bindings (clause-forms body))))))
-                     ,@(unless exhausted '((t (match-failed))))))))))))
+                                   ,@(bind-forms bindings (clause-forms body) :owning t)))))
+                     ,@(unless exhausted '((t (match-failed))))))))))
+    (cl:some (lambda (arm) (binds-whole-p (first arm))) arms)))
 
 (defun tidy-cond (form)
   "(cond (t x)) is x, and a two-way COND with single-form branches is an IF."
@@ -475,17 +567,21 @@ that establishes a NIL block."
 
 (defgen (:while condition body label)
   (gen-loop node (lambda () (block-forms body))
-            (lambda (forms) `(loop while ,(gen condition) do ,@forms))))
+            (lambda (forms) `(loop while ,(with-temps (gen condition)) do ,@forms))))
 
 (defgen (:while-let pat scrutinee body label)
   (gen-loop node (lambda () (block-forms body))
             (lambda (forms)
-              `(loop ,(call-with-scrutinee scrutinee
-                        (lambda (m)
-                          (multiple-value-bind (tests bindings) (compile-pattern pat m)
-                            `(if ,(and-form tests)
-                                 ,(progn-form (bind-forms bindings forms))
-                                 (return)))))))))
+              ;; each turn is a statement of its own: what `stack.pop()` made
+              ;; and the pattern did not take is dropped before the next
+              `(loop ,(with-temps
+                        (call-with-scrutinee scrutinee
+                          (lambda (m)
+                            (multiple-value-bind (tests bindings) (compile-pattern-at pat m scrutinee)
+                              `(if ,(and-form tests)
+                                   ,(progn-form (bind-forms bindings forms :owning t))
+                                   (return))))
+                          (binds-whole-p pat)))))))
 
 (defgen (:for pat iter body label)
   (multiple-value-bind (var wrap) (gen-parameter pat)
@@ -505,7 +601,17 @@ that establishes a NIL block."
                                     (inclusive `(to ,(gen hi)))
                                     (t `(below ,(gen hi))))
                             do ,@forms)))
-                  (:vec `(loop for ,var across ,(deref-all (gen iter) (ty-of iter)) do ,@forms))
+                  (:vec (if (needs-drop-p (ty-of pat))
+                            ;; `for x in v`: each turn takes one out of the Vec,
+                            ;; and what a `break` leaves there is dropped with it
+                            (let ((items (gensym "ITEMS")) (i (gensym "I")))
+                              `(let ((,items ,(deref-all (gen-value iter) (ty-of iter))))
+                                 (unwind-protect
+                                      (loop for ,i from 0 below (length ,items)
+                                            do (let ((,var (shiftf (aref ,items ,i) '%moved)))
+                                                 ,@forms))
+                                   ,(drop-form items (list :vec (ty-of pat))))))
+                            `(loop for ,var across ,(deref-all (gen iter) (ty-of iter)) do ,@forms)))
                   (:vec-mut
                    (multiple-value-bind (vector inner) (deref-all (gen iter) (ty-of iter))
                      (if (container-type-p (second inner))
@@ -537,7 +643,26 @@ that establishes a NIL block."
   (setf *fn-block-used* t)
   `(return-from ,*fn-block* ,@(and value (list (gen-value value)))))
 
-(defgen (:closure params ret body)
+(defgen (:closure params ret body &optional move)
+  ;; written out twice: see "What a closure takes" in drops.lisp
+  (let* ((depth (or (info node :depth) (1+ (length *closure-frames*))))
+         (frame (make-cframe :depth depth))
+         (function (let ((*closure-frames* (cons frame *closure-frames*)))
+                     (gen-closure-function node)))
+         (captures (closure-captures frame move)))
+    ;; a closure that moves something out of what it took can be called once
+    (setf (info node :once) (and (cframe-moves frame) t)
+          (info node :owning) (and (cl:some (lambda (capture) (needs-drop-p (path-type (car capture))))
+                                            captures)
+                                   t))
+    (when captures
+      (let ((*captures* (append captures *captures*))
+            (*closure-frames* (cons (make-cframe :depth depth) *closure-frames*)))
+        (setf function (gen-closure-function node))))
+    (capture-forms captures function)))
+
+(defun gen-closure-function (node &aux (params (second node)) (body (fourth node)))
+  "The LAMBDA form for the closure NODE."
   (let ((vars '()) (wrappers '()) (ignored '()) (floats nil) (form nil))
     (loop for (pat nil) in params
           do (multiple-value-bind (var wrap ignore) (gen-parameter pat)
@@ -548,7 +673,7 @@ that establishes a NIL block."
            (*fn-block-used* nil)
            (*gen-loops* nil)
            (*uses-floats* nil)
-           (forms (or (block-forms body) (list nil))))
+           (forms (or (call-with-temps (lambda () (block-forms body))) (list nil))))
       (dolist (wrap wrappers) (setf forms (funcall wrap forms)))
       (when *fn-block-used* (setf forms `((block ,*fn-block* ,@forms))))
       (setf floats *uses-floats*

@@ -355,9 +355,16 @@ here (the item then says which template it comes from)."
                     (type-string self-type) (trait-name trait)))
       (when (and (member (type-head self-type) '(:ref :dyn :fn :iter)) (not template))
         (rust-error item "implementing a trait for `~A` is not supported" (type-string self-type)))
+      (when (eq trait (std-trait "Hash"))
+        (rust-error item "`impl Hash` by hand is not supported: write `#[derive(Hash)]`, which ~
+                          hashes every field"))
       (when (eq trait (std-trait "Drop"))
-        (rust-error item "`Drop` is not supported: nothing here knows when a value goes out of ~
-                          scope (the garbage collector frees it, some time later)"))
+        (let ((adt (adt-of self-type)))
+          (when (and adt (cl:some #'variant-keyword (adt-variants adt)))
+            (rust-error item "`impl Drop` for an enum with a variant that has no fields is not ~
+                              supported: such a variant is a Lisp keyword, which does not know ~
+                              what enum it belongs to")))
+        (setf (crate-drops *crate*) t)) ; see drops.lisp
       (when (and (eq trait (std-trait "Iterator")) (not (struct-type-p self-type)))
         (rust-error item "`Iterator` can only be implemented for a struct here, not for `~A`"
                     (type-string self-type)))
@@ -1208,7 +1215,8 @@ representation, which is then noted for GEN. NIL leaves it to unification."
       (:dyn
        (cond ((and (tv-p actual) (eq (tv-kind actual) :any)) nil)
              ((eq (type-head actual) :dyn)
-              (cond ((equal (second actual) (second target)) nil)
+              ;; (a Box<dyn Trait> is that trait object, where one is wanted)
+              (cond ((equal (second actual) (second target)) t)
                     ((let ((closure (trait-closure (second actual))))
                        (every (lambda (sym) (member (get sym 'trait) closure)) (second target)))
                      ;; &dyn Polite as &dyn Greeter: the same object

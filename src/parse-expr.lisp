@@ -212,7 +212,7 @@
       ((string= kw "continue")
        (next)
        (list :continue (and (tok-is (cur) :lifetime) (tok-val (next)))))
-      ((string= kw "move") (next) (parse-closure))
+      ((string= kw "move") (next) (parse-closure t))
       (t (rust-error tok "expected an expression, found keyword `~A`" kw)))))
 
 (defun parse-if ()
@@ -249,7 +249,8 @@
                                    (describe-tok (cur)))))))))
     (list :match scrut (nreverse arms))))
 
-(defun parse-closure ()
+(defun parse-closure (&optional move)
+  "MOVE: it was written `move |..| ..`, and takes what it mentions by value."
   (let ((params '()))
     (cond ((accept-punct "||"))
           (t (expect-punct "|")
@@ -259,7 +260,7 @@
                       (unless (at-punct "|") (expect-punct ",")))))
     (let* ((ret (and (accept-punct "->") (parse-type)))
            (body (if ret (parse-block) (parse-expr))))
-      (list :closure (nreverse params) ret body))))
+      (list :closure (nreverse params) ret body move))))
 
 (defun parse-path-expr (tok)
   "A path is (:path segments type-arguments [type-arguments-of-the-type]):

@@ -181,7 +181,7 @@ interpolated."
     ("lisp"
      (setf *uses-lisp* t)
      (from-lisp (read-lisp node (second (first args))) (ty-of node)))
-    (t (gen (info node :expansion)))))
+    (t (gen-forward (info node :expansion)))))
 
 ;;; ------------------------------------------------------------------
 ;;; Structs and enums
@@ -191,7 +191,9 @@ interpolated."
                          (:constructor ,ctor ,(mapcar #'field-accessor fields))
                          (:predicate ,predicate) (:copier nil))
      ,@(loop for f in fields
-             collect `(,(field-accessor f) (missing-field) :type ,(cl-type (field-type f))))))
+             ;; (what is moved out of a field leaves %MOVED there: see drops.lisp)
+             collect `(,(field-accessor f) (missing-field)
+                       :type ,(if (needs-drop-p (field-type f)) t (cl-type (field-type f)))))))
 
 (defun free-function-name-p (sym)
   "May we define a convenience function on SYM without stepping on a Rust item?"
@@ -242,6 +244,8 @@ fields become keyword arguments; tuple fields are positional."
        (remove nil
                (list (record-form (adt-sym adt) (adt-ctor adt) (adt-fields adt)
                                   (predicate-name lname (adt-fields adt)))
+                     (and (drops-in-use-p) (drop-plan-form (adt-sym adt) (adt-fields adt)))
+                     (clone-plan-form (adt-sym adt) (adt-fields adt))
                      (simplify-key-parameters
                       (constructor-form lname (adt-style adt) (adt-fields adt) (adt-ctor adt))))))
       (:enum
@@ -257,6 +261,9 @@ fields become keyword arguments; tuple fields are positional."
                   append (remove nil
                                  (list (record-form (variant-sym v) (variant-ctor v)
                                                     (variant-fields v) nil)
+                                       (and (drops-in-use-p)
+                                            (drop-plan-form (variant-sym v) (variant-fields v)))
+                                       (clone-plan-form (variant-sym v) (variant-fields v))
                                        (simplify-key-parameters
                                         (constructor-form (symbol-name (variant-sym v))
                                                           (variant-style v) (variant-fields v)
@@ -311,8 +318,10 @@ file is loaded into a fresh image."
                  (push wrap wrappers)
                  (when ignore (push var ignored))))
       (setf vars (nreverse vars))
-      (let ((forms (or (block-forms (getf plist :body)) (list nil))))
+      (let ((forms (or (call-with-temps (lambda () (block-forms (getf plist :body)))) (list nil))))
         (dolist (wrap wrappers) (setf forms (funcall wrap forms)))
+        (when (fsig-self-kind sig)
+          (setf forms (own-self-forms sig (first vars) forms)))
         ;; Rust has nothing to say about a method that never looks at `self`
         (when (and (fsig-self-kind sig) (not (mentions-symbol-p (first vars) forms)))
           (push (first vars) ignored))

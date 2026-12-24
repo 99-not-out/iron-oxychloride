@@ -443,7 +443,7 @@ arguments ARGS, which are known in full."
 their like are looked for at run time too, by whatever compares or prints a
 value: so the impls that templates give ADT for those are made now."
   (let ((ty (adt-type adt)))
-    (dolist (name '("Display" "Debug" "Clone" "PartialEq" "PartialOrd" "Ord" "Error"))
+    (dolist (name '("Display" "Debug" "Clone" "PartialEq" "PartialOrd" "Ord" "Error" "Drop"))
       (trait-impls-for (std-trait name) ty))))
 
 (defun view-object-p (x)

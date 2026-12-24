@@ -381,6 +381,11 @@ generator, when the arms provably cover everything."
                       (iterator-item-type impl)))))
            (loop while (eq (type-head ty) :box) ; Box<dyn Iterator<Item = T>>
                  do (setf ty (prune (second ty))))
+           (let ((entries (hash-iteration ty))) ; for (key, value) in &map
+             (when entries
+               (setf (info iter :coerce) (list :hash-iter ty))
+               (how :iter)
+               (return-from check-iterable entries)))
            (case (type-head ty)
              (:iter (how :iter) (second ty))
              ((:vec :array :slice) (how :vec) (second ty))
@@ -447,8 +452,9 @@ generator, when the arms provably cover everything."
 ;;; ------------------------------------------------------------------
 ;;; Closures
 
-(defcheck (:closure params ret body)
-  (let* ((x (and expected (peel expected)))
+(defcheck (:closure params ret body &optional move)
+  (let* ((*closure-depth* (1+ *closure-depth*))
+         (x (and expected (peel expected)))
          (hints (and (eq (type-head x) :fn) (= (length (second x)) (length params)) x))
          (param-types (loop for (nil syn) in params
                             for i from 0
@@ -458,6 +464,7 @@ generator, when the arms provably cover everything."
          (ret-type (cond (ret (resolve-type ret))
                          (hints (third hints))
                          (t (fresh)))))
+    (setf (info node :depth) *closure-depth*)
     (with-scope
       (loop for (pat nil) in params
             for ty in param-types
@@ -678,7 +685,7 @@ generator, when the arms provably cover everything."
 (defmacro with-inference (&body body)
   `(let ((*tvs* nil) (*deferred* nil) (*int-literals* nil) (*loops* nil)
          (*scope* nil) (*or-vars* nil) (*repl-level* nil) (*fn-ret* nil) (*self-type* nil)
-         (*uses* nil) (*view-infos* nil))
+         (*uses* nil) (*view-infos* nil) (*closure-depth* 0))
      ,@body))
 
 (defun check-fn (item sig)

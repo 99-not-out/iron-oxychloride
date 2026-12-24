@@ -1,0 +1,27 @@
+Some("minus one") Some("the least") None
+true true false
+y n
+{(): 2}
+3 Some(2) None
+Some(1) Some(1)
+Some("stand by") Some("distress")
+None Some("silence")
+Some('a') Some('c') None
+(3, -6) 3
+3 2 1 None
+[(Cups, [2]), (Coins, [7, 1])] false
+6 3 2
+Some(2) None
+Some(1)
+Some("pawn") None
+2 Some("pawn, moved")
+true false
+true false true
+2 2
+6 1
+Some('y') None
+Some("ebb")
+2 true
+Some(2)
+false 2 0
+exit: 0

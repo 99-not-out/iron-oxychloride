@@ -1,0 +1,64 @@
+in a struct
+  held by the bower on a cable, 2 holders
+  10 letters, 2 holders
+  1 holder
+in a tuple
+  bower and stream
+  2 holders
+  1 holder
+  the stream anchor is weighed
+in a vector, an option, a result
+  2 pairs
+  2 holders
+  1 holder
+  ok: true
+  err: true, 3 holders
+  the grapnel anchor is weighed
+  the killick anchor is weighed
+  1 holder
+side by side in a loop
+  cable with 1, 3 holders
+  cable with 2, 3 holders
+  3 holders after the loop
+  5 holders while labelled
+  3 holders
+in a map
+  3 holders
+  2 holders
+  the mushroom anchor is weighed
+  2 holder, 1 entry
+  the sea anchor is weighed
+  cleared
+in an enum
+  the bower and the sheet
+  the sheet anchor is weighed
+  cable and cable, 2 holders
+  nothing
+  1 holder
+behind a pointer, in a cell
+  bower and best bower
+  one owner left
+  the best bower anchor is weighed
+  none
+  3 holders
+  2 holders
+  1 holder
+  bower and 1, 2 holders
+  the stream anchor is weighed
+  1 holder
+taken by a closure
+  10, 2 holders
+  1 holder
+  10, 2 holders
+  1 holder
+  0 and 2
+  2 holders
+  1 holder
+in a box
+  grapnel and 1, 2 holders
+  the grapnel anchor is weighed
+  1 holder
+done
+  the kedge anchor is weighed
+  the bower anchor is weighed
+exit: 0

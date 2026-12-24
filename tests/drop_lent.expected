@@ -1,0 +1,37 @@
+  a pair nobody takes: 0 sunk, 1 on the line
+  a pair used in passing: 0 sunk, 1 on the line
+  a pair in a condition: 0 sunk, 1 on the line
+  after it: 0 sunk, 1 on the line
+  three in a vector: 0 sunk, 4 on the line
+  popped two: 0 sunk, 2 on the line
+  pushed two, removed one: 0 sunk, 4 on the line
+  one replaced: 0 sunk, 3 on the line
+  split: 0 sunk, 3 on the line
+  joined, one swapped out: 0 sunk, 2 on the line
+    drained glass 4
+  drained: 0 sunk, 1 on the line
+  a net: 0 sunk, 2 on the line
+    (lead sinks)
+  a new spare: 1 sunk, 2 on the line
+    took cork and tin
+    (tin sinks)
+  spare taken: 2 sunk, 2 on the line
+  floats replaced: 2 sunk, 1 on the line
+    glass 0 true
+  one put over another: 2 sunk, 2 on the line
+  the old one kept: 2 sunk, 3 on the line
+  entries: 2 sunk, 3 on the line
+  one removed: 2 sunk, 2 on the line
+  none retained: 2 sunk, 1 on the line
+  filtered away: 2 sunk, 1 on the line
+  replaced: 2 sunk, 3 on the line
+  zipped: 2 sunk, 3 on the line
+  mapped: 2 sunk, 1 on the line
+  taken by a closure: 2 sunk, 2 on the line
+    8 4 8
+  the closure is gone: 2 sunk, 1 on the line
+  out of a labelled block: 2 sunk, 2 on the line
+  done: 2 sunk, 1 on the line
+    (glass sinks)
+    (cork sinks)
+exit: 0

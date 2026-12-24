@@ -692,13 +692,24 @@ then leave PLACE holding those that were not read."
     (multiple-value-prog1 (funcall function reader)
       (setf (loc-value place) (slice bytes (min (byte-reader-pos reader) (length bytes)) nil)))))
 
+;;; A `dyn Read` is the reader itself, and a `Box<dyn Read>` owns it: the box
+;;; is dropped, and so is the reader. `Box::new(&mut tap)` is a `Box<dyn Read>`
+;;; as well, and has only borrowed the tap, which is its owner's to drop still.
+;;; So a reader or a writer that is lent where one is wanted to keep goes
+;;; there as this: something that reads and writes as it does, and that
+;;; nothing happens to when it is dropped. See LEND, below.
+
+(defstruct (lent (:constructor make-lent (object)) (:copier nil))
+  object)
+
 (defun call-with-reader (reader function)
   "Call FUNCTION with what READER is read through. That is READER itself,
 unless it is a `&mut &[u8]`: Rust reads from a `&[u8]` by moving it along,
-so what the locative refers to is afterwards the bytes not yet read."
-  (if (loc-p reader)
-      (slice-reading reader function)
-      (funcall function reader)))
+so what the locative refers to is afterwards the bytes not yet read. A reader
+that was lent is read as the one it stands for is."
+  (cond ((loc-p reader) (slice-reading reader function))
+        ((lent-p reader) (funcall function (lent-object reader)))
+        (t (funcall function reader))))
 
 (defmacro with-reader ((reader) &body body)
   "Run BODY with READER, a variable, bound to what its value is read through."
@@ -761,6 +772,21 @@ ErrorKind::Interrupted. The standard library does that wherever it calls a
 (defun reader-inner (reader)
   "What the BufReader READER was made around."
   (if (buffered-p reader) (buffered-inner reader) reader))
+
+(defun lend (object)
+  "OBJECT, a reader or a writer, as a trait object that has only borrowed
+it. Only a struct of the program's own, and a BufReader around one, have
+anything done to them when they are dropped: anything else is lent as it is."
+  (if (or (typep object 'rust-object) (buffered-p object))
+      (make-lent object)
+      object))
+
+;; What is asked of a LENT, it passes on: to OWN-IO it is a reader and a
+;; writer of the program's own, whose `read`, `write` and `flush` are these.
+(setf (get 'lent 'rust-impls)
+      (list :io-read (lambda (lent buffer) (io-read (lent-object lent) buffer))
+            :io-write (lambda (lent bytes) (io-write (lent-object lent) bytes))
+            :io-flush (lambda (lent) (io-flush (lent-object lent)))))
 
 (defun buffered-held (reader)
   "How many bytes READER, a BUFFERED, holds that have not been read from it."
@@ -1061,7 +1087,8 @@ UTF-8; STRING is left as it was if not."
   (io-result
     ;; (a BufReader reads onto a String that is not empty by way of a vector
     ;; of its own, and adds nothing unless all went well)
-    (let ((aside (and (buffered-p reader) (plusp (length string)))))
+    (let ((aside (and (buffered-p (if (lent-p reader) (lent-object reader) reader))
+                      (plusp (length string)))))
       (multiple-value-bind (octets failure)
           (multiple-value-bind (length capacity) (if aside (values 0 0) (string-room string))
             (with-reader (reader) (read-rest reader length capacity)))

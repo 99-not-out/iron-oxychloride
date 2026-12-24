@@ -1,0 +1,64 @@
+lent to one that reads
+  10
+  0 left, 2 hold the mark
+  7
+  0 left, 2 hold the mark
+given to one that reads
+  the tap is shut with 0 left
+  6
+  1 holds the mark
+  the tap is shut with 0 left
+  9
+  1 holds the mark
+in a box
+  www and 2 hold the mark
+  2 more
+  the spare has 0 left
+  the tap is shut with 0 left
+  the tap is shut with 0 left
+  1 holds the mark
+behind a buffer
+  5 read, 2 hold the mark
+  the tap is shut with 0 left
+  1 holds the mark
+  "wwwwwwww"
+  ""
+  the buffer is gone, and 2 hold the mark
+  1 left in the one that came back
+  the tap is shut with 1 left
+  the tap is shut with 0 left
+  1 holds the mark
+a buffer that is lent reads as it would itself
+    asked for 8192, gives 6
+  "\n"
+    asked for 32, gives 6
+    asked for 32, gives 6
+    asked for 69, gives 2
+    asked for 67, gives 0
+  19
+    asked for 32, gives 6
+    asked for 32, gives 3
+    asked for 67, gives 0
+  "so far: gggg\ngggg"
+  3 hold the mark
+  1 holds the mark
+a writer
+    flushed with 4 in it
+  4
+    flushed with 9 in it
+  5
+    flushed with 13 in it
+  4
+  13 held
+    flushed with 16 in it
+  the butt is emptied of 16
+  3
+  the butt is emptied of 1
+    flushed with 6 in it
+  written
+    flushed with 5 in it
+  5 kept
+  the butt is emptied of 5
+  the butt is emptied of 6
+done
+exit: 0

@@ -1,0 +1,152 @@
+;;;; builtins-rc.lisp -- std::rc::Rc and Weak, std::cell::RefCell and Cell:
+;;;; what can be done with each, for the checker and for codegen. rt-rc.lisp
+;;;; does it.
+;;;;
+;;;; `Rc<T>` is (:std rc T) and `Weak<T>` (:std weak T). Neither is a
+;;;; container, in the sense of types.lisp: an Rc is the pointer, not what it
+;;;; points at, so a `&mut Rc<T>` is a locative to where the pointer is kept.
+;;;; `RefCell<T>` is (:std ref-cell T) and `Cell<T>` (:std cell T).
+
+(in-package :clrust)
+
+(defun rc-type-p (ty) (std-kind-p ty 'rc))
+
+(defun rc-layer-p (ty)
+  "Is there an Rc among the references and boxes that TY is?"
+  (let ((ty (prune ty)))
+    (loop
+      (cond ((rc-type-p ty) (return t))
+            ((eq (type-head ty) :ref) (setf ty (prune (third ty))))
+            ((eq (type-head ty) :box) (setf ty (prune (second ty))))
+            (t (return nil))))))
+
+;;; ------------------------------------------------------------------
+;;; Rc<T>
+
+(defun rc-method (ty name)
+  "What an Rc does as itself. Anything else it is asked, the value answers."
+  (let ((inner (third ty)))
+    (string-case name
+      ("clone" (builtin :ref nil ty (rc) `(rc-clone ,rc)))
+      (("eq" "ne") (builtin :ref (list (list :ref nil ty)) :bool (a b)
+                     (if (string= name "eq") `(rust-equal ,a ,b) `(not (rust-equal ,a ,b)))))
+      ("as_ref" (builtin :ref nil (list :ref nil inner) (rc) `(rc-cell-value ,rc)))
+      ;; compared as what they point to; and an Rc, not what it points to, comes back
+      ("cmp" (and (orderable-p inner) (not (mentions-float-p inner))
+                  (builtin :ref (list (list :ref nil ty)) (ordering-type) (a b)
+                    `(ordering-of (rust-compare ,a ,b)))))
+      ("partial_cmp" (and (orderable-p inner)
+                          (builtin :ref (list (list :ref nil ty)) (list :option (ordering-type)) (a b)
+                            `(partial-ordering ,a ,b))))
+      (("max" "min") (and (orderable-p inner) (not (mentions-float-p inner))
+                          (builtin :value (list ty) ty (a b)
+                            `(let ((a ,a) (b ,b))
+                               (if ,(if (string= name "max") '(rust-less b a) '(not (rust-less b a)))
+                                   (progn ,(drop-form 'b ty) a)
+                                   (progn ,(drop-form 'a ty) b)))))))))
+
+(defun weak-method (ty name)
+  (let ((inner (third ty)))
+    (string-case name
+      ("upgrade" (rt :ref nil (list :option (list :std 'rc inner)) 'weak-upgrade))
+      ("clone" (rt :ref nil ty 'weak-clone))
+      ("strong_count" (rt :ref nil :usize 'weak-strong-count))
+      ("weak_count" (rt :ref nil :usize 'weak-weak-count))
+      ("ptr_eq" (rt :ref (list (list :ref nil ty)) :bool 'weak-ptr-eq)))))
+
+;;; ------------------------------------------------------------------
+;;; RefCell<T> and Cell<T>
+;;;
+;;; `borrow()` gives a `Ref<T>` in Rust, which is used as a `&T`: here it is
+;;; one. `borrow_mut()` gives the `&mut T`. Rust counts the borrows as the
+;;; program runs, and panics at a second while a `&mut` is out; nothing here
+;;; counts them.
+
+(defun inner-mut-form (cell inner)
+  "The `&mut` to what the RefCell or Cell computed by CELL holds, a value of the type INNER."
+  (if (container-type-p inner)
+      `(ref-cell-value ,cell)
+      `(let ((cell ,cell)) (locative (ref-cell-value cell)))))
+
+(defun ref-cell-method (ty name)
+  (let ((inner (third ty)))
+    (string-case name
+      (("borrow" "try_borrow_unguarded")
+       (builtin :ref nil (list :ref nil inner) (cell) `(ref-cell-value ,cell)))
+      (("borrow_mut" "get_mut")
+       (builtin :ref nil (list :ref t inner) (cell) (inner-mut-form cell inner)))
+      ("into_inner" (builtin :value nil inner (cell) `(ref-cell-value ,cell)))
+      ("replace" (builtin :ref (list inner) inner (cell value)
+                   `(let ((cell ,cell)) (shiftf (ref-cell-value cell) ,value))))
+      ("take" (builtin :ref nil inner (cell)
+                (unless (has-default-p inner)
+                  (rust-error nil "`.take()` needs a type with a `Default`, and `~A` has none"
+                              (type-string inner)))
+                `(let ((cell ,cell)) (shiftf (ref-cell-value cell) ,(default-form inner)))))
+      ("swap" (builtin :ref (list (list :ref nil ty)) :unit (a b)
+                `(let ((a ,a) (b ,b)) (rotatef (ref-cell-value a) (ref-cell-value b)) nil))))))
+
+(defun cell-method (ty name)
+  (let ((inner (third ty)))
+    (string-case name
+      ("get" (builtin :ref nil inner (cell)
+               (if (needs-copy-p inner) `(copy-value (ref-cell-value ,cell)) `(ref-cell-value ,cell))))
+      ("set" (builtin :ref (list inner) :unit (cell value)
+               (if (needs-drop-p inner) ; what was there is dropped
+                   `(let ((cell ,cell) (value ,value))
+                      ,(drop-form '(shiftf (ref-cell-value cell) value) inner))
+                   `(progn (setf (ref-cell-value ,cell) ,value) nil))))
+      ("get_mut" (builtin :mut nil (list :ref t inner) (cell) (inner-mut-form cell inner)))
+      (t (and (member name '("into_inner" "replace" "take" "swap") :test #'string=)
+              (ref-cell-method ty name))))))
+
+;;; ------------------------------------------------------------------
+;;; Rc::new() and the like
+
+(defun rc-function (segs targs)
+  "The associated function of Rc, Weak, RefCell or Cell that the path SEGS names."
+  (when (and (cdr segs) (member (nth (- (length segs) 2) segs) '("Rc" "Weak") :test #'string=))
+    (setf (crate-drops *crate*) t))     ; see drops.lisp
+  (let* ((n (length segs))
+         (last (car (last segs)))
+         (head (and (> n 1) (nth (- n 2) segs)))
+         (inner (or (first targs) (fresh))))
+    (flet ((fn (params ret emit) (make-bm nil params ret emit))
+           (by-locative () (not (container-type-p inner))))
+      (cond ((equal head "Rc")
+             (let* ((ty (list :std 'rc inner))
+                    (ref (list :ref nil ty))
+                    (mut (list :ref t ty)))
+               (string-case last
+                 (("new" "from") (fn (list inner) ty (lambda (value) `(make-rc ,value))))
+                 ("clone" (fn (list ref) ty (lambda (rc) `(rc-clone ,rc))))
+                 ("strong_count" (fn (list ref) :usize (lambda (rc) `(rc-cell-strong ,rc))))
+                 ("weak_count" (fn (list ref) :usize (lambda (rc) `(rc-cell-weak ,rc))))
+                 ("ptr_eq" (fn (list ref ref) :bool (lambda (a b) `(eq ,a ,b))))
+                 ("downgrade" (fn (list ref) (list :std 'weak inner) (lambda (rc) `(rc-downgrade ,rc))))
+                 ("try_unwrap" (fn (list ty) (list :result inner ty) (lambda (rc) `(rc-try-unwrap ,rc))))
+                 ("into_inner" (fn (list ty) (list :option inner) (lambda (rc) `(rc-into-inner ,rc))))
+                 ("unwrap_or_clone" (fn (list ty) inner
+                                        (lambda (rc) `(rc-unwrap-or-clone ,rc ,@(clone-how inner)))))
+                 ("get_mut" (fn (list mut) (list :option (list :ref t inner))
+                                (lambda (place) `(rc-get-mut ,place ,(by-locative)))))
+                 ("make_mut" (fn (list mut) (list :ref t inner)
+                                 (lambda (place)
+                                   `(rc-make-mut ,place ,(by-locative) ,@(clone-how inner))))))))
+            ((equal head "Weak")
+             (let* ((ty (list :std 'weak inner))
+                    (ref (list :ref nil ty)))
+               (string-case last
+                 ("new" (fn nil ty (lambda () '(make-weak-ref))))
+                 ("clone" (fn (list ref) ty (lambda (weak) `(weak-clone ,weak))))
+                 ("upgrade" (fn (list ref) (list :option (list :std 'rc inner))
+                                (lambda (weak) `(weak-upgrade ,weak))))
+                 ("ptr_eq" (fn (list ref ref) :bool (lambda (a b) `(weak-ptr-eq ,a ,b)))))))
+            ((equal head "RefCell")
+             (string-case last
+               (("new" "from") (fn (list inner) (list :std 'ref-cell inner)
+                                   (lambda (value) `(make-ref-cell ,value))))))
+            ((equal head "Cell")
+             (string-case last
+               (("new" "from") (fn (list inner) (list :std 'cell inner)
+                                   (lambda (value) `(make-ref-cell ,value))))))))))

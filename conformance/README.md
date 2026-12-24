@@ -1,6 +1,6 @@
 # Conformance
 
-**Rust by Example: 221 of 253 programs run identically (87%).**
+**Rust by Example: 227 of 253 programs run identically (90%).**
 
 A program is a Rust code block of [Rust by Example](https://github.com/rust-lang/rust-by-example) at commit `dcc14f9`; a block with no
 `fn main` gets one, as rustdoc would give it. It counts when rustc (1.100.1) compiles it and it
@@ -30,9 +30,8 @@ Each failing program is listed once, under the first thing clrust complains abou
 |---:|---|
 | 9 | Modules and other crates |
 | 7 | `macro_rules!` |
-| 6 | Something missing from the standard library: `Command::new` (3), `HashMap`, `HashSet`, `Rc` |
 | 4 | Unsafe Rust: raw pointers, unions, C functions |
-| 3 | `Drop`: nothing here knows when a value goes out of scope |
+| 3 | Something missing from the standard library: `Command::new` (3) |
 | 1 | Panics where Rust does not: this iterator cannot be reversed (it is not double-ended) |
 | 1 | prints something different |
 | 1 | unknown format trait `width$` in `{:0>width$}` |
@@ -56,11 +55,11 @@ Each failing program is listed once, under the first thing clrust complains abou
 | meta | 2 | 3 | 67% |
 | mod | 2 | 7 | 29% |
 | primitives | 4 | 4 | 100% |
-| scope | 19 | 20 | 95% |
-| std | 7 | 13 | 54% |
+| scope | 20 | 20 | 100% |
+| std | 10 | 13 | 77% |
 | std_misc | 8 | 13 | 62% |
 | testing | 7 | 8 | 88% |
-| trait | 13 | 15 | 87% |
+| trait | 15 | 15 | 100% |
 | types | 4 | 4 | 100% |
 | unsafe | 16 | 19 | 84% |
 | variable_bindings | 6 | 6 | 100% |
@@ -77,6 +76,7 @@ changes that were not yet committed.
 | 2026-12-23 | `909a885+` | 171 | 253 | 68% | Generics: a Lisp function, struct or impl for each set of types; trait methods with type parameters |
 | 2026-12-23 | `d0f94cf+` | 207 | 253 | 82% | cfg, cfg! and cfg_attr answered for this machine; try!; Option insert, get_or_insert and transpose; methods of built-in types as functions; the iterators by name; mem::drop; to_int_unchecked; env::args |
 | 2026-12-24 | `d72788b+` | 221 | 253 | 87% | Files, paths, readers and writers as Lisp streams; io::Error; stdin; byte strings; size_of_val |
+| 2026-12-24 | `ebbae61+` | 227 | 253 | 90% | HashMap and HashSet as Lisp hash tables; Rc, Weak, RefCell and Cell; impl Drop, with values dropped where their owners are done with them |
 
 ## Left out
 

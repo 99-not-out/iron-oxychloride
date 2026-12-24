@@ -1,0 +1,28 @@
+an option of a reference to a pointer
+  1 1 1
+  2 true
+  3 3
+  true
+a pair with a reference to a cell
+  15 20
+  20 20
+  8 8
+  Gauge { name: "fuel", level: Cell { value: 9 } }
+taking, replacing, swapping
+  5 holders
+  5 holders, 0 and 2
+  6 holders, 1 and 0
+  6 holders, 0 and 1
+  3 holders
+  0 and 1
+  bilge steam vacuum
+  main then spare, 3 share the log
+  4 holders, 0 and 1
+  port starboard
+  4 then 9, 6 holders
+  morning first middle 3
+a clone that is asked for
+  (a second oil gauge is made)
+  1 gauges, [1, 2], 4 share the log
+done
+exit: 0

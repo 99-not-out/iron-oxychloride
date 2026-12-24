@@ -40,6 +40,23 @@ call's NODE for error messages, once the arguments are checked."
   "A method that is just a call to the runtime function FN."
   (make-bm self params ret (lambda (recv &rest args) `(,fn ,recv ,@args ,@extra))))
 
+(defun discard (type form then)
+  "The form THEN, before which the value of FORM, of the type TYPE, is thrown
+away: dropped, if a value of that type has to be."
+  (if (needs-drop-p type)
+      `(progn ,(drop-form form type) ,then)
+      then))
+
+(defun rt-dropping (type self params ret fn dropping)
+  "A method that is a call to the runtime function FN, which throws values of
+the type TYPE away; or to DROPPING, where those have to be dropped: it is told
+how, after its other arguments (see DROP-DESCRIPTOR)."
+  (make-bm self params ret
+           (lambda (recv &rest args)
+             (if (needs-drop-p type)
+                 `(,dropping ,recv ,@args ',(drop-descriptor type))
+                 `(,fn ,recv ,@args)))))
+
 (defmacro string-case (key &body clauses)
   (let ((k (gensym "KEY")))
     `(let ((,k ,key))
@@ -76,6 +93,9 @@ call's NODE for error messages, once the arguments are checked."
                (:box (default-form (second ty)))
                (:ref (and (eq (prune (third ty)) :str) ""))
                (:adt (adt-default-form ty)) ; `impl Default`, or #[derive(Default)]
+               (:std (case (second ty)
+                       (hash-map '(make-hash-map))
+                       (hash-set '(make-hash-set))))
                (t nil))))))
 
 (defun has-default-p (ty)
@@ -94,6 +114,7 @@ call's NODE for error messages, once the arguments are checked."
                        (and (or (default-impl ty)
                                 (and adt (member "Default" (adt-derives adt) :test #'string=)))
                             t)))
+               (:std (and (member (second ty) '(hash-map hash-set)) t))
                (t nil))))))
 
 ;;; ------------------------------------------------------------------
@@ -437,18 +458,24 @@ dividing by zero gives NaN rather than an error."
         ("is_empty" (builtin :ref nil :bool (v) `(zerop (length ,v))))
         ("push" (and growable (rt :mut (list elt) :unit 'vec-push)))
         ("pop" (and growable (rt :mut nil (list :option elt) 'vec-pop)))
-        ("clear" (and growable (rt :mut nil :unit 'vec-clear)))
-        ("truncate" (and growable (rt :mut (list :usize) :unit 'vec-truncate)))
+        ("clear" (and growable (rt-dropping elt :mut nil :unit 'vec-clear 'vec-clear-dropping)))
+        ("truncate" (and growable (rt-dropping elt :mut (list :usize) :unit
+                                               'vec-truncate 'vec-truncate-dropping)))
         ("insert" (and growable (rt :mut (list :usize elt) :unit 'vec-insert)))
         ("remove" (and growable (rt :mut (list :usize) elt 'vec-remove)))
         ("extend" (and growable (rt :mut (list (list :into-iter elt)) :unit 'vec-extend)))
         ("append" (and growable
                        (builtin :mut (list (list :ref t ty)) :unit (v other)
                          `(let ((other ,other)) (vec-extend ,v other) (vec-clear other)))))
-        ("dedup" (and growable (rt :mut nil :unit 'vec-dedup)))
+        ("dedup" (and growable (rt-dropping elt :mut nil :unit 'vec-dedup 'vec-dedup-dropping)))
         ("retain" (and growable
                        (builtin :mut (list (list :fn (list elt-ref) :bool)) :unit (v f)
-                         `(let ((v ,v)) (assign-into v (remove-if-not ,f v))))))
+                         `(let ((v ,v))
+                            (assign-into v (remove-if-not
+                                            ,(if (needs-drop-p elt)
+                                                 `(dropping-unless ,f ',(drop-descriptor elt))
+                                                 f)
+                                            v))))))
         ("swap" (rt :mut (list :usize :usize) :unit 'vec-swap))
         ("reverse" (builtin :mut nil :unit (v) `(let ((v ,v)) (replace v (reverse v)) nil)))
         ("sort" (rt :mut nil :unit 'vec-sort))
@@ -472,11 +499,15 @@ dividing by zero gives NaN rather than an error."
                           'vec-split-last))
         ("extend_from_slice" (and growable
                                   (builtin :mut (list (list :ref nil (list :slice elt))) :unit (v items)
-                                    `(vec-extend ,v (clone-value ,items)))))
+                                    `(vec-extend ,v ,(clone-form items (list :vec elt))))))
         ("drain" (and growable
                       (rt :mut (list (list :range-bounds)) (list :iter elt) 'vec-drain)))
         ("split_off" (and growable (rt :mut (list :usize) ty 'vec-split-off)))
-        ("resize" (and growable (rt :mut (list :usize elt) :unit 'vec-resize)))
+        ("resize" (and growable
+                       (builtin :mut (list :usize elt) :unit (v n value)
+                         (let ((drop (drop-descriptor elt)) (clone (clone-how elt)))
+                           `(vec-resize ,v ,n ,value ,@(cond (clone `(',drop ,@clone))
+                                                             (drop `(',drop))))))))
         ("swap_remove" (and growable (rt :mut (list :usize) elt 'vec-swap-remove)))
         ("get_mut" (builtin :mut (list :usize) (list :option (list :ref t elt)) (v i)
                      (if (container-type-p elt) `(vec-get ,v ,i) `(vec-get-mut ,v ,i))))
@@ -495,10 +526,10 @@ dividing by zero gives NaN rather than an error."
         ("into_iter" (rt :value nil (list :iter elt) 'vec-iter))
         ("iter_mut" (builtin :mut nil (list :iter (list :ref t elt)) (v)
                       (if (container-type-p elt) `(vec-iter ,v) `(vec-iter-mut ,v))))
-        ("to_vec" (rt :ref nil (list :vec elt) 'to-vec))
+        ("to_vec" (builtin :ref nil (list :vec elt) (v) `(to-vec ,v ,@(clone-how elt))))
         ("clone" (if (eq (car ty) :slice)
                      (builtin :ref nil (list :ref nil ty) (v) v) ; a `&[T]` is Copy
-                     (rt :ref nil ty 'clone-value)))
+                     (builtin :ref nil ty (v) (clone-form v ty))))
         ("as_slice" (builtin :ref nil (list :ref nil (list :slice elt)) (v) v))
         ("capacity" (builtin :ref nil :usize (v) `(array-dimension ,v 0)))
         ("join" (rt :ref (list (str-ref)) :string 'vec-join))
@@ -522,10 +553,12 @@ dividing by zero gives NaN rather than an error."
         (some (if container (some-value o) (locative (some-value o))))
         :none)))
 
-(defun option-insert (place value container)
+(defun option-insert (place value container &optional how)
   "Option::insert: put VALUE into the option at PLACE, whatever was there, and
-give back the `&mut` to it: the value itself when it is a CONTAINER."
+give back the `&mut` to it: the value itself when it is a CONTAINER. What was
+there is dropped, as HOW says of the option: see DROP-AS."
   (let ((o (some value)))
+    (drop-as (loc-value place) how)
     (setf (loc-value place) o)
     (if container value (locative (some-value o)))))
 
@@ -557,8 +590,9 @@ what MAKE returns. Either way, give back the `&mut` to what is in it."
                   (let ((type (cl-type inner)))
                     (if (eq type t) `(unwrap ,o) `(unwrap ,o ',type)))))
       ("expect" (builtin :value (list (str-ref)) inner (o msg) `(expect ,o ,msg ',(cl-type inner))))
-      ("unwrap_or" (rt :value (list inner) inner 'unwrap-or))
-      ("unwrap_or_default" (builtin :value nil inner (o) `(unwrap-or ,o ,(default-form inner))))
+      ("unwrap_or" (rt-dropping inner :value (list inner) inner 'unwrap-or 'unwrap-or-dropping))
+      ("unwrap_or_default" (builtin :value nil inner (o) ; (the default is made only if it is wanted)
+                             `(let ((o ,o)) (if (some-p o) (some-value o) ,(default-form inner)))))
       ("unwrap_or_else" (builtin :value (list (list :fn nil inner)) inner (o f)
                           `(let ((o ,o)) (if (some-p o) (some-value o) (funcall ,f)))))
       ("is_some" (builtin :ref nil :bool (o) `(some-p ,o)))
@@ -567,24 +601,29 @@ what MAKE returns. Either way, give back the `&mut` to what is in it."
                        `(let ((o ,o)) (and (some-p o) (funcall ,f (some-value o))))))
       ("map" (rt :value (list (list :fn (list inner) u)) (list :option u) 'option-map))
       ("map_or" (builtin :value (list u (list :fn (list inner) u)) u (o default f)
-                  `(let ((o ,o) (d ,default)) (if (some-p o) (funcall ,f (some-value o)) d))))
+                  `(let ((o ,o) (d ,default))
+                     (if (some-p o) ,(discard u 'd `(funcall ,f (some-value o))) d))))
       ("and_then" (rt :value (list (list :fn (list inner) (list :option u))) (list :option u)
                       'option-and-then))
       ("filter" (builtin :value (list (list :fn (list (list :ref nil inner)) :bool)) ty (o f)
-                  `(let ((o ,o)) (if (and (some-p o) (funcall ,f (some-value o))) o :none))))
-      ("or" (builtin :value (list ty) ty (o other) `(let ((o ,o) (b ,other)) (if (some-p o) o b))))
+                  `(let ((o ,o))
+                     (if (and (some-p o) (funcall ,f (some-value o))) o ,(discard ty 'o :none)))))
+      ("or" (builtin :value (list ty) ty (o other)
+              `(let ((o ,o) (b ,other))
+                 (if (some-p o) ,(discard ty 'b 'o) b))))
       ("xor" (builtin :value (list ty) ty (o other)
                `(let ((o ,o) (b ,other))
                   (cond ((and (some-p o) (eq b :none)) o)
                         ((and (eq o :none) (some-p b)) b)
-                        (t :none)))))
+                        (t ,(discard ty 'o (discard ty 'b :none)))))))
       ("and" (builtin :value (list (list :option u)) (list :option u) (o other)
-               `(let ((o ,o) (b ,other)) (if (some-p o) b :none))))
+               `(let ((o ,o) (b ,other))
+                  (if (some-p o) ,(discard ty 'o 'b) ,(discard (list :option u) 'b :none)))))
       ("zip" (builtin :value (list (list :option u)) (list :option (list :tuple inner u)) (o other)
                `(let ((o ,o) (b ,other))
                   (if (and (some-p o) (some-p b))
                       (some (vector (some-value o) (some-value b)))
-                      :none))))
+                      ,(discard ty 'o (discard (list :option u) 'b :none))))))
       ("ok_or_else" (builtin :value (list (list :fn nil e)) (list :result inner e) (o f)
                       `(let ((o ,o)) (if (some-p o) (ok (some-value o)) (err (funcall ,f))))))
       ("map_or_else" (builtin :value (list (list :fn nil u) (list :fn (list inner) u)) u (o d f)
@@ -595,14 +634,22 @@ what MAKE returns. Either way, give back the `&mut` to what is in it."
       ("or_else" (builtin :value (list (list :fn nil ty)) ty (o f)
                    `(let ((o ,o)) (if (some-p o) o (funcall ,f)))))
       ("ok_or" (builtin :value (list e) (list :result inner e) (o error)
-                 `(let ((o ,o) (e ,error)) (if (some-p o) (ok (some-value o)) (err e)))))
+                 `(let ((o ,o) (e ,error))
+                    (if (some-p o) ,(discard e 'e '(ok (some-value o))) (err e)))))
       ("take" (rt :mut nil ty 'option-take))
       ("replace" (rt :mut (list inner) ty 'option-replace))
       ("insert" (builtin :mut (list inner) (list :ref t inner) (o value)
-                  `(option-insert ,o ,value ,(container-type-p inner))))
+                  `(option-insert ,o ,value ,(container-type-p inner) ',(drop-descriptor ty))))
       ("get_or_insert" (builtin :mut (list inner) (list :ref t inner) (o value)
-                         `(let* ((place ,o) (value ,value))
-                            (option-get-or-insert place (lambda () value) ,(container-type-p inner)))))
+                         (if (needs-drop-p inner)
+                             ;; where something is there, the value is not wanted
+                             `(let* ((place ,o) (value ,value) (used nil))
+                                (prog1 (option-get-or-insert place (lambda () (setf used t) value)
+                                                             ,(container-type-p inner))
+                                  (unless used ,(drop-form 'value inner))))
+                             `(let* ((place ,o) (value ,value))
+                                (option-get-or-insert place (lambda () value)
+                                                      ,(container-type-p inner))))))
       ("get_or_insert_with" (builtin :mut (list (list :fn nil inner)) (list :ref t inner) (o make)
                               `(option-get-or-insert ,o ,make ,(container-type-p inner))))
       ("transpose" (let ((result (prune inner)))
@@ -614,7 +661,8 @@ what MAKE returns. Either way, give back the `&mut` to what is in it."
                   `(option-as-mut ,o ,(container-type-p inner))))
       (("cloned" "copied")
        (and (ref-type-p (prune inner))
-            (builtin :value nil (list :option (third (prune inner))) (o) `(clone-value ,o))))
+            (let ((cloned (list :option (third (prune inner)))))
+              (builtin :value nil cloned (o) (clone-form o cloned)))))
       ("iter" (builtin :ref nil (list :iter (list :ref nil inner)) (o)
                 `(let ((o ,o)) (list-iter (if (some-p o) (list (some-value o)) nil))))))))
 
@@ -627,17 +675,19 @@ what MAKE returns. Either way, give back the `&mut` to what is in it."
                     `(expect-result ,r ,msg ,(dbg errt) ',(cl-type okt))))
         ("unwrap_err" (builtin :value nil errt (r) `(unwrap-err ,r ,(dbg okt))))
         ("unwrap_or" (builtin :value (list okt) okt (r d)
-                       `(let ((r ,r) (d ,d)) (if (ok-p r) (ok-value r) d))))
+                       `(let ((r ,r) (d ,d))
+                          (if (ok-p r) ,(discard okt 'd '(ok-value r)) ,(discard errt 'r 'd)))))
         ("unwrap_or_default" (builtin :value nil okt (r)
-                               `(let ((r ,r)) (if (ok-p r) (ok-value r) ,(default-form okt)))))
+                               `(let ((r ,r))
+                                  (if (ok-p r) (ok-value r) ,(discard errt 'r (default-form okt))))))
         ("unwrap_or_else" (builtin :value (list (list :fn (list errt) okt)) okt (r f)
                             `(let ((r ,r)) (if (ok-p r) (ok-value r) (funcall ,f (err-value r))))))
         ("is_ok" (builtin :ref nil :bool (r) `(ok-p ,r)))
         ("is_err" (builtin :ref nil :bool (r) `(err-p ,r)))
         ("ok" (builtin :value nil (list :option okt) (r)
-                `(let ((r ,r)) (if (ok-p r) (some (ok-value r)) :none))))
+                `(let ((r ,r)) (if (ok-p r) (some (ok-value r)) ,(discard errt 'r :none)))))
         ("err" (builtin :value nil (list :option errt) (r)
-                 `(let ((r ,r)) (if (err-p r) (some (err-value r)) :none))))
+                 `(let ((r ,r)) (if (err-p r) (some (err-value r)) ,(discard okt 'r :none)))))
         ("map" (builtin :value (list (list :fn (list okt) u)) (list :result u errt) (r f)
                  `(let ((r ,r)) (if (ok-p r) (ok (funcall ,f (ok-value r))) r))))
         ("map_err" (builtin :value (list (list :fn (list errt) u)) (list :result okt u) (r f)
@@ -681,7 +731,9 @@ what MAKE returns. Either way, give back the `&mut` to what is in it."
         ("skip_while" (adaptor (list (list :fn (list item-ref) :bool)) ty 'iter-skip-while))
         (("cloned" "copied")
          (and (ref-type-p (prune item))
-              (adaptor nil (list :iter (third (prune item))) 'iter-cloned)))
+              (let ((cloned (third (prune item))))
+                (builtin :value nil (list :iter cloned) (it)
+                  `(iter-cloned ,it ,@(clone-how cloned))))))
         (("into_iter" "iter" "by_ref" "fuse") (builtin :value nil ty (it) it))
         ("peekable" (adaptor nil ty 'iter-peekable))
         ("peek" (rt :mut nil (list :option item-ref) 'iter-peek-opt))
@@ -739,10 +791,13 @@ what MAKE returns. Either way, give back the `&mut` to what is in it."
         ("nth" (rt :value (list :usize) (list :option item) 'iter-nth))
         ("collect"
          ;; into what: the turbofish says, or else what is wanted of the call,
-         ;; where that is a String, a Result or an Option; failing that, a Vec
+         ;; where that is a String, a Result, an Option, a HashMap or a HashSet;
+         ;; failing that, a Vec
          (let ((wanted (cond (targs (first targs))
                              ((or (eq (prune expected) :string)
-                                  (member (type-head (prune expected)) '(:result :option)))
+                                  (member (type-head (prune expected)) '(:result :option))
+                                  (hash-map-type-p expected)
+                                  (hash-set-type-p expected))
                               expected)
                              (t (fresh)))))
            (multiple-value-bind (ret how) (collection-of wanted item)
@@ -754,6 +809,13 @@ what MAKE returns. Either way, give back the `&mut` to what is in it."
 form that collects it. NIL if such items do not collect into that."
   (let ((wanted (prune wanted)) (item (prune item)))
     (cond ((eq wanted :string) (values :string (lambda (it) `(iter-collect-string ,it))))
+          ;; pairs into a HashMap, and anything into a HashSet
+          ((hash-map-type-p wanted)
+           (and (unify item (cons :tuple (cddr wanted)))
+                (values wanted (lambda (it) `(iter-collect-map ,it)))))
+          ((hash-set-type-p wanted)
+           (and (unify item (third wanted))
+                (values wanted (lambda (it) `(iter-collect-set ,it)))))
           ;; a Result of all that the Oks hold, or the first Err; and the same of Options
           ((and (member (type-head wanted) '(:result :option))
                 (or (eq (type-head item) (car wanted))
@@ -793,10 +855,15 @@ form that collects it. NIL if such items do not collect into that."
   (let ((ty (prune ty)))
     (and (consp ty) (eq (car ty) :iter) (eq (prune (second ty)) :char))))
 
-(defun universal-method (ty name)
-  "Methods every type has."
+(defun universal-method (ty name &optional by-ref)
+  "Methods every type has. BY-REF: the receiver is a reference to a TY, as in
+`a.max(b)` where both are `&T`: then nothing changes hands."
   (string-case name
-    ("clone" (builtin :ref nil ty (x) (if (and (copy-type-p ty) (not (needs-copy-p ty))) x `(clone-value ,x))))
+    ;; (a closure may own what it took, for all that its type is one Rust copies)
+    ("clone" (builtin :ref nil ty (x)
+               (cond ((maybe-owning-p ty) `(clone-value ,x))
+                     ((and (copy-type-p ty) (not (needs-copy-p ty))) x)
+                     (t (clone-form x ty)))))
     ("to_string" (and (displayable-p ty)
                       (builtin :ref nil :string (x)
                         (multiple-value-bind (directive argument) (format-directive x ty nil)
@@ -813,11 +880,18 @@ form that collects it. NIL if such items do not collect into that."
                         (builtin :ref (list (list :peeled ty)) (list :option (ordering-type)) (a b)
                           `(partial-ordering ,a ,b))))
     (("max" "min") (and (orderable-p ty) (not (mentions-float-p ty))
-                        (builtin :value (list (list :peeled ty)) (if (eq ty :str) (str-ref) ty) (a b)
-                          `(let ((a ,a) (b ,b))
-                             ,(if (string= name "max")
-                                  '(if (rust-less b a) a b)
-                                  '(if (rust-less b a) b a))))))))
+                        (let ((own (if by-ref :unit ty))) ; (nothing is dropped of a `()`)
+                          (builtin :value (list (list :peeled ty))
+                              (cond ((eq ty :str) (str-ref))
+                                    (by-ref (list :ref nil ty))
+                                    (t ty))
+                              (a b)
+                            ;; (of two that are equal, `max` gives the second and `min`
+                            ;; the first; the other one is thrown away)
+                            `(let ((a ,a) (b ,b))
+                               ,(if (string= name "max")
+                                    `(if (rust-less b a) ,(discard own 'b 'a) ,(discard own 'a 'b))
+                                    `(if (rust-less b a) ,(discard own 'a 'b) ,(discard own 'b 'a))))))))))
 
 (defun ordering-method (name)
   "Methods of std::cmp::Ordering."
@@ -884,7 +958,15 @@ form that collects it. NIL if such items do not collect into that."
                (:adt (if (eq (second ty) 'ordering)
                          (ordering-method name)
                          (own-io-method ty name)))
-               (:std (std-generic-method ty name))
+               (:std (case (second ty)
+                       (hash-map (hash-map-method ty name))
+                       (hash-set (hash-set-method ty name))
+                       (map-entry (map-entry-method ty name))
+                       (rc (rc-method ty name))
+                       (weak (weak-method ty name))
+                       (ref-cell (ref-cell-method ty name))
+                       (cell (cell-method ty name))
+                       (t (std-generic-method ty name))))
                (:ref (or (slice-reader-method ty name) ; `impl Read for &[u8]`
                          (shared-handle-method ty name)))
                (:dyn (or (and (error-object-p ty) (error-object-method name))
@@ -1032,7 +1114,7 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
          (not (functionp (bm-ret bm)))
          (notany (lambda (p)
                    (member (type-head p) '(:into-iter :range-bounds :reader :writer :bytes-like
-                                           :error-payload)))
+                                           :error-payload :key)))
                  (bm-params bm))
          (if (member '(:path-like) (bm-params bm) :test #'equal)
              (make-bm nil (open-path-likes (bm-params bm)) (bm-ret bm) (bm-emit bm))
@@ -1048,6 +1130,8 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
     (flet ((fn (params ret emit) (make-bm nil params ret emit)))
       (or
        (io-function segs)
+       (hash-function segs targs)
+       (rc-function segs targs)
        (cond
         ((equal head "String")
          (string-case last
@@ -1068,15 +1152,15 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
            ("replace" (fn (list (list :ref t a) a) a
                           (lambda (place value)
                             (if (container-type-p a)
-                                `(let ((p ,place)) (prog1 (clone-value p) (assign-into p ,value)))
+                                `(let ((p ,place)) (prog1 (moved-out p) (assign-into p ,value)))
                                 `(let ((p ,place)) (prog1 (loc-value p) (setf (loc-value p) ,value)))))))
            ("take" (fn (list (list :ref t a)) a
                        (lambda (place)
                          (if (container-type-p a)
-                             `(let ((p ,place)) (prog1 (clone-value p) (assign-into p ,(default-form a))))
+                             `(let ((p ,place)) (prog1 (moved-out p) (assign-into p ,(default-form a))))
                              `(let ((p ,place))
                                 (prog1 (loc-value p) (setf (loc-value p) ,(default-form a))))))))
-           ("drop" (fn (list a) :unit (lambda (x) `(progn ,x nil))))
+           ("drop" (fn (list a) :unit (lambda (x) (if (needs-drop-p a) (drop-form x a) `(progn ,x nil)))))
            (("size_of_val" "size_of" "align_of_val" "align_of") (layout-function last targs))))
         ((equal head "env")
          (string-case last
@@ -1087,12 +1171,15 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
         ((and (equal head "cmp") (member last '("max" "min") :test #'string=))
          (fn (list a a) a
              (lambda (x y)
-               (let ((less (if (string= last "max") '(rust-less x y) '(rust-less y x))))
-                 (if (numeric-type-p a)
-                     `(,(if (string= last "max") 'max 'min) ,x ,y)
-                     `(let ((x ,x) (y ,y)) (if ,less y x)))))))
+               (if (numeric-type-p a)
+                   `(,(if (string= last "max") 'max 'min) ,x ,y)
+                   ;; as the methods have it: see UNIVERSAL-METHOD
+                   `(let ((x ,x) (y ,y))
+                      ,(if (string= last "max")
+                           `(if (rust-less y x) ,(discard a 'y 'x) ,(discard a 'x 'y))
+                           `(if (rust-less y x) ,(discard a 'x 'y) ,(discard a 'y 'x))))))))
         ((and (= n 1) (string= last "drop"))
-         (fn (list a) :unit (lambda (x) `(progn ,x nil))))
+         (fn (list a) :unit (lambda (x) (if (needs-drop-p a) (drop-form x a) `(progn ,x nil)))))
         ((eq prim :char)
          (string-case last
            ("from" (fn (list :u8) :char (lambda (x) `(code-char ,x))))

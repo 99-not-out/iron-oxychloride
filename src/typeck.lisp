@@ -11,6 +11,7 @@
 (defvar *scope* nil "Local variables in scope: a list of VARs, innermost first.")
 (defvar *fn-ret* nil "Return type of the function (or closure) being checked.")
 (defvar *loops* nil "Enclosing loops: a list of LP structs.")
+(defvar *closure-depth* 0 "How many closures the code being checked is inside.")
 (defvar *self-type* nil "What `Self` means here.")
 (defvar *type-env* nil
   "Alist of the type names an impl brings into scope: the trait's type
@@ -111,6 +112,13 @@ NODE's info under :COERCE, for GEN to carry out."
                (loop while (and (ref-type-p ai) (not (second ai))
                                 (> (ref-depth ai) (ref-depth xi)))
                      do (setf ai (prune (third ai)))))
+             ;; &Rc<T> -> &T: what the Rc points at does where a reference to
+             ;; it is wanted. (Not where a trait object is: that is made of the
+             ;; Rc, if the trait is implemented for it, and of nothing if not.)
+             (loop while (and (rc-inner ai) (not (tv-p xi)) (not (rc-inner xi))
+                              (not (member (type-head xi) '(:dyn :iter))))
+                   do (setf ai (prune (rc-inner ai))
+                            (info node :coerce) (list :deref a)))
              (cond ((and xm (not am)) (type-mismatch node x a))
                    ((and (eq xi :str) (eq ai :string)))             ; &String -> &str
                    ((and (eq xi :path) (eq ai :path-buf)))          ; &PathBuf -> &Path
@@ -129,7 +137,9 @@ NODE's info under :COERCE, for GEN to carry out."
           ((and (ref-type-p a) (not (second a)) ; &F is callable where F is: apply(&f)
                 (eq (type-head x) :fn)
                 (eq (type-head (peel a)) :fn)
-                (unify (peel a) x)))
+                (unify (peel a) x))
+           ;; (what is kept there is the reference, and not what the closure owns)
+           (setf (info node :coerce) (list :lent-fn)))
           ;; T -> impl Trait, Box<T> -> Box<dyn Trait>
           ((and (member (type-head x) '(:dyn :iter)) (unsize-coercion node a x)))
           ((and (eq (type-head x) :box) (eq (type-head a) :box)
@@ -187,7 +197,8 @@ literals, closures and so on. Returns NODE's own type."
                            (make-symbol (symbol-name sym))
                            sym))
                   (var (make-var :name name :sym sym :type type :mut mut
-                                 :kind (if (eq *repl-level* :top) :repl :local))))
+                                 :kind (if (eq *repl-level* :top) :repl :local)
+                                 :depth *closure-depth*)))
              (when (eq (var-kind var) :repl) (push var *new-repl-vars*))
              (push var *scope*)
              var)))))
@@ -357,7 +368,8 @@ library's own names for an iterator: std::iter::Rev<I>, Chain<A, B>, ..."
     (:t-tuple (tuple-type (mapcar #'resolve-type (second syn))))
     (:t-array (list :array (resolve-type (second syn)) (const-usize (third syn))))
     (:t-slice (list :slice (resolve-type (second syn))))
-    (:t-fn (list :fn (mapcar #'resolve-type (second syn)) (resolve-type (third syn))))
+    (:t-fn (list* :fn (mapcar #'resolve-type (second syn)) (resolve-type (third syn))
+                  (and (equal (fourth syn) "FnOnce") '(:once))))
     (:t-never :never)
     (:t-infer (fresh))
     (:t-dyn (resolve-dyn-type syn))
@@ -416,6 +428,8 @@ library's own names for an iterator: std::iter::Rev<I>, Chain<A, B>, ..."
              (let ((opaque (opaque-type-named name head))) (and opaque (progn (arity 0) opaque)))
              ;; BufReader<File>
              (let ((generic (std-generic-named name)))
+               (when (member (first generic) '(rc weak))
+                 (setf (crate-drops *crate*) t)) ; see drops.lisp
                (and generic
                     (progn (arity (third generic))
                            (list* :std (first generic)

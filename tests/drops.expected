@@ -1,0 +1,198 @@
+backwards from the order they were made
+  hoisted alpha
+  hoisted bravo
+  hoisted charlie
+  all three fly
+  lowered charlie
+  lowered bravo
+  lowered alpha
+dropped by hand, moved, and given away
+  hoisted delta
+  hoisted echo
+  lowered delta
+  hoisted foxtrot
+  lowered foxtrot
+  foxtrot is struck by the full name of that
+  echo is now echo
+  saluted echo
+  lowered echo
+  after the salute
+passed through a function, or chosen by one
+  hoisted foxtrot
+  still foxtrot
+  hoisted golf
+  hoisted hotel
+  lowered golf
+  chose hotel
+  lowered hotel
+  lowered foxtrot
+with no name to live under
+  hoisted india
+  lowered india
+  hoisted juliet
+  lowered juliet
+  hoisted kilo
+  hoisted lima
+  4 letters
+  lowered lima
+  a flare is sighted
+  a flare burns out
+  a flare burns out
+  and another
+  end of the block
+  a flare burns out
+  lowered kilo
+a struct first, then its fields in order
+  hoisted mike
+  hoisted november
+  rigged
+  struck the main mast
+  lowered mike
+  lowered november
+replaced by assignment
+  hoisted oscar
+  about to change
+  hoisted papa
+  lowered oscar
+  papa flies
+  lowered papa
+replaced through a reference
+  hoisted uniform
+  hoisted victor
+  hoisted whiskey
+  hoisted able
+  hoisted baker
+  hoisted xray
+  lowered uniform
+  hoisted yankee
+  hoisted zulu
+  lowered victor
+  lowered whiskey
+  lowered able
+  lowered baker
+  all three are new
+  xray yankee zulu 0
+  lowered yankee
+  lowered zulu
+  lowered xray
+a method that is given its receiver
+  hoisted charlie two
+  dipping charlie two
+  lowered charlie two
+  charlie two was dipped
+  hoisted dog
+  dog was passed on
+  hoisted easy
+  sending easy
+  lowered easy
+  4 letters sent
+  hoisted fox
+  hoisted george
+  splitting fox from george
+  lowered george
+  fox is left
+  hoisted how
+  hoisted item
+  adding item to how
+  lowered item
+  lowered how
+  7 letters in the two
+  lowered fox
+  lowered dog
+hidden by another of the same name
+  hoisted quebec
+  romeo flies
+  lowered romeo
+  lowered quebec
+held in a Vec, an Option and a tuple
+  hoisted tango
+  hoisted uniform
+  hoisted victor
+  hoisted whiskey
+  hoisted xray
+  hoisted yankee
+  lowered uniform
+  one taken out
+  popped Some("whiskey")
+  lowered victor
+  1 true 7
+  lowered whiskey
+  lowered yankee
+  lowered xray
+  lowered tango
+every turn of a loop
+  hoisted zulu
+  flying zulu
+  lowered zulu
+  hoisted able
+  flying able
+  lowered able
+on the way out of a function
+  hoisted baker
+  baker is too short
+  lowered baker
+  hoisted dog
+  dog is too short
+  lowered dog
+  hoisted easy-going
+  found Some("easy-going")
+  hoisted how
+  how is too short
+  lowered how
+  found false
+  lowered easy-going
+taken apart
+  hoisted item
+  hoisted jig
+  item and jig
+  lowered jig
+  left is left
+  lowered item
+  hoisted king
+  hoisted love
+  kept love
+  lowered love
+  lowered king
+  hoisted mike two
+  hoisted nan
+  took nan
+  lowered nan
+  lowered mike two
+matched
+  hoisted oboe
+  matched oboe
+  lowered oboe
+  after the match
+  hoisted peter
+  looked at peter
+  after the look
+  took peter
+  lowered peter
+  after the taking
+out of an Option, and back in
+  hoisted queen
+  slot is empty: true
+  hoisted roger
+  lowered queen
+  put back
+  lowered roger
+  emptied: true
+  hoisted sugar
+  replaced nothing: true
+  lowered sugar
+boxed
+  hoisted tare
+  out of the box: tare
+  lowered tare
+handed to a closure
+  hoisted uncle
+  in the closure with uncle
+  lowered uncle
+  after the call
+  hoisted victor two
+  hoisted william
+  lowered victor two
+  lowered william
+  1 long
+done
+exit: 0

@@ -236,7 +236,7 @@ BufWriter::new(Vec::new()) is a Vec<u8>. Returns TY."
           ((atom ty) nil)
           (t (case (car ty)
                (:std (let ((inner (prune (third ty))))
-                       (ecase (second ty)
+                       (case (second ty)
                          (buf-reader '("Read" "BufRead"))
                          (buf-writer '("Write"))
                          (cursor (append (and (or (bytes-type-p inner)
@@ -273,14 +273,33 @@ run time, the reader or the writer itself?"
                          (member (trait-name trait) *io-traits* :test #'string=))))
                 (second ty)))))
 
+(defun io-core (ty)
+  "What a reader or a writer of the type TY comes down to, with the
+references and the buffers around it taken off."
+  (let ((ty (prune ty)))
+    (cond ((ref-type-p ty) (io-core (third ty)))
+          ((and (eq (type-head ty) :std) (member (second ty) '(buf-reader buf-writer)))
+           (io-core (third ty)))
+          (t ty))))
+
+(defun lent-io-p (actual)
+  "Is a value of the type ACTUAL, made a `dyn Read` or a `dyn Write`, one that
+the trait object has only borrowed, and that would be dropped if it were taken
+for the trait object's own? A `&mut Tap` is, where a Tap needs dropping."
+  (and (drops-in-use-p)
+       (null (drop-descriptor actual))
+       (needs-drop-p (io-core actual))))
+
 (defun io-object-form (form actual node)
   "FORM computes NODE's value, of the type ACTUAL, which is to be read from
-or written to. Bytes handed over to be read need their place in them kept;
-anything else is ready as it is."
-  (if (and (byte-slice-ref-p actual)
-           (not (locative-ref-p (ty-of node)))) ; a `&mut &[u8]` keeps its place itself
-      `(make-byte-reader ,form)
-      form))
+or written to. Bytes handed over to be read need their place in them kept; a
+reader that is only lent is marked as that (LEND, in rt-io.lisp); anything
+else is ready as it is."
+  (cond ((and (byte-slice-ref-p actual)
+              (not (locative-ref-p (ty-of node)))) ; a `&mut &[u8]` keeps its place itself
+         `(make-byte-reader ,form))
+        ((lent-io-p actual) `(lend ,form))
+        (t form)))
 
 (defun require-io (node ty trait)
   "A value of the type TY is given where TRAIT, Read or Write, is wanted."

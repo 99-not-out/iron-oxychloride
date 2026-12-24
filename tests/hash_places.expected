@@ -1,0 +1,36 @@
+Harbour { berths: {}, closed: {}, tides: [] }
+true false true
+Some("Curlew") None
+false false
+[(5, "Petrel")] [3, 4]
+[(5, "Petrel")] [3, 4]
+[(5, "Petrel II")] [3] false
+[(5, "Petrel II")] 0 true
+[(5, "Petrel II")] [(9, "Shag")]
+[7] [1, 2]
+[7] [4, 5, 6]
+[4, 5, 6] [3]
+0 1
+[2, 8]
+[(2, "Auk"), (5, "Petrel II")] [(5, "Petrel II")]
+None
+Some(7) Some(2)
+[1.25, 0.5] [2, 1]
+[("Curlew", ["Pilot", "Ines", "Odd"]), ("Petrel", ["Odd"])]
+(11, false) (22, false)
+Some(120) None
+Some(90) true
+1 true
+Some("charts") None
+Some(120)
+Some(("charts/north.txt", 125))
+None 2
+true false
+{"logs/a"}
+Some("logs/a") {"logs/./a"}
+Some("logs/./a") {}
+[('x', 1), ('y', 2)] 0 2
+false true
+41 403
+["Skua!!"] {"Skua": 1} true
+exit: 0

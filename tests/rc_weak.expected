@@ -1,0 +1,63 @@
+weak pointers are counted apart
+  1 strong, 0 weak
+  1 strong, 2 weak
+  1 strong, 1 weak
+  afloat: ["Tern", "Gannet"]
+  Gannet sails from Saltmouth
+  Vessel { name: "Gannet", tons: 310, home: (Weak) }
+a weak pointer does not keep a vessel afloat
+  1 strong, 2 weak
+  Some(40)
+  Tern is broken up
+  0 strong, 0 weak
+  None
+  afloat: ["Gannet"]
+  1 strong, 1 weak
+an upgrade is an owner while it lasts
+  2 strong
+  holding Gannet
+  1 strong
+  Some(2) then 1
+the harbour goes, the vessel stays
+  1 weak on the vessel
+  true 0
+  0 weak on the vessel
+  Gannet sails from nowhere
+a weak pointer to nothing
+  true 0
+  true
+  true false
+  2 weak
+  1 weak
+  (Weak)
+the last owner takes the value out
+  still shared: 2
+  out: Skua of 12 tons
+  6 true
+  16 6 false
+  Some(6) None
+  1 strong
+  true true
+  116 true 0
+  117
+  116
+  true
+  1 strong
+taken out from under its watchers
+  Ok("Kittiwake")
+  0 true
+  Some("Fulmar")
+  0 true
+  Petrel
+  0 true
+a copy of a watcher is one more watcher
+  2
+  4
+  8 3
+  5
+  1
+done
+  Shag is broken up
+  Skua is broken up
+  Gannet is broken up
+exit: 0

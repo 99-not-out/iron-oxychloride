@@ -35,13 +35,16 @@ one of the runtime's own iterators."
     ;; Box<dyn Error> from a message: an error that says it
     (:string-error `(make-dyn-box ':string (to-string ,form) t))))
 
-(defun dyn-form (form actual)
+(defun dyn-form (form actual &optional (owned t))
   "FORM computes a value of the type ACTUAL (or a reference to one): the
-same as a trait object."
+same as a trait object. OWNED says that the trait object is given the value
+to keep, as a Box<dyn Trait> is, and so is what drops it."
   (let ((actual (resolve actual)))
     (if (or (struct-type-p actual) (eq (type-head actual) :dyn))
         form                            ; a struct is its own trait object
-        `(make-dyn-box ',actual ,form ,(and (container-type-p actual) t)))))
+        (let ((how (and owned (drop-descriptor actual))))
+          `(make-dyn-box ',actual ,form ,(and (container-type-p actual) t)
+                         ,@(when how `(',how)))))))
 
 (defgen (:qpath ty-syn trait-syn name &optional targs)
   ;; <Scooter as Vehicle>::WHEELS, or a function of an impl, not being called
@@ -107,8 +110,9 @@ receivers of the class SPECIALIZER."
                  (push wrap wrappers)
                  (when ignore (push var ignored))))
       (setf vars (nreverse vars))
-      (let ((forms (or (block-forms (getf plist :body)) (list nil))))
+      (let ((forms (or (call-with-temps (lambda () (block-forms (getf plist :body)))) (list nil))))
         (dolist (wrap wrappers) (setf forms (funcall wrap forms)))
+        (setf forms (own-self-forms sig self forms))
         ;; (a parameter with a class to its name counts as used; a bare one does not)
         (when (and (eq specializer t) (not (mentions-symbol-p self forms)))
           (push self ignored))
@@ -141,6 +145,7 @@ METHOD of IMPL: the key to register it under."
                  ((and (is "Display") (string= method "fmt")) :display)
                  ((and (is "Debug") (string= method "fmt")) :debug)
                  ((and (is "Error") (string= method "source")) :source)
+                 ((and (is "Drop") (string= method "drop")) :drop) ; DROP-VALUE calls it
                  ;; rt-io.lisp reads and writes through these
                  ((and (is "Read") (string= method "read")) :io-read)
                  ((and (is "Write") (string= method "write")) :io-write)

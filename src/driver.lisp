@@ -372,6 +372,7 @@ crate knows the items' names, types and signatures; returns NIL then."
          (*undo-log* '())
          (*source-text* source)
          (*pending* '())
+         (*drop-memo* (make-hash-table :test 'equal))
          (*new-adts* '())
          (*scheduled* (and *emit-registration* (scheduled-table)))
          (loose (loop for var being the hash-values of (crate-repl-vars *crate*)
@@ -570,6 +571,7 @@ worked out in here: once this returns, what the checker made is gone again."
          (*source-name* nil)
          (*line-offset* 0)
          (*pending* '())
+         (*drop-memo* (make-hash-table :test 'equal))
          (*new-adts* '())
          (*scheduled* nil))
     (unwind-protect

@@ -937,6 +937,290 @@ fn temp() -> String { std::env::temp_dir().display().to_string() }
        (progn (compile-error "fn half_baked() -> i32 { 1 }  fn other() -> i32 { nope }")
               (fboundp 'half-baked))
        nil)
+;;; ------------------------------------------------------------------
+;;; A HashMap is a Lisp hash table
+
+(rust:rust "
+use std::collections::{HashMap, HashSet};
+
+fn stores() -> HashMap<String, u32> {
+    let mut held = HashMap::new();
+    held.insert(String::from(\"rope\"), 40);
+    held.insert(String::from(\"tar\"), 3);
+    held
+}
+
+fn restock(held: &mut HashMap<String, u32>, what: &str, more: u32) -> u32 {
+    let n = held.entry(what.to_string()).or_insert(0);
+    *n += more;
+    *n
+}
+
+fn plenty(held: &HashMap<String, u32>) -> Vec<String> {
+    let mut names: Vec<String> = held.iter().filter(|(_, n)| **n >= 10).map(|(name, _)| name.clone()).collect();
+    names.sort();
+    names
+}
+
+fn initials(names: &[&str]) -> HashSet<char> {
+    names.iter().filter_map(|name| name.chars().next()).collect()
+}
+
+fn begins(seen: &HashSet<char>, with: char) -> bool { seen.contains(&with) }
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Berth { quay: char, number: u8 }
+
+fn moored() -> HashMap<Berth, String> {
+    HashMap::from([(Berth { quay: 'e', number: 2 }, String::from(\"Curlew\"))])
+}
+")
+
+(check "a HashMap comes back as a hash table, which GETHASH reads with a Lisp string"
+       (let ((held (stores)))
+         (list (hash-table-p held) (hash-table-count held)
+               (gethash "rope" held) (gethash "tar" held) (gethash "oakum" held)))
+       '(t 2 40 3 nil))
+(check "MAPHASH walks one"
+       (let ((total 0))
+         (maphash (lambda (name n) (declare (ignore name)) (incf total n)) (stores))
+         total)
+       43)
+(check "Lisp makes one for Rust to change"
+       (let ((held (rust:make-hash-map)))
+         (setf (gethash "tar" held) 5)
+         (list (restock held "tar" 2) (restock held "pitch" 30)
+               (gethash "tar" held) (gethash "pitch" held) (plenty held)))
+       '(7 30 7 30 #("pitch")))
+(check "an EQUAL hash table will do, where the keys are strings"
+       (let ((held (make-hash-table :test 'equal)))
+         (setf (gethash "tar" held) 5 (gethash "rope" held) 12)
+         (list (restock held "tar" 20) (hash-table-count held) (plenty held)))
+       '(25 2 #("rope" "tar")))
+(check "a key that is a struct is found by a struct like it"
+       (list (gethash (make-berth :quay #\e :number 2) (moored))
+             (gethash (make-berth :quay #\e :number 3) (moored)))
+       '("Curlew" nil))
+(check "a HashSet holds each element under itself"
+       (let ((seen (initials (vector "brig" "yawl" "barque"))))
+         (list (hash-table-count seen) (gethash #\b seen) (gethash #\k seen)
+               (begins seen #\y) (begins seen #\k)))
+       '(2 #\b nil t nil))
+(check "what is not a hash table is not a HashMap"
+       (handler-case (restock (list "tar" 5) "tar" 1)
+         (type-error () :type-error))
+       :type-error)
+(check "or_default wants a Default"
+       (compile-error "use std::collections::HashMap;
+struct Hull { length: u32 }
+fn main() {
+    let mut yard: HashMap<u8, Hull> = HashMap::new();
+    yard.entry(1).or_default();
+}")
+       "error: `.or_default()` needs a value type with a `Default`, and `Hull` has none")
+(check "a hash by hand is refused, in so many words"
+       (compile-error "use std::hash::{Hash, Hasher};
+struct Tag(String);
+impl Hash for Tag {
+    fn hash<H: Hasher>(&self, state: &mut H) { self.0.len().hash(state); }
+}")
+       "error: `impl Hash` by hand is not supported: write `#[derive(Hash)]`, which hashes every field")
+
+;;; ------------------------------------------------------------------
+;;; An Rc counts its owners, and Lisp can be one of them
+
+(defun bail (depth) (throw 'surface depth))
+
+(rust:rust "
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::{Rc, Weak};
+
+struct Buoy { name: String }
+
+impl Drop for Buoy {
+    fn drop(&mut self) { println!(\"{} cut loose\", self.name); }
+}
+
+fn moor(name: &str) -> Buoy { Buoy { name: name.to_string() } }
+fn sink(buoy: Buoy) -> usize { buoy.name.len() }
+fn sight(buoy: &Buoy) -> usize { buoy.name.len() }
+
+fn chart() -> Rc<String> { Rc::new(String::from(\"soundings\")) }
+fn copy_of(chart: &Rc<String>) -> Rc<String> { Rc::clone(chart) }
+fn holders(chart: &Rc<String>) -> usize { Rc::strong_count(chart) }
+fn stow(chart: Rc<String>) -> usize { chart.len() }
+
+fn tally() -> Rc<RefCell<Vec<u32>>> { Rc::new(RefCell::new(vec![1, 2])) }
+fn in_all(tally: &Rc<RefCell<Vec<u32>>>) -> u32 { tally.borrow().iter().sum() }
+
+extern \"Lisp\" { fn bail(depth: u32) -> u32; }
+fn dive(depth: u32) -> u32 {
+    let _marker = moor(\"the marker\");
+    bail(depth) + 1
+}
+
+fn lookout(name: &str) -> impl Fn() -> usize {
+    let buoy = moor(name);
+    move || sight(&buoy)
+}
+
+struct Fast<'a> { to: &'a Buoy, chart: Rc<String> }
+fn made_fast<'a>(to: &'a Buoy, chart: &Rc<String>) -> Fast<'a> { Fast { to, chart: Rc::clone(chart) } }
+
+fn both_ways(chart: &Rc<String>) -> HashMap<Rc<String>, Rc<String>> {
+    HashMap::from([(Rc::clone(chart), Rc::clone(chart))])
+}
+fn second_set(charts: &HashSet<Rc<String>>) -> HashSet<Rc<String>> { charts.clone() }
+
+fn copies(chart: &Rc<String>, n: usize) -> Vec<Rc<String>> { (0..n).map(|_| Rc::clone(chart)).collect() }
+fn perhaps(chart: &Rc<String>) -> Option<Rc<String>> { Some(Rc::clone(chart)) }
+fn surely(chart: &Rc<String>, good: bool) -> Result<Rc<String>, Rc<String>> {
+    if good { Ok(Rc::clone(chart)) } else { Err(Rc::clone(chart)) }
+}
+fn celled(chart: &Rc<String>) -> RefCell<Rc<String>> { RefCell::new(Rc::clone(chart)) }
+fn paired(chart: &Rc<String>) -> (Rc<String>, u8) { (Rc::clone(chart), 1) }
+fn watcher(chart: &Rc<String>) -> Weak<String> { Rc::downgrade(chart) }
+fn watchers(chart: &Rc<String>) -> usize { Rc::weak_count(chart) }
+
+type Pins = HashSet<(&'static str, Rc<String>)>;
+fn pinned(chart: &Rc<String>) -> Pins { HashSet::from([(\"here\", Rc::clone(chart))]) }
+fn pinned_again(pins: &Pins) -> Pins { pins.clone() }
+
+trait Marked { fn marks(&self) -> usize; }
+impl Marked for Vec<Rc<String>> { fn marks(&self) -> usize { self.len() } }
+fn marked(chart: &Rc<String>) -> Box<dyn Marked> { Box::new(copies(chart, 2)) }
+fn seen_as(charts: &Vec<Rc<String>>) -> &dyn Marked { charts }
+fn marks_on(what: &dyn Marked) -> usize { what.marks() }
+")
+
+(check "an Rc comes back as one cell, however many own it"
+       (let* ((mine (chart)) (yours (copy-of mine)))
+         (list (eq mine yours) (rust:rc-value mine) (rust:rc-strong-count mine) (holders mine)))
+       '(t "soundings" 2 2))
+(check "DROP-VALUE is how Lisp says it is done with one"
+       (let* ((mine (chart)) (yours (copy-of mine)))
+         (rust:drop-value yours)
+         (list (holders mine) (progn (rust:drop-value mine) (rust:rc-strong-count mine))))
+       '(1 0))
+(check "a Rust function that takes an Rc by value takes Lisp's share of it"
+       (let ((mine (chart)))
+         (list (stow (copy-of mine)) (holders mine) (stow mine) (rust:rc-strong-count mine)))
+       '(9 1 9 0))
+(check "Lisp makes one for Rust"
+       (let ((mine (rust:make-rc "lead line")))
+         (list (holders mine) (stow (copy-of mine)) (holders mine)))
+       '(1 9 1))
+(check "a RefCell is a box that Lisp can reach into"
+       (let ((mine (tally)))
+         (vector-push-extend 4 (rust:ref-cell-value (rust:rc-value mine)))
+         (in-all mine))
+       7)
+(check "and one that Lisp can make"
+       (in-all (rust:make-rc (rust:make-ref-cell (vector 5 6))))
+       11)
+(check "a Rust function that takes a value with a Drop drops it"
+       (with-output-to-string (*standard-output*) (sink (moor "red")))
+       (format nil "red cut loose~%"))
+(check "one that borrows it does not, and nor does Lisp until it says so"
+       (let ((buoy (moor "green")))
+         (list (with-output-to-string (*standard-output*) (sight buoy))
+               (with-output-to-string (*standard-output*) (rust:drop-value buoy))))
+       (list "" (format nil "green cut loose~%")))
+(check "a THROW through a Rust function drops what the function owned"
+       (let (depth)
+         (list (with-output-to-string (*standard-output*)
+                 (setf depth (catch 'surface (dive 3))))
+               depth))
+       (list (format nil "the marker cut loose~%") 3))
+(check "a closure that owns something is dropped the same way"
+       (let ((watch (lookout "amber")))
+         (list (funcall watch)
+               (with-output-to-string (*standard-output*) (rust:drop-value watch))
+               (with-output-to-string (*standard-output*) (rust:drop-value watch))))
+       (list 5 (format nil "amber cut loose~%") ""))
+(check "a struct drops what is its own, and not what it was lent"
+       (let* ((buoy (moor "white")) (mine (chart)) (fast (made-fast buoy mine)))
+         (list (holders mine)
+               (with-output-to-string (*standard-output*) (rust:drop-value fast))
+               (holders mine)
+               (with-output-to-string (*standard-output*) (rust:drop-value buoy))))
+       (list 2 "" 1 (format nil "white cut loose~%")))
+(check "a map that holds one Rc as a key and as its value owns it twice"
+       (let* ((mine (chart)) (map (both-ways mine)))
+         (list (rust:rc-strong-count mine)
+               (progn (rust:drop-value map) (rust:rc-strong-count mine))))
+       '(3 1))
+(check "a set that Lisp makes owns each element once, and so does a clone of it"
+       (let ((mine (chart)) (set (rust:make-hash-set)))
+         (setf (gethash mine set) mine)  ; the set has Lisp's share of it now
+         (let ((copy (second-set set)))
+           (list (rust:rc-strong-count mine)
+                 (progn (rust:drop-value copy) (rust:rc-strong-count mine))
+                 (progn (rust:drop-value set) (rust:rc-strong-count mine)))))
+       '(2 1 0))
+(check "Lisp drops whatever Rust gave it, going by what it finds there"
+       (let ((mine (chart)))
+         (flet ((held-and-dropped (value)
+                  (list (holders mine) (progn (rust:drop-value value) (holders mine)))))
+           (list (held-and-dropped (copies mine 3))
+                 (held-and-dropped (perhaps mine))
+                 (held-and-dropped (surely mine t))
+                 (held-and-dropped (surely mine nil))
+                 (held-and-dropped (celled mine))
+                 (held-and-dropped (paired mine)))))
+       '((4 1) (2 1) (2 1) (2 1) (2 1) (2 1)))
+(check "a Weak that Lisp drops is one watcher fewer"
+       (let* ((mine (chart)) (weak (watcher mine)))
+         (list (watchers mine) (progn (rust:drop-value weak) (watchers mine))))
+       '(1 0))
+(check "a clone that Rust makes of a set of pairs is a set, as Lisp finds when it drops it"
+       (let* ((mine (chart)) (pins (pinned mine)) (more (pinned-again pins)))
+         (list (holders mine)
+               (progn (rust:drop-value more) (holders mine))
+               (progn (rust:drop-value pins) (holders mine))))
+       '(3 2 1))
+(check "a boxed trait object that Lisp is given owns what is in the box"
+       (let* ((mine (chart)) (box (marked mine)))
+         (list (holders mine) (marks-on box) (progn (rust:drop-value box) (holders mine))))
+       '(3 2 1))
+(check "a trait object that Lisp is lent owns nothing"
+       (let* ((mine (chart)) (charts (copies mine 2)) (view (seen-as charts)))
+         (list (marks-on view)
+               (progn (rust:drop-value view) (holders mine))
+               (progn (rust:drop-value charts) (holders mine))))
+       '(2 3 1))
+(check "a reference to an Rc is no trait object of what the Rc holds"
+       (compile-error "use std::rc::Rc;
+trait Lit { fn lit(&self) -> bool; }
+struct Wick;
+impl Lit for Wick { fn lit(&self) -> bool { true } }
+fn ask(what: &dyn Lit) -> bool { what.lit() }
+fn asked() -> bool { let wick = Rc::new(Wick); ask(&wick) }")
+       "error: the trait bound `Rc<Wick>: Lit` is not satisfied")
+(check "a crate with no Rc and no Drop has no Lisp for dropping, whatever its functions are given"
+       (let* ((rust:*crate-package* (make-package "CLRUST-INTEROP-PLAIN" :use '()))
+              (lisp (with-output-to-string (out)
+                      (rust:expand "fn tallied(what: impl std::fmt::Display, by: impl Fn(u32) -> u32, kept: Box<dyn std::fmt::Debug>) -> String {
+    format!(\"{} {} {:?}\", what, by(2), kept)
+}
+fn lent(step: u32) -> String {
+    let stepped = move |n: u32| n + step;
+    tallied(step, &stepped, Box::new(step))
+}"
+                                   :stream out))))
+         (list (and (search "(defun tallied (what by kept)" lisp) t)
+               (and (search "(tallied " lisp) t)
+               (search "unwind-protect" lisp)
+               (search "drop" lisp)
+               (search "moved" lisp)
+               (search "owns" lisp)))
+       '(t t nil nil nil nil))
+(check "a Drop for an enum with a bare variant is refused"
+       (compile-error "enum Tide { High(u8), Slack }
+impl Drop for Tide { fn drop(&mut self) {} }")
+       "error: `impl Drop` for an enum with a variant that has no fields is not supported: such a variant is a Lisp keyword, which does not know what enum it belongs to")
+
 (check "a Rust fn does not clobber the Lisp function of the same name"
        (progn (handler-bind ((warning #'muffle-warning))
                 (let ((*error-output* (make-broadcast-stream)))

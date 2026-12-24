@@ -1,0 +1,17 @@
+lent to a generic struct
+  red and green, 3 hold the tag
+  the green buoy is lifted
+  1 lifted, 1 holds the tag
+lent to a generic enum
+  3 and 2
+  the yellow buoy is lifted
+  2 lifted
+through a generic function
+  red 1 black 1
+  2 hold the tag, red
+  the black buoy is lifted
+  3 lifted, 1 holds the tag
+a generic clone
+  5 hold the tag, true
+  the red buoy is lifted
+exit: 0

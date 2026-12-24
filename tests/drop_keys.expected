@@ -1,0 +1,78 @@
+a map keeps the key it has
+  two pegs in
+  peg 1 (first) pulled
+  was Some("jib"), 2 pegs
+  peg 2 (first) pulled
+  peg 2 (first) pulled
+  removed Some("main"), 1 pegs
+  peg 1 (first) pulled
+  extended to 2 pegs, Some("spinnaker") on the first
+  peg 1 (first) pulled
+  has hole 1: true
+  peg 1 (first) pulled
+  peg 9 (first) pulled
+  the ninth held the Some("trysail")
+  peg 9 (first) pulled
+  end of the block
+  peg 1 (first) pulled
+an entry is given a key too
+  one entry
+  peg 3 (new) pulled
+  the same entry: [2]
+  peg 4 (new) pulled
+  peg 4 (new) pulled
+  asked for again
+  peg 4 (new) pulled
+  and again
+  [2, 10]
+  peg 3 (new) pulled
+  kept 1
+  peg 4 (new) pulled
+  cleared
+  hung
+  peg 8 (key) pulled
+  peg 81 (spare) pulled
+  hung again: 1
+  peg 8 (key) pulled
+  peg 80 (value) pulled
+a set keeps the element it has
+  true
+  peg 5 (first) pulled
+  false
+  true
+  peg 6 (first) pulled
+  true then false
+  peg 6 (first) pulled
+  peg 6 (first) pulled
+  peg 5 (first) pulled
+  extended to 2
+  peg 7 (first) pulled
+  took one: true
+  peg 7 (first) pulled
+  peg 5 (first) pulled
+  kept 0
+which of two equal keys
+  Some(2) 2 1
+  true false
+  1 1
+  2 1
+  2 2 true
+  1 2
+  true
+  1 1
+extending over what is there
+  peg 4 (old) pulled
+  1 in the locker
+  2 tags, 3 hold it
+  peg 4 (new) pulled
+pointers as keys
+  2 2
+  2 Some(360)
+  Some(180) false
+  1 1
+  3 2
+  north at 360
+  2
+  1
+done
+exit: 0

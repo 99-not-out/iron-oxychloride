@@ -33,6 +33,11 @@
    #:debug-string
    #:display-string
    #:locative #:loc-value
+   #:make-hash-map                      ; a HashMap: a hash table under Rust's `==`
+   #:make-hash-set                      ; a HashSet: one that holds each element under itself
+   #:make-rc #:rc-value #:rc-strong-count ; an Rc: (make-rc value) has one owner, the caller
+   #:make-ref-cell #:ref-cell-value     ; a RefCell or a Cell
+   #:drop-value                         ; what an owner does when it is done with a value
    #:use-value #:wrap))
 
 ;;; The default "crate": where Rust definitions land unless told otherwise.

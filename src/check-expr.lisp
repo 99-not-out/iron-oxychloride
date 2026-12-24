@@ -216,6 +216,11 @@ type arguments of a generic struct or enum are otherwise left to inference."
 with items of the type ITEM."
   (let ((ty (prune ty)))
     (loop while (eq (type-head ty) :box) do (setf ty (prune (second ty))))
+    (let ((entries (hash-iteration ty))) ; a HashMap or a HashSet, or a reference to one
+      (when entries
+        (must-unify arg item entries)
+        (setf (info arg :coerce) (list :hash-iter ty))
+        (return-from fit-iterable)))
     (case (type-head ty)
       ((:iter :vec :array :slice) (must-unify arg item (second ty)))
       (:ref (let ((inner (prune (third ty))))
@@ -234,7 +239,12 @@ with items of the type ITEM."
         ((and (consp param) (eq (car param) :peeled))
          ;; a value of this type behind any number of references
          (let ((actual (check-expr arg nil (second param))))
-           (must-unify arg (second param) (peel actual))))
+           (must-unify arg (second param) (peel actual))
+           (when (rc-layer-p actual)    ; an `&Rc<T>` where a `&T` will do
+             (setf (info arg :coerce) (list :deref actual)))))
+        ((and (consp param) (eq (car param) :key))
+         ;; what a HashMap is asked about: a reference to a key
+         (check-key-argument arg (second param)))
         ((equal param '(:path-like))
          ;; whatever will do for a path: a &str, a String, a PathBuf ...
          (require-path-like arg (check-expr arg)))
@@ -268,7 +278,7 @@ several functions they fit). Hold each to its parameter type."
                  ((equal param '(:path-like)) (require-path-like arg (ty-of arg)))
                  ((equal param '(:bytes-like)) (require-bytes-like arg (ty-of arg)))
                  ((or (equal param '(:range-bounds)) (equal param '(:error-payload))
-                      (and (consp param) (member (car param) '(:reader :writer))))
+                      (and (consp param) (member (car param) '(:reader :writer :key))))
                   (check-arg arg param))
                  (t (coerce-to arg (ty-of arg) param)))))
 
@@ -468,7 +478,8 @@ which `impl IntoIterator`."
       (case (type-head ty)
         (:ref (return (if (second ty) :mut :shared)))
         (:box (setf ty (prune (second ty))))
-        (t (return :owned))))))
+        ;; what an Rc holds has other owners, who do not expect it to change
+        (t (return (if (rc-inner ty) :shared :owned)))))))
 
 (defun place-problem (expr)
   "NIL if EXPR's own storage may be mutated; otherwise a string saying why not."
@@ -502,8 +513,10 @@ which `impl IntoIterator`."
 (defun deref-chain (ty)
   "TY, then what each auto-deref step reaches."
   (let ((ty (prune ty)))
-    (cons ty (and (member (type-head ty) '(:ref :box))
-                  (deref-chain (if (eq (car ty) :ref) (third ty) (second ty)))))))
+    (cons ty (case (type-head ty)
+               (:ref (deref-chain (third ty)))
+               (:box (deref-chain (second ty)))
+               (t (and (rc-inner ty) (deref-chain (rc-inner ty))))))))
 
 (defun lookup-method (node recv-type name targs expected)
   "Returns (values callee self-type): CALLEE is an FSIG or a BM. A method of
@@ -532,7 +545,7 @@ auto-deref; last, what every type can do (clone, to_string...)."
                         name (fsig-name found)))
           (return-from lookup-method (values found ty)))))
     (let ((universal (or (and (eq inner :string) (trait-method node :str name)) ; String derefs to str
-                         (universal-method inner name))))
+                         (universal-method inner name (and (cl:some #'ref-type-p chain) t)))))
       (if universal
           (values universal (if (fsig-p universal) :str inner))
           (multiple-value-bind (heading bound)
@@ -621,6 +634,10 @@ through `x[i]` on a type of yours, that takes IndexMut."
           ((member (type-head inner) '(:vec :array :slice))
            (check-expr index :usize)
            (second inner))
+          ((hash-map-type-p inner)      ; map[&key]
+           (check-key-argument index (third inner))
+           (setf (info node :map-index) t)
+           (fourth inner))
           ((index-method node inner index)) ; a type of yours with `impl Index`
           (t (rust-error node "cannot index into a value of type `~A`" (type-string base-type))))))
 
@@ -641,6 +658,8 @@ derived, or implemented by hand."
              (case (car ty)
                ((:tuple) (every #'orderable-p (cdr ty)))
                ((:vec :array :slice :option) (orderable-p (second ty)))
+               ;; a RefCell or a Cell is compared as what is in it
+               (:std (and (member (second ty) '(ref-cell cell)) (orderable-p (third ty))))
                (:adt (let ((adt (adt-of ty)))
                        (and adt
                             (or (intersection '("PartialOrd" "Ord") (adt-derives adt) :test #'string=)
@@ -681,9 +700,12 @@ derived, or implemented by hand."
        (case (type-head ty)
          (:ref (third ty))
          (:box (second ty))
-         (t (if (tv-p ty)
-                (rust-error node "type annotations needed: cannot dereference a value of unknown type")
-                (rust-error node "type `~A` cannot be dereferenced" (type-string ty)))))))))
+         (t (cond
+              ((rc-inner ty))
+              ((tv-p ty)
+                (rust-error node "type annotations needed: cannot dereference a value of unknown type"))
+              (t
+                (rust-error node "type `~A` cannot be dereferenced" (type-string ty))))))))))
 
 (defcheck (:ref mut operand)
   (let* ((x (and expected (prune expected)))
@@ -745,6 +767,11 @@ compare do so in any pairing."
                 (check-expr rhs (str-ref))
                 (setf (info node :op) :concat)
                 :string)
+               ;; &a | &b on two HashSets: a new set
+               ((and (hash-set-type-p l) (set-operator op))
+                (must-unify rhs l (peel (check-expr rhs nil l)))
+                (setf (info node :op) (set-operator op))
+                l)
                ((let* ((r (peel (check-expr rhs nil l)))
                        (method (and (not (and (primitive-operand-p l) (primitive-operand-p r)))
                                     (operator-method op l :r r))))

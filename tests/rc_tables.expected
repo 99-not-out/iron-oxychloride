@@ -1,0 +1,24 @@
+a map of a pointer to itself
+  in a map, twice: 3
+  and in its clone: 5
+  the clone is gone: 3
+a set of it
+  in a set, once: 4
+  and in its clone: 5
+both, in a struct
+  a second roster: 8
+  the first is gone: 5
+  two in a vector: 8
+  and two more: 14
+  all gone: 1
+taken and swapped
+  a set, taken and cloned: 3
+  swapped and cloned: 5
+  joined and cloned: 7
+  a map, replaced and cloned: 11
+  0 1 1
+  after those: 1
+made empty
+  a muster, a roomy set, and a clone of each: 9
+  at the end: 1
+exit: 0

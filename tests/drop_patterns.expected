@@ -1,0 +1,112 @@
+one name, two shapes
+  one crate: nails
+  nails broken open
+  -> nails
+  one crate: glass
+  glass broken open
+  -> glass
+  the top one: tea
+  tea broken open
+  tin broken open
+  -> a pair
+  -> nothing
+looking through a reference
+  true false
+  false
+  flax broken open
+  copper broken open
+patterns in a signature
+  unpacking a1 a2 b1 b2
+  b2 broken open
+  b1 broken open
+  a2 broken open
+  a1 broken open
+  4
+the rest of an array
+  2 behind front
+  middle broken open
+  back broken open
+  kept front
+  x broken open
+  y broken open
+  kept z
+  p and s around 2
+  p broken open
+  the head is gone
+  s broken open
+  q broken open
+  r broken open
+  z broken open
+  front broken open
+a name for the whole and a look inside
+  all of it: true
+  whole broken open
+  after the first
+  both: left 7
+  left broken open
+alternatives, nested
+  found silk
+  silk broken open
+  after the silk
+  found slate
+  slate broken open
+  after the slate
+  -- next slot
+  b1 broken open
+  -- next slot
+  -- next slot
+  nothing to keep
+  -- next slot
+  kept 3
+  t1 broken open
+  h1 broken open
+  l1 broken open
+made to be taken apart
+  bellows broken open
+  anvil kept
+  emery broken open
+  flux broken open
+  coke and dies
+  gauge on top
+  gauge broken open
+  hasp broken open
+  after the match
+  jig second
+  jig broken open
+  ingot broken open
+  after that one
+  held, weighing 4
+  kiln broken open
+  after the if
+  lathe broken open
+  not loaded
+  nothing
+  dies broken open
+  coke broken open
+  anvil broken open
+one arm takes all of it, another a part
+  mallet off the top
+  mallet broken open
+  after the first match
+  both, under oar
+  oar broken open
+  peg broken open
+  after the second
+  quoin off the top
+  quoin broken open
+  rasp broken open
+  after the third
+  sieve from the pair
+  sieve broken open
+  all of it: true
+  urn broken open
+  after the ifs
+  trowel broken open
+  nail broken open
+let else
+  ore weighing 3
+  not a single crate
+  over broken open
+  under broken open
+  ore broken open
+exit: 0

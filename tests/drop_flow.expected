@@ -1,0 +1,104 @@
+returning early
+  ash emptied
+  the watchman's emptied
+  found Ok("oak")
+  fir emptied
+  the watchman's emptied
+  Some("no yew")
+   emptied
+  the watchman's emptied
+  Some("a cask with no name")
+  oak emptied
+the question mark
+  opened teak
+  both: teak sal
+  sal emptied
+  teak emptied
+  opened lime
+  lime emptied
+  mahogany is too long a name
+  sycamore is too long a name
+assigned more than once
+  bay emptied
+  holly emptied
+  the longest is rowan
+  late was given a value after it was declared
+  perhaps
+  perhaps emptied
+  late emptied
+  rowan emptied
+leaving a loop early
+  found tried
+  passed p
+  p emptied
+  skipping q
+  q emptied
+  stopping at r
+  r emptied
+  s emptied
+  after the loop
+  a hand's emptied
+  a hand's emptied
+  a hand's emptied
+  upper emptied
+  a hand's emptied
+  found it
+  a hand's emptied
+  lower emptied
+  after the search
+  lifted top
+  top emptied
+  middle emptied
+  1 left on the stack
+  bottom emptied
+  tried emptied
+matching
+  short guarded
+  guarded emptied
+  after the guard
+  all of it: true
+  whole emptied
+  after the whole
+  took near
+  first of three: x
+  inner and 3
+  inner emptied
+  after the nest
+  saw looked at
+  saw looked at again
+  still here: true
+  looked at emptied
+  x emptied
+  y emptied
+  z emptied
+  near emptied
+  far emptied
+blocks that are values
+  choosing between spare and wanted
+  spare emptied
+  chose wanted
+  temporary emptied
+  9
+  passing emptied
+  7
+  in a block emptied
+  in a block
+  wanted emptied
+out in the middle of a statement
+  small emptied
+  None
+  small emptied
+  a great deal larger emptied
+  None
+  small emptied
+  a great deal larger emptied
+  middling emptied
+  Some(32)
+  small emptied
+  a great deal larger emptied
+  middling emptied
+  Some(32)
+  looped emptied
+  0
+done
+exit: 0

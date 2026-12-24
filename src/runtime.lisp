@@ -652,10 +652,11 @@ and an optional exponent."
     (replace v sequence)
     v))
 
-(defun to-vec (items)
-  "[T]::to_vec: a Vec of clones of ITEMS, which may be an array or a slice."
+(defun to-vec (items &optional (how t))
+  "[T]::to_vec: a Vec of clones of ITEMS, which may be an array or a slice.
+HOW: how one of them is cloned. See CLONE-AS."
   (let ((v (make-vec (length items))))
-    (loop for item across items do (vector-push-extend (clone-value item) v))
+    (loop for item across items do (vector-push-extend (clone-as item how) v))
     v))
 
 (declaim (inline vref (setf vref)))
@@ -790,9 +791,16 @@ an iterator over what was removed."
     (prog1 (vec-from (subseq v at))
       (setf (fill-pointer v) at))))
 
-(defun vec-resize (v n value)
-  (loop while (< (length v) n) do (vector-push-extend (clone-value value) v))
-  (setf (fill-pointer v) n)
+(defun vec-resize (v n value &optional drop-how (clone-how t))
+  "Vec::resize, as Rust does it: VALUE itself is the last of what is added,
+and when nothing is added, it is dropped; so is what is cut off the end.
+DROP-HOW and CLONE-HOW say how that is done to an element: see DROP-AS."
+  (cond ((> n (length v))
+         (loop while (< (length v) (1- n)) do (vector-push-extend (clone-as value clone-how) v))
+         (vector-push-extend value v))
+        (t (loop for i from n below (length v) do (drop-as (aref v i) drop-how))
+           (setf (fill-pointer v) n)
+           (drop-as value drop-how)))
   nil)
 
 (defun vec-swap-remove (v i)
@@ -814,19 +822,26 @@ an iterator over what was removed."
   "A locative for element I, for elements that are not heap objects."
   (if (< -1 i (length v)) (some (locative (aref v i))) :none))
 
-(defun vec-dedup (v)
+(defun vec-dedup (v &optional how)
+  "Vec::dedup. What is taken out is dropped, as HOW says: see DROP-AS."
   (let ((j 0))
     (loop for i from 0 below (length v)
-          do (when (or (zerop i) (not (rust-equal (aref v i) (aref v (1- j)))))
-               (setf (aref v j) (aref v i))
-               (incf j)))
+          do (cond ((or (zerop i) (not (rust-equal (aref v i) (aref v (1- j)))))
+                    (setf (aref v j) (aref v i))
+                    (incf j))
+                   (how (drop-as (aref v i) how))))
     (when (array-has-fill-pointer-p v) (setf (fill-pointer v) j))
     nil))
 
 (defun array-of (&rest items) (coerce items 'simple-vector))
-(defun array-repeat (x n)
+(defun array-repeat (x n &optional drop-how (clone-how t))
+  "[x; n]: clones of X, made as CLONE-HOW says, and then X itself, which is
+the last of them, as it is in Rust. Of nought, X is not wanted: it is dropped,
+as DROP-HOW says."
   (let ((a (make-array n)))
-    (dotimes (i n a) (setf (aref a i) (if (zerop i) x (clone-value x))))))
-(defun vec-repeat (x n)
+    (when (zerop n) (drop-as x drop-how))
+    (dotimes (i n a) (setf (aref a i) (if (= i (1- n)) x (clone-as x clone-how))))))
+(defun vec-repeat (x n &optional drop-how (clone-how t))
   (let ((v (make-vec n)))
-    (dotimes (i n v) (vector-push-extend (if (zerop i) x (clone-value x)) v))))
+    (when (zerop n) (drop-as x drop-how))
+    (dotimes (i n v) (vector-push-extend (if (= i (1- n)) x (clone-as x clone-how)) v))))

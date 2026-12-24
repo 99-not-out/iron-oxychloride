@@ -1,0 +1,13 @@
+[("bar", 3), ("north", 19), ("spit", 7)]
+[("bar", [3, 2]), ("north", [14, 19, 6]), ("spit", [7])]
+[("bar", 2), ("north", 3), ("spit", 1)]
+{"bar": "Bar Sand"}
+[("bar", 400), ("north", 100), ("spit", 300)] 4
+[("bar", 1), ("spit", 21)]
+{"spit": ["first", "second"]}
+[("bar", 3), ("north", 5)]
+"fairway"
+2
+Some(50) 4
+[("east", ["Curlew", "Gannet"]), ("west", ["Petrel"])]
+exit: 0
