@@ -24,4 +24,8 @@ fn main() {
 
     println!("{:?} {:?}", std::env::args().nth(3), env::args().nth(40));
     println!("{}", env::args().count());
+
+    // a thread that the program starts is given the same
+    let last = std::thread::spawn(|| env::args().last()).join().unwrap();
+    println!("{:?}", last);
 }

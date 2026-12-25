@@ -1,0 +1,29 @@
+owners at first: 1
+clerk 1 finds 375 in harbour
+clerk 2 finds 375 in harbour
+clerk 3 finds 375 in harbour
+owners once the clerks are done: 1
+3 entries, the first 120
+Ledger { name: "harbour", entries: [120, -45, 300] }
+8 true false
+true 2
+the longest name has 10 letters, and the second is breakwater
+a reader sees 3 entries
+owners after the reader: 1
+the last reader sees 375
+the harbour ledger is closed
+nobody has the harbour ledger now
+still shared: ebb (2)
+unwrapped ebb
+changed in place: [1, 2, 3]; and alone still? false
+a copy was changed: [1, 2, 3] [1, 2, 3, 4]
+into_inner: Some([1, 2, 3]) Some([1, 2, 3, 4])
+1 owners and 1 watching
+Wick reports to head office (100)
+clerk 9 finds 100 in head office
+from another thread: Some(100), and the branch has 5
+the head office ledger is closed
+the head office is gone: true
+the branch ledger has 1 owner
+the branch ledger is closed
+exit: 0

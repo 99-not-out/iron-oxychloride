@@ -99,7 +99,8 @@ harmless, converted) to be a value of the Rust type TY."
 makes it from the forms of its arguments. A closure written among ARGS for
 the library to call, and which owns what it captured, is dropped when the
 call is over, for the library will not do it; unless the result is an
-iterator, which goes on calling the closure."
+iterator, which goes on calling the closure, or BM keeps what it is given, as
+`thread::spawn` does, for the thread to drop."
   (let ((bindings '()) (forms '()))
     (loop for arg in args
           for form in arg-forms
@@ -110,7 +111,7 @@ iterator, which goes on calling the closure."
                       (push (list closure form) bindings)
                       (push closure forms)))
                    (t (push form forms))))
-    (if (or (null bindings) (eq (type-head (prune (ty-of node))) :iter))
+    (if (or (null bindings) (bm-keeps bm) (eq (type-head (prune (ty-of node))) :iter))
         (funcall call arg-forms)
         `(let ,(reverse bindings)
            (unwind-protect ,(funcall call (reverse forms))

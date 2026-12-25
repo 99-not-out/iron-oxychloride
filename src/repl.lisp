@@ -504,10 +504,21 @@ debugger, restarts and all; without, it is reported and the loop carries on."
                        ;; (the restart's second value, T, is not for our caller)
                        (values (with-simple-restart (abort "Return to the rust> prompt.")
                                  (funcall thunk)))
-                       (handler-case (funcall thunk)
-                         (rust-compile-error (e) (error e))
-                         (rust-panic (p) (format t "~&~A~%" p) nil)
-                         (error (e) (format t "~&Lisp error: ~A~%" (condition-text e)) nil)))
+                       (block panicked
+                         (handler-case
+                             (let ((*panicking* nil))
+                               (handler-bind
+                                   ((rust-panic
+                                      (lambda (p)
+                                        ;; It is said first. Then what the line held is
+                                        ;; dropped, as by a thread on its way out with a
+                                        ;; panic: a lock that it had is left poisoned.
+                                        (format t "~&~A~%" p)
+                                        (setf *panicking* t)
+                                        (return-from panicked nil))))
+                                 (funcall thunk)))
+                           (rust-compile-error (e) (error e))
+                           (error (e) (format t "~&Lisp error: ~A~%" (condition-text e)) nil))))
                  (rust-compile-error (e)
                    (cond ((compile-error-incomplete-p e) (values :incomplete e))
                          (t (format t "~&~A~%" e) nil)))))

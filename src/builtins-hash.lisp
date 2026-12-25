@@ -189,7 +189,8 @@ an iterator over the elements that the new set is made of."
 
 (defun hash-iteration (ty)
   "What looping over a value of the type TY yields, when TY is a HashMap or
-a HashSet, or a reference to one: `for (key, value) in &map`. Otherwise NIL."
+a HashSet, or a reference to one: `for (key, value) in &map`. Otherwise NIL.
+\(And when it is the Receiver of a channel: what was sent.)"
   (let* ((ty (prune ty))
          (ref (ref-type-p ty))
          (inner (if ref (prune (third ty)) ty)))
@@ -197,7 +198,8 @@ a HashSet, or a reference to one: `for (key, value) in &map`. Otherwise NIL."
       (cond ((hash-map-type-p inner)
              (destructuring-bind (k v) (cddr inner)
                (list :tuple (lent k) (if ref (list :ref (second ty) v) v))))
-            ((hash-set-type-p inner) (lent (third inner)))))))
+            ((hash-set-type-p inner) (lent (third inner)))
+            ((std-kind-p inner 'receiver) (third inner))))))
 
 (defun hash-iter-form (form ty)
   "FORM computes a value of the type TY, which HASH-ITERATION knows how to
@@ -205,7 +207,8 @@ loop over. => a form for the iterator"
   (let* ((ty (prune ty))
          (ref (ref-type-p ty))
          (inner (if ref (prune (third ty)) ty)))
-    (cond ((hash-set-type-p inner) `(hash-map-keys ,form))
+    (cond ((std-kind-p inner 'receiver) `(receiver-iter ,form))
+          ((hash-set-type-p inner) `(hash-map-keys ,form))
           ;; `for (key, value) in &mut map`, where a `&mut V` is a locative
           ((and ref (second ty) (not (container-type-p (fourth inner))))
            `(hash-map-iter-mut ,form))

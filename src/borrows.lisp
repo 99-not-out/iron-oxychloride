@@ -38,7 +38,8 @@
   mut                                   ; lent to be written to
   site                                  ; the expression that lends it
   spot                                  ; the place, for the words of a message
-  (reserved nil))                       ; it is not lent to be written to yet, but is to be: see RESERVE
+  (reserved nil)                        ; it is not lent to be written to yet, but is to be: see RESERVE
+  (for-good nil))                       ; the call that keeps it for good, of a thread in the closure that it is lent to: see LENT-ON-FOR-GOOD
 
 (defstruct (btemp (:constructor make-btemp (type &optional lost)))
   type                                  ; a place of its own for a value that waits to be used
@@ -98,6 +99,25 @@ is.")
   "True in a function that says of what it hands back only that it is an
 `impl Trait`, with no lifetime in it: so nothing lent in the function can be
 in it.")
+(defvar *bfaults* nil
+  "(results . taken), while the body of a function is gone over, closures
+and all: the errors found in it that are of its types and not of its borrows,
+the latest first. They are of what a thread is given that Rust will not let
+it have, or would hand back: see GIVEN-TO-A-THREAD. RESULTS are those of
+what a thread would hand back, which rustc comes to first: where there are
+any, it says nothing of the others. And it does not go over the borrows of a
+function whose types are wrong: so where there is one of either kind, nothing
+else is said of the function.")
+(defvar *bclosure* nil
+  "The closure whose body is gone over; NIL in the body of a function.")
+(defvar *bclosures* nil
+  "A list in a cons, while the body of a function is gone over, closures and
+all: (variable . closure) for each variable that a `let` gave a closure
+written there. Such a variable is the closure, wherever it is named: no other
+value has its type.")
+(defvar *bfound* nil
+  "A list in a cons, for as long: the errors of the function's borrows, the
+latest first.")
 (defvar *bimpl* nil
   "True in a function that hands back something with an `impl Trait` in its
 type, anywhere in it: :BOUND if that says a lifetime, as `impl Fn() + 'a`
@@ -133,7 +153,7 @@ type that cannot be told of. A value of a type with none holds no loan."
                  (:result (sum (list (second ty) (third ty))))
                  (:tuple (sum (cdr ty)))
                  ;; a guard, or the entry of a map, has borrowed what it came from
-                 (:std (if (member (second ty) '(cell-ref cell-mut map-entry))
+                 (:std (if (or (member (second ty) *guard-kinds*) (eq (second ty) 'map-entry))
                            (min 2 (1+ (sum (cddr ty))))
                            (sum (cddr ty))))
                  (:adt (let ((known (and *lifetime-memo* (gethash ty *lifetime-memo*))))
@@ -1453,6 +1473,8 @@ goes? It has if that owns what it gives out: `for x in v`, `v.into_iter()`,
                 ;; `let x = init;`
                 (let ((var (info pat :var)))
                   (declared var pat)
+                  (when (eq (car init) :closure)
+                    (push (cons var init) (car *bclosures*)))
                   (define var (lower init) t)
                   ;; (to rustc, a use: what the variable was given is stored in it)
                   (note :use var pat :stored)))
@@ -1491,15 +1513,18 @@ goes? It has if that owns what it gives out: `for x in v`, `v.into_iter()`,
             (segs (and (eq (car callee) :path) (last (second callee) 2)))
             (first (first temps)))
        (used temps node :call)
+       (given-to-a-thread node (info node :bm) args temps)
        (cond ((not (every #'stringp segs)) nil)
              ;; what is put in a Box is in the Box
-             ((member segs '(("Box" "new") ("Rc" "new") ("RefCell" "new") ("Cell" "new")
+             ((member segs '(("Box" "new") ("Rc" "new") ("Arc" "new") ("RefCell" "new")
+                             ("Cell" "new") ("Mutex" "new") ("RwLock" "new")
                              ("cmp" "max") ("cmp" "min"))
                       :test #'equal)
               (together temps))
              ;; what is taken out of a place, or copied out of one, holds what
              ;; was in it
-             ((member segs '(("mem" "replace") ("mem" "take") ("Rc" "clone")) :test #'equal)
+             ((member segs '(("mem" "replace") ("mem" "take") ("Rc" "clone") ("Arc" "clone"))
+                      :test #'equal)
               (and first
                    (rehomed (list (cons first :inner)) (pointee-type (ty-of (first args)))
                             (ty-of node)))))))
@@ -1530,7 +1555,10 @@ goes? It has if that owns what it gives out: `for x in v`, `v.into_iter()`,
     (hash-set "get" "iter" "union" "intersection" "difference" "symmetric_difference")
     (ref-cell "borrow" "borrow_mut" "try_borrow" "try_borrow_mut" "get_mut")
     (cell "get_mut")
+    (mutex "lock" "try_lock" "get_mut")
+    (rw-lock "read" "write" "try_read" "try_write" "get_mut")
     (rc "as_ref")
+    (arc "as_ref")
     (:box "as_ref" "as_mut")
     (:path "parent" "file_name" "extension" "file_stem" "to_str" "as_os_str" "iter" "ancestors"
      "strip_prefix")
@@ -1556,7 +1584,10 @@ gives values and not references.")
     (hash-set "take" "replace")
     (map-entry "or_insert" "or_insert_with" "or_default" "and_modify")
     (ref-cell "into_inner" "take" "replace")
-    (cell "get" "take" "replace" "into_inner"))
+    (cell "get" "take" "replace" "into_inner")
+    (mutex "into_inner")
+    (rw-lock "into_inner")
+    (poison-error "into_inner" "get_ref" "get_mut"))
   "(family name ...): methods that hand back what was in the value they were
 called on, or a part of it: and so something that holds what that held. (It
 is said only where both have one lifetime, which is then the same one.)")
@@ -1747,6 +1778,7 @@ is known to be so."
                  (setf temp (activate spot held node node)))
                (multiple-value-bind (temps spots) (arguments-ready waiting node)
                  (used (cons temp temps) node :call)
+                 (given-to-a-thread node (info node :callee) args temps)
                  (let ((flow (call-flow node)))
                    (cond (flow
                           ;; a method of the program's own: its signature says
@@ -2044,6 +2076,7 @@ rustc speaks of the closure needing unique access."
 (deflower (:closure params ret body &optional move)
   (multiple-value-bind (locals accesses) (closure-body-locals node params ret body)
     (let ((sources '())
+          (taken '())
           (captures (captures-of node (in-written-order accesses) move)))
       ;; the variables that the body names are used where the closure is made:
       ;; and rustc points at where the body names one that it takes
@@ -2074,7 +2107,11 @@ rustc speaks of the closure needing unique access."
                         (setf (spot-capture spot) capture)
                         (lend-spot spot t node
                                    :kind (if (eq (capture-mode capture) :unique) :unique :mut))))))
+          (lent-on-for-good node capture spot held)
+          (push (cons (capture-mode capture) ty) taken)
           (setf sources (append sources (all-held held)))))
+      ;; (how it takes each thing, and the type of the thing: see CLOSURE-FAULTS)
+      (setf (info node :taken) (nreverse taken))
       ;; the closure holds what it borrowed, and what was in what it took
       (and sources (cons nil sources)))))
 
@@ -2108,6 +2145,7 @@ the closure that its body does something with; and the events of the body
 that are uses of places."
   (let ((depth (info node :depth))
         (fn-type (prune (ty-of node))))
+    (setf (info node :lent-for-good) nil)
     (multiple-value-bind (locals accesses)
         (check-borrows-in (lambda ()
                             (dolist (param params)
@@ -2120,7 +2158,8 @@ that are uses of places."
                           ;; back, nothing is wanted of its parts)
                           :kind (return-kind (and ret (eq (type-head fn-type) :fn)
                                                   (third fn-type)))
-                          :body body)
+                          :body body
+                          :closure node)
       (values (remove-if-not (lambda (local) (and (var-p local) depth (< (var-depth local) depth)))
                              locals)
               accesses))))
@@ -2545,7 +2584,9 @@ lent for as long as the caller keeps it. The words are rustc's."
           (when (and later (car later))
             (push (later-note noun later again) notes)))
         (when blame
-          (push (note-at (format nil "returning this value requires that ~A stays borrowed" lent)
+          (push (note-at (if (for-good-p blame)
+                             (format nil "argument requires that ~A is borrowed for `'static`" lent)
+                             (format nil "returning this value requires that ~A stays borrowed" lent))
                          blame)
                 notes))
         (compile-error (car loc) (cdr loc) message
@@ -2565,9 +2606,10 @@ lent for as long as the caller keeps it. The words are rustc's."
   "TEXT, as a note about PLACE, a (line . col): NIL if there is none."
   (and place (list (list text (car place) (cdr place)))))
 
-(defun gone-error (loan event later)
+(defun gone-error (loan event later &optional kept)
   "The error that LOAN is, of a local that goes at EVENT while it is lent
-still. The words are rustc's."
+still. KEPT: the call that keeps what holds the loan for as long as the
+program may run (see GIVEN-TO-A-THREAD). The words are rustc's."
   (destructuring-bind (local end way) (cdr event)
     (declare (ignore way))
     (let* ((capture (spot-capture (loan-spot loan)))
@@ -2585,6 +2627,10 @@ still. The words are rustc's."
                         (place-note (format nil "binding `~A` declared here" (var-name local))
                                     (node-loc binder)))
                    (and capture (list (note-at "value captured here" (loan-site loan))))
+                   (and kept
+                        (list (note-at (format nil "argument requires that ~A is borrowed for `'static`"
+                                               text)
+                                       kept)))
                    (place-note (if lost
                                    "temporary value is freed at the end of this statement"
                                    (format nil "~A dropped here while still borrowed" text))
@@ -2641,6 +2687,197 @@ if it is not inside FROM."
     (walk from '())
     nil))
 
+;;; ------------------------------------------------------------------
+;;; What a thread is given
+
+(defun for-good-p (blame)
+  "Is BLAME, which keeps a loan in being (see RETURNED-LOANS), a call that
+keeps what it is given for as long as the program may run?"
+  (and blame (info blame :kept-for-good)))
+
+(defun kept-loan-p (loan blame)
+  "Is LOAN kept for good by BLAME, a call, and to be spoken of as a loan of
+what does not last so long? It is not where what the call is given is a
+closure that borrowed what was lent: rustc speaks of the closure then."
+  (or (loan-for-good loan)
+      (and (for-good-p blame) (not (spot-capture (loan-spot loan))))))
+
+(defun outer-variable-p (local)
+  "Is LOCAL a variable of the code around the closure whose body is gone over?"
+  (let ((depth (and *bclosure* (info *bclosure* :depth))))
+    (and depth (var-p local) (< (var-depth local) depth))))
+
+(defun closure-outlived-error (closure blame)
+  "The error that the call BLAME, in the body of CLOSURE, keeps for good a
+reference to what CLOSURE has only while it runs. The words are rustc's."
+  (let ((loc (expr-start blame)))
+    (compile-error (car loc) (cdr loc) "lifetime may not live long enough"
+                   :label "argument requires that `'1` must outlive `'static`"
+                   :notes (list (note-at "lifetime `'1` represents this closure's body" closure)))))
+
+(defun lent-on-for-good (closure capture spot held)
+  "A thread that the body of CLOSURE starts may keep, for as long as the
+program runs, a loan of a variable of the code around CLOSURE: the body has
+said so, as (root legs blame) for each such loan and the call that keeps it.
+Then CLOSURE has to have that for as long. CAPTURE is what CLOSURE takes of
+the place SPOT, and HELD is what it holds for that. If it borrowed the place,
+the loan is kept for good by the same call. And if it took the place to keep,
+or to write to, then the body could lend it only while it runs: an error."
+  (loop for (root legs blame) in (info closure :lent-for-good)
+        do (when (and (eq root (capture-root capture))
+                      (way-within-p (spot-legs spot) legs))
+             ;; (there is such a loan only where it borrowed the place)
+             (let ((loan (find-if (lambda (source)
+                                    (and (loan-p source) (eq (loan-spot source) spot)))
+                                  (car held))))
+               (when (and loan (null (loan-for-good loan)))
+                 (setf (loan-for-good loan) blame)))
+             ;; (once for each such loan: but what is said twice of one place
+             ;; is said once, see REPORT-MOVE-ERRORS)
+             (unless (eq (capture-mode capture) :shared)
+               (push (closure-outlived-error closure blame) (car *bfound*))))))
+
+(defun thread-faults (ty want &optional early)
+  "Why a value of the type TY cannot be sent to another thread, if WANT is
+:SEND, or shared with one, if it is :SYNC: (text . what) for each type in it
+that Rust will not let a thread have, once each, in the order they are come
+to; TEXT is the type as rustc writes it, and WHAT is :SEND or :SYNC, which of
+the two it is not. NIL if a thread may have it, and where that cannot be
+told: of a type parameter, a trait object, a closure in a variable. EARLY:
+rustc says this before it has settled what the number literals are that no
+code gives a type, and writes such a type as `{integer}`."
+  (let ((found '()) (seen '()))
+    (labels ((fault (text what)
+               (pushnew (cons text what) found :test #'equal))
+             (walk (ty want)
+               (let ((ty (prune ty)))
+                 (unless (or (atom ty) (member (cons ty want) seen :test #'equal))
+                   (push (cons ty want) seen)
+                   (case (car ty)
+                     ;; a `&T` is sent by sharing the T; a `&mut T`, by sending it
+                     (:ref (walk (third ty) (if (second ty) want :sync)))
+                     ((:box :vec :option :array :slice) (walk (second ty) want))
+                     (:result (walk (second ty) want) (walk (third ty) want))
+                     (:tuple (dolist (part (cdr ty)) (walk part want)))
+                     (:adt (let ((adt (adt-of ty)))
+                             (when adt
+                               (dolist (field (adt-fields adt))
+                                 (walk (field-type field) want))
+                               (dolist (variant (adt-variants adt))
+                                 (dolist (field (variant-fields variant))
+                                   (walk (field-type field) want))))))
+                     (:std
+                      (let ((inner (third ty))
+                            (*unsettled-literals* early))
+                        (case (second ty)
+                          ;; counts that are not kept in step
+                          ((rc weak) (fault (type-string ty) want))
+                          ;; (what rustc finds in a Ref or a RefMut: a pointer
+                          ;; to what was lent, and the RefCell's count)
+                          ((cell-ref cell-mut)
+                           (fault (format nil "NonNull<~A>" (type-string inner)) want)
+                           (fault "Cell<isize>" :sync))
+                          ((ref-cell cell)
+                           (if (eq want :sync)
+                               (fault (type-string ty) :sync)
+                               (walk inner :send)))
+                          ;; a lock is given back by the thread that took it
+                          ((mutex-guard rw-read-guard rw-write-guard)
+                           (if (eq want :send)
+                               (fault (type-string ty) :send)
+                               (walk inner :sync)))
+                          ;; what an Arc holds is shared, and may be dropped anywhere
+                          ((arc sync-weak) (walk inner :sync) (walk inner :send))
+                          (mutex (walk inner :send))
+                          (rw-lock (walk inner :send)
+                           (when (eq want :sync) (walk inner :sync)))
+                          (receiver
+                           (if (eq want :sync)
+                               (fault (type-string ty) :sync)
+                               (walk inner :send)))
+                          ((sender sync-sender) (walk inner :send))
+                          ((join-handle scoped-join-handle) nil)
+                          (t (dolist (part (cddr ty)) (walk part want)))))))))))
+      (walk (if early ty (resolve ty)) want))
+    (nreverse found)))
+
+(defun closure-faults (closure)
+  "Why the closure CLOSURE, which has been gone over, cannot be given to
+another thread: as THREAD-FAULTS has it, of all that the closure takes. What
+it takes to keep is sent there; what it borrows is shared, and what it borrows
+to write to is as good as sent."
+  (let ((found '()))
+    (loop for (mode . ty) in (info closure :taken)
+          do (dolist (fault (thread-faults ty (if (eq mode :shared) :sync :send)))
+               (pushnew fault found :test #'equal)))
+    (nreverse found)))
+
+(defun thread-fault-error (loc text what &rest notes)
+  "The error that a thread cannot be given, or cannot hand back, a value of
+the type that rustc writes as TEXT: it is not `Send`, if WHAT is :SEND, or
+not `Sync`. LOC is where rustc says so, (line . col). The words are rustc's."
+  (let ((said (format nil "`~A` cannot be ~:[sent~;shared~] between threads safely"
+                      text (eq what :sync))))
+    (compile-error (car loc) (cdr loc) said
+                   :code "E0277"
+                   :label said
+                   :notes (cons (list (format nil "help: the trait `~:[Send~;Sync~]` is not ~
+                                                   implemented for `~A`"
+                                              (eq what :sync) text))
+                                (mapcar #'list notes)))))
+
+(defun thread-closure (arg)
+  "The closure that ARG is, which a thread is to be started with: one that is
+written there, or the one that a `let` put in the variable that ARG names.
+NIL if that cannot be told."
+  (case (car arg)
+    (:closure arg)
+    (:path (cdr (assoc (info arg :var) (car *bclosures*))))))
+
+(defun note-thread-faults (node arg closure)
+  "The call NODE starts a thread with ARG, which is the closure CLOSURE:
+note the errors that are of what CLOSURE takes, and of what it hands back,
+that Rust will not let a thread have. rustc speaks of what comes back where
+the function is named, and of what is taken where ARG is; and it says the
+same thing of what is taken once in a function, where it first comes to it."
+  (let* ((made (prune (ty-of arg)))
+         (result (and (eq (type-head made) :fn) (third made))))
+    ;; (which it does as soon as it has seen the call)
+    (loop for (text . what) in (and result (thread-faults result :send t))
+          do (push (thread-fault-error (if (eq (car node) :method-call)
+                                           ;; (the name, after its dot)
+                                           (let ((dot (node-loc node)))
+                                             (cons (car dot) (1+ (cdr dot))))
+                                           (expr-start (second node)))
+                                       text what)
+                   (car *bfaults*)))
+    (loop for (text . what) in (closure-faults closure)
+          do (let ((error (thread-fault-error
+                           (expr-start arg) text what
+                           "required because it's used within this closure")))
+               (unless (find (compile-error-message error) (cdr *bfaults*)
+                             :key #'compile-error-message :test #'string=)
+                 (push error (cdr *bfaults*)))))))
+
+(defun given-to-a-thread (node callee args temps)
+  "NODE calls CALLEE with ARGS, whose values wait in TEMPS. If CALLEE is a
+function of the library that starts a thread with what it is given, that has
+to be safe to give a thread, and what the thread hands back to be safe to
+hand back: a closure that can be told is looked at (see THREAD-CLOSURE), and
+what is wrong is an error of the types, in rustc's words. And `thread::spawn`
+keeps what it is given for as long as the program may run: what that holds is
+lent for good, which is noted as it is of what the body hands back, (:return
+temp node nil), with NODE marked."
+  (when (and (bm-p callee) (bm-keeps callee))
+    (dolist (arg args)
+      (let ((closure (thread-closure arg)))
+        (when closure
+          (note-thread-faults node arg closure))))
+    (when (eq (bm-keeps callee) :static)
+      (setf (info node :kept-for-good) t)
+      (dolist (temp temps)
+        (when temp (note :return temp node nil))))))
+
 (defun escape-route (returned closure)
   "A closure that borrowed something of the body's own is in what the body
 hands back: RETURNED is the expression that hands it back. How does rustc
@@ -2663,7 +2900,8 @@ is here is what rustc was seen to do."
            (case (car node)
              (:struct-lit t)
              (:call (and (member (info node :call) '(:some :ok :err :variant :struct)) t)))))
-    (cond ((or (null *bimpl*) (eq returned closure)) (values :returned returned))
+    (cond ((for-good-p returned) (values :argument returned))
+          ((or (null *bimpl*) (eq returned closure)) (values :returned returned))
           (t (let* ((above (nodes-down-to returned closure))
                     (call (if above
                               (find-if #'call-p above)
@@ -2712,6 +2950,9 @@ rustc, it is of concern wherever the code can get to from where it is made,
 whether or not anything that holds it is still to be used. (Of the places
 that hand it back, rustc speaks of the first.)"
   (let ((returned (make-array (length *bloans*) :initial-element nil)))
+    ;; (what a thread keeps that a closure of the body starts: see LENT-ON-FOR-GOOD)
+    (loop for loan across *bloans*
+          do (setf (aref returned (loan-index loan)) (loan-for-good loan)))
     (when *bkind*
       (dolist (block blocks)
         (let ((own (copy-seq (bblock-own block)))
@@ -2853,7 +3094,8 @@ the way to any of them is lent there."
           (setf said (logior said (ash 1 (loan-index loan))))
           (destructuring-bind (event loans block at own inner) end
             (declare (ignore loans))
-            (push (cond ((and blame (spot-capture (loan-spot loan)))
+            (push (cond ((kept-loan-p loan blame) (gone-error loan event nil blame))
+                        ((and blame (spot-capture (loan-spot loan)))
                          (escaping-capture-error loan blame event))
                         ((and blame (not *bopaque*)) (handed-back-error loan blame))
                         (blame (gone-error loan event nil))
@@ -2875,19 +3117,32 @@ run.)"
         when (and blame (notany #'reference-leg-p (loan-legs loan)))
           append (cond ((not (var-p root))
                         (and (btemp-p root) (btemp-lost root) (not *bopaque*)
-                             (list (handed-back-error loan blame))))
+                             (list (if (for-good-p blame)
+                                       (gone-error loan (list :gone root nil nil) nil blame)
+                                       (handed-back-error loan blame)))))
+                       ((outer-variable-p root)
+                        ;; it does not go here: but the closure that this is
+                        ;; the body of has it for no longer than it is lent it
+                        (when (for-good-p blame)
+                          (push (list root (loan-legs loan) blame)
+                                (info *bclosure* :lent-for-good)))
+                        nil)
                        ((member root *bparams*)
-                        (list (cond ((spot-capture (loan-spot loan))
+                        (list (cond ((kept-loan-p loan blame)
+                                     (gone-error loan (list :gone root *bbody* :return) nil blame))
+                                    ((spot-capture (loan-spot loan))
                                      (escaping-capture-error loan blame
                                                              (list :gone root *bbody* :return)))
                                     (*bopaque*
                                      (gone-error loan (list :gone root *bbody* :return) nil))
                                     (t (handed-back-error loan blame)))))
                        ((and (logbitp i unwound) (not *bopaque*))
-                        (list (if (spot-capture (loan-spot loan))
-                                  (escaping-capture-error loan blame
-                                                          (list :gone root *bbody* :return))
-                                  (handed-back-error loan blame)))))))
+                        (list (cond ((kept-loan-p loan blame)
+                                     (gone-error loan (list :gone root *bbody* :return) nil blame))
+                                    ((spot-capture (loan-spot loan))
+                                     (escaping-capture-error loan blame
+                                                             (list :gone root *bbody* :return)))
+                                    (t (handed-back-error loan blame))))))))
 
 (defun find-clashes (blocks)
   "The errors in the body that has been laid out, in the order they are come to."
@@ -2996,13 +3251,20 @@ Fn() + 'a` does; T otherwise."
       (walk syn))
     found))
 
-(defun check-borrows-in (thunk &key params kind opaque impl global body)
+(defun check-borrows-in (thunk &key params kind opaque impl global body closure)
   "Call THUNK, which lays out a body; then say what is wrong in it. PARAMS is
 (variable . pattern) for each of the body's parameters that is a variable;
 KIND, OPAQUE, IMPL, GLOBAL and BODY are what *BKIND*, *BOPAQUE*, *BIMPL*,
-*BGLOBAL* and *BBODY* are to be. => (values locals accesses): the locals that
-the body does something with, and its events that are uses of places."
-  (let ((*bblocks* (make-array 16 :adjustable t :fill-pointer 0))
+*BGLOBAL* and *BBODY* are to be. CLOSURE: the closure that the body is the
+body of, in a body that is being gone over: what is wrong in it is said with
+what is wrong in that. => (values locals accesses): the locals that the body
+does something with, and its events that are uses of places; and, of a
+body that is no closure's, whether what is wrong in it is its types."
+  (let ((*bfaults* (if closure *bfaults* (cons nil nil)))
+        (*bfound* (if closure *bfound* (list nil)))
+        (*bclosure* closure)
+        (*bclosures* (if closure *bclosures* (list nil)))
+        (*bblocks* (make-array 16 :adjustable t :fill-pointer 0))
         (*blocals* (make-hash-table :test 'eq))
         (*bloans* (make-array 8 :adjustable t :fill-pointer 0))
         (*bloops* '())
@@ -3027,24 +3289,44 @@ the body does something with, and its events that are uses of places."
       (let ((blocks (reached-blocks)))
         (work-out-liveness blocks)
         (work-out-holders blocks)
-        (keep-move-errors (reverse (find-clashes blocks)))))
-    (values (locals-in-events) (accesses-in-events))))
+        (setf (car *bfound*) (append (reverse (find-clashes blocks)) (car *bfound*)))))
+    (unless closure
+      (keep-move-errors (or (car *bfaults*) (cdr *bfaults*) (car *bfound*))))
+    (values (locals-in-events)
+            (accesses-in-events)
+            (and (not closure) (or (car *bfaults*) (cdr *bfaults*)) t))))
 
 (defun check-borrows (body &key params ret ret-syn opaque global)
   "Go over BODY, the body of a function whose types have been worked out, or
 what a constant or a static is. PARAMS is (variable . pattern) for each of
 the function's parameters that is a variable, and RET the type of what it
 hands back, written as RET-SYN; OPAQUE, that it is written as an `impl
-Trait`; GLOBAL, that BODY is not a function's."
+Trait`; GLOBAL, that BODY is not a function's. => true if what is wrong in
+BODY is its types: a thread in it is given what Rust will not let it have
+(see GIVEN-TO-A-THREAD). rustc goes over neither the borrows nor the moves of
+such a body, and nothing else is to be said of it."
   (let ((*lifetime-memo* (or *lifetime-memo* (make-hash-table :test 'equal)))
         (ret (and ret (prune ret))))
-    (check-borrows-in (lambda () (lower-with (handed-back body) body))
-                      :params params
-                      :kind (and (not global) (return-kind ret))
-                      ;; (an iterator over references says a lifetime)
-                      :opaque (and opaque
-                                   (not (and (eq (type-head ret) :iter) (holds-p (second ret)))))
-                      :impl (impl-in ret-syn)
-                      :global global
-                      :body body)
-    nil))
+    (nth-value 2 (check-borrows-in (lambda () (lower-with (handed-back body) body))
+                                   :params params
+                                   :kind (and (not global) (return-kind ret))
+                                   ;; (an iterator over references says a lifetime)
+                                   :opaque (and opaque
+                                                (not (and (eq (type-head ret) :iter)
+                                                          (holds-p (second ret)))))
+                                   :impl (impl-in ret-syn)
+                                   :global global
+                                   :body body))))
+
+(defun check-shared-static (item gvar)
+  "ITEM declares the static GVAR. A static is every thread's to borrow, so
+its type has to be one that is safe to share: what in it is not, is an error
+in rustc's words, where the type is written. (A `static mut` is for `unsafe`
+code alone to touch, and nothing is asked of it.)"
+  (unless (gvar-mutable gvar)
+    (let ((loc (or (node-loc (getf (cdr item) :type)) (node-loc item))))
+      (keep-move-errors
+       (loop for (text . what) in (thread-faults (gvar-type gvar) :sync)
+             collect (thread-fault-error
+                      loc text what
+                      "shared static variables must have a type that implements `Sync`"))))))

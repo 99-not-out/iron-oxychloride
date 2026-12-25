@@ -3,11 +3,17 @@
 
 (in-package :clrust)
 
-(defstruct (bm (:constructor make-bm (self params ret emit)))
+(defstruct (bm (:constructor make-bm (self params ret emit &optional keeps)))
   self                                  ; receiver: :value, :ref or :mut
   params                                ; argument types
   ret                                   ; result type
-  emit)                                 ; (lambda (receiver-form &rest arg-forms)) => form
+  emit                                  ; (lambda (receiver-form &rest arg-forms)) => form
+  keeps)                                ; a closure it is given is its own from then on, to drop
+
+;;; KEEPS, of a function that is given a closure: it keeps the closure, which
+;;; is then not dropped when the call is over (see WITH-CLOSURES-DROPPED).
+;;; :STATIC, where it keeps it for as long as the program may run, as
+;;; `thread::spawn` does: see GIVEN-TO-A-THREAD, in borrows.lisp.
 
 (defmacro builtin (self params ret lambda-list &body body)
   `(make-bm ,self ,params ,ret (lambda ,lambda-list ,@body)))
@@ -896,14 +902,23 @@ form that collects it. NIL if such items do not collect into that."
 ;;; ------------------------------------------------------------------
 ;;; Dispatch
 
+(defparameter *displayed-std-kinds* '(poison-error try-lock-error send-error try-send-error)
+  "The generic types of the standard library, other than those that show as
+what they hold, that `{}` prints: each has a SHOWN-AS that says what as.")
+
 (defun displayable-p (ty)
   "Does TY implement Display: can `{}` print it?"
   (let ((ty (peel ty)))
     (or (numeric-type-p ty)
         (member ty '(:bool :char :str :string :parse-int-error :parse-float-error :fmt-error
                      :path-display :strip-prefix-error :io-error :utf8-error :from-utf8-error
-                     :try-from-int-error :borrow-error :borrow-mut-error))
-        (member ty '((:adt error-kind) (:adt var-error)) :test #'equal) ; io::ErrorKind, env::VarError
+                     :try-from-int-error :borrow-error :borrow-mut-error :recv-error))
+        ;; io::ErrorKind, env::VarError, and why a channel gave nothing
+        (member ty '((:adt error-kind) (:adt var-error) (:adt try-recv-error)
+                     (:adt recv-timeout-error))
+                :test #'equal)
+        ;; PoisonError<T>, and the like
+        (and (eq (type-head ty) :std) (member (second ty) *displayed-std-kinds*) t)
         ;; char::to_uppercase() gives an iterator that can also be printed
         (char-iter-type-p ty)
         ;; a type with an `impl Display` of yours, or a `dyn Display`
@@ -1006,6 +1021,10 @@ form that collects it. NIL if such items do not collect into that."
           ((member ty '(:str :string)) (string-method ty name targs expected))
           ((eq ty :formatter) (formatter-method name))
           ((member ty '(:duration :instant)) (time-method ty name))
+          ((member ty '(:thread :thread-builder :thread-scope)) (thread-method ty name))
+          ((member ty '(:condvar :wait-timeout-result :barrier :barrier-wait-result))
+           (sync-method ty name))
+          ((assoc ty *atomic-types*) (atomic-method ty name))
           ((opaque-type-p ty) (io-method ty name expected))
           ((atom ty) nil)
           (t (case (car ty)
@@ -1021,12 +1040,18 @@ form that collects it. NIL if such items do not collect into that."
                        (hash-map (hash-map-method ty name))
                        (hash-set (hash-set-method ty name))
                        (map-entry (map-entry-method ty name))
-                       (rc (rc-method ty name))
-                       (weak (weak-method ty name))
+                       ((rc arc) (rc-method ty name))
+                       ((weak sync-weak) (weak-method ty name))
                        (ref-cell (ref-cell-method ty name))
                        (cell (cell-method ty name))
                        ;; (a guard: what it has borrowed answers, the next step along)
-                       ((cell-ref cell-mut) nil)
+                       ((cell-ref cell-mut mutex-guard rw-read-guard rw-write-guard) nil)
+                       ((join-handle scoped-join-handle) (join-handle-method ty name))
+                       (mutex (mutex-method ty name))
+                       (rw-lock (rw-lock-method ty name))
+                       ((poison-error try-lock-error) (lock-error-method ty name))
+                       ((sender sync-sender) (sender-method ty name))
+                       (receiver (receiver-method ty name))
                        (t (std-generic-method ty name))))
                (:ref (or (slice-reader-method ty name) ; `impl Read for &[u8]`
                          (shared-handle-method ty name)))
@@ -1194,6 +1219,9 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
        (hash-function segs targs)
        (rc-function segs targs)
        (time-function segs)
+       (thread-function segs targs)
+       (sync-function segs targs)
+       (atomic-function segs)
        (cond
         ((equal head "String")
          (string-case last

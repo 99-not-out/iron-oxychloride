@@ -1,0 +1,9 @@
+E0277 9:20 `RefCell<u32>` cannot be shared between threads safely
+E0373 13:32 closure may outlive the current function, but it borrows `flashes`, which is owned by the current function
+E0502 15:16 cannot borrow `flashes` as immutable because it is also borrowed as mutable
+E0597 20:18 `fog` does not live long enough
+E0597 27:41 `ships` does not live long enough
+E---- 35:9 lifetime may not live long enough
+E0277 42:19 `Rc<u8>` cannot be sent between threads safely
+E0277 48:17 `RefCell<u8>` cannot be shared between threads safely
+E0277 53:18 `Rc<String>` cannot be sent between threads safely

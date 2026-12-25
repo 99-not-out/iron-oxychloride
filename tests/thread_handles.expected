@@ -1,0 +1,17 @@
+the first thread started is another: true
+and the next is another again: true
+the handle is for that thread: true
+the sleeper was woken
+parked, and went straight on: true
+the next park waited: true
+JoinHandle { .. }
+Thread { id: ThreadId(5), name: Some("weaver"), .. }
+it came to nothing: Any { .. }
+nothing yet: true
+the late parcel is gone
+nothing yet: true
+the early parcel is gone
+nothing yet: true
+the north parcel is gone
+the south parcel is gone
+exit: 0

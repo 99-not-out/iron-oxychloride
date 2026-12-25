@@ -311,6 +311,11 @@ rust> false : bool
 rust> true : bool
 rust> rust> true : bool
 rust> 8 : usize
+rust> rust> rust> thread 'main' panicked:
+the latch slipped
+rust> true : bool
+rust> Mutex { data: [3, 4], poisoned: true, .. } : std::sync::Mutex<Vec<i32>>
+rust> rust> 2 : usize
 rust> rust> struct Both<T>  =>  BOTH<&STR>, BOTH<CHAR>, BOTH<I32>, BOTH<U8>
     fn Both::show(&self) -> String
         fn Both<i32>::show(&self) -> String  =>  #'BOTH<I32>.SHOW
@@ -370,6 +375,7 @@ let glance: &Ref<'_, Vec<i32>>
 let glimpsed: &Ref<'_, Vec<i32>>
 let hold: i32
 let keel: i32
+let latch: std::sync::Mutex<Vec<i32>>
 let late: i32
 let ledger: RefCell<Vec<i32>>
 let n: u8

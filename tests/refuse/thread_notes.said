@@ -1,0 +1,92 @@
+error[E0277]: `RefCell<u32>` cannot be shared between threads safely
+  --> 9:20
+   |
+ 9 | static LAMP_HOURS: RefCell<u32> = RefCell::new(0);
+   |                    ^ `RefCell<u32>` cannot be shared between threads safely
+   = help: the trait `Sync` is not implemented for `RefCell<u32>`
+   = note: shared static variables must have a type that implements `Sync`
+
+error[E0373]: closure may outlive the current function, but it borrows `flashes`, which is owned by the current function
+  --> 13:32
+    |
+ 13 |     let keeper = thread::spawn(|| flashes += 1);
+    |                                ^ may outlive borrowed value `flashes`
+    |                  - function requires argument type to outlive `'static`
+    |                                   - `flashes` is borrowed here
+    = help: to force the closure to take ownership of `flashes` (and any other referenced variables), use the `move` keyword
+
+error[E0502]: cannot borrow `flashes` as immutable because it is also borrowed as mutable
+  --> 15:16
+    |
+ 15 |     println!("{flashes}");
+    |                ^ immutable borrow occurs here
+    |
+ 13 |     let keeper = thread::spawn(|| flashes += 1);
+    |                  - argument requires that `flashes` is borrowed for `'static`
+    |                                - mutable borrow occurs here
+    |                                   - first borrow occurs due to use of `flashes` in closure
+
+error[E0597]: `fog` does not live long enough
+  --> 20:18
+    |
+ 20 |     let worst = &fog[0];
+    |                  ^ borrowed value does not live long enough
+    |
+ 19 |     let fog = vec![String::from("thick")];
+    |         - binding `fog` declared here
+    |
+ 21 |     thread::spawn(move || println!("{worst}"));
+    |     - argument requires that `fog` is borrowed for `'static`
+    |
+ 22 | }
+    | - `fog` dropped here while still borrowed
+
+error[E0597]: `ships` does not live long enough
+  --> 27:41
+    |
+ 27 |         thread::spawn(|| println!("{}", ships.len()));
+    |                                         ^ borrowed value does not live long enough
+    |
+ 25 |     let ships = vec![4, 2];
+    |         - binding `ships` declared here
+    |
+ 26 |     let count = || {
+    |                 - value captured here
+    |
+ 27 |         thread::spawn(|| println!("{}", ships.len()));
+    |         - argument requires that `ships` is borrowed for `'static`
+    |
+ 30 | }
+    | - `ships` dropped here while still borrowed
+
+error: lifetime may not live long enough
+  --> 35:9
+    |
+ 35 |         thread::spawn(|| println!("{oil}"));
+    |         ^ argument requires that `'1` must outlive `'static`
+    |
+ 34 |     let trim = move || {
+    |                - lifetime `'1` represents this closure's body
+
+error[E0277]: `Rc<u8>` cannot be sent between threads safely
+  --> 42:19
+    |
+ 42 |     thread::spawn(move || println!("{wick}"));
+    |                   ^ `Rc<u8>` cannot be sent between threads safely
+    = help: the trait `Send` is not implemented for `Rc<u8>`
+    = note: required because it's used within this closure
+
+error[E0277]: `RefCell<u8>` cannot be shared between threads safely
+  --> 48:17
+    |
+ 48 |         s.spawn(|| *lens.borrow_mut() += 1);
+    |                 ^ `RefCell<u8>` cannot be shared between threads safely
+    = help: the trait `Sync` is not implemented for `RefCell<u8>`
+    = note: required because it's used within this closure
+
+error[E0277]: `Rc<String>` cannot be sent between threads safely
+  --> 53:18
+    |
+ 53 |     let relief = thread::spawn(|| Rc::new(String::from("dawn")));
+    |                  ^ `Rc<String>` cannot be sent between threads safely
+    = help: the trait `Send` is not implemented for `Rc<String>`

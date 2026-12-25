@@ -6,7 +6,7 @@
 #   tests/run.sh NAME       run one of the Rust programs (tests/NAME.rs, examples/NAME.rs
 #                           or tests/refuse/NAME.rs)
 #
-# 1. Every tests/*.rs, and examples/demo.rs, solids.rs and ring.rs, is run through clrust and
+# 1. Every tests/*.rs, and examples/demo.rs, solids.rs, ring.rs and crew.rs, is run through clrust and
 #    compared with what the same program prints when real Rust compiles it. A .expected
 #    file is rustc's stdout plus a line "exit: N"; a .panic file is the message
 #    rustc's program panicked with, which ours has to match as well. A .args file
@@ -25,7 +25,10 @@
 # 4. tests/repl.in is fed to the rust> prompt and compared with tests/repl.expected.
 # 5. tests/compiled.lisp, Rust inside a Lisp file, is compiled to a fasl in one
 #    Lisp and loaded into another, which runs the checks at the end of the file.
-# 6. conformance/test_run.py checks the scorer of conformance/run.py: how it tells
+# 6. examples/crew.rs is built into a standalone executable, which has to print
+#    what the program prints when it is run from its source: its threads are
+#    then the threads of a Lisp that was saved and started again.
+# 7. conformance/test_run.py checks the scorer of conformance/run.py: how it tells
 #    that a program prints in no one order, and how it compares what such a
 #    program printed. It needs python3, as the scorer does, and is left out
 #    where there is none.
@@ -68,7 +71,7 @@ if [ -n "$only" ]; then
     sources=; refused="$here/tests/refuse/$only.rs"
   fi
 else
-  sources="$(ls "$here"/tests/*.rs) $here/examples/demo.rs $here/examples/solids.rs $here/examples/ring.rs"
+  sources="$(ls "$here"/tests/*.rs) $here/examples/demo.rs $here/examples/solids.rs $here/examples/ring.rs $here/examples/crew.rs"
   refused="$(ls "$here"/tests/refuse/*.rs 2> /dev/null)"
 fi
 
@@ -179,6 +182,24 @@ if [ -z "$only" ]; then
     echo "FAIL compiled"
     cat "$tmp/compiled.build" "$tmp/compiled.out" 2> /dev/null | grep -v "^;" | head -40
     fail=$((fail + 1))
+  fi
+
+  mkdir "$tmp/built.dir"
+  if "$here/bin/clrust" build "$here/examples/crew.rs" -o "$tmp/built" > "$tmp/built.log" 2>&1; then
+    (cd "$tmp/built.dir" && "$tmp/built") < /dev/null > "$tmp/built.got" 2> "$tmp/built.err"
+    echo "exit: $?" >> "$tmp/built.got"
+    if ! diff -u "$here/tests/crew.expected" "$tmp/built.got" > "$tmp/built.diff"; then
+      echo "FAIL built"; head -40 "$tmp/built.diff"; head -12 "$tmp/built.err"; fail=$((fail + 1))
+    elif ! same_panic "$here/tests/crew.panic" "$tmp/built.err"; then
+      echo "FAIL built (panic message)"
+      echo "  expected: $(cat "$here/tests/crew.panic")"
+      echo "  got:      $(cat "$tmp/built.err")"
+      fail=$((fail + 1))
+    else
+      echo "ok   built"; pass=$((pass + 1))
+    fi
+  else
+    echo "FAIL built (no executable)"; head -20 "$tmp/built.log"; fail=$((fail + 1))
   fi
 
   if command -v python3 > /dev/null 2>&1; then

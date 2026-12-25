@@ -1,0 +1,15 @@
+E0277 56:19 `Rc<Vec<u8>>` cannot be sent between threads safely
+E0277 62:19 `Rc<String>` cannot be sent between threads safely
+E0277 67:19 `Rc<u8>` cannot be sent between threads safely
+E0277 72:19 `Rc<u16>` cannot be sent between threads safely
+E0277 78:19 `Rc<i8>` cannot be sent between threads safely
+E0277 78:19 `Rc<u32>` cannot be sent between threads safely
+E0277 85:17 `Rc<i32>` cannot be shared between threads safely
+E0277 91:19 `Rc<u8>` cannot be sent between threads safely
+E0277 96:19 `Rc<i64>` cannot be sent between threads safely
+E0277 101:19 `Rc<usize>` cannot be sent between threads safely
+E0277 107:17 `Cell<i16>` cannot be shared between threads safely
+E0277 113:19 `Rc<u8>` cannot be sent between threads safely
+E0277 121:17 `Cell<u64>` cannot be shared between threads safely
+E0277 128:19 `Rc<u8>` cannot be sent between threads safely
+E0277 134:19 `Cell<u32>` cannot be shared between threads safely

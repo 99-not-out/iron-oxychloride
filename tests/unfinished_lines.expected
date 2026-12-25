@@ -1,0 +1,54 @@
+store: as I was saying, (a cough)
+store: as I say.
+fetch_add: as I was saying, (a cough)
+fetch_add: as I say.
+swap: as I was saying, (a cough)
+swap: as I say.
+compare_exchange: as I was saying, (a cough)
+compare_exchange: as I say.
+fetch_update: as I was saying, (a cough)
+fetch_update: as I say.
+unlock: as I was saying, (a cough)
+unlock: as I say.
+done reading: as I was saying, (a cough)
+done reading: as I say.
+send: as I was saying, (a cough)
+send: as I say.
+send, with a bound: as I was saying, (a cough)
+send, with a bound: as I say.
+hang up: as I was saying, (a cough)
+hang up: as I say.
+notify: as I was saying, (a cough)
+notify: as I say.
+notify, without the lock: as I was saying, (a cough)
+notify, without the lock: as I say.
+barrier: as I was saying, (a cough)
+barrier: as I say.
+spawn: as I was saying, (a cough)
+spawn: as I say.
+unpark: as I was saying, (a snore)
+unpark: as I say.
+the end of a thread: and that is all (applause)
+sleep: where was I, (a yawn)
+sleep: ah yes.
+lock: where was I, (a yawn)
+lock: ah yes.
+recv: where was I, (a yawn)
+recv: ah yes.
+join: where was I, (a yawn)
+join: ah yes.
+park: where was I, (a yawn)
+park: ah yes.
+wait: where was I, (a yawn)
+wait: ah yes.
+barrier: where was I, (a yawn)
+barrier: ah yes.
+the end of a scope: where was I, (a yawn)
+the end of a scope: ah yes.
+yield_now: where was I, (a yawn)
+yield_now: ah yes.
+in words, in bytes, and in words again
+one line
+and a half, and the other half
+<Ã(>
+exit: 0

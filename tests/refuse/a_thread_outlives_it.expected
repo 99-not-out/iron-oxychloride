@@ -1,0 +1,23 @@
+E0373 8:33 closure may outlive the current function, but it borrows `tides`, which is owned by the current function
+E0373 16:31 closure may outlive the current function, but it borrows `crossings`, which is owned by the current function
+E0502 18:16 cannot borrow `crossings` as immutable because it is also borrowed as mutable
+E0373 24:19 closure may outlive the current function, but it borrows `pier`, which is owned by the current function
+E0373 24:19 closure may outlive the current function, but it borrows `tickets`, which is owned by the current function
+E0373 35:33 closure may outlive the current function, but it borrows `flag`, which is owned by the current function
+E0373 35:33 closure may outlive the current function, but it borrows `knots`, which is owned by the current function
+E0373 40:19 closure may outlive the current function, but it borrows `deck`, which is owned by the current function
+E0373 45:74 closure may outlive the current function, but it borrows `bell`, which is owned by the current function
+E0597 51:18 `chart` does not live long enough
+E0597 58:18 `log` does not live long enough
+E0597 65:17 `hold` does not live long enough
+E0597 79:43 `soundings` does not live long enough
+E0597 87:24 `buoys` does not live long enough
+E0373 95:54 closure may outlive the current function, but it borrows `n`, which is owned by the current function
+E0597 95:72 `berths` does not live long enough
+E---- 104:9 lifetime may not live long enough
+E---- 112:9 lifetime may not live long enough
+E0597 112:26 `fathoms` does not live long enough
+E0502 115:16 cannot borrow `fathoms` as immutable because it is also borrowed as mutable
+E---- 124:9 lifetime may not live long enough
+E0716 131:23 temporary value dropped while borrowed
+E0716 137:26 temporary value dropped while borrowed

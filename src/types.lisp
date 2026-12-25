@@ -22,7 +22,9 @@
 ;;; ------------------------------------------------------------------
 ;;; Inference variables
 
-(defstruct (tv (:constructor %make-tv (id kind))) id kind ref)
+;;; DEFAULTED: no code said what the literal is, and it was taken to be the
+;;; type that a literal of its kind is when nothing says (see FINISH-INFERENCE).
+(defstruct (tv (:constructor %make-tv (id kind))) id kind ref defaulted)
 
 (defvar *tv-counter* 0)
 (defvar *tvs* nil "Inference variables made while checking the current body.")
@@ -190,27 +192,58 @@ Nothing follows it in the type of a closure as it is written, or of a
     (:utf8-error . "Utf8Error") (:from-utf8-error . "FromUtf8Error")
     (:try-from-int-error . "TryFromIntError")
     (:borrow-error . "BorrowError") (:borrow-mut-error . "BorrowMutError")
-    (:duration . "Duration") (:instant . "Instant"))
+    (:duration . "Duration") (:instant . "Instant")
+    (:thread . "Thread") (:thread-id . "ThreadId") (:thread-builder . "thread::Builder")
+    (:thread-scope . "thread::Scope") (:panic-payload . "Box<dyn Any + Send>")
+    (:condvar . "Condvar") (:wait-timeout-result . "WaitTimeoutResult") (:recv-error . "RecvError")
+    (:barrier . "Barrier") (:barrier-wait-result . "BarrierWaitResult")
+    (:atomic-bool . "AtomicBool")
+    (:atomic-i8 . "AtomicI8") (:atomic-i16 . "AtomicI16") (:atomic-i32 . "AtomicI32")
+    (:atomic-i64 . "AtomicI64") (:atomic-isize . "AtomicIsize")
+    (:atomic-u8 . "AtomicU8") (:atomic-u16 . "AtomicU16") (:atomic-u32 . "AtomicU32")
+    (:atomic-u64 . "AtomicU64") (:atomic-usize . "AtomicUsize"))
   "The types of the standard library that are a thing of their own at run
 time, with nothing for a program to see inside: keyword . Rust name. A name
 with `::` in it is one that only means the type after its module. See
 builtins-io.lisp for what can be done with each.")
 
 (defparameter *copy-opaque-types*
-  '(:strip-prefix-error :file-type :utf8-error :try-from-int-error :duration :instant)
+  '(:strip-prefix-error :file-type :utf8-error :try-from-int-error :duration :instant :thread-id
+    :wait-timeout-result :recv-error)
   "Those of *OPAQUE-TYPES* that are Copy, or might as well be: nothing changes one.")
 
 (defparameter *std-generics*
   '((buf-reader "BufReader" 1) (buf-writer "BufWriter" 1) (cursor "Cursor" 1)
     (hash-map "HashMap" 2) (hash-set "HashSet" 1) (map-entry "Entry" 2)
     (rc "Rc" 1) (weak "Weak" 1) (ref-cell "RefCell" 1) (cell "Cell" 1)
-    (cell-ref "Ref" 1) (cell-mut "RefMut" 1))
+    (cell-ref "Ref" 1) (cell-mut "RefMut" 1)
+    (arc "Arc" 1) (sync-weak "Weak" 1 "sync")
+    (join-handle "JoinHandle" 1) (scoped-join-handle "ScopedJoinHandle" 1)
+    (mutex "Mutex" 1) (mutex-guard "MutexGuard" 1)
+    (rw-lock "RwLock" 1) (rw-read-guard "RwLockReadGuard" 1) (rw-write-guard "RwLockWriteGuard" 1)
+    (poison-error "PoisonError" 1) (try-lock-error "TryLockError" 1)
+    (sender "Sender" 1) (sync-sender "SyncSender" 1) (receiver "Receiver" 1)
+    (send-error "SendError" 1) (try-send-error "TrySendError" 1))
   "The types of the standard library that are a thing of their own at run
-time and take type arguments: symbol, Rust name, how many. `BufReader<File>`
-is (:std buf-reader :file). See builtins-io.lisp, builtins-hash.lisp and
-builtins-rc.lisp for what can be done with each.")
+time and take type arguments: symbol, Rust name, how many; and the module
+whose type it is, where another module has one of the same name. `BufReader<File>`
+is (:std buf-reader :file). See builtins-io.lisp, builtins-hash.lisp,
+builtins-rc.lisp and builtins-threads.lisp for what can be done with each.")
 
-(defun std-generic-named (name) (find name *std-generics* :key #'second :test #'string=))
+(defun std-generic-named (name &optional module)
+  "The entry of *STD-GENERICS* for the type called NAME. MODULE: the module
+it was written after, or imported from, if any: `sync::Weak` is not `rc::Weak`."
+  (let ((named (remove name *std-generics* :key #'second :test #'string/=)))
+    (or (and module (find module named :key #'fourth :test #'equal))
+        (find nil named :key #'fourth))))
+
+(defparameter *atomic-types*
+  '((:atomic-bool . :bool)
+    (:atomic-i8 . :i8) (:atomic-i16 . :i16) (:atomic-i32 . :i32) (:atomic-i64 . :i64)
+    (:atomic-isize . :isize)
+    (:atomic-u8 . :u8) (:atomic-u16 . :u16) (:atomic-u32 . :u32) (:atomic-u64 . :u64)
+    (:atomic-usize . :usize))
+  "The atomic types of std::sync::atomic, and the type of what each holds.")
 
 (defun opaque-type-p (ty) (and (keywordp ty) (assoc ty *opaque-types*) t))
 
@@ -221,10 +254,33 @@ only a type that takes its module to name."
   (or (and module (car (rassoc (format nil "~A::~A" module name) *opaque-types* :test #'string=)))
       (and (not qualified) (car (rassoc name *opaque-types* :test #'string=)))))
 
+(defparameter *written-with-module*
+  '((mutex . "std::sync::Mutex") (rw-lock . "std::sync::RwLock")
+    (mutex-guard . "std::sync::MutexGuard") (rw-read-guard . "std::sync::RwLockReadGuard")
+    (rw-write-guard . "std::sync::RwLockWriteGuard")
+    (sender . "std::sync::mpsc::Sender") (receiver . "std::sync::mpsc::Receiver")
+    (weak . "std::rc::Weak") (sync-weak . "std::sync::Weak") (:condvar . "std::sync::Condvar"))
+  "The types of the standard library that rustc writes with their modules in
+what it says: the library has another type of the same name somewhere.")
+
+(defvar *unsettled-literals* nil
+  "True while a type is written out as rustc writes it before it has settled
+what the number literals are that no code gives a type: see TYPE-STRING.")
+
 (defun type-string (ty)
-  "TY in Rust syntax, for messages."
-  (let ((ty (prune ty)))
+  "TY in Rust syntax, for messages: as rustc would write it. A literal that
+no code gave a type is of the type it was taken to be, `i32` or `f64`: but
+while *UNSETTLED-LITERALS* is true it is the `{integer}` or the `{float}` that
+it was until then."
+  (let ((ty (if *unsettled-literals*
+                (loop while (and (tv-p ty) (tv-ref ty) (not (tv-defaulted ty)))
+                      do (setf ty (tv-ref ty))
+                      finally (return ty))
+                (prune ty))))
     (cond ((tv-p ty) (ecase (tv-kind ty) (:any "_") (:int "{integer}") (:float "{float}")))
+          ((assoc ty *written-with-module*) (cdr (assoc ty *written-with-module*)))
+          ((assoc ty *atomic-types*)    ; (AtomicUsize is a name for this)
+           (format nil "Atomic<~A>" (type-string (cdr (assoc ty *atomic-types*)))))
           ((opaque-type-p ty) (cdr (assoc ty *opaque-types*)))
           ((eq ty :unit) "()")
           ((eq ty :never) "!")
@@ -250,7 +306,9 @@ only a type that takes its module to name."
                                (if adt (adt-name adt) (string-downcase (second ty)))
                                (mapcar #'type-string (cddr ty)))))
                ;; (rustc writes the lifetime that a guard has: Ref<'_, u32>)
-               (:std (format nil "~A<~:[~;'_, ~]~{~A~^, ~}>" (second (assoc (second ty) *std-generics*))
+               (:std (format nil "~A<~:[~;'_, ~]~{~A~^, ~}>"
+                             (or (cdr (assoc (second ty) *written-with-module*))
+                                 (second (assoc (second ty) *std-generics*)))
                              (guard-inner ty)
                              (mapcar #'type-string (cddr ty))))
                (:param (second ty))
@@ -325,13 +383,25 @@ struct or enum whose type arguments were not known yet.")
   (with-trial-unification (unify a b)))
 
 (defun rc-inner (ty)
-  "What the type TY points at, when it is an `Rc<T>`. TY is pruned."
-  (and (eq (type-head ty) :std) (eq (second ty) 'rc) (third ty)))
+  "What the type TY points at, when it is an `Rc<T>` or an `Arc<T>`. TY is pruned."
+  (and (eq (type-head ty) :std) (member (second ty) '(rc arc)) (third ty)))
+
+(defparameter *guard-kinds* '(cell-ref cell-mut mutex-guard rw-read-guard rw-write-guard)
+  "The types of the standard library that are guards: a `Ref<T>` and a
+`RefMut<T>`, which a RefCell lends what it holds by, and what a Mutex and an
+RwLock lend theirs by. Each is (:std kind T).")
+
+(defparameter *mut-guard-kinds* '(cell-mut mutex-guard rw-write-guard)
+  "Those of *GUARD-KINDS* that have borrowed what they have to change it.")
 
 (defun guard-inner (ty)
-  "What the type TY has borrowed, when it is a `Ref<T>` or a `RefMut<T>`: the
-guards that a RefCell lends what it holds by. TY is pruned."
-  (and (eq (type-head ty) :std) (member (second ty) '(cell-ref cell-mut)) (third ty)))
+  "What the type TY has borrowed, when it is a guard: see *GUARD-KINDS*. TY is pruned."
+  (and (eq (type-head ty) :std) (member (second ty) *guard-kinds*) (third ty)))
+
+(defun mut-guard-p (ty)
+  "Is TY a guard that may change what it has borrowed: a `RefMut<T>`, say?"
+  (let ((ty (prune ty)))
+    (and (eq (type-head ty) :std) (member (second ty) *mut-guard-kinds*) t)))
 
 (defun pointee (ty)
   "What a value of the type TY stands for wherever more is asked of it than
@@ -381,7 +451,7 @@ For these, `&mut T` is simply the object. For everything else it is a locative."
                ;; a trait object is the object itself, or a DYN-BOX around a value
                ((:vec :tuple :array :slice :iter :dyn) t)
                ;; (an Rc is the pointer, and it is the pointer that `*r = ..` replaces)
-               (:std (not (member (second ty) '(rc weak))))
+               (:std (not (member (second ty) '(rc weak arc sync-weak))))
                (:box (container-type-p (second ty)))
                (:adt (let ((adt (adt-of ty))) (and adt (eq (adt-kind adt) :struct))))
                ;; a `&mut &File` is the File still
@@ -586,6 +656,39 @@ out of a place has to duplicate it to keep Rust's value semantics."
                                  (:name "NotUnicode" :style :tuple
                                   :sym var-error-not-unicode :ctor %make-var-error-not-unicode :disc 1
                                   :fields (("0" :os-string var-error-not-unicode-0)))))))
+
+;;; mpsc::TryRecvError and RecvTimeoutError: why nothing was received. (What
+;;; each prints as is said in rt-sync.lisp.)
+(setf (gethash "TryRecvError" *builtin-types*)
+      (register-adt '(:name "TryRecvError" :sym try-recv-error :kind :enum :copy t
+                      :derives ("Debug" "PartialEq" "Eq" "Clone")
+                      :variants ((:name "Empty" :style :unit :keyword :empty :disc 0)
+                                 (:name "Disconnected" :style :unit :keyword :disconnected :disc 1))))
+      (gethash "RecvTimeoutError" *builtin-types*)
+      (register-adt '(:name "RecvTimeoutError" :sym recv-timeout-error :kind :enum :copy t
+                      :derives ("Debug" "PartialEq" "Eq" "Clone")
+                      :variants ((:name "Timeout" :style :unit :keyword :timeout :disc 0)
+                                 (:name "Disconnected" :style :unit :keyword :disconnected :disc 1)))))
+
+;;; sync::atomic::Ordering, which is not cmp::Ordering: it is kept under its
+;;; module's name as well as its own. See LIBRARY-TYPE-AT.
+(setf (gethash "atomic::Ordering" *builtin-types*)
+      (register-adt '(:name "Ordering" :sym atomic-ordering :kind :enum :copy t
+                      :derives ("Debug" "PartialEq" "Eq" "Clone" "Hash")
+                      :variants ((:name "Relaxed" :style :unit :keyword :relaxed :disc 0)
+                                 (:name "Release" :style :unit :keyword :release :disc 1)
+                                 (:name "Acquire" :style :unit :keyword :acquire :disc 2)
+                                 (:name "AcqRel" :style :unit :keyword :acq-rel :disc 3)
+                                 (:name "SeqCst" :style :unit :keyword :seq-cst :disc 4)))))
+
+(defun library-type-at (path)
+  "The enum or struct of the standard library that PATH, a list of names,
+ends at: found by its last name, and by the module before that where two
+modules each have one of the name."
+  (let ((name (car (last path)))
+        (module (and (cdr path) (nth (- (length path) 2) path))))
+    (or (and module (gethash (format nil "~A::~A" module name) *builtin-types*))
+        (gethash name *builtin-types*))))
 
 (defun find-type-def (name)
   (or (gethash name (crate-types *crate*)) (gethash name *builtin-types*)))

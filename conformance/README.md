@@ -1,6 +1,6 @@
 # Conformance
 
-**Rust by Example: 229 of 258 programs run identically (89%).**
+**Rust by Example: 233 of 258 programs run identically (90%).**
 
 A program is a Rust code block of [Rust by Example](https://github.com/rust-lang/rust-by-example) at commit `dcc14f9`; a block with no
 `fn main` gets one, as rustdoc would give it. It counts when rustc (1.100.1) compiles it and it
@@ -18,8 +18,8 @@ and it ends quietly; 70 of them do.
 5 of the 258 do not print in one order: 4 start threads and 1 printed in another order from one
 of rustc's runs to the next. The order is then no part of the answer: the same lines in any
 order pass. Where rustc's runs differed inside a line as well, or the program starts threads,
-the items of a list, a set or a map that is printed on a line may come in any order too. 1 of
-them passes.
+the items of a list, a set or a map that is printed on a line may come in any order too. All of
+them pass.
 
 16 of the 258 are the book's inline assembly, each inside `#[cfg(target_arch = "x86_64")]`.
 This was measured on `aarch64-apple-darwin`, where rustc leaves that code out, and so does clrust:
@@ -36,9 +36,9 @@ Each failing program is listed once, under the first thing clrust complains abou
 | Programs | Stopped by |
 |---:|---|
 | 9 | Modules and other crates |
-| 7 | Something missing from the standard library: `Command::new` (3), `thread::spawn` (2), `Arc::new`, `Sender` |
 | 7 | `macro_rules!` |
 | 4 | Unsafe Rust: raw pointers, unions, C functions |
+| 3 | Something missing from the standard library: `Command::new` (3) |
 | 1 | Panics where Rust does not: this iterator cannot be reversed (it is not double-ended) |
 | 1 | prints something different |
 
@@ -62,8 +62,8 @@ Each failing program is listed once, under the first thing clrust complains abou
 | mod | 2 | 7 | 29% |
 | primitives | 4 | 4 | 100% |
 | scope | 20 | 20 | 100% |
-| std | 11 | 15 | 73% |
-| std_misc | 8 | 16 | 50% |
+| std | 12 | 15 | 80% |
+| std_misc | 11 | 16 | 69% |
 | testing | 7 | 8 | 88% |
 | trait | 15 | 15 | 100% |
 | types | 4 | 4 | 100% |
@@ -85,6 +85,7 @@ changes that were not yet committed.
 | 2026-12-24 | `ebbae61+` | 227 | 253 | 90% | HashMap and HashSet as Lisp hash tables; Rc, Weak, RefCell and Cell; impl Drop, with values dropped where their owners are done with them |
 | 2026-12-24 | `c4d5f6e+` | 228 | 253 | 90% | env::var, Duration and Instant, the iterators of std::iter, char ranges, try_from between integers, a width or precision from an argument; arguments and assignments worked out in rustc's order |
 | 2026-12-25 | `313adf3` | 229 | 258 | 89% | A program that does not print in one order counts, and is compared in any order: one that goes over a HashMap, and four that start threads, which are not there yet |
+| 2026-12-25 | `313adf3+` | 233 | 258 | 90% | Threads as Lisp threads: spawn, scope and join, Arc, Mutex, RwLock, Condvar, Barrier, channels and atomics; what a thread may not be given is refused as rustc refuses it |
 
 ## Left out
 

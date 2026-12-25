@@ -78,7 +78,10 @@ and loaded into another image, so type definitions carry their own metadata.")
                                          (or (info item :self-type)
                                              (list :adt (adt-sym adt)))))))))))
       (:trait (check-trait item))
-      ((:const :static) (check-global (find-global (getf plist :name))))
+      (:const (check-global (find-global (getf plist :name))))
+      (:static (let ((gvar (find-global (getf plist :name))))
+                 (check-shared-static item gvar)
+                 (check-global gvar)))
       (:extern-lisp
        (dolist (f (getf plist :fns))
          (let ((sig (find-fn (getf (cdr f) :name))))
@@ -569,7 +572,9 @@ names it defined."
   (let ((sig (gethash "main" (crate-fns (crate-for package)))))
     (unless (fsig-p sig)
       (error "there is no `main` function in ~A" (package-name (find-package package))))
-    (let ((result (funcall (fsig-sym sig)))
+    ;; (whichever Lisp thread this is, it is the program's main thread)
+    (let ((result (let ((*this-thread* **main-thread**))
+                    (funcall (fsig-sym sig))))
           (ret (prune (fsig-ret sig))))
       (cond ((and (eq (type-head ret) :result) (err-p result))
              (format *error-output* "Error: ~A~%" (debug-string (err-value result) (third ret)))
@@ -729,12 +734,20 @@ listening (as in `| head`) is no cause for comment."
   (flet ((report (fmt &rest args)
            (ignore-errors (finish-output *standard-output*))
            (ignore-errors (format *error-output* "~&~?~%" fmt args))))
-    (handler-case (let ((code (funcall thunk)))
-                    ;; output still buffered may have nowhere to go
-                    (finish-output *standard-output*)
-                    code)
+    (handler-case (let ((*panicking* nil))
+                    (handler-bind ((rust-panic
+                                     (lambda (p)
+                                       ;; It is said first, as rustc's program says it.
+                                       ;; Then what the thread held is dropped, by a
+                                       ;; thread that is on its way out with a panic.
+                                       (report "~A" p)
+                                       (setf *panicking* t)
+                                       (return-from call-with-exit-code 101))))
+                      (let ((code (funcall thunk)))
+                        ;; output still buffered may have nowhere to go
+                        (finish-output *standard-output*)
+                        code)))
       (rust-compile-error (e) (report "~A" e) 1)
-      (rust-panic (p) (report "~A" p) 101)
       (sb-sys:interactive-interrupt () 130)
       (sb-int:broken-pipe ()
         (cond (quiet-pipe 0)

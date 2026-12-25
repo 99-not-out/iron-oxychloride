@@ -490,7 +490,7 @@ which `impl IntoIterator`."
         (:box (setf ty (prune (second ty))))
         (t (cond
              ;; what a RefMut has borrowed is changed by whoever may change the RefMut
-             ((std-kind-p ty 'cell-mut) (setf ty (prune (third ty))))
+             ((mut-guard-p ty) (setf ty (prune (third ty))))
              ;; what an Rc holds has other owners, who do not expect it to
              ;; change; and what a Ref has borrowed was lent to be read
              (t (return (if (pointee ty) :shared :owned)))))))))
@@ -517,7 +517,7 @@ whatever may be done through an Rc.)"
     (cond ((eq (type-head ty) :ref) (and (not (second ty)) "it is behind a `&` reference"))
           ;; what an Rc holds has other owners, and what a Ref has borrowed
           ;; was lent to be read
-          ((and (pointee ty) (not (std-kind-p ty 'cell-mut))) "it is behind a `&` reference")
+          ((and (pointee ty) (not (mut-guard-p ty))) "it is behind a `&` reference")
           ;; a Box owns what it points at, and a RefMut may change what it has
           ;; borrowed: for whoever may change the Box, or the RefMut
           (t (place-problem expr)))))

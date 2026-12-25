@@ -138,7 +138,7 @@ NODE's info under :COERCE, for GEN to carry out."
                    while (and (pointee ai) (not (tv-p xi))
                               (not (and (pointee xi) (eq (second xi) (second ai))))
                               (not (member (type-head xi) '(:dyn :iter))))
-                   do (when (and xm (not (std-kind-p ai 'cell-mut)))
+                   do (when (and xm (not (mut-guard-p ai)))
                         (type-mismatch node x a))
                       (setf ai (prune (pointee ai))
                             (info node :coerce) (list :deref a (and xm t) layers)))
@@ -335,11 +335,16 @@ module that was imported whole. `use std::mem::swap as exchange;` makes
   (let ((named (and *crate* (gethash (list :path (first segs)) (crate-imports *crate*)))))
     (if named (append named (rest segs)) segs)))
 
-(defun declare-use (item)
-  "`use Stage::{Beginner, Advanced};` and `use Role::*;` bring the variants of
-an enum into scope. A `use` of something in the standard library is noted for
-IMPORT-EXPANSIONS. Any other names something of yours, which is found by its
-last name anyway."
+(defun imported-module (name)
+  "The module of the standard library that NAME was imported from by name,
+if it was: \"sync\", after `use std::sync::Weak;`."
+  (let ((path (and *crate* (gethash (list :path name) (crate-imports *crate*)))))
+    (and (cddr path) (nth (- (length path) 2) path))))
+
+(defun declare-library-use (item)
+  "A `use` of something in the standard library is noted for IMPORT-EXPANSIONS,
+and for the types that are told by the module they come from: before any type
+that is written in the crate is looked at."
   (dolist (import (getf (cdr item) :imports))
     (destructuring-bind (segs alias glob) import
       ;; use std::fmt::{self, Write as _}: `self` is the module, `_` is no name at all
@@ -348,7 +353,15 @@ last name anyway."
                    (not (equal alias "_")))
           (set-table (crate-imports *crate*)
                      (if glob (cons :glob path) (list :path (or alias (car (last path)))))
-                     path)))
+                     path))))))
+
+(defun declare-use (item)
+  "`use Stage::{Beginner, Advanced};` and `use Role::*;` bring the variants of
+an enum into scope. Any other `use` that is not of the standard library (see
+DECLARE-LIBRARY-USE) names something of yours, which is found by its last name
+anyway."
+  (dolist (import (getf (cdr item) :imports))
+    (destructuring-bind (segs alias glob) import
       (let* ((segs (member-if-not (lambda (seg) (member seg '("crate" "self" "super") :test #'string=))
                                   segs))
              (enum-name (if glob
@@ -450,8 +463,9 @@ library's own names for an iterator: std::iter::Rev<I>, Chain<A, B>, ..."
              ;; Path, OsString, path::Display ...
              (let ((opaque (opaque-type-named name head))) (and opaque (progn (arity 0) opaque)))
              ;; BufReader<File>
-             (let ((generic (std-generic-named name)))
-               (when (member (first generic) '(rc weak cell-ref cell-mut))
+             (let ((generic (std-generic-named name (or head (imported-module name)))))
+               (when (or (member (first generic) '(rc weak arc sync-weak sender sync-sender receiver))
+                         (member (first generic) *guard-kinds*))
                  (setf (crate-drops *crate*) t)) ; see drops.lisp
                (and generic
                     (progn (arity (third generic))
@@ -492,7 +506,7 @@ library's own names for an iterator: std::iter::Rev<I>, Chain<A, B>, ..."
                                                   (iterator-item (arg 1) name syn))))
                ("Self" (or *self-type* (rust-error syn "`Self` is only available inside an impl or a trait"))))
              (and (not std-path) (alias-type name args syn))
-             (let ((adt (if std-path (gethash name *builtin-types*) (find-type-def name))))
+             (let ((adt (if std-path (library-type-at segs) (find-type-def name))))
                (and adt (applied adt)))
              (and (find-trait name)
                   (rust-error syn "`~A` is a trait, not a type: write `dyn ~:*~A` or `impl ~:*~A`" name))
@@ -934,6 +948,8 @@ or at the head of a path, as in `T::default()`. NIL if it names none."
         ((:struct :enum) (declare-adt-shell item))
         (:trait (declare-trait-shell item))))
     (dolist (item items)
+      (when (eq (car item) :use) (declare-library-use item)))
+    (dolist (item items)
       (when (eq (car item) :type-alias)
         (let ((name (getf (cdr item) :name))
               (params (getf (cdr item) :params))
@@ -966,8 +982,8 @@ or at the head of a path, as in `T::default()`. NIL if it names none."
   (dolist (v *tvs*)
     (unless (tv-ref v)
       (case (tv-kind v)
-        (:int (setf (tv-ref v) :i32))
-        (:float (setf (tv-ref v) :f64)))))
+        (:int (setf (tv-ref v) :i32 (tv-defaulted v) t))
+        (:float (setf (tv-ref v) :f64 (tv-defaulted v) t)))))
   ;; what the bounds of the generic functions used here say about the types;
   ;; then the checks that were waiting for the types (which may ask for more)
   (loop
@@ -1024,7 +1040,7 @@ the fields of what is returned have the types that go with them."
            (let ((full (imported-path owner)))
              (and (cdr full)
                   (member (first full) '("std" "core") :test #'string=)
-                  (gethash (car (last full)) *builtin-types*)))))
+                  (library-type-at full)))))
     (multiple-value-bind (adt variant)
         (let ((n (length segs)))
           (cond ((= n 1)

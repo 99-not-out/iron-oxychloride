@@ -179,6 +179,13 @@ ledger.try_borrow_mut().is_ok()
 let (glimpsed, twice) = (&ledger.borrow(), 2usize);
 ledger.try_borrow_mut().is_ok()
 glimpsed.len() * twice
+use std::sync::Mutex;
+let latch = Mutex::new(vec![3]);
+{ let mut held = latch.lock().unwrap(); held.push(4); panic!("the latch slipped"); }
+latch.is_poisoned()
+latch
+latch.clear_poison();
+latch.lock().unwrap().len()
 let unset: u8;
 :env
 :nonsense

@@ -710,8 +710,9 @@ a built-in type, or by way of #[derive]?"
            ("Error" (and (member (prune ty) '(:parse-int-error :parse-float-error :fmt-error
                                              :strip-prefix-error :io-error :utf8-error
                                              :from-utf8-error :try-from-int-error
-                                             :borrow-error :borrow-mut-error
-                                             (:adt var-error))
+                                             :borrow-error :borrow-mut-error :recv-error
+                                             (:adt var-error) (:adt try-recv-error)
+                                             (:adt recv-timeout-error))
                                  :test #'equal)
                          t))
            (("Read" "BufRead" "Write") (and (member name (io-traits-of ty) :test #'string=) t))

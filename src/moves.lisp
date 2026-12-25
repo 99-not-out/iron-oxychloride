@@ -557,7 +557,8 @@ no telling of."
       (push (list (cond (called
                          "this value implements `FnOnce`, which causes it to be moved when called")
                         ;; (what the library has rustc say of its `Rc`: see USE-OF-GONE)
-                        ((shared-pointer-p (car path)) "consider using `Rc::clone`")
+                        ((shared-pointer-p (car path))
+                         (format nil "consider using `~A::clone`" (shared-pointer-p (car path))))
                         ((eq (type-head ty) :fn)
                          (format nil "move occurs because `~A` is a closure that does not implement ~
                                       the `Copy` trait"
@@ -768,9 +769,12 @@ what was put there is there."
     (and found (not (eq (gone-kind found) :here)) found)))
 
 (defun shared-pointer-p (var)
-  "Is the variable VAR an `Rc`? Of one that is used after it was moved rustc
-says what the library tells it to, in place of its own words."
-  (and (rc-inner (prune (var-type var))) t))
+  "Is the variable VAR an `Rc`, or an `Arc`? => its name, \"Rc\" or \"Arc\".
+Of one that is used after it was moved rustc says what the library tells it
+to, in place of its own words."
+  (let ((ty (prune (var-type var))))
+    (and (rc-inner ty)
+         (if (eq (second ty) 'arc) "Arc" "Rc"))))
 
 (defun use-of-gone (gone path how site &optional parts mark)
   "The code at SITE does HOW with the place PATH, and GONE says that there is
@@ -804,7 +808,8 @@ known by, if it moves what is there."
                                  (partly (and parts (not (equal (cdr (gone-path gone)) '(:deref))))))
                             (values (if (shared-pointer-p (car path))
                                         ;; (the library has rustc say this of its `Rc`)
-                                        "the type `Rc` does not implement `Copy`"
+                                        (format nil "the type `~A` does not implement `Copy`"
+                                                (shared-pointer-p (car path)))
                                         (format nil "~A of ~:[~;partially ~]moved value~@[: `~A`~]"
                                                 noun partly
                                                 (path-string (if parts path (nearest-move-path path)))))

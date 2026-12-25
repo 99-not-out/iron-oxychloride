@@ -1,0 +1,32 @@
+while it is held: 5 letters, Mutex { data: "<locked>", poisoned: false, .. }
+and after: Mutex { data: "flood", poisoned: false, .. }
+a guard shows what it guards: "flood"
+8 pickers came back with 10200
+owners of the tally: 1
+10 coins, 310 in all: [10, 20, 21, 30, 31, 32, 40, 41, 42, 43]
+opened 10 times
+the first is 1
+3 doubled: [2, 4, 6]
+topped up to 15
+had at once: true
+and by another meanwhile: false
+Mutex { data: "<locked>", poisoned: false, .. }
+try_lock failed because the operation would block: "WouldBlock"
+the door is open
+Mutex { data: "ink and paper", poisoned: false, .. }
+ink and paper
+sealed with wax
+the wax seal is broken
+a thread has the lead seal
+the lead seal is broken
+both seals are gone
+the clumsy clerk failed: true
+poisoned: true Mutex { data: [10, 20, 30], poisoned: true, .. }
+poisoned lock: another task failed inside: "Poisoned(..)"
+poisoned lock: another task failed inside; PoisonError { .. }
+put right: [10, 20]
+still poisoned: true [10, 20]
+and now: false [10, 20]
+spilt: true
+in pieces: ["plum", "quince"]
+exit: 0

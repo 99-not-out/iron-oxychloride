@@ -7,3 +7,4 @@
 2026-12-24	ebbae61+	227	253	HashMap and HashSet as Lisp hash tables; Rc, Weak, RefCell and Cell; impl Drop, with values dropped where their owners are done with them
 2026-12-24	c4d5f6e+	228	253	env::var, Duration and Instant, the iterators of std::iter, char ranges, try_from between integers, a width or precision from an argument; arguments and assignments worked out in rustc's order
 2026-12-25	313adf3	229	258	A program that does not print in one order counts, and is compared in any order: one that goes over a HashMap, and four that start threads, which are not there yet
+2026-12-25	313adf3+	233	258	Threads as Lisp threads: spawn, scope and join, Arc, Mutex, RwLock, Condvar, Barrier, channels and atomics; what a thread may not be given is refused as rustc refuses it

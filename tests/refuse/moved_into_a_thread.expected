@@ -1,0 +1,8 @@
+E0382 11:22 borrow of moved value: `cargo`
+E0382 19:21 borrow of moved value: `signal`
+E0382 28:24 borrow of moved value: `flags`
+E0382 37:35 use of moved value: `ledger`
+E0382 50:22 the type `Arc` does not implement `Copy`
+E0382 56:17 use of moved value: `diver`
+E0382 63:5 borrow of moved value: `tx`
+E0382 71:51 borrow of moved value: `rx`

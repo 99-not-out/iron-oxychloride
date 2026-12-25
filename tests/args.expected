@@ -8,4 +8,5 @@ false
 raised to 42
 Some("two words") None
 6
+Some("-o")
 exit: 0

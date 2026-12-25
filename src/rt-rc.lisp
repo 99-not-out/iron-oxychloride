@@ -1,8 +1,11 @@
-;;;; rt-rc.lisp -- Rc and Weak at run time, and what it is to drop a value
+;;;; rt-rc.lisp -- Rc, Arc and Weak at run time, and what it is to drop a value
 ;;;;
 ;;;; An `Rc<T>` is a cell: the value, and how many owners it has. Every clone
 ;;;; is that same cell with one more on its count, so EQ is `Rc::ptr_eq`.
 ;;;; A `Weak<T>` is a pointer to the cell that does not count as an owner.
+;;;; An `Arc<T>` is the same cell. What makes it an Arc is that its owners may
+;;;; be in different threads; so the counts are only ever changed in one step
+;;;; that no other thread can get into the middle of. See COUNT-ADD.
 ;;;;
 ;;;; Lisp frees memory by itself, some time after the last reference is gone.
 ;;;; What Rust promises is more than that: a count that goes down, and a
@@ -30,6 +33,25 @@
 (defstruct (cell-guard (:constructor make-cell-guard (cell)) (:copier nil))
   cell)
 
+;;; A Mutex or an RwLock is a RefCell that waits: whoever asks for what is
+;;; lent out is not turned away with a panic, but kept until it is given
+;;; back. BORROWS means what it does in a RefCell, and the guards are used as
+;;; a RefCell's are. See rt-sync.lisp.
+(defstruct (lock-cell (:include ref-cell) (:constructor make-lock-cell (value)) (:copier nil))
+  (monitor (sb-thread:make-mutex :name "lock") :read-only t) ; had while BORROWS is looked at
+  (given-back (sb-thread:make-waitqueue) :read-only t)       ; where they wait who want it
+  (owner nil)                           ; the thread that has it to write
+  (poisoned nil))                       ; a thread panicked while it had it to write
+
+;;; An error with something in it that goes back to whoever was refused: the
+;;; guard of a poisoned Mutex, or what could not be sent. (DROP-AS, below,
+;;; drops what is in one.)
+(defstruct (held-error (:constructor nil) (:copier nil))
+  value)
+
+;;; A MutexGuard, or one of an RwLock's.
+(defstruct (lock-guard (:include cell-guard) (:constructor make-lock-guard (cell)) (:copier nil)))
+
 (declaim (inline guard-value (setf guard-value)))
 (defun guard-value (guard)
   "What GUARD, a Ref or a RefMut, has borrowed."
@@ -37,9 +59,20 @@
 (defun (setf guard-value) (value guard)
   (setf (ref-cell-value (cell-guard-cell guard)) value))
 
+(defmacro count-add (place delta)
+  "Add DELTA to the count in PLACE, a slot of an RC-CELL, in one step: another
+thread that changes it meanwhile has its change kept, and this one is made
+again. => the new count"
+  (let ((old (gensym "OLD")) (new (gensym "NEW")))
+    `(loop
+       (let* ((,old ,place)
+              (,new (+ ,old ,delta)))
+         (when (eq (sb-ext:cas ,place ,old ,new) ,old)
+           (return ,new))))))
+
 (defun rc-clone (cell)
-  "Rc::clone: one more owner of the same value."
-  (incf (rc-cell-strong cell))
+  "Rc::clone, and Arc::clone: one more owner of the same value."
+  (count-add (rc-cell-strong cell) 1)
   cell)
 
 ;;; For Lisp code that is handed an Rc, with MAKE-RC and DROP-VALUE
@@ -113,12 +146,15 @@ needs dropping), T (X knows: it is a struct, a trait object or a closure), or
   (:map how how)     a HashMap, by key and by value; a HashSet has no values
   (:cell how)        a RefCell or a Cell
   :guard             a Ref or a RefMut
+  (:handle how)      a JoinHandle, to a thread that hands back a value dropped as HOW
+  (:receiver how)    a Receiver, of values that are dropped as HOW
+  (:held how)        an error that holds what could not be sent, or a guard
 What was moved out of a place left the symbol %MOVED there, which nothing is
 done to."
   (cond ((or (null how) (symbolp x)) nil)
         ((eq how t) (drop-value x))
         ((eq how :weak) (let ((cell (weak-ref-cell x)))
-                          (when cell (decf (rc-cell-weak cell)))))
+                          (when cell (count-add (rc-cell-weak cell) -1))))
         ((eq how :guard) (guard-release x))
         (t (let ((part (second how)))
              (ecase (first how)
@@ -133,7 +169,10 @@ done to."
                             (drop-as (err-value x) (third how))))
                (:map (let ((value (third how)))
                        (maphash (lambda (k v) (drop-as k part) (drop-as v value)) x)))
-               (:cell (drop-as (ref-cell-value x) part))))))
+               (:cell (drop-as (ref-cell-value x) part))
+               (:handle (join-handle-release x part))
+               (:receiver (receiver-release x part))
+               (:held (drop-as (held-error-value x) part))))))
   nil)
 
 (defun clone-as (x how)
@@ -184,7 +223,7 @@ fields are. All that is in X is taken to be X's own."
                   (funcall (the function (car entry))))))
     (rc-cell (rc-release x))
     (weak-ref (let ((cell (weak-ref-cell x)))
-                (when cell (decf (rc-cell-weak cell)))))
+                (when cell (count-add (rc-cell-weak cell) -1))))
     (vector (loop for item across x do (drop-value item)))
     (hash-table (let ((set (hash-set-p x))) ; (whose element is key and value: one thing)
                   (maphash (lambda (key value)
@@ -210,13 +249,16 @@ fields are. All that is in X is taken to be X's own."
            (dolist (name (struct-slot-names x))
              (drop-value (slot-value x name)))
            (loop for (reader . how) in plan
-                 do (drop-as (funcall reader x) how))))))
+                 do (drop-as (funcall reader x) how)))))
+    ;; something of the library's that is not just memory: see rt-threads.lisp
+    (structure-object (let ((drop (get (type-of x) 'dropped-by)))
+                        (when drop (funcall (the function drop) x)))))
   nil)
 
 (defun rc-release (cell &optional (how t))
   "An owner of CELL is gone. The last one takes the value with it, which is
 dropped as HOW says."
-  (when (zerop (decf (rc-cell-strong cell)))
+  (when (zerop (count-add (rc-cell-strong cell) -1))
     (drop-as (shiftf (rc-cell-value cell) '%dropped) how))
   nil)
 
@@ -289,25 +331,23 @@ the key it has, and the one it was given goes."
 
 (defun rc-try-unwrap (cell)
   "Rc::try_unwrap => Ok(the value) for the only owner, who is an owner no more."
-  (cond ((= (rc-cell-strong cell) 1)
-         (setf (rc-cell-strong cell) 0)
+  (cond ((eql (sb-ext:cas (rc-cell-strong cell) 1 0) 1)
          (ok (shiftf (rc-cell-value cell) '%dropped)))
         (t (err cell))))
 
 (defun rc-into-inner (cell)
   "Rc::into_inner => Some(the value) for the last owner; any other just goes."
-  (cond ((= (rc-cell-strong cell) 1)
-         (setf (rc-cell-strong cell) 0)
-         (some (shiftf (rc-cell-value cell) '%dropped)))
-        (t (decf (rc-cell-strong cell)) :none)))
+  (if (zerop (count-add (rc-cell-strong cell) -1))
+      (some (shiftf (rc-cell-value cell) '%dropped))
+      :none))
 
 (defun rc-unwrap-or-clone (cell &optional (how t))
   "HOW: how the value is cloned, if it has to be. See CLONE-AS."
-  (cond ((= (rc-cell-strong cell) 1)
-         (setf (rc-cell-strong cell) 0)
+  (cond ((eql (sb-ext:cas (rc-cell-strong cell) 1 0) 1)
          (shiftf (rc-cell-value cell) '%dropped))
-        (t (decf (rc-cell-strong cell))
-           (clone-as (rc-cell-value cell) how))))
+        ;; (cloned while this owner still has it; then this owner goes)
+        (t (prog1 (clone-as (rc-cell-value cell) how)
+             (rc-release cell)))))
 
 (defun rc-inner-mut (cell by-locative)
   "The `&mut T` into CELL."
@@ -326,7 +366,7 @@ own clone, if it was shared, made as HOW says."
   (let ((cell (loc-value place)))
     (cond ((> (rc-cell-strong cell) 1)
            (let ((own (make-rc (clone-as (rc-cell-value cell) how))))
-             (decf (rc-cell-strong cell))
+             (rc-release cell)
              (setf (loc-value place) own
                    cell own)))
           ((plusp (rc-cell-weak cell))
@@ -354,19 +394,24 @@ own clone, if it was shared, made as HOW says."
 ;;; Weak<T>
 
 (defun rc-downgrade (cell)
-  (incf (rc-cell-weak cell))
+  (count-add (rc-cell-weak cell) 1)
   (make-weak-ref cell))
 
 (defun weak-clone (weak)
   (let ((cell (weak-ref-cell weak)))
-    (when cell (incf (rc-cell-weak cell)))
+    (when cell (count-add (rc-cell-weak cell) 1))
     (make-weak-ref cell)))
 
 (defun weak-upgrade (weak)
-  "Weak::upgrade => Some(an Rc), while the value still has an owner."
+  "Weak::upgrade => Some(an Rc), while the value still has an owner. (One
+more owner, unless the last has gone meanwhile: in one step.)"
   (let ((cell (weak-ref-cell weak)))
-    (if (and cell (plusp (rc-cell-strong cell)))
-        (some (rc-clone cell))
+    (if cell
+        (loop
+          (let ((owners (rc-cell-strong cell)))
+            (cond ((not (plusp owners)) (return :none))
+                  ((eq (sb-ext:cas (rc-cell-strong cell) owners (1+ owners)) owners)
+                   (return (some cell))))))
         :none)))
 
 (defun weak-strong-count (weak)
@@ -426,9 +471,9 @@ carry on from: the count of its borrows would be wrong ever after.)"
   "GUARD is dropped, and its borrow is over. (While a cell is lent out to be
 written there is the one guard, so the cell knows which kind this is.)"
   (let ((cell (cell-guard-cell guard)))
-    (if (minusp (ref-cell-borrows cell))
-        (setf (ref-cell-borrows cell) 0)
-        (decf (ref-cell-borrows cell))))
+    (cond ((lock-cell-p cell) (lock-release cell)) ; a Mutex or an RwLock: someone may be waiting
+          ((minusp (ref-cell-borrows cell)) (setf (ref-cell-borrows cell) 0))
+          (t (decf (ref-cell-borrows cell)))))
   nil)
 
 (defun cell-read (cell)
@@ -463,11 +508,21 @@ written there is the one guard, so the cell knows which kind this is.)"
 
 ;;; {} and {:?}
 
-(setf (get 'rc 'shown-as)
-      (lambda (cell type) (values (rc-cell-value cell) (third type))))
+(dolist (kind '(rc arc))
+  (setf (get kind 'shown-as)
+        (lambda (cell type) (values (rc-cell-value cell) (third type)))
+        (get kind 'debug-writer)
+        (lambda (cell type stream indent)
+          (write-debug (rc-cell-value cell) (third type) stream indent))))
+
+(dolist (kind '(weak sync-weak))
+  (setf (get kind 'debug-writer)
+        (lambda (weak type stream indent)
+          (declare (ignore weak type indent))
+          (write-string "(Weak)" stream))))
 
 ;;; a guard shows as what it has borrowed
-(dolist (kind '(cell-ref cell-mut))
+(dolist (kind '(cell-ref cell-mut mutex-guard rw-read-guard rw-write-guard))
   (setf (get kind 'shown-as)
         (lambda (guard type) (values (guard-value guard) (third type)))
         (get kind 'debug-writer)
@@ -483,14 +538,7 @@ written there is the one guard, so the cell knows which kind this is.)"
       (get :borrow-mut-error 'debug-writer)
       (lambda (e stream indent) (declare (ignore e indent)) (write-string "BorrowMutError" stream)))
 
-(setf (get 'rc 'debug-writer)
-      (lambda (cell type stream indent)
-        (write-debug (rc-cell-value cell) (third type) stream indent))
-      (get 'weak 'debug-writer)
-      (lambda (weak type stream indent)
-        (declare (ignore weak type indent))
-        (write-string "(Weak)" stream))
-      (get 'ref-cell 'debug-writer)
+(setf (get 'ref-cell 'debug-writer)
       (lambda (cell type stream indent)
         (write-items stream indent "RefCell" "}"
                      (list (if (minusp (ref-cell-borrows cell))

@@ -1589,6 +1589,410 @@ fn between(low: Unranked, high: Unranked, it: Unranked) -> bool { (low..high).co
        (panic-message (from-the-back))
        "this iterator cannot be taken from the back (it is not double-ended)")
 
+;;; ------------------------------------------------------------------
+;;; A thread is a Lisp thread
+
+(rust:rust "
+use std::io::{self, Write};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+use std::thread::{self, JoinHandle};
+
+static HAILS: AtomicUsize = AtomicUsize::new(0);
+static WATCH_LOG: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+fn pipe_up(from: u32) -> usize {
+    WATCH_LOG.lock().unwrap().push(from);
+    HAILS.fetch_add(1, Ordering::SeqCst) + 1
+}
+fn hails() -> usize { HAILS.load(Ordering::SeqCst) }
+fn watch_log() -> Vec<u32> {
+    let mut all = WATCH_LOG.lock().unwrap().clone();
+    all.sort();
+    all
+}
+
+fn send_ashore(errand: fn() -> i64) -> JoinHandle<i64> { thread::spawn(errand) }
+fn back_aboard(hand: JoinHandle<i64>) -> Result<i64, String> {
+    hand.join().map_err(|_| String::from(\"lost ashore\"))
+}
+fn overboard() -> bool {
+    thread::spawn(|| -> u8 { panic!(\"the mast is down\") }).join().is_err()
+}
+
+fn signal_halyard() -> (Sender<u8>, Receiver<u8>) { mpsc::channel() }
+fn masthead(name: &str, flags: Receiver<u8>) -> JoinHandle<u8> {
+    thread::Builder::new().name(name.to_string()).spawn(move || flags.recv().unwrap()).unwrap()
+}
+fn hoist(halyard: &Sender<u8>, flag: u8) { halyard.send(flag).unwrap(); }
+fn seen(watcher: JoinHandle<u8>) -> u8 { watcher.join().unwrap() }
+
+fn ships_bell(rung: i64) -> Arc<Mutex<i64>> { Arc::new(Mutex::new(rung)) }
+fn ring(bell: &Arc<Mutex<i64>>) -> i64 {
+    let mut rung = bell.lock().unwrap();
+    *rung += 1;
+    *rung
+}
+
+fn muster(hands: u32) {
+    let mut crew = Vec::new();
+    for n in 0..hands {
+        crew.push(thread::spawn(move || println!(\"hand {n} aboard\")));
+    }
+    for hand in crew {
+        hand.join().unwrap();
+    }
+    println!(\"all aboard\");
+}
+
+fn who_goes_there() -> (Option<String>, String) {
+    let me = thread::current();
+    (me.name().map(|name| name.to_string()), format!(\"{:?}\", me.id()))
+}
+fn asleep_until_called() -> u8 {
+    thread::park();
+    1
+}
+fn myself() -> thread::Thread { thread::current() }
+fn rouse(sleeper: &thread::Thread) { sleeper.unpark(); }
+
+fn rung_twice(bell: &Arc<Mutex<i64>>) -> i64 {
+    let first = bell.lock().unwrap();
+    let again = bell.lock().unwrap();
+    *first + *again
+}
+fn log_book() -> RwLock<Vec<u8>> { RwLock::new(vec![3, 9]) }
+fn read_back_too_soon(book: &RwLock<Vec<u8>>) -> usize {
+    let mut entry = book.write().unwrap();
+    entry.push(4);
+    book.read().unwrap().len()
+}
+fn all_hands(hands: u32, hauls: u32) {
+    let mut crew = Vec::new();
+    for hand in 0..hands {
+        crew.push(thread::spawn(move || {
+            for haul in 0..hauls {
+                println!(\"hand {hand} hauls {haul} of {hauls}, and {hand} holds fast\");
+            }
+        }));
+    }
+    for hand in crew {
+        hand.join().unwrap();
+    }
+}
+fn all_hands_groan(hands: u32, times: u32) {
+    let mut crew = Vec::new();
+    for hand in 0..hands {
+        crew.push(thread::spawn(move || {
+            for time in 0..times {
+                eprintln!(\"hand {hand} groans, time {time} of {times}, does hand {hand}\");
+            }
+        }));
+    }
+    for hand in crew {
+        hand.join().unwrap();
+    }
+}
+fn piece_by_piece(look: fn() -> i64) -> i64 {
+    thread::spawn(|| ()).join().unwrap();
+    println!(\"a whole line\");
+    let first = look();
+    let two = String::from(\"the end of one\\nand the start\");
+    print!(\"{two}\");
+    let second = look();
+    println!(\" of another\");
+    let third = look();
+    print!(\"no end to this one\");
+    io::stdout().flush().unwrap();
+    first + second + third + look()
+}
+fn said_and_muttered() {
+    thread::spawn(|| ()).join().unwrap();
+    print!(\"said, \");
+    eprint!(\"and muttered, \");
+    println!(\"and said again\");
+}
+fn half_a_line(then: fn() -> i64) -> i64 {
+    thread::spawn(|| ()).join().unwrap();
+    print!(\"half a line\");
+    then()
+}
+fn in_bytes() {
+    thread::spawn(|| ()).join().unwrap();
+    print!(\"caf\");
+    io::stdout().write_all(&[0xc3, 0xa9, b'!', b'\\n']).unwrap();
+}
+fn orders_ashore() -> Vec<String> {
+    thread::spawn(|| std::env::args().collect::<Vec<String>>()).join().unwrap()
+}
+fn another_end(halyard: &Sender<u8>) -> Sender<u8> { halyard.clone() }
+fn flags_flying(flags: &Receiver<u8>) -> String { format!(\"{:?}\", flags.try_recv()) }
+fn in_hand(bell: &Arc<Mutex<i64>>) -> MutexGuard<'_, i64> { bell.lock().unwrap() }
+fn is_in_hand(bell: &Arc<Mutex<i64>>) -> bool { bell.try_lock().is_err() }
+")
+
+(defun in-a-thread (thunk)
+  "What THUNK returns in a thread of its own, or :STILL-WAITING after ten
+seconds: so that a check of something that must not wait fails, and the run
+does not wait with it."
+  (sb-thread:join-thread (sb-thread:make-thread thunk) :timeout 10 :default :still-waiting))
+
+(defun named-thread (name)
+  "The Lisp thread called NAME that is still running, if there is one."
+  (find-if (lambda (thread)
+             (and (equal (sb-thread:thread-name thread) name)
+                  (sb-thread:thread-alive-p thread)))
+           (sb-thread:list-all-threads)))
+
+(check "Rust is called from eight Lisp threads at once, and its statics are one set for them all"
+       (let ((threads (loop for i below 8
+                            collect (let ((i i))
+                                      (sb-thread:make-thread
+                                       (lambda () (dotimes (k 100) (pipe-up (+ (* i 100) k)))))))))
+         (mapc #'sb-thread:join-thread threads)
+         (list (hails)
+               (equalp (watch-log) (coerce (loop for n below 800 collect n) 'vector))))
+       '(800 t))
+(check "a Lisp function is what a Rust thread runs, and what it returns is what `join` gives"
+       (back-aboard (send-ashore (lambda () (* 6 7))))
+       (rust:ok 42))
+(check "an error of Lisp's ends the thread it is in, as a panic would: whoever joins is told, and it is said where errors are said"
+       (let* ((said (make-string-output-stream))
+              (hand (let ((*error-output* said))
+                      (send-ashore (lambda () (error "the gangway is up"))))))
+         (list (back-aboard hand)
+               (let ((text (get-output-stream-string said)))
+                 (and (search "panicked" text) (search "the gangway is up" text) t))))
+       (list (rust:err "lost ashore") t))
+(check "a panic in a Rust thread is not a condition in the thread that started it"
+       (let* ((said (make-string-output-stream))
+              (lost (let ((*error-output* said)) (overboard))))
+         (list lost (and (search "the mast is down" (get-output-stream-string said)) t)))
+       '(t t))
+(check "a thread that Rust named is a Lisp thread of that name, for as long as it runs"
+       (let* ((halyard (signal-halyard))
+              (watcher (masthead "clrust-interop-lookout" (aref halyard 1)))
+              (there (and (named-thread "clrust-interop-lookout") t)))
+         (hoist (aref halyard 0) 9)
+         (list there
+               (seen watcher)
+               (loop repeat 500
+                     while (named-thread "clrust-interop-lookout")
+                     do (sleep 0.01)
+                     finally (return (and (named-thread "clrust-interop-lookout") t)))))
+       '(t 9 nil))
+(check "an Arc<Mutex<T>> is locked for whichever Lisp thread calls, and an Arc is counted as an Rc is"
+       (let* ((bell (ships-bell 10))
+              (threads (loop repeat 4
+                             collect (sb-thread:make-thread
+                                      (lambda () (dotimes (k 50) (ring bell)))))))
+         (mapc #'sb-thread:join-thread threads)
+         (list (ring bell) (rust:rc-strong-count bell)))
+       '(211 1))
+(check "what a thread prints goes where the code that started it was printing, a whole line at a time"
+       (let ((said (make-string-output-stream)))
+         (let ((*standard-output* said))
+           (muster 4)
+           (finish-output))
+         (let ((text (get-output-stream-string said)))
+           (sort (loop for start = 0 then (1+ end)
+                       for end = (position #\Newline text :start start)
+                       while end
+                       collect (subseq text start end))
+                 #'string<)))
+       '("all aboard" "hand 0 aboard" "hand 1 aboard" "hand 2 aboard" "hand 3 aboard"))
+;;; A stream that takes its time over each piece it is given, and notes
+;;; whether a second thread came in meanwhile.
+(defclass turnstile (sb-gray:fundamental-character-output-stream)
+  ((lock :initform (sb-thread:make-mutex :name "turnstile") :reader turnstile-lock)
+   (pieces :initform '() :accessor turnstile-pieces)
+   (crowded :initform nil :accessor turnstile-crowded)))
+
+(defun through-the-turnstile (stream piece)
+  (if (sb-thread:grab-mutex (turnstile-lock stream) :waitp nil)
+      (unwind-protect (progn (sleep 0.0005) (push piece (turnstile-pieces stream)))
+        (sb-thread:release-mutex (turnstile-lock stream)))
+      (setf (turnstile-crowded stream) t)))
+
+(defmethod sb-gray:stream-write-char ((stream turnstile) character)
+  (through-the-turnstile stream (string character))
+  character)
+
+(defmethod sb-gray:stream-write-string ((stream turnstile) string &optional (start 0) end)
+  (through-the-turnstile stream (subseq string start end))
+  string)
+
+(check "threads that print at once reach the Lisp's stream one at a time, and a whole line at a time"
+       (let ((said (make-instance 'turnstile)))
+         (let ((*standard-output* said))
+           (all-hands 8 40)
+           (finish-output))
+         (list (turnstile-crowded said)
+               (every (lambda (piece) (char= (char piece (1- (length piece))) #\Newline))
+                      (turnstile-pieces said))
+               (equal (sort (loop for piece in (turnstile-pieces said)
+                                  append (loop for start = 0 then (1+ end)
+                                               for end = (position #\Newline piece :start start)
+                                               while end
+                                               collect (subseq piece start end)))
+                            #'string<)
+                      (sort (loop for hand below 8
+                                  append (loop for haul below 40
+                                               collect (format nil "hand ~D hauls ~D of 40, and ~D holds fast"
+                                                               hand haul hand)))
+                            #'string<))))
+       '(nil t t))
+(check "what the threads say on standard error comes the same way"
+       (let ((said (make-instance 'turnstile)))
+         (let ((*error-output* said))
+           (all-hands-groan 8 40)
+           (finish-output *error-output*))
+         (list (turnstile-crowded said)
+               (every (lambda (piece) (char= (char piece (1- (length piece))) #\Newline))
+                      (turnstile-pieces said))
+               (length (turnstile-pieces said))))
+       '(nil t 320))
+(check "a line is the Lisp stream's when it ends, the rest of what was printed with it stays, and a flush hands that over"
+       (let ((seen '()))
+         (with-output-to-string (*standard-output*)
+           (let ((out *standard-output*))
+             (piece-by-piece (lambda () (push (get-output-stream-string out) seen) 0))))
+         (reverse seen))
+       '("a whole line
+" "the end of one
+" "and the start of another
+" "no end to this one"))
+(check "where standard output and standard error are one stream, what is printed to them stays in order"
+       (with-output-to-string (both)
+         (let ((*standard-output* both) (*error-output* both))
+           (said-and-muttered)))
+       "said, and muttered, and said again
+")
+(check "a line that Rust left unfinished is a line that Lisp's FRESH-LINE ends"
+       (with-output-to-string (*standard-output*)
+         (half-a-line (lambda () (format t "~&and the rest~%") 0)))
+       "half a line
+and the rest
+")
+(check "bytes that a thread writes to a Lisp stream of characters come after what it printed, as text"
+       (with-output-to-string (*standard-output*)
+         (in-bytes))
+       (format nil "caf~C!~%" (code-char 233)))
+(check "a Sender that Lisp drops twice has gone once"
+       (let* ((ends (signal-halyard))
+              (first (aref ends 0))
+              (second (another-end first)))
+         (rust:drop-value first)
+         (rust:drop-value first)
+         (prog1 (list (flags-flying (aref ends 1))
+                      (progn (hoist second 7) (flags-flying (aref ends 1))))
+           (rust:drop-value second)))
+       '("Err(Empty)" "Ok(7)"))
+(check "a JoinHandle that Lisp drops leaves the thread to finish by itself"
+       (let* ((gate (sb-thread:make-semaphore))
+              (done (sb-thread:make-semaphore))
+              (hand (send-ashore (lambda ()
+                                   (sb-thread:wait-on-semaphore gate)
+                                   (sb-thread:signal-semaphore done)
+                                   0))))
+         (rust:drop-value hand)
+         (sb-thread:signal-semaphore gate)
+         (and (sb-thread:wait-on-semaphore done :timeout 10) t))
+       t)
+(check "the thread that the Lisp started in is `main`, to Rust"
+       (who-goes-there)
+       (vector (rust:some "main") "ThreadId(1)"))
+(check "a Lisp function that a thread runs is in the package of whoever started the thread"
+       (let ((*package* (find-package :clrust-interop-test)))
+         (back-aboard (send-ashore (lambda ()
+                                     (if (eq *package* (find-package :clrust-interop-test)) 1 0)))))
+       (rust:ok 1))
+(check "a thread that Rust starts has the arguments that its starter had"
+       (let ((rust:*args* '("prog" "from" "the starter")))
+         (orders-ashore))
+       #("prog" "from" "the starter"))
+(check "and it reads where whoever started the thread was reading"
+       (with-input-from-string (*standard-input* "four score")
+         (back-aboard (send-ashore (lambda () (length (read-line))))))
+       (rust:ok 10))
+(check "a Lisp thread that calls Rust is a thread to Rust too: it has its Lisp name, and a number of its own"
+       (flet ((asked (name)
+                (sb-thread:join-thread
+                 (sb-thread:make-thread (lambda () (list (who-goes-there) (who-goes-there)))
+                                        :name name))))
+         (let ((bosun (asked "bosun")) (cook (asked "cook")))
+           (list (aref (first bosun) 0)
+                 (aref (first cook) 0)
+                 ;; the same thread is the same thread each time it asks
+                 (equal (aref (first bosun) 1) (aref (second bosun) 1))
+                 (equal (aref (first bosun) 1) (aref (first cook) 1)))))
+       (list (rust:some "bosun") (rust:some "cook") t nil))
+(check "so one that parks is woken when it is unparked, and not when another is"
+       (let* ((selves (make-array 2 :initial-element nil))
+              (parked (sb-thread:make-semaphore))
+              (sleepers (loop for i below 2
+                              collect (let ((i i))
+                                        (sb-thread:make-thread
+                                         (lambda ()
+                                           (setf (aref selves i) (myself))
+                                           (sb-thread:signal-semaphore parked)
+                                           (asleep-until-called))
+                                         :name (format nil "sleeper ~D" i))))))
+         (sb-thread:wait-on-semaphore parked :n 2 :timeout 10)
+         (rouse (aref selves 1))
+         (list (sb-thread:join-thread (second sleepers) :timeout 10 :default :asleep)
+               (progn (sleep 0.1) (sb-thread:thread-alive-p (first sleepers)))
+               (progn (rouse (aref selves 0))
+                      (sb-thread:join-thread (first sleepers) :timeout 10 :default :asleep))))
+       '(1 t 1))
+(check "the `main` of a program is the thread called main, whichever Lisp thread runs it"
+       (let ((package (make-package "CLRUST-INTEROP-MAIN" :use '()))
+             (said (make-string-output-stream)))
+         (rust:eval "fn main() {
+                         let me = std::thread::current();
+                         println!(\"{:?} {:?}\", me.name(), me.id());
+                     }"
+                    :package package)
+         (sb-thread:join-thread
+          (sb-thread:make-thread (lambda ()
+                                   (let ((*standard-output* said))
+                                     (clrust::call-main package)))
+                                 :name "galley"))
+         (get-output-stream-string said))
+       (format nil "Some(\"main\") ThreadId(1)~%"))
+(check "a thread that locks a Mutex which it holds already panics: it does not wait for itself"
+       (let ((bell (ships-bell 1)))
+         (list (in-a-thread (lambda () (panic-message (rung-twice bell))))
+               ;; The guard it did get was dropped on the way out. And Lisp
+               ;; handled the panic, so no thread of Rust's ended: the lock
+               ;; is free, and not poisoned.
+               (is-in-hand bell)))
+       '("this thread has the lock already, and would wait for itself for ever" nil))
+(check "nor does one that asks to read an RwLock which it holds to write"
+       (let ((book (log-book)))
+         (list (in-a-thread (lambda () (panic-message (read-back-too-soon book))))
+               (rust:ref-cell-value book)))
+       (list "this thread has the lock already, and would wait for itself for ever"
+             (coerce '(3 9 4) 'vector)))
+(check "a guard that Rust returns to Lisp holds the lock until Lisp drops it"
+       (let* ((bell (ships-bell 7))
+              (guard (in-hand bell)))
+         (list (is-in-hand bell)
+               ;; another thread cannot have it meanwhile
+               (in-a-thread (lambda () (is-in-hand bell)))
+               (progn (rust:drop-value guard) (is-in-hand bell))
+               (ring bell)))
+       '(t t nil 8))
+(check "what a Mutex holds is there for Lisp to read, and so is what an Arc points at"
+       (let ((bell (ships-bell 12)))
+         (list (rust:ref-cell-value (rust:rc-value bell))
+               (typep (rust:rc-value bell) 'clrust::lock-cell)))
+       '(12 t))
+
+;;; ------------------------------------------------------------------
+;;; (This one is the last: from here on `list` is Rust's, in this package.)
+
 (check "a Rust fn does not clobber the Lisp function of the same name"
        (progn (handler-bind ((warning #'muffle-warning))
                 (let ((*error-output* (make-broadcast-stream)))

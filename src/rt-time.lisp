@@ -169,5 +169,6 @@ goes to the left unless the spec says otherwise."
 
 (defun thread-sleep (d)
   "std::thread::sleep"
+  (yield-output)
   (sleep (/ d +nanos-per-sec+))
   nil)

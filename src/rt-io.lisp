@@ -631,6 +631,9 @@ writing: what *STANDARD-INPUT* is a synonym for, say."
 (defun stream-flavor (stream)
   "What the settled Lisp stream STREAM deals in: :BOTH, :CHARS or :BYTES."
   (cond ((and (typep stream 'sb-sys:fd-stream) (sb-impl::fd-stream-bivalent-p stream)) :both)
+        ;; (what the threads of a program all print to: see rt-output.lisp)
+        ((typep stream 'shared-output)
+         (stream-flavor (settled-stream (shared-output-target stream) nil)))
         ((subtypep (stream-element-type stream) 'character) :chars)
         (t :bytes)))
 

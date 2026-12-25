@@ -1,0 +1,50 @@
+first: 30
+then: Ok(10) Ok(40)
+after that: Err(RecvError)
+which is to say: receiving on a closed channel
+word: arriving
+word: tuesday
+(2 words)
+word: send
+word: money
+(2 words)
+stop
+20 messages, each sender's in order: true; [55, 55, 55, 55]
+Err(Empty)
+Ok(7), and the rest come to 17
+nothing yet
+nobody is left to send
+receiving on an empty channel / receiving on a closed channel
+false
+["ebb", "flow"] and then None
+Err(Timeout)
+Ok("at last")
+they hung up
+timed out waiting on channel / channel is empty and sending half is closed
+Err(SendError { .. }) true
+sending on a closed channel
+Ok(42)
+and then: receiving on a closed channel
+packed [1, 2, 3, 4, 5, 6]
+Ok(()) Err(TrySendError::Full(..))
+Ok("first")
+Err(TrySendError::Disconnected(..))
+sending on a closed channel
+SyncSender { .. } into Receiver { .. }, Sender { .. } into Receiver { .. }
+sending on a full channel: TrySendError::Full(..)
+the baton given
+it came back: true
+the unwanted parcel is thrown away
+the giver has gone home
+let go before it was taken? false
+the second baton, and then: let go
+to nobody: Err(TrySendError::Full(..))
+taken: the baton, and it was offered at least once: true
+squares: [4, 25, 81]
+opened the first parcel
+the second parcel is thrown away
+the office has shut
+the first parcel is thrown away
+the third parcel is thrown away
+the third was refused: true
+exit: 0

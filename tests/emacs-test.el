@@ -252,6 +252,46 @@
                                    "ring<u8>.push" "ring<usize>.push")))))
 (with-current-buffer (slime-output-buffer) (slime-repl-kill-input))
 
+;; threads: a Rust thread is a Lisp thread, and SLIME lists it
+(find-file (expand-file-name "examples/crew.rs" clrust-home))
+(clrust-test-command "C-c C-k compiles a file with threads"
+    "crew.rs: [0-9]+ definitions compiled into RUST-USER"
+  (clrust-compile-buffer))
+(clrust-test-command "C-c C-r runs its main" "main returned"
+  (clrust-run-main))
+(clrust-test-wait "what the threads printed, in the REPL"
+                  (lambda ()
+                    (with-current-buffer (slime-output-buffer)
+                      (let ((text (buffer-string)))
+                        (and (string-match-p "7 lifts by 3 cranes, 7 in all" text)
+                             (string-match-p "the watch heard 2 reports" text)
+                             (string-match-p "and this is Some(\"main\")" text))))))
+(princ "ok   what the threads print arrives in the REPL\n")
+(clrust-test-check "and so does the panic of one of them, which is no business of the debugger's"
+                   (and (with-current-buffer (slime-output-buffer)
+                          (string-match-p "the sling gave way" (buffer-string)))
+                        (not (cl-find-if (lambda (b) (string-prefix-p "*sldb" (buffer-name b)))
+                                         (buffer-list)))))
+(slime-eval '(cl:progn (cl:defparameter rust-user::*watch* (rust-user::watch.keep "night watch"))
+                       t))
+(clrust-test-check "a Rust thread is in SLIME's list of threads, under its name"
+                   (cl-find "night watch" (cdr (slime-eval '(swank:list-threads)))
+                            :key #'cadr :test #'equal))
+(slime-eval '(swank:quit-thread-browser))
+(clrust-test-check "Lisp tells it something and stands it down: (watch.stand-down *watch*) => 1"
+                   (progn (slime-eval '(rust-user::watch.report rust-user::*watch*
+                                                                "a light to the north"))
+                          (equal (slime-eval '(rust-user::watch.stand-down rust-user::*watch*)) 1)))
+(clrust-test-check "Rust runs in a thread that Lisp made: (unload (vector \"tea\" \"tin\") 2)"
+                   (equal (slime-eval '(cl:coerce
+                                        (cl:aref (sb-thread:join-thread
+                                                  (sb-thread:make-thread
+                                                   (cl:lambda ()
+                                                     (rust-user::unload (cl:vector "tea" "tin") 2))))
+                                                 0)
+                                        'cl:list))
+                          '("tea" "tin")))
+
 ;; a compile error: reported, and the cursor put on it
 (with-temp-buffer
   (insert "fn fine() -> i32 { 1 }\n\nfn broken(a: i32) -> i32 {\n    a + nothing\n}\n")

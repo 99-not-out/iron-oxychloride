@@ -1,0 +1,26 @@
+read twice at once: 12 12
+and written meanwhile? false
+RwLock { data: 12, poisoned: false, .. }
+and two more that only tried: true true
+while it is written: read? false RwLock { data: <locked>, poisoned: false, .. }
+RwLock { data: 15, poisoned: false, .. } 15
+doubled: 30
+[55, 54, 50] of [1, 4, 9, 16, 25]
+true false
+true true
+poisoned, but it says: shoal and wreck
+[1, 2]
+the pupil reads 2
+2 was read, and now it says 3
+the keeper opens the gate
+through the gate: true
+shut again: true
+nobody rang: true false
+["ping0", "ping1", "ping2"] ["pong0", "pong1", "pong2"]
+6 strokes
+all three heard the whistle: [0, 2, 4]
+Condvar { .. }, Barrier { .. }, BarrierWaitResult { is_leader: true }
+WaitTimeoutResult(true)
+4 got away, 1 led them, 4 came home
+three starts, and 3 led
+exit: 0

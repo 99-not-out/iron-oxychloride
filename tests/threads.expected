@@ -1,0 +1,30 @@
+the helper wedges the clay
+wedged 7 times
+3 lumps, 8 in all
+kiln 0: [1, 11]
+kiln 1: [11, 21]
+kiln 2: [21, 31]
+kiln 3: [31, 41]
+the stoker is at work
+stoked to 42
+dipped in celadon
+the sweeper sweeps
+swept: ()
+firing the old kiln a last time
+the old kiln goes cold
+the last firing is over
+firing the new kiln for the first time
+the new kiln is still warm
+from the inner, by the outer: 43
+the clumsy one was not heard from again
+the careful one: true
+quick is finished: true
+and made 1
+this is Some("main")
+that was None
+the handle says Some("glazer")
+and the thread itself Some("GLAZER")
+the same thread: true false
+the pottery closes
+the new kiln goes cold
+exit: 0

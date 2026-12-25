@@ -779,13 +779,21 @@ is :next, a position, or a name; AT is where in STRING a name is written."
             do (check-pattern pat ty))
       (check-expr (getf plist :body) *fn-ret*)
       (finish-inference)
-      (check-moves (getf plist :body))
-      (check-borrows (getf plist :body)
-                     :params (parameter-variables item (getf plist :params))
-                     :ret (fsig-ret sig)
-                     :ret-syn (getf plist :ret)
-                     :opaque (let ((syn (getf plist :ret)))
-                               (and syn (eq (car syn) :t-dyn) (third syn) t))))))
+      ;; (what was wrong with the program before this body was gone over; and
+      ;; that, with what is wrong with the body's moves)
+      (let ((before (and (consp *move-errors*) (car *move-errors*))))
+        (check-moves (getf plist :body))
+        (let ((moved (and (consp *move-errors*) (car *move-errors*))))
+          (when (and (check-borrows (getf plist :body)
+                                    :params (parameter-variables item (getf plist :params))
+                                    :ret (fsig-ret sig)
+                                    :ret-syn (getf plist :ret)
+                                    :opaque (let ((syn (getf plist :ret)))
+                                              (and syn (eq (car syn) :t-dyn) (third syn) t)))
+                     (consp *move-errors*))
+            ;; the body's types are wrong: rustc does not go on to its moves
+            (setf (car *move-errors*)
+                  (append (ldiff (car *move-errors*) moved) before))))))))
 
 (defun check-global (gvar &optional self-type)
   (with-inference
