@@ -1170,7 +1170,7 @@ Everything Lisp does to Rust values is unchecked: Lisp can put a string in a
 ## Tests
 
 ```sh
-tests/run.sh           # 164 checks
+tests/run.sh           # 165 checks
 tests/run.sh --rustc   # first regenerate the expected output with rustc
 tests/emacs.sh         # 41 checks through a real SLIME session, in batch
 ```
@@ -1200,20 +1200,35 @@ and drops, durations and the environment, and what `rust:*cfg*` and
 `rust:*args*` decide.
 `tests/repl.in` is a transcript of the prompt. `tests/compiled.lisp` is Rust
 inside a Lisp file, which is compiled to a fasl in one Lisp and loaded into
-another.
+another. `conformance/test_run.py` checks the scorer below: how it tells that
+a program prints in no one order, and how it compares what such a program
+printed. It is run where there is a python3.
 
 ## Conformance
 
-<!-- conformance -->Rust by Example: 228 of 253 programs run identically (90%)<!-- /conformance -->.
+<!-- conformance -->Rust by Example: 229 of 258 programs run identically (89%)<!-- /conformance -->.
 
 ```sh
 conformance/run.py          # score the whole book, rewrite conformance/README.md
 conformance/run.py trait/   # run one part of it and show what went wrong
+conformance/test_run.py     # check the scorer itself
 ```
 
 Every Rust code block of [Rust by Example](https://github.com/rust-lang/rust-by-example)
 that rustc compiles into a repeatable program is run through clrust as well,
 and passes if the output, exit status and panic message are the same.
+
+Repeatable is what rustc shows it to be: each program is run eight times. One
+that prints the same things in another order each time counts as well, since
+that order is no part of its answer: a program that goes over a `HashMap`
+prints what is in it as it comes, and one that starts threads prints as they
+get to it. Such a program passes when clrust prints the same lines in any
+order. Where rustc's own runs differ inside a line too, in the order of the
+items of a list, a set or a map, those may come in any order as well. A
+program that starts threads is taken to be of this kind whatever its eight
+runs did, since all of them alike would only be luck. The four that do start
+threads count against the score until there are threads here.
+
 [conformance/README.md](conformance/README.md) has the score by chapter, what
 stops each failing program, and the history of the score. It also says how
 many of the programs print nothing. Away from x86-64, as here, those include

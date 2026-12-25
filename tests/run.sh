@@ -25,6 +25,10 @@
 # 4. tests/repl.in is fed to the rust> prompt and compared with tests/repl.expected.
 # 5. tests/compiled.lisp, Rust inside a Lisp file, is compiled to a fasl in one
 #    Lisp and loaded into another, which runs the checks at the end of the file.
+# 6. conformance/test_run.py checks the scorer of conformance/run.py: how it tells
+#    that a program prints in no one order, and how it compares what such a
+#    program printed. It needs python3, as the scorer does, and is left out
+#    where there is none.
 #
 # The Emacs side has its own script, tests/emacs.sh.
 
@@ -175,6 +179,17 @@ if [ -z "$only" ]; then
     echo "FAIL compiled"
     cat "$tmp/compiled.build" "$tmp/compiled.out" 2> /dev/null | grep -v "^;" | head -40
     fail=$((fail + 1))
+  fi
+
+  if command -v python3 > /dev/null 2>&1; then
+    if python3 "$here/conformance/test_run.py" > "$tmp/scorer.out" 2>&1; then
+      echo "ok   scorer ($(sed -n 's/^Ran \([0-9]*\) tests.*/\1/p' "$tmp/scorer.out") checks)"
+      pass=$((pass + 1))
+    else
+      echo "FAIL scorer"; head -40 "$tmp/scorer.out"; fail=$((fail + 1))
+    fi
+  else
+    echo "skip scorer (there is no python3)"
   fi
 fi
 

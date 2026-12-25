@@ -1,5 +1,5 @@
 # Rust by Example at dcc14f9, against rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew). Written by conformance/run.py.
-# pass: identical under clrust. fail: not. skip: Rust itself gives no one answer.
+# pass: the same under clrust, in any order where it says so. fail: not. skip: Rust itself gives no one answer.
 attribute#1	pass	
 attribute#2	pass	
 attribute#3	skip	rustc does not compile it
@@ -202,9 +202,9 @@ scope/move/mut#1	pass
 scope/move/partial_move#1	pass	
 scope/raii#1	pass	
 scope/raii#2	pass	
-std/arc#1	skip	starts threads, so the order of what it prints is not fixed
+std/arc#1	fail	error: cannot find function `Arc::new` in this scope
 std/box#1	pass	
-std/hash#1	skip	prints something different each time
+std/hash#1	pass	its lines in any order
 std/hash/alt_key_types#1	pass	
 std/hash/hashset#1	pass	
 std/option#1	pass	
@@ -219,7 +219,7 @@ std/str#4	pass
 std/vec#1	pass	
 std_misc/arg#1	fail	prints something different
 std_misc/arg/matching#1	pass	
-std_misc/channels#1	skip	starts threads, so the order of what it prints is not fixed
+std_misc/channels#1	fail	error: cannot find type `Sender` in this scope
 std_misc/ffi#1	fail	error: only `extern "Lisp"` blocks are supported (there is no C here, only Lisp)
 std_misc/file/create#1	pass	
 std_misc/file/open#1	pass	
@@ -232,8 +232,8 @@ std_misc/path#1	pass
 std_misc/process#1	fail	error: cannot find function `Command::new` in this scope
 std_misc/process/pipe#1	fail	error: cannot find function `Command::new` in this scope
 std_misc/process/wait#1	fail	error: cannot find function `Command::new` in this scope
-std_misc/threads#1	skip	starts threads, so the order of what it prints is not fixed
-std_misc/threads/testcase_mapreduce#1	skip	starts threads, so the order of what it prints is not fixed
+std_misc/threads#1	fail	error: cannot find function `thread::spawn` in this scope
+std_misc/threads/testcase_mapreduce#1	fail	error: cannot find function `thread::spawn` in this scope
 testing/dev_dependencies#1	pass	
 testing/doc_testing#1	skip	rustc does not compile it
 testing/doc_testing#2	skip	rustc does not compile it
