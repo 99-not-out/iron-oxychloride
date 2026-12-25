@@ -3,7 +3,8 @@
 #
 #   tests/run.sh            run everything
 #   tests/run.sh --rustc    first regenerate the .expected files with rustc
-#   tests/run.sh NAME       run one of the Rust programs (tests/NAME.rs, or examples/NAME.rs)
+#   tests/run.sh NAME       run one of the Rust programs (tests/NAME.rs, examples/NAME.rs
+#                           or tests/refuse/NAME.rs)
 #
 # 1. Every tests/*.rs, and examples/demo.rs, solids.rs and ring.rs, is run through clrust and
 #    compared with what the same program prints when real Rust compiles it. A .expected
@@ -13,10 +14,16 @@
 #    file what it reads from standard input. A program whose first line is
 #    `// edition:2015` is compiled as that edition of Rust. Each program runs
 #    in an empty directory of its own, so the files it makes are its alone.
-# 2. tests/interop.lisp checks what rustc cannot: calls between Lisp and Rust,
+# 2. Every tests/refuse/*.rs is a program that Rust will not compile. Its .expected
+#    file has a line for each error rustc reports: the error's code, the line and
+#    column of the program it points at, and what it says. clrust has to refuse
+#    the program with the same errors, at the same places. Where there is a .said
+#    file as well, it has every word that clrust is to print of them: the notes
+#    under each error are clrust's own, and rustc has no say in them.
+# 3. tests/interop.lisp checks what rustc cannot: calls between Lisp and Rust,
 #    restarts, macros, redefinition.
-# 3. tests/repl.in is fed to the rust> prompt and compared with tests/repl.expected.
-# 4. tests/compiled.lisp, Rust inside a Lisp file, is compiled to a fasl in one
+# 4. tests/repl.in is fed to the rust> prompt and compared with tests/repl.expected.
+# 5. tests/compiled.lisp, Rust inside a Lisp file, is compiled to a fasl in one
 #    Lisp and loaded into another, which runs the checks at the end of the file.
 #
 # The Emacs side has its own script, tests/emacs.sh.
@@ -34,15 +41,31 @@ same_panic() {
   done < "$1"
 }
 
+# the errors in what a compiler printed, one to a line: "E0382 12:20 borrow of moved value: `x`"
+verdicts() {
+  awk '/^error(\[E[0-9]+\])?: / {
+         code = "E----"
+         if (match($0, /\[E[0-9]+\]/)) code = substr($0, RSTART + 1, RLENGTH - 2)
+         sub(/^error(\[E[0-9]+\])?: /, ""); said = $0; open = 1; next
+       }
+       /^ *--> / && open { n = split($NF, part, ":"); print code, part[n - 1] ":" part[n], said; open = 0 }' "$1" |
+    sort -t: -k1.7,1n -k2,2n -k1,1
+}
+
 regenerate=
 if [ "$1" = "--rustc" ]; then regenerate=1; shift; fi
 
 only="$1"
+refused=
 if [ -n "$only" ]; then
   sources="$here/tests/$only.rs"
   [ -f "$sources" ] || sources="$here/examples/$only.rs"
+  if [ ! -f "$sources" ] && [ -f "$here/tests/refuse/$only.rs" ]; then
+    sources=; refused="$here/tests/refuse/$only.rs"
+  fi
 else
   sources="$(ls "$here"/tests/*.rs) $here/examples/demo.rs $here/examples/solids.rs $here/examples/ring.rs"
+  refused="$(ls "$here"/tests/refuse/*.rs 2> /dev/null)"
 fi
 
 for src in $sources; do
@@ -83,6 +106,33 @@ for src in $sources; do
     fail=$((fail + 1))
   else
     echo "ok   $name"; pass=$((pass + 1))
+  fi
+done
+
+for src in $refused; do
+  name="$(basename "$src" .rs)"
+  if [ -n "$regenerate" ]; then
+    edition="$(sed -n '1s|^// edition:||p' "$src")"
+    if rustc --edition "${edition:-2021}" -A warnings -o "$tmp/$name" "$src" 2> "$tmp/$name.rustc"; then
+      echo "rustc accepts refuse/$name.rs"; fail=$((fail + 1))
+      continue
+    fi
+    verdicts "$tmp/$name.rustc" > "$here/tests/refuse/$name.expected"
+  fi
+  [ -f "$here/tests/refuse/$name.expected" ] || { echo "SKIP refuse/$name (no .expected)"; continue; }
+  if "$here/bin/clrust" expand "$src" > /dev/null 2> "$tmp/$name.err" < /dev/null; then
+    echo "FAIL refuse/$name (clrust accepts it)"; fail=$((fail + 1))
+    continue
+  fi
+  verdicts "$tmp/$name.err" > "$tmp/$name.verdicts"
+  if ! diff -u "$here/tests/refuse/$name.expected" "$tmp/$name.verdicts" > "$tmp/$name.diff"; then
+    echo "FAIL refuse/$name"; head -40 "$tmp/$name.diff"; fail=$((fail + 1))
+  elif [ -f "$here/tests/refuse/$name.said" ] &&
+       ! grep -v "^clrust: building the compiler image" "$tmp/$name.err" |
+         diff -u "$here/tests/refuse/$name.said" - > "$tmp/$name.diff"; then
+    echo "FAIL refuse/$name (what is said of the errors)"; head -40 "$tmp/$name.diff"; fail=$((fail + 1))
+  else
+    echo "ok   refuse/$name"; pass=$((pass + 1))
   fi
 done
 

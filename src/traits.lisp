@@ -104,6 +104,8 @@ default method compiled for three impls is three trees."
       (let ((copy (cons (copy-ast (car node)) (copy-ast (cdr node)))))
         (multiple-value-bind (loc found) (gethash node *locs*)
           (when found (setf (gethash copy *locs*) loc)))
+        (when (gethash node *parenthesized*)
+          (setf (gethash copy *parenthesized*) t))
         copy)
       node))
 
@@ -424,7 +426,7 @@ here (the item then says which template it comes from)."
                  (:array (format nil "ARRAY<~A*~D>" (type-key-name (second ty)) (third ty)))
                  (:result (of "RESULT" (second ty) (third ty)))
                  (:tuple (apply #'of "TUPLE" (cdr ty)))
-                 (:box (type-key-name (second ty)))
+                 (:box (of "BOX" (second ty)))
                  (:ref (format nil "&~A" (type-key-name (third ty))))
                  (t (string-upcase (remove #\Space (type-string ty))))))))))
 
@@ -702,6 +704,7 @@ a built-in type, or by way of #[derive]?"
            ("Error" (and (member (prune ty) '(:parse-int-error :parse-float-error :fmt-error
                                              :strip-prefix-error :io-error :utf8-error
                                              :from-utf8-error :try-from-int-error
+                                             :borrow-error :borrow-mut-error
                                              (:adt var-error))
                                  :test #'equal)
                          t))
@@ -1363,12 +1366,14 @@ and the trait."
 (defmacro compiles-p (&body body)
   "Run BODY, which type-checks something that is allowed not to. True if it
 did; otherwise nothing it settled stays settled, and nothing is reported."
-  `(let ((*trail* (list nil)) (*warnings* nil) (done nil))
+  `(let ((*trail* (list nil)) (*warnings* nil) (done nil) (found (list nil)))
      (unwind-protect
-          (setf done (handler-case (progn ,@body t)
+          (setf done (handler-case (let ((*move-errors* found)) ,@body t)
                        (rust-compile-error () nil)))
        (unless done
          (dolist (v (car *trail*)) (setf (tv-ref v) nil))))
+     ;; what checks, and uses a value it has moved, is wrong all the same
+     (when done (keep-move-errors (car found)))
      done))
 
 (defun check-work (work)

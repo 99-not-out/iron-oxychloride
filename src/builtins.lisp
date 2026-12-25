@@ -376,11 +376,14 @@ dividing by zero gives NaN rather than an error."
                               `(to-string (map 'string #'char-ascii-downcase ,s))))
       (("make_ascii_uppercase" "make_ascii_lowercase") ; the text itself is changed
        (builtin :mut nil :unit (s)
-         `(progn (map-into ,s #',(if (string= name "make_ascii_uppercase")
-                                     'char-ascii-upcase
-                                     'char-ascii-downcase)
-                           ,s)
-                 nil)))
+         ;; (which is come by once: it may be popped off a Vec, or borrowed
+         ;; from a RefCell)
+         `(let ((s ,s))
+            (map-into s #',(if (string= name "make_ascii_uppercase")
+                               'char-ascii-upcase
+                               'char-ascii-downcase)
+                      s)
+            nil)))
       ("eq_ignore_ascii_case" (builtin :ref (list (str-ref)) :bool (a b)
                                 `(string= (map 'string #'char-ascii-upcase ,a)
                                           (map 'string #'char-ascii-upcase ,b))))
@@ -899,7 +902,7 @@ form that collects it. NIL if such items do not collect into that."
     (or (numeric-type-p ty)
         (member ty '(:bool :char :str :string :parse-int-error :parse-float-error :fmt-error
                      :path-display :strip-prefix-error :io-error :utf8-error :from-utf8-error
-                     :try-from-int-error))
+                     :try-from-int-error :borrow-error :borrow-mut-error))
         (member ty '((:adt error-kind) (:adt var-error)) :test #'equal) ; io::ErrorKind, env::VarError
         ;; char::to_uppercase() gives an iterator that can also be printed
         (char-iter-type-p ty)
@@ -1022,6 +1025,8 @@ form that collects it. NIL if such items do not collect into that."
                        (weak (weak-method ty name))
                        (ref-cell (ref-cell-method ty name))
                        (cell (cell-method ty name))
+                       ;; (a guard: what it has borrowed answers, the next step along)
+                       ((cell-ref cell-mut) nil)
                        (t (std-generic-method ty name))))
                (:ref (or (slice-reader-method ty name) ; `impl Read for &[u8]`
                          (shared-handle-method ty name)))

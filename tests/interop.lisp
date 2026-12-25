@@ -1221,6 +1221,300 @@ fn lent(step: u32) -> String {
 impl Drop for Tide { fn drop(&mut self) {} }")
        "error: `impl Drop` for an enum with a variant that has no fields is not supported: such a variant is a Lisp keyword, which does not know what enum it belongs to")
 
+(check "Rust that begins part way down a file is refused by the lines of the file, and so is what is said under the error"
+       (handler-case
+           (progn (rust:eval "fn stow(_chart: String) {}
+fn stowed_twice() {
+    let chart = String::from(\"soundings\");
+    stow(chart);
+    stow(chart);
+}"
+                             :package :clrust-interop-test :line 40)
+                  :compiled)
+         (rust:rust-compile-error (e)
+           (let ((text (princ-to-string e)))
+             (list (subseq text 0 (position #\Newline text))
+                   ;; the lines in the margin, from the top
+                   (with-input-from-string (in text)
+                     (loop for line = (read-line in nil)
+                           while line
+                           for n = (parse-integer line :junk-allowed t)
+                           when (and n (search " | " line)) collect n))))))
+       '("error[E0382]: use of moved value: `chart`" (44 43)))
+
+;;; ------------------------------------------------------------------
+;;; A RefCell counts its borrows, and a borrow too many is a condition
+
+(rust:rust "
+use std::cell::{Ref, RefCell};
+
+fn ledger() -> RefCell<Vec<u32>> { RefCell::new(vec![4, 9]) }
+fn page(ledger: &RefCell<Vec<u32>>) -> Ref<'_, Vec<u32>> { ledger.borrow() }
+fn entries(page: &Ref<'_, Vec<u32>>) -> usize { page.len() }
+fn free(ledger: &RefCell<Vec<u32>>) -> bool { ledger.try_borrow_mut().is_ok() }
+fn readable(ledger: &RefCell<Vec<u32>>) -> bool { ledger.try_borrow().is_ok() }
+
+fn struck(ledger: &RefCell<Vec<u32>>) -> usize {
+    let page = ledger.borrow();
+    ledger.replace(Vec::new());
+    page.len()
+}
+fn emptied(ledger: &RefCell<Vec<u32>>) -> usize {
+    let page = ledger.borrow();
+    ledger.take();
+    page.len()
+}
+fn exchanged(ledger: &RefCell<Vec<u32>>, other: &RefCell<Vec<u32>>) -> usize {
+    let page = ledger.borrow();
+    other.swap(ledger);
+    page.len()
+}
+fn exchanged_with_itself(ledger: &RefCell<Vec<u32>>) { ledger.swap(ledger) }
+fn copied_while_written(ledger: &RefCell<Vec<u32>>) -> usize {
+    let mut page = ledger.borrow_mut();
+    page.push(1);
+    ledger.clone().into_inner().len()
+}
+fn compared_while_written(ledger: &RefCell<Vec<u32>>, other: &RefCell<Vec<u32>>) -> bool {
+    let mut page = ledger.borrow_mut();
+    page.push(1);
+    other == ledger
+}
+fn ordered_while_written(ledger: &RefCell<Vec<u32>>, other: &RefCell<Vec<u32>>) -> bool {
+    let mut page = ledger.borrow_mut();
+    page.push(1);
+    ledger < other
+}
+fn written_twice(ledger: &RefCell<Vec<u32>>) -> usize {
+    let mut page = ledger.borrow_mut();
+    page.push(1);
+    ledger.borrow_mut().len()
+}
+fn struck_while_written(ledger: &RefCell<Vec<u32>>) -> usize {
+    let mut page = ledger.borrow_mut();
+    page.push(1);
+    ledger.replace(Vec::new()).len()
+}
+fn exchanged_from(ledger: &RefCell<Vec<u32>>, other: &RefCell<Vec<u32>>) -> usize {
+    let page = ledger.borrow();
+    ledger.swap(other);
+    page.len()
+}
+fn compared_from(ledger: &RefCell<Vec<u32>>, other: &RefCell<Vec<u32>>) -> bool {
+    let mut page = ledger.borrow_mut();
+    page.push(1);
+    ledger == other
+}
+fn ordered_from(ledger: &RefCell<Vec<u32>>, other: &RefCell<Vec<u32>>) -> bool {
+    let mut page = ledger.borrow_mut();
+    page.push(1);
+    other < ledger
+}
+fn copied_in_a_row(ledgers: &Vec<RefCell<Vec<u32>>>) -> usize {
+    let mut page = ledgers[0].borrow_mut();
+    page.push(1);
+    ledgers.clone().len()
+}
+fn label_copied_while_written(slot: &RefCell<&'static str>) -> usize {
+    let _held = slot.borrow_mut();
+    slot.clone().into_inner().len()
+}
+fn label_copied(slot: &RefCell<&'static str>) -> usize {
+    slot.clone().into_inner().len()
+}
+fn all_three_while_read(ledger: &RefCell<Vec<u32>>, other: &RefCell<Vec<u32>>) -> (usize, bool, bool) {
+    let page = ledger.borrow();
+    (ledger.clone().into_inner().len() + page.len(), ledger == other, ledger < other)
+}
+")
+
+(check "a RefCell that is being written is not lent out to be written again"
+       (let ((mine (ledger)))
+         (list (panic-message (written-twice mine)) (free mine) (rust:ref-cell-value mine)))
+       (list "RefCell already borrowed" t (vector 4 9 1)))
+(check "and that panic is not one to carry on from: there is no borrow to carry on with"
+       (let ((mine (ledger)))
+         (handler-case
+             (handler-bind ((rust:rust-panic
+                              (lambda (p)
+                                (let ((on (or (find-restart 'continue p) (find-restart 'use-value p))))
+                                  (when on (invoke-restart on))))))
+               (written-twice mine))
+           (rust:rust-panic () :no-way-on)))
+       :no-way-on)
+(check "a RefCell that is being read is not replaced, and the panic gives back what was borrowed"
+       (let ((mine (ledger)))
+         (list (panic-message (struck mine)) (free mine) (rust:ref-cell-value mine)))
+       (list "RefCell already borrowed" t (vector 4 9)))
+(check "nor is one that is being written"
+       (let ((mine (ledger)))
+         (list (panic-message (struck-while-written mine)) (free mine)))
+       '("RefCell already borrowed" t))
+(check "nor taken"
+       (let ((mine (ledger)))
+         (list (panic-message (emptied mine)) (free mine)))
+       '("RefCell already borrowed" t))
+(check "nor swapped with another, whichever of the two is asked"
+       (let ((mine (ledger)) (yours (ledger)))
+         (list (panic-message (exchanged mine yours)) (panic-message (exchanged-from mine yours))
+               (free mine) (free yours)))
+       '("RefCell already borrowed" "RefCell already borrowed" t t))
+(check "nor with itself"
+       (let ((mine (ledger)))
+         (list (panic-message (exchanged-with-itself mine)) (free mine)))
+       '("RefCell already borrowed" t))
+(check "one that is being written is not cloned"
+       (let ((mine (ledger)))
+         (list (panic-message (copied-while-written mine)) (free mine)))
+       '("RefCell already mutably borrowed" t))
+(check "nor cloned as one of several"
+       (let ((mine (ledger)))
+         (list (panic-message (copied-in-a-row (vector mine (ledger)))) (free mine)))
+       '("RefCell already mutably borrowed" t))
+(check "nor one whose clone goes by its type, for what it holds is a reference"
+       (let ((mine (rust:make-ref-cell "north")))
+         (list (label-copied mine) (panic-message (label-copied-while-written mine)) (free mine)))
+       '(5 "RefCell already mutably borrowed" t))
+(check "nor compared from either side"
+       (let ((mine (ledger)) (yours (ledger)))
+         (list (panic-message (compared-from mine yours))
+               (panic-message (ordered-from mine yours))
+               (free mine)))
+       '("RefCell already mutably borrowed" "RefCell already mutably borrowed" t))
+(check "nor compared"
+       (let ((mine (ledger)) (yours (ledger)))
+         (list (panic-message (compared-while-written mine yours))
+               (panic-message (ordered-while-written mine yours))
+               (free mine)))
+       '("RefCell already mutably borrowed" "RefCell already mutably borrowed" t))
+(check "one that is being read is all three"
+       (let ((mine (ledger)))
+         (list (all-three-while-read mine (ledger)) (free mine)))
+       (list (vector 4 t nil) t))
+(check "a guard that Rust hands to Lisp is a borrow until Lisp drops it"
+       (let* ((mine (ledger)) (held (page mine)))
+         (list (entries held) (free mine) (readable mine)
+               (progn (rust:drop-value held) (free mine))))
+       '(2 nil t t))
+
+(check "a line given to rust:eval lets go of what it borrowed on the way to its value"
+       (progn (rust:eval "use std::cell::RefCell; let till = RefCell::new(vec![7u32, 2]);"
+                         :package :clrust-interop-test)
+              (list (rust:eval "till.borrow().len()" :package :clrust-interop-test)
+                    (rust:eval "till.borrow_mut().push(5)" :package :clrust-interop-test)
+                    (rust:eval "till.try_borrow_mut().is_ok()" :package :clrust-interop-test)))
+       '(2 nil t))
+(check "a borrow that was refused is an Err, and Lisp can tell which"
+       (let ((held (rust:eval "till.borrow_mut()" :package :clrust-interop-test)))
+         (prog1 (list (rust:eval "till.try_borrow()" :package :clrust-interop-test)
+                      (rust:eval "till.try_borrow_mut()" :package :clrust-interop-test))
+           (rust:drop-value held)))
+       (list (rust:err :borrow-error) (rust:err :borrow-mut-error)))
+(check "but a guard that is its value is the caller's, and a borrow until Lisp drops it"
+       (let ((held (rust:eval "till.borrow_mut()" :package :clrust-interop-test)))
+         (list (rust:eval "till.try_borrow().is_ok()" :package :clrust-interop-test)
+               (progn (rust:drop-value held)
+                      (rust:eval "till.try_borrow().is_ok()" :package :clrust-interop-test))
+               (rust:eval "till.borrow().len()" :package :clrust-interop-test)))
+       '(nil t 3))
+
+;; a crate with no Rc and no `impl Drop` drops nothing, until it has a guard
+(defpackage :clrust-interop-guards (:use :cl))
+(check "a guard that a closure took is given back when the closure is dropped"
+       (progn (rust:eval "use std::cell::RefCell;
+fn peeked(cell: &RefCell<Vec<u32>>) -> (usize, bool) {
+    let seen = {
+        let held = cell.borrow();
+        let later = move || held.len();
+        later()
+    };
+    (seen, cell.try_borrow_mut().is_ok())
+}" :package :clrust-interop-guards)
+              (funcall (intern "PEEKED" :clrust-interop-guards) (rust:make-ref-cell (vector 6 1))))
+       (vector 2 t))
+(defpackage :clrust-interop-held (:use :cl))
+(check "and a struct that may hold one knows to drop it, before anything has borrowed"
+       (progn (rust:eval "use std::cell::{Ref, RefCell};
+struct Reader<'a> { page: Ref<'a, Vec<u32>>, at: usize }
+impl<'a> Reader<'a> { fn next(&mut self) -> Option<u32> { self.at += 1; self.page.get(self.at - 1).copied() } }"
+                         :package :clrust-interop-held)
+              (rust:eval "fn reader(cell: &RefCell<Vec<u32>>) -> Reader<'_> { Reader { page: cell.borrow(), at: 0 } }
+fn unread(cell: &RefCell<Vec<u32>>) -> bool { cell.try_borrow_mut().is_ok() }
+fn first_read(cell: &RefCell<Vec<u32>>) -> (Option<u32>, bool, bool) {
+    let first = {
+        let mut reader = reader(cell);
+        (reader.next(), unread(cell))
+    };
+    (first.0, first.1, unread(cell))
+}" :package :clrust-interop-held)
+              (flet ((call (name &rest arguments)
+                       (apply (intern name :clrust-interop-held) arguments)))
+                (let* ((cell (rust:make-ref-cell (vector 6 1)))
+                       (held (call "READER" cell)))
+                  ;; Lisp drops a struct with nothing to go by but the struct
+                  (list (call "UNREAD" cell)
+                        (progn (rust:drop-value held) (call "UNREAD" cell))
+                        (call "FIRST-READ" cell)))))
+       (list nil t (vector (rust:some 6) nil t)))
+
+(defpackage :clrust-interop-lent (:use :cl))
+(check "nor to drop what it was only lent, though that is a guard too"
+       (progn (rust:eval "use std::cell::{Ref, RefCell};
+struct Glance<'a> { own: Ref<'a, Vec<u32>>, lent: &'a Ref<'a, Vec<u32>> }"
+                         :package :clrust-interop-lent)
+              (rust:eval "fn glanced(cell: &RefCell<Vec<u32>>) -> (usize, bool, bool) {
+    let held = cell.borrow();
+    let seen = {
+        let glance = Glance { own: cell.borrow(), lent: &held };
+        glance.own.len() + glance.lent.len()
+    };
+    let still = cell.try_borrow_mut().is_err();
+    drop(held);
+    (seen, still, cell.try_borrow_mut().is_ok())
+}" :package :clrust-interop-lent)
+              (funcall (intern "GLANCED" :clrust-interop-lent) (rust:make-ref-cell (vector 6 1))))
+       (vector 4 t t))
+
+(check "what a Ref has borrowed is there to be read, and is not changed through it"
+       (compile-error "use std::cell::RefCell;
+fn misread(ledger: &RefCell<Vec<u32>>) { let mut page = ledger.borrow(); page.push(1); }")
+       "error: cannot call `.push()`, which needs `&mut self`: it is behind a `&` reference")
+(check "nor lent on to be changed"
+       (compile-error "use std::cell::RefCell;
+fn doubled(entries: &mut Vec<u32>) { entries.push(0); }
+fn misread(ledger: &RefCell<Vec<u32>>) { let mut page = ledger.borrow(); doubled(&mut page); }")
+       "error: mismatched types: expected `&mut Vec<u32>`, found `&mut Ref<'_, Vec<u32>>`")
+(check "a RefMut changes what it has borrowed where the RefMut itself may be changed"
+       (compile-error "use std::cell::RefCell;
+fn miswritten(ledger: &RefCell<Vec<u32>>) { let page = ledger.borrow_mut(); page.push(1); }")
+       "error: cannot call `.push()`, which needs `&mut self`: `page` is not declared as mutable (write `let mut page`)")
+(check "and a RefCell is asked for a `&mut` to what it holds where the RefCell may be changed"
+       (compile-error "use std::cell::RefCell;
+fn miskept(ledger: RefCell<Vec<u32>>) -> usize { ledger.get_mut().len() }")
+       "error: cannot call `.get_mut()`, which needs `&mut self`: `ledger` is not declared as mutable (write `let mut ledger`)")
+
+(check "what a `&` points at is not given a new value"
+       (compile-error "fn reset(level: &u32) { *level = 4; }")
+       "error: cannot assign to this: it is behind a `&` reference")
+(check "a RefMut that may not be changed is not given a new value to hold"
+       (compile-error "use std::cell::RefCell;
+fn reset(ledger: &RefCell<Vec<u32>>) { let page = ledger.borrow_mut(); *page = Vec::new(); }")
+       "error: cannot assign to this: `page` is not declared as mutable (write `let mut page`)")
+(check "nor is a Ref, whatever may be done to it"
+       (compile-error "use std::cell::RefCell;
+fn reset(ledger: &RefCell<Vec<u32>>) { let mut page = ledger.borrow(); *page = Vec::new(); }")
+       "error: cannot assign to this: it is behind a `&` reference")
+(check "nor a Box that may not be changed"
+       (compile-error "fn refill(crate_of: Box<u32>) { *crate_of = 4; }")
+       "error: cannot assign to this: `crate_of` is not declared as mutable (write `let mut crate_of`)")
+(check "what an Rc points at is not given a new value, but where a `&mut`, a Box or a RefMut points, an Rc is"
+       (list (compile-error "use std::rc::Rc;
+fn reset(mut shared: Rc<Vec<u32>>) { *shared = Vec::new(); }")
+             (compile-error "use std::rc::Rc; use std::cell::RefCell;
+fn veered(slot: &mut Rc<u32>, crate_of: &mut Box<Rc<u32>>, cell: &RefCell<Rc<u32>>, to: &Rc<u32>) {
+    *slot = Rc::clone(to); **crate_of = Rc::clone(to); *cell.borrow_mut() = Rc::clone(to); }"))
+       '("error: cannot assign to this: it is behind a `&` reference" :compiled))
+
 ;;; ------------------------------------------------------------------
 ;;; A Duration is a number of nanoseconds, and the environment is Lisp's own
 

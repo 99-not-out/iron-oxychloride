@@ -1,0 +1,155 @@
+conditions
+    make if condition
+    drop if condition
+  then
+    make while condition
+    drop while condition
+  turn 1
+    make while condition
+    drop while condition
+  turn 2
+    make while condition
+    drop while condition
+scrutinees
+    make match
+  arm
+    drop match
+    make if let
+  body 6
+    drop if let
+    make while let
+  body 9 1
+    drop while let
+    make while let
+  body 9 0
+    drop while let
+    make end
+    drop end
+    make pushed first
+    make pushed last
+  popped pushed last
+    make in the body of a while let
+    note in the body of a while let
+    drop in the body of a while let
+    drop pushed last
+  popped pushed first
+    make in the body of a while let
+    note in the body of a while let
+    drop in the body of a while let
+    drop pushed first
+lets
+    make first
+    make on the way
+    drop on the way
+  after the let 10
+    make kept
+    make last
+  end of block first kept last
+    drop last
+    drop kept
+    drop first
+    make one
+    make two
+    make three
+    make four
+  end of block one two three four
+    drop four
+    drop three
+    drop two
+    drop one
+    make yes
+    make inner
+    make out of the block
+    drop inner
+    make two turns
+  end of block yes out of the block two turns
+    drop two turns
+    drop out of the block
+    drop yes
+    make few
+    make no
+    make none
+    drop no
+  end of block few none
+    drop none
+    drop few
+    make taken apart
+    drop taken apart
+  after the pattern 11 2
+    make given to nothing
+    make given to nothing, not lent
+    drop given to nothing, not lent
+  end of block
+    drop given to nothing
+bodies
+  round 0
+    make loop body
+    note loop body
+    drop loop body
+  round 1
+    make loop body
+    note loop body
+    drop loop body
+    make arm
+    drop arm
+  after the match 3
+    make then
+    drop then
+  after the if 4
+    make left of and
+    drop left of and
+    make right of and
+    drop right of and
+  after the and true
+    make or
+    drop or
+    make right of or
+    drop right of or
+  after the or true
+    make last line of a block
+    drop last line of a block
+  after the block 20
+functions
+    make local
+    make in the last line
+    drop local
+    drop in the last line
+  16
+    make local beside an if
+    make in the body of an if
+    note in the body of an if
+    drop in the body of an if
+    drop local beside an if
+    make local beside an if let
+    found 3
+    make in the body of an if let
+    note in the body of an if let
+    drop in the body of an if let
+    drop local beside an if let
+    make local beside an if let
+    make in the else of an if let
+    note in the else of an if let
+    drop in the else of an if let
+    drop local beside an if let
+    make kept until the return
+    make made for the return
+    drop made for the return
+    drop kept until the return
+  40
+    make kept until the return
+    drop kept until the return
+  21
+arguments
+    make first argument
+    make second argument
+  14 15
+    drop second argument
+    drop first argument
+    make a
+    make b
+    make c
+    drop c
+    drop b
+    drop a
+  after the sum 3
+exit: 0

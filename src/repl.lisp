@@ -406,12 +406,14 @@ impls of every crate.)"
           (format t "~(~A~) ~A: ~A  =>  ~S~%" (gvar-kind g) name (type-string (gvar-type g)) (gvar-sym g))))
       (dolist (name (sorted (crate-repl-vars crate)))
         (let ((var (gethash name (crate-repl-vars crate))))
-          (format t "let ~A: ~A~%" name (type-string (var-type var))))))))
+          (format t "let ~A: ~A~@[  (~A)~]~%" name (type-string (var-type var))
+                  (prompt-var-note crate var)))))))
 
 (defun print-result (value compilation)
   (let ((type (and (c-type compilation) (resolve (c-type compilation)))))
     (when (and type (not (member type '(:unit :never))) (c-body compilation))
-      (format t "~A : ~A~%" (debug-string value type) (type-string type)))))
+      (showing (value compilation)
+        (format t "~A : ~A~%" (debug-string value type) (type-string type))))))
 
 (defun repl-evaluate (source &key (runner #'funcall))
   (multiple-value-bind (value compilation) (process source :repl t :runner runner)

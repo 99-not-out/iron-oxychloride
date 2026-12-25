@@ -38,4 +38,6 @@ A q
 ["fig", "pear", "Apple", "banana"]
 figpearApplebanana
 "\"quote\\\"d\\ttab\\\\\""
+["ash", "birch"] 1
+["ASH", "birch!"]
 exit: 0

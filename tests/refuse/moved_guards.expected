@@ -1,0 +1,25 @@
+E0507 28:11 cannot move out of dereference of `Ref<'_, Vec<String>>`
+E0507 33:11 cannot move out of dereference of `RefMut<'_, Vec<String>>`
+E0507 37:11 cannot move out of dereference of `Ref<'_, Vec<String>>`
+E0507 42:10 cannot move out of dereference of `Ref<'_, Crate>`
+E0507 47:10 cannot move out of dereference of `RefMut<'_, Crate>`
+E0507 51:10 cannot move out of dereference of `Ref<'_, Crate>`
+E0507 56:10 cannot move out of index of `Vec<String>`
+E0507 61:10 cannot move out of index of `Vec<String>`
+E0507 66:11 cannot move out of dereference of `Ref<'_, Option<String>>`
+E0507 74:35 cannot move out of dereference of `Ref<'_, Crate>`
+E0382 80:23 use of moved value: `page`
+E0382 86:5 borrow of moved value: `page`
+E0382 92:5 borrow of moved value: `page`
+E0382 98:5 borrow of moved value: `found`
+E0382 104:5 borrow of moved value: `found`
+E0382 110:15 borrow of moved value: `page`
+E0382 119:6 borrow of moved value: `level`
+E0382 125:7 borrow of moved value: `found`
+E0382 131:6 borrow of moved value: `level`
+E0382 137:6 borrow of moved value: `level`
+E0382 143:6 borrow of moved value: `found`
+E0382 149:18 borrow of moved value: `found`
+E0382 157:6 the type `Rc` does not implement `Copy`
+E0382 162:7 the type `Rc` does not implement `Copy`
+E0382 169:5 use of moved value: `level`

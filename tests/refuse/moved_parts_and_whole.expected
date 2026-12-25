@@ -1,0 +1,301 @@
+E0382 55:9 borrow of partially moved value: `hands`
+E0382 56:9 borrow of moved value: `hands.0`
+E0382 64:9 borrow of moved value: `hands.1`
+E0382 72:9 borrow of moved value: `hands.1`
+E0382 73:9 borrow of moved value: `hands.0`
+E0382 80:9 borrow of moved value: `hands.0`
+E0382 81:9 borrow of partially moved value: `hands`
+E0382 88:9 borrow of moved value: `hands.1`
+E0382 96:9 use of partially moved value: `hands`
+E0382 97:9 borrow of moved value: `hands.0`
+E0382 103:9 use of partially moved value: `hands`
+E0382 104:9 borrow of moved value: `hands.0`
+E0382 116:9 borrow of partially moved value: `hands`
+E0382 117:9 borrow of moved value: `hands.0`
+E0382 128:9 borrow of moved value: `hands.1`
+E0382 139:9 borrow of moved value: `hands.0`
+E0382 149:9 borrow of partially moved value: `hands`
+E0382 150:9 borrow of moved value: `hands.1`
+E0382 163:9 borrow of moved value: `hands.0`
+E0382 173:9 borrow of partially moved value: `hands`
+E0382 174:9 borrow of moved value: `hands.1`
+E0382 191:9 borrow of moved value: `hands.0`
+E0382 207:9 borrow of partially moved value: `hands`
+E0382 208:9 borrow of moved value: `hands.1`
+E0382 225:9 borrow of moved value: `hands.0`
+E0382 241:9 borrow of partially moved value: `hands`
+E0382 242:9 borrow of moved value: `hands.1`
+E0382 261:9 borrow of partially moved value: `hands`
+E0382 262:9 borrow of moved value: `hands.0`
+E0382 279:9 borrow of moved value: `hands.1`
+E0382 295:9 borrow of partially moved value: `hands`
+E0382 296:9 borrow of moved value: `hands.0`
+E0382 313:9 borrow of moved value: `hands.1`
+E0382 326:9 borrow of partially moved value: `hands`
+E0382 327:9 borrow of moved value: `hands.0`
+E0382 341:9 borrow of moved value: `hands.1`
+E0382 355:9 borrow of moved value: `hands.0`
+E0382 368:9 borrow of partially moved value: `hands`
+E0382 369:9 borrow of moved value: `hands.1`
+E0382 383:25 use of moved value
+E0382 383:33 use of partially moved value: `wheel`
+E0382 396:25 use of moved value
+E0382 396:36 use of partially moved value: `wheel`
+E0382 409:24 use of moved value
+E0382 420:25 use of moved value
+E0382 420:33 use of partially moved value: `wheel`
+E0382 431:25 use of moved value
+E0382 431:36 use of partially moved value: `wheel`
+E0382 442:24 use of moved value
+E0382 458:25 use of moved value
+E0382 458:33 use of partially moved value: `wheel`
+E0382 471:25 use of moved value
+E0382 471:36 use of partially moved value: `wheel`
+E0382 484:24 use of moved value
+E0382 497:25 use of moved value
+E0382 497:33 use of partially moved value: `wheel`
+E0382 510:25 use of moved value
+E0382 523:24 use of moved value
+E0382 523:32 use of partially moved value: `wheel`
+E0382 533:25 use of moved value
+E0382 533:33 use of partially moved value: `wheel`
+E0382 543:25 use of moved value
+E0382 554:9 borrow of partially moved value: `hands`
+E0382 555:9 borrow of moved value: `hands.0`
+E0382 562:9 borrow of moved value: `hands.1`
+E0382 568:9 borrow of partially moved value: `clock`
+E0382 569:9 borrow of moved value: `clock.spring`
+E0382 576:9 borrow of moved value: `clock.chime`
+E0382 583:9 borrow of moved value: `clock.spring`
+E0382 589:9 borrow of partially moved value: `clock`
+E0382 590:9 borrow of moved value: `clock.chime`
+E0382 597:9 borrow of moved value: `clock.spring`
+E0382 603:9 borrow of partially moved value: `clock`
+E0382 604:9 borrow of moved value: `clock.chime`
+E0382 615:9 borrow of partially moved value: `clock`
+E0382 616:9 borrow of moved value: `clock.spring`
+E0382 627:9 borrow of moved value: `clock.chime`
+E0382 639:9 borrow of moved value: `clock.spring`
+E0382 647:9 borrow of partially moved value: `clock`
+E0382 648:9 borrow of partially moved value: `clock.hands`
+E0382 656:9 borrow of partially moved value: `clock`
+E0382 657:9 borrow of moved value: `clock.hands.0`
+E0382 666:9 borrow of moved value: `clock.spring`
+E0382 674:9 borrow of partially moved value: `clock`
+E0382 675:9 borrow of partially moved value: `clock.hands`
+E0382 683:9 borrow of partially moved value: `clock`
+E0382 684:9 borrow of moved value: `clock.hands.0`
+E0382 695:9 borrow of moved value: `hands.0`
+E0382 703:9 borrow of partially moved value: `hands`
+E0382 704:9 borrow of moved value: `hands.1`
+E0382 713:9 borrow of partially moved value: `hands`
+E0382 714:9 borrow of moved value: `hands.0`
+E0382 724:9 borrow of moved value: `hands.1`
+E0382 736:9 borrow of moved value: `hands.0`
+E0382 737:9 borrow of moved value: `hands`
+E0382 747:9 borrow of moved value: `hands.0`
+E0382 748:9 borrow of moved value: `hands`
+E0382 758:9 borrow of moved value: `hands`
+E0382 759:9 borrow of moved value: `hands.0`
+E0382 775:9 borrow of moved value: `hands.0`
+E0382 788:9 borrow of partially moved value: `hands`
+E0382 789:9 borrow of moved value: `hands.1`
+E0382 798:5 assign to part of moved value: `clock`
+E0382 806:9 borrow of moved value: `clock`
+E0382 812:5 assign to part of moved value: `clock`
+E0382 814:9 borrow of moved value: `clock.spring`
+E0382 820:5 assign to part of moved value: `clock.hands`
+E0382 829:9 borrow of moved value: `clock.hands`
+E0382 838:9 borrow of moved value: `clock.spring`
+E0382 877:9 borrow of partially moved value: `hands`
+E0382 878:9 borrow of moved value: `hands.0`
+E0382 893:9 borrow of moved value: `hands.1`
+E0382 908:9 borrow of partially moved value: `hands`
+E0382 909:9 borrow of moved value: `hands.0`
+E0382 925:9 borrow of moved value: `hands.1`
+E0382 939:9 borrow of partially moved value: `hands`
+E0382 940:9 borrow of moved value: `hands.0`
+E0382 955:9 borrow of moved value: `hands.1`
+E0382 969:9 borrow of partially moved value: `hands`
+E0382 970:9 borrow of moved value: `hands.0`
+E0382 985:9 borrow of moved value: `hands.1`
+E0382 999:9 borrow of partially moved value: `hands`
+E0382 1000:9 borrow of moved value: `hands.0`
+E0382 1015:9 borrow of moved value: `hands.1`
+E0382 1029:9 borrow of partially moved value: `hands`
+E0382 1030:9 borrow of moved value: `hands.0`
+E0382 1045:9 borrow of moved value: `hands.1`
+E0382 1059:9 borrow of partially moved value: `hands`
+E0382 1060:9 borrow of moved value: `hands.0`
+E0382 1075:9 borrow of moved value: `hands.1`
+E0382 1089:9 borrow of partially moved value: `hands`
+E0382 1090:9 borrow of moved value: `hands.0`
+E0382 1105:9 borrow of moved value: `hands.1`
+E0382 1120:9 borrow of moved value: `hands.0`
+E0382 1131:9 borrow of partially moved value: `hands`
+E0382 1132:9 borrow of moved value: `hands.1`
+E0382 1143:9 borrow of partially moved value: `hands`
+E0382 1144:9 borrow of moved value: `hands.0`
+E0382 1156:9 borrow of moved value: `hands.1`
+E0382 1174:9 borrow of moved value: `hands.0`
+E0382 1187:9 borrow of partially moved value: `hands`
+E0382 1188:9 borrow of moved value: `hands.1`
+E0382 1202:9 borrow of moved value: `hands.0`
+E0382 1215:9 borrow of partially moved value: `hands`
+E0382 1216:9 borrow of moved value: `hands.1`
+E0382 1230:9 borrow of moved value: `hands.0`
+E0382 1243:9 borrow of partially moved value: `hands`
+E0382 1244:9 borrow of moved value: `hands.1`
+E0382 1258:9 borrow of moved value: `hands.0`
+E0382 1271:9 borrow of partially moved value: `hands`
+E0382 1272:9 borrow of moved value: `hands.1`
+E0382 1287:9 borrow of moved value: `hands.0`
+E0382 1301:9 borrow of partially moved value: `hands`
+E0382 1302:9 borrow of moved value: `hands.1`
+E0382 1317:9 borrow of moved value: `hands.0`
+E0382 1331:9 borrow of partially moved value: `hands`
+E0382 1332:9 borrow of moved value: `hands.1`
+E0382 1348:9 borrow of moved value: `hands.0`
+E0382 1363:9 borrow of partially moved value: `hands`
+E0382 1364:9 borrow of moved value: `hands.1`
+E0382 1379:9 borrow of moved value: `hands.0`
+E0382 1393:9 borrow of partially moved value: `hands`
+E0382 1394:9 borrow of moved value: `hands.1`
+E0382 1409:9 borrow of moved value: `hands.0`
+E0382 1423:9 borrow of partially moved value: `hands`
+E0382 1424:9 borrow of moved value: `hands.1`
+E0382 1443:9 borrow of partially moved value: `hands`
+E0382 1444:9 borrow of moved value: `hands.0`
+E0382 1461:9 borrow of moved value: `hands.1`
+E0382 1478:9 borrow of moved value: `hands.0`
+E0382 1494:9 borrow of partially moved value: `hands`
+E0382 1495:9 borrow of moved value: `hands.1`
+E0382 1509:9 borrow of partially moved value: `hands`
+E0382 1510:9 borrow of moved value: `hands.0`
+E0382 1525:9 borrow of moved value: `hands.1`
+E0382 1540:9 borrow of moved value: `hands.0`
+E0382 1554:9 borrow of partially moved value: `hands`
+E0382 1555:9 borrow of moved value: `hands.1`
+E0382 1572:9 borrow of partially moved value: `hands`
+E0382 1573:9 borrow of moved value: `hands.0`
+E0382 1589:9 borrow of moved value: `hands.1`
+E0382 1605:9 borrow of moved value: `hands.0`
+E0382 1620:9 borrow of partially moved value: `hands`
+E0382 1621:9 borrow of moved value: `hands.1`
+E0382 1650:9 borrow of partially moved value: `hands`
+E0382 1651:9 borrow of moved value: `hands.0`
+E0382 1664:9 borrow of partially moved value: `hands`
+E0382 1665:9 borrow of moved value: `hands.0`
+E0382 1678:9 borrow of partially moved value: `hands`
+E0382 1679:9 borrow of moved value: `hands.0`
+E0382 1693:9 borrow of partially moved value: `hands`
+E0382 1694:9 borrow of moved value: `hands.0`
+E0382 1711:9 borrow of moved value: `hands.0`
+E0382 1725:9 borrow of partially moved value: `hands`
+E0382 1726:9 borrow of moved value: `hands.0`
+E0382 1740:9 borrow of partially moved value: `hands`
+E0382 1741:9 borrow of moved value: `hands.0`
+E0382 1755:9 borrow of partially moved value: `hands`
+E0382 1756:9 borrow of moved value: `hands.0`
+E0382 1769:9 borrow of partially moved value: `hands`
+E0382 1770:9 borrow of moved value: `hands.0`
+E0382 1783:9 borrow of partially moved value: `hands`
+E0382 1784:9 borrow of moved value: `hands.0`
+E0382 1799:9 borrow of partially moved value: `hands`
+E0382 1800:9 borrow of moved value: `hands.0`
+E0382 1813:9 borrow of partially moved value: `hands`
+E0382 1814:9 borrow of moved value: `hands.0`
+E0382 1828:9 borrow of partially moved value: `hands`
+E0382 1829:9 borrow of moved value: `hands.0`
+E0382 1843:9 borrow of partially moved value: `hands`
+E0382 1844:9 borrow of moved value: `hands.0`
+E0382 1857:9 borrow of partially moved value: `hands`
+E0382 1858:9 borrow of moved value: `hands.0`
+E0382 1874:9 borrow of partially moved value: `hands`
+E0382 1875:9 borrow of moved value: `hands.0`
+E0382 1889:9 borrow of partially moved value: `hands`
+E0382 1890:9 borrow of moved value: `hands.0`
+E0382 1904:9 borrow of partially moved value: `hands`
+E0382 1905:9 borrow of moved value: `hands.0`
+E0382 1919:9 borrow of partially moved value: `hands`
+E0382 1920:9 borrow of moved value: `hands.0`
+E0382 1934:9 borrow of partially moved value: `hands`
+E0382 1935:9 borrow of moved value: `hands.0`
+E0382 1951:9 borrow of partially moved value: `hands`
+E0382 1952:9 borrow of moved value: `hands.0`
+E0382 1966:9 borrow of partially moved value: `hands`
+E0382 1967:9 borrow of moved value: `hands.0`
+E0382 1979:9 borrow of partially moved value: `hands`
+E0382 1980:9 borrow of moved value: `hands.0`
+E0382 1998:9 borrow of partially moved value: `hands`
+E0382 1999:9 borrow of moved value: `hands.0`
+E0382 2016:9 borrow of moved value: `hands.0`
+E0382 2031:9 borrow of moved value: `hands.0`
+E0382 2045:9 borrow of moved value: `hands.0`
+E0382 2059:9 borrow of moved value: `hands.0`
+E0382 2074:9 borrow of moved value: `hands.0`
+E0382 2089:9 borrow of moved value: `hands.0`
+E0382 2104:9 borrow of moved value: `hands.0`
+E0382 2118:9 borrow of moved value: `hands.0`
+E0382 2132:9 borrow of moved value: `hands.0`
+E0382 2146:9 borrow of moved value: `hands.0`
+E0382 2160:9 borrow of moved value: `hands.0`
+E0382 2174:9 borrow of moved value: `hands.0`
+E0382 2189:9 borrow of moved value: `hands.0`
+E0382 2204:9 borrow of moved value: `hands.0`
+E0382 2219:9 borrow of moved value: `hands.0`
+E0382 2236:9 borrow of partially moved value: `hands`
+E0382 2237:9 borrow of moved value: `hands.0`
+E0382 2252:9 borrow of moved value: `hands.1`
+E0382 2264:9 borrow of partially moved value: `hands`
+E0382 2265:9 borrow of moved value: `hands.0`
+E0382 2279:9 borrow of moved value: `hands.0`
+E0382 2290:9 borrow of partially moved value: `hands`
+E0382 2291:9 borrow of moved value: `hands.0`
+E0382 2299:9 borrow of partially moved value: `four`
+E0382 2300:9 borrow of moved value: `four.0`
+E0382 2312:9 borrow of partially moved value: `clock`
+E0382 2313:9 borrow of moved value: `clock.spring`
+E0382 2324:9 borrow of moved value: `clock.chime`
+E0382 2334:9 borrow of partially moved value: `hands`
+E0382 2335:9 borrow of moved value: `hands.0`
+E0382 2346:9 borrow of moved value: `hands.1`
+E0382 2360:9 borrow of moved value: `hands.0`
+E0382 2369:9 borrow of partially moved value: `hands`
+E0382 2370:9 borrow of moved value: `hands.1`
+E0382 2379:9 borrow of partially moved value: `hands`
+E0382 2380:9 borrow of moved value: `hands.0`
+E0382 2390:9 borrow of moved value: `hands.1`
+E0382 2400:9 borrow of partially moved value: `hands`
+E0382 2401:9 borrow of moved value: `hands.0`
+E0382 2412:9 borrow of moved value: `hands.1`
+E0382 2425:9 borrow of moved value: `hands.0`
+E0382 2437:9 borrow of partially moved value: `hands`
+E0382 2438:9 borrow of moved value: `hands.1`
+E0382 2450:9 borrow of partially moved value: `hands`
+E0382 2451:9 borrow of moved value: `hands.0`
+E0382 2464:9 borrow of moved value: `hands.1`
+E0382 2477:9 borrow of moved value: `hands.0`
+E0382 2489:9 borrow of partially moved value: `hands`
+E0382 2490:9 borrow of moved value: `hands.1`
+E0382 2502:9 borrow of partially moved value: `hands`
+E0382 2503:9 borrow of moved value: `hands.0`
+E0382 2516:9 borrow of moved value: `hands.1`
+E0382 2530:9 borrow of partially moved value: `hands`
+E0382 2531:9 borrow of moved value: `hands.0`
+E0382 2544:9 borrow of moved value: `hands.1`
+E0382 2557:9 borrow of moved value: `hands.0`
+E0382 2569:9 borrow of partially moved value: `hands`
+E0382 2570:9 borrow of moved value: `hands.1`
+E0382 2586:9 borrow of moved value: `hands.0`
+E0382 2601:9 borrow of partially moved value: `hands`
+E0382 2602:9 borrow of moved value: `hands.1`
+E0382 2617:9 borrow of partially moved value: `hands`
+E0382 2618:9 borrow of moved value: `hands.0`
+E0382 2634:9 borrow of moved value: `hands.1`
+E0382 2646:9 borrow of moved value: `hands.0`
+E0382 2657:9 borrow of partially moved value: `hands`
+E0382 2658:9 borrow of moved value: `hands.1`
+E0382 2669:9 borrow of partially moved value: `hands`
+E0382 2670:9 borrow of moved value: `hands.0`
+E0382 2682:9 borrow of moved value: `hands.1`

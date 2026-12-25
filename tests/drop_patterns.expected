@@ -103,6 +103,34 @@ one arm takes all of it, another a part
   after the ifs
   trowel broken open
   nail broken open
+the same name again
+  in the hold: anvil
+  anvil broken open
+  after the if
+  held: keg
+  keg broken open
+  after the match: 7
+  the first of the pair: left
+  left broken open
+  after the pair
+  the top of the stack: lid
+  lid broken open
+  after the stack
+  either way: vat
+  vat broken open
+  after either
+  the head of the row: bow
+  bow broken open
+  after the row
+  poured: 5
+  flask broken open
+  after the pour
+  on the scale: 8
+  and after: 10 7
+  weights broken open
+  stern broken open
+  base broken open
+  right broken open
 let else
   ore weighing 3
   not a single crate

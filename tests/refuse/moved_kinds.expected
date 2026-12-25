@@ -1,0 +1,28 @@
+E0382 63:10 use of moved value: `tally`
+E0382 69:10 borrow of moved value: `seen`
+E0382 75:10 use of moved value: `count`
+E0382 81:10 borrow of moved value: `notes`
+E0382 87:10 use of moved value: `shed`
+E0382 94:10 use of moved value: `seen`
+E0382 102:10 use of moved value: `fired`
+E0382 108:10 use of moved value: `fired`
+E0382 114:10 use of moved value: `dial`
+E0382 120:10 use of moved value: `dial`
+E0382 128:10 use of moved value: `shelf`
+E0382 134:10 use of moved value: `shelf`
+E0382 140:10 use of moved value: `stamp`
+E0382 148:10 use of moved value: `glaze`
+E0382 154:10 use of moved value: `stamp`
+E0382 162:10 use of moved value: `boxed.0`
+E0382 168:10 use of moved value: `**boxed`
+E0382 174:10 use of moved value: `boxed.0`
+E0382 182:10 borrow of moved value: `pot`
+E0382 190:10 the type `Rc` does not implement `Copy`
+E0382 196:10 the type `Rc` does not implement `Copy`
+E0382 202:5 the type `Rc` does not implement `Copy`
+E0382 208:14 the type `Rc` does not implement `Copy`
+E0382 215:10 the type `Rc` does not implement `Copy`
+E0382 223:10 use of moved value: `kiln.fuel`
+E0382 228:10 use of partially moved value: `kiln`
+E0382 234:10 use of moved value: `pair`
+E0382 240:10 use of moved value: `held`

@@ -55,6 +55,10 @@ fn last_of(row: [Crate; 3]) -> Crate {
     last
 }
 
+fn doubled(weight: u32) -> u32 {
+    weight * 2
+}
+
 fn loaded(weight: u32) -> &'static str {
     let Slot::Loaded(found) = Slot::Held(Crate("lathe"), weight) else {
         println!("  not loaded");
@@ -200,6 +204,68 @@ fn main() {
             println!("  all of it: {}", all.is_some());
         }
         println!("  after the ifs");
+    }
+
+    println!("the same name again");
+    {
+        // what is taken out is given the name of what it is taken out of
+        let hold = Some(Crate("anvil"));
+        if let Some(hold) = hold {
+            println!("  in the hold: {}", hold.0);
+        }
+        println!("  after the if");
+        let slot = Slot::Held(Crate("keg"), 7);
+        let weight = match slot {
+            Slot::Held(slot, weight) => {
+                println!("  held: {}", slot.0);
+                weight
+            }
+            Slot::Loaded(slot) => slot.0.len() as u32,
+            _ => 0,
+        };
+        println!("  after the match: {}", weight);
+        let pair = (Crate("left"), Crate("right"));
+        match pair {
+            (pair, _) => println!("  the first of the pair: {}", pair.0),
+        }
+        println!("  after the pair");
+        let stack = Slot::Paired { top: Crate("lid"), bottom: Crate("base") };
+        if let Slot::Paired { top: stack, .. } = stack {
+            println!("  the top of the stack: {}", stack.0);
+        }
+        println!("  after the stack");
+        let either = Slot::Loaded(Crate("vat"));
+        if let Slot::Loaded(either) | Slot::Held(either, _) = either {
+            println!("  either way: {}", either.0);
+        }
+        println!("  after either");
+        let row = [Crate("bow"), Crate("stern")];
+        match row {
+            [row, ..] => println!("  the head of the row: {}", row.0),
+        }
+        println!("  after the row");
+        // a closure that owns what it took is taken out of its Option like any other
+        let flask = Crate("flask");
+        let pour = Some(move || {
+            let held = &flask;
+            held.0.len()
+        });
+        if let Some(pour) = pour {
+            println!("  poured: {}", pour());
+        }
+        println!("  after the pour");
+        // and a function that owns nothing is only copied out of what it was in,
+        // whatever else is in there
+        let weights = Crate("weights");
+        let twice: fn(u32) -> u32 = doubled;
+        let scale = (twice, move || {
+            let held = &weights;
+            held.0.len()
+        });
+        match scale {
+            (scale, _) => println!("  on the scale: {}", scale(4)),
+        }
+        println!("  and after: {} {}", (scale.0)(5), (scale.1)());
     }
 
     println!("let else");

@@ -197,7 +197,8 @@ them in VAR, as text that is empty or ends in a newline."
       (format t "~{~A~^~%~}" (c-summaries compilation)))
     (let ((type (and (c-type compilation) (resolve (c-type compilation)))))
       (cond ((and type (not (member type '(:unit :never))) (c-body compilation))
-             (format t "~&~A : ~A" (debug-string value type) (type-string type)))
+             (showing (value compilation)
+               (format t "~&~A : ~A" (debug-string value type) (type-string type))))
             ((and (c-body compilation) (null (c-summaries compilation)))
              (format t "()"))))))
 

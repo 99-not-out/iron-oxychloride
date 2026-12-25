@@ -56,7 +56,9 @@ asked for more: a trait object, an iterator, another type by way of Into."
           (:iter (user-iter-form form (second coerce)))
           (:as-iter `(as-iter ,form))
           (:hash-iter (hash-iter-form form (second coerce)))
-          (:deref (values (deref-all form (second coerce))))
+          (:deref (if (third coerce)
+                      (deref-mut-form form (second coerce) (fourth coerce))
+                      (values (deref-all form (second coerce) nil nil (fourth coerce)))))
           (:into (conversion-form (second coerce) form (third coerce)))
           ;; passed as `impl AsRef<Path>`: a String seen as a path
           (:view (funcall (cdr (assoc (third coerce) (views-of (second coerce)) :test #'equal)) form)))
@@ -67,7 +69,7 @@ asked for more: a trait object, an iterator, another type by way of Into."
 the value where it is. A value made here that will need dropping is a
 temporary of the statement: see drops.lisp."
   (let ((form (convert-form node (gen-plain node))))
-    (if (temporary-p node) (temp-form form (ty-of node)) form)))
+    (if (temporary-p node) (temp-form form (ty-of node) node) form)))
 
 (defun gen-forward (node)
   "The form for NODE, which stands for another expression: a macro call's
@@ -97,21 +99,53 @@ variable SELF is the receiver. Taken by value, it is the function's to drop."
       `((let ((,self ,self)) ,@(owned-forms self (fsig-self-type sig) forms)))
       forms))
 
-(defun deref-all (form ty &optional to-rc)
+(defun deref-all (form ty &optional to-rc to-guard layers)
   "FORM computes a value of type TY. Returns a form for what lies behind all
-its references, boxes and Rcs, and that inner type. With TO-RC, an Rc is as
-far as it goes: the pointer, not what it points at."
+its references, boxes, Rcs and guards, and that inner type. With TO-RC, an Rc
+is as far as it goes: the pointer, not what it points at. With TO-GUARD, a
+Ref or a RefMut is. With LAYERS, what that many Rcs and guards point at is."
   (let ((ty (prune ty)))
     (loop
       (case (type-head ty)
         (:ref (when (locative-ref-p ty) (setf form `(loc-value ,form)))
          (setf ty (prune (third ty))))
         (:box (setf ty (prune (second ty))))
-        (t (if (and (rc-inner ty) (not to-rc))
-               (setf form `(rc-cell-value ,form)
-                     ty (prune (rc-inner ty)))
-               (return)))))
+        (t (cond ((and (rc-inner ty) (not to-rc))
+                  (setf form `(rc-cell-value ,form)
+                        ty (prune (rc-inner ty))))
+                 ((and (guard-inner ty) (not to-guard))
+                  (setf form `(guard-value ,form)
+                        ty (prune (guard-inner ty))))
+                 (t (return)))
+           (when (and layers (zerop (decf layers))) (return)))))
     (values form ty)))
+
+(defun guard-layer-p (ty)
+  "Is the first thing among the references and boxes that TY is, that is
+neither, a Ref or a RefMut?"
+  (let ((ty (prune ty)))
+    (loop
+      (case (type-head ty)
+        (:ref (setf ty (prune (third ty))))
+        (:box (setf ty (prune (second ty))))
+        (t (return (and (guard-inner ty) t)))))))
+
+(defun guarded-locative (form ty)
+  "FORM computes a value of the type TY, which GUARD-LAYER-P is true of: =>
+the form of a `&mut` to what the guard has borrowed, a locative to where the
+RefCell keeps it."
+  (let ((guard (gensym "GUARD")))
+    `(let ((,guard ,(deref-all form ty nil t)))
+       (locative (guard-value ,guard)))))
+
+(defun deref-mut-form (form ty layers)
+  "FORM computes a value of the type TY, a `&mut` to a RefMut: => the form of
+the `&mut` to what the RefMut has borrowed. That is the thing itself, where
+it is a heap object."
+  (multiple-value-bind (inner-form inner) (deref-all form ty nil nil layers)
+    (if (container-type-p inner)
+        inner-form
+        (guarded-locative form ty))))
 
 (defun operand (node)
   "NODE's value with any references looked through (for arithmetic and comparison)."
@@ -184,6 +218,7 @@ evaluated once into temporaries; returns (values bindings place)."
                   (let* ((inner (third e)) (inner-type (prune (ty-of inner))))
                     (cond ((locative-ref-p inner-type) `(loc-value ,(frozen (gen inner))))
                           ((rc-inner inner-type) `(rc-cell-value ,(frozen (gen inner))))
+                          ((guard-inner inner-type) `(guard-value ,(frozen (gen inner))))
                           ((and (eq (type-head inner-type) :box) (place-expr-p inner)) (place inner))
                           (t (gen inner))))))))
       (let ((result (place expr)))
@@ -386,6 +421,12 @@ owns something: see TAKE-IF-OWNING."
         `(when (owns-p ,variable) ,mark)
         mark)))
 
+(defun names-in-p (names form)
+  "Is one of the symbols NAMES written anywhere in FORM?"
+  (if (consp form)
+      (or (names-in-p names (car form)) (names-in-p names (cdr form)))
+      (and (member form names) t)))
+
 (defun bind-forms (bindings body &key owning after)
   "BODY (a list of forms) with the pattern BINDINGS established around it.
 Returns a list of forms. Variables of the rust> prompt become global values.
@@ -396,11 +437,21 @@ drops it after BODY. The forms AFTER come between those two."
          (locals (remove :repl bindings :key (lambda (b) (var-kind (car b)))))
          (owners (and owning
                       (remove-if-not (lambda (b) (needs-drop-p (var-type (car b)))) locals)))
+         ;; `if let Some(hold) = hold`: the place a variable is taken out of is
+         ;; named by a variable that the pattern binds again. A place is marked
+         ;; where its name still means it: so what is taken is given other
+         ;; names first, and the pattern's own once the marks are made.
+         (taken (and (names-in-p (mapcar (lambda (b) (var-sym (car b))) locals)
+                                 (list (mapcar #'cdr owners) after))
+                     (mapcar (lambda (b) (gensym (symbol-name (var-sym (car b))))) locals)))
          (choices '())                  ; which alternative of a `|` each owner came from
          (marks '()))
     (dolist (b owners)
       (let ((alternatives (binding-alternatives (cdr b)))
-            (variable (and (maybe-owning-p (var-type (car b))) (var-sym (car b)))))
+            (variable (and (maybe-owning-p (var-type (car b)))
+                           (if taken
+                               (nth (position b locals) taken)
+                               (var-sym (car b))))))
         (if (null (cdr alternatives))
             (push (moved-out-form (cdr b) variable) marks)
             ;; which it was is asked before anything is marked: a test may look
@@ -415,15 +466,17 @@ drops it after BODY. The forms AFTER come between those two."
                                for i from 0
                                collect (list i (moved-out-form place variable))))
                     marks)))))
-    (let ((body (append (reverse marks)
-                        after
-                        (reduce (lambda (forms b)
-                                  (owned-forms (var-sym (car b)) (var-type (car b)) forms))
-                                (reverse owners)
-                                :initial-value body))))
+    (let* ((names (mapcar (lambda (b) (var-sym (car b))) locals))
+           (owned (reduce (lambda (forms b)
+                            (owned-forms (var-sym (car b)) (var-type (car b)) forms))
+                          (reverse owners)
+                          :initial-value body))
+           (body (append (reverse marks)
+                         after
+                         (if taken `((let ,(mapcar #'list names taken) ,@owned)) owned))))
       (append (mapcar (lambda (b) `(setf (symbol-value ',(var-sym (car b))) ,(cdr b))) globals)
               (if locals
-                  (list `(let (,@(mapcar (lambda (b) (list (var-sym (car b)) (cdr b))) locals)
+                  (list `(let (,@(mapcar #'list (or taken names) (mapcar #'cdr locals))
                                ,@(reverse choices))
                            ,@body))
                   body)))))
@@ -487,7 +540,8 @@ WRAPPER turns body forms into body forms that destructure the variable."
 (defmacro with-codegen-state (&body body)
   `(let ((*fn-block* nil) (*fn-block-used* nil) (*uses-floats* nil) (*uses-lisp* nil)
          (*gen-loops* nil) (*lp-names* nil) (*referenced-globals* nil) (*calls-functions* nil)
-         (*temp-frame* nil) (*closure-frames* nil) (*captures* nil) (*in-place* nil))
+         (*temp-frame* nil) (*kept-frame* nil) (*kept-nodes* '())
+         (*closure-frames* nil) (*captures* nil) (*in-place* nil))
      ,@body))
 
 (defun contains-closure-p (tree)
@@ -515,20 +569,31 @@ WRAPPER turns body forms into body forms that destructure the variable."
       ((and (simple-binding-p pat) (not else-block))
        (let* ((var (info pat :var))
               (frame (cons (gensym "TEMPS") nil))
-              (value (and init (let ((*temp-frame* frame)) (gen-value init)))))
+              ;; `let r = &make();`: what the reference is to lasts as long as
+              ;; the block. (A line at the prompt is all the block there is.)
+              (kept (cons (gensym "KEPT") nil))
+              (value (and init (let ((*temp-frame* frame)
+                                     (*kept-frame* kept)
+                                     (*kept-nodes* (kept-temporaries init)))
+                                 (gen-value init))))
+              (made (progn-form (frame-forms frame (list value)))))
          (when (and init (eq (car init) :closure) (info init :once))
            (setf (var-once var) t))
-         (cond ((eq (var-kind var) :repl)
-                (cons `(setf (symbol-value ',(var-sym var)) ,(progn-form (frame-forms frame (list value))))
-                      (funcall rest)))
-               ;; `let r = &make();`: what the reference is to lasts as long as the block
-               ((and (cdr frame) (eq (car init) :ref))
-                (frame-forms frame (list (merge-let (list (var-sym var) value) (funcall rest)))))
-               (t (list (merge-let (list (var-sym var) (progn-form (frame-forms frame (list value))))
-                                   (owned-forms (var-sym var) (var-type var) (funcall rest))))))))
+         (frame-forms
+          kept
+          (if (eq (var-kind var) :repl)
+              (cons `(setf (symbol-value ',(var-sym var)) ,made) (funcall rest))
+              (list (merge-let (list (var-sym var) made)
+                               (owned-forms (var-sym var) (var-type var) (funcall rest))))))))
       ((and (eq (car pat) :p-wild) (not else-block))
        (if init
-           (append (call-with-temps (lambda () (list (gen init)))) (funcall rest))
+           (let ((kept (cons (gensym "KEPT") nil)))
+             (frame-forms
+              kept
+              (append (let ((*kept-frame* kept)
+                            (*kept-nodes* (kept-temporaries init)))
+                        (call-with-temps (lambda () (list (gen init)))))
+                      (funcall rest))))
            (funcall rest)))
       ((null init)
        ;; `let (a, b);`: variables that are given their values later
@@ -542,26 +607,39 @@ WRAPPER turns body forms into body forms that destructure the variable."
       (t
        (let* ((tmp (gensym "V"))
               (frame (cons (gensym "TEMPS") nil))
+              (kept (cons (gensym "KEPT") nil))
               ;; a value made for the pattern to take apart is this statement's
               ;; own, and what the pattern does not take is dropped with it
               (owned (and init (temporary-p init)))
-              (value (and init (let ((*temp-frame* frame))
+              (value (and init (let ((*temp-frame* frame)
+                                     (*kept-frame* kept)
+                                     (*kept-nodes* (kept-temporaries init)))
                                  (if (or owned (binds-whole-p pat)) (gen-value init) (gen-scrutinee init))))))
          (multiple-value-bind (tests bindings) (compile-pattern-at pat tmp (and (not owned) init))
-           (list `(let ((,tmp ,(progn-form (frame-forms frame (list value)))))
-                    ,@(when tests
-                        `((unless ,(and-form tests)
-                            ,@(when owned (list (drop-form tmp (ty-of init))))
-                            ,(if else-block (gen else-block) '(match-failed)))))
-                    ,@(bind-forms bindings (funcall rest)
-                                  :owning t
-                                  :after (and owned (list (drop-form tmp (ty-of init)))))))))))))
+           (frame-forms
+            kept
+            (list `(let ((,tmp ,(progn-form (frame-forms frame (list value)))))
+                     ,@(when tests
+                         `((unless ,(and-form tests)
+                             ,@(when owned (list (drop-form tmp (ty-of init))))
+                             ,(if else-block (gen else-block) '(match-failed)))))
+                     ,@(bind-forms bindings (funcall rest)
+                                   :owning t
+                                   :after (and owned (list (drop-form tmp (ty-of init))))))))))))))
 
-(defun gen-body (stmts tail)
-  "The forms for a block's statements and trailing expression."
-  (cond ((null stmts) (and tail (list (gen-value tail))))
+(defun gen-shown (node)
+  "The form for NODE, which a line typed at the prompt ends with. Its value
+is shown: if it is in a variable, it is looked at, and stays there."
+  (if (moved-p node)
+      (gen node)
+      (gen-value node)))
+
+(defun gen-body (stmts tail &optional shown)
+  "The forms for a block's statements and trailing expression. SHOWN: they
+were typed at the prompt, and the value of the expression is only shown."
+  (cond ((null stmts) (and tail (list (if shown (gen-shown tail) (gen-value tail)))))
         (t (let ((stmt (first stmts)))
-             (flet ((rest-forms () (gen-body (rest stmts) tail)))
+             (flet ((rest-forms () (gen-body (rest stmts) tail shown)))
                (ecase (car stmt)
                  (:let (gen-let stmt #'rest-forms))
                  (:expr (append (call-with-temps (lambda () (list (gen (second stmt)))))

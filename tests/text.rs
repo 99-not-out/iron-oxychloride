@@ -121,4 +121,23 @@ fn main() {
     println!("{:?}", words);
     println!("{}", words.concat());
     println!("{:?}", format!("{:?}", "quote\"d\ttab\\"));
+
+    // a method that changes the text it is called on is given that text once,
+    // whatever was done to come by it
+    let mut timber = vec![String::from("ash"), String::from("birch"), String::from("cedar")];
+    timber.pop().unwrap().make_ascii_uppercase();
+    let mut felled = 0;
+    let mut next = || {
+        felled += 1;
+        String::from("Oak")
+    };
+    next().make_ascii_lowercase();
+    println!("{:?} {}", timber, felled);
+    timber[0].make_ascii_uppercase();
+    if let Some(last) = timber.last_mut() {
+        last.make_ascii_uppercase();
+        last.make_ascii_lowercase();
+        last.push('!');
+    }
+    println!("{:?}", timber);
 }

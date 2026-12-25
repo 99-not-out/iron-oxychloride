@@ -118,6 +118,68 @@ berth()
 #[cfg(unix)] let keel = 6;
 keel
 cfg!(any(unix, windows))
+let mut cargo = String::from("tea");
+let hold = cargo;
+cargo.len()
+cargo = String::from("salt");
+cargo.len()
+let ends = (String::from("fore"), String::from("aft"));
+let fore = ends.0;
+ends.1.len()
+ends.0.len()
+ends
+let aft = ends.1;
+ends
+fn stow(_: String) {}
+if cargo.len() > 9 { stow(cargo); }
+cargo
+stow(hold); undeclared_thing()
+hold.len()
+let late: i32;
+late
+late = 4;
+late
+let shout = move || stow(hold);
+shout()
+shout()
+let hold = 3;
+hold
+#[derive(Debug)] struct Flare(u8);
+impl Drop for Flare { fn drop(&mut self) { println!("flare {} spent", self.0); } }
+let flare = Flare(1);
+flare
+flare
+let other = flare;
+flare
+(other, 2)
+other
+let spare = Flare(7);
+let burn = move || { let held = &spare; held.0 };
+burn
+burn()
+(Flare(5), 6).1
+use std::cell::RefCell;
+let ledger = RefCell::new(vec![4, 9]);
+ledger.borrow()
+ledger.borrow_mut().push(1)
+ledger.try_borrow_mut().is_ok()
+let page = ledger.borrow();
+page.len()
+page
+ledger.borrow_mut().push(2)
+ledger.try_borrow().is_ok()
+drop(page);
+ledger.borrow_mut().push(2)
+ledger
+let peeked = &ledger.borrow();
+ledger.try_borrow_mut().is_ok()
+peeked.len()
+let glance = &ledger.borrow(); ledger.try_borrow_mut().is_ok()
+ledger.try_borrow_mut().is_ok()
+let (glimpsed, twice) = (&ledger.borrow(), 2usize);
+ledger.try_borrow_mut().is_ok()
+glimpsed.len() * twice
+let unset: u8;
 :env
 :nonsense
 :quit

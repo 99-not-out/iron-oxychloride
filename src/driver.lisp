@@ -117,22 +117,43 @@ and loaded into another image, so type definitions carry their own metadata.")
                                (:impl (timpl-source (timpl-template (second ,e))))))
          ,@body))))
 
+(defun in-instance (e entry)
+  "The error E, as an error in ENTRY, which was made from a template: the
+mistake may be in the template, or in what it was used with."
+  (make-condition 'rust-compile-error
+                  :message (format nil "~A~%  (in `~A`: something generic is checked for each ~
+                                        set of types it is used with~@[; this one is used at ~A~])"
+                                   (compile-error-message e) (instance-name entry)
+                                   (and (eq (first entry) :fn) (seventh entry)))
+                  :line (compile-error-line e) :col (compile-error-col e)
+                  :source (compile-error-source e) :excerpt (compile-error-excerpt e)
+                  :code (compile-error-code e)
+                  :label (compile-error-label e) :notes (compile-error-notes e)))
+
 (defun check-instance (entry)
   "Check ENTRY, which was made from a template. True if it is to be compiled:
 NIL if it is an old instance that the template, redefined, no longer allows."
   (handler-case
-      (with-instance-context (entry)
-        (ecase (first entry)
-          (:fn (let* ((gfn (fourth entry))
-                      (impl (gfn-impl gfn))
-                      ;; a default method of a trait, made for one impl
-                      (*default-self*
-                        (and impl
-                             (member (getf (cdr (gfn-item gfn)) :name) (timpl-defaults impl)
-                                     :test #'string=)
-                             (cons (resolve (timpl-self-type impl)) (timpl-trait impl)))))
-                 (check-fn (second entry) (third entry))))
-          (:impl (check-work (timpl-work (second entry)))))
+      (let ((found (list nil)))
+        (let ((*move-errors* found))
+          (with-instance-context (entry)
+            (ecase (first entry)
+              (:fn (let* ((gfn (fourth entry))
+                          (impl (gfn-impl gfn))
+                          ;; a default method of a trait, made for one impl
+                          (*default-self*
+                            (and impl
+                                 (member (getf (cdr (gfn-item gfn)) :name) (timpl-defaults impl)
+                                         :test #'string=)
+                                 (cons (resolve (timpl-self-type impl)) (timpl-trait impl)))))
+                     (check-fn (second entry) (third entry))))
+              (:impl (check-work (timpl-work (second entry)))))))
+        ;; a value used after it was moved: an error like any other for an
+        ;; old instance, and otherwise one more to report at the end
+        (when (car found)
+          (if (instance-lenient-p entry)
+              (error (car (last (car found))))
+              (keep-move-errors (mapcar (lambda (e) (in-instance e entry)) (car found)))))
         t)
     (rust-compile-error (e)
       (forget-instance entry)
@@ -140,15 +161,7 @@ NIL if it is an old instance that the template, redefined, no longer allows."
              (rust-warn nil "`~A` can no longer be compiled, and keeps its old definition:~%  ~A"
                         (instance-name entry) (compile-error-message e))
              nil)
-            (t
-             ;; the mistake may be in the template, or in what it was used with
-             (error 'rust-compile-error
-                    :message (format nil "~A~%  (in `~A`: something generic is checked for each ~
-                                          set of types it is used with~@[; this one is used at ~A~])"
-                                     (compile-error-message e) (instance-name entry)
-                                     (and (eq (first entry) :fn) (seventh entry)))
-                    :line (compile-error-line e) :col (compile-error-col e)
-                    :source (compile-error-source e) :excerpt (compile-error-excerpt e)))))))
+            (t (error (in-instance e entry)))))))
 
 (defun check-pending ()
   "Check everything made from templates so far, and whatever that makes in
@@ -332,9 +345,11 @@ struct comes after the structs its fields are declared to hold.
     (values forms (reverse groups) (reverse summaries))))
 
 (defun generate-body (stmts tail new-vars)
-  "The forms for statements typed at the prompt."
+  "The forms for statements typed at the prompt. What the last of them made
+on the way to its value, and gave to no variable, is dropped once it has that
+value: the line is a statement."
   (with-codegen-state
-    (let ((forms (gen-body stmts tail)))
+    (let ((forms (call-with-temps (lambda () (gen-body stmts tail t)))))
       (when *uses-lisp*
         ;; lisp!(...) may mention the prompt's variables by name
         (let ((names (remove-duplicates
@@ -357,7 +372,10 @@ struct comes after the structs its fields are declared to hold.
   summaries                             ; one line of text per definition
   body                                  ; forms for loose statements, or NIL
   type                                  ; the body's Rust type
+  drop                                  ; how its value is dropped once it has been shown, if it
+                                        ; was made for the line and is in no variable: see DROP-AS
   new-vars                              ; variables the body adds to the prompt
+  moves                                 ; what the body moves out of the prompt's variables
   warnings)
 
 (defun compile-source (source &key repl (keep t) declare-only)
@@ -374,6 +392,7 @@ crate knows the items' names, types and signatures; returns NIL then."
          (*pending* '())
          (*drop-memo* (make-hash-table :test 'equal))
          (*new-adts* '())
+         (*move-errors* (list nil))
          (*scheduled* (and *emit-registration* (scheduled-table)))
          (loose (loop for var being the hash-values of (crate-repl-vars *crate*)
                       append (type-vars-in (var-type var))))
@@ -389,23 +408,29 @@ crate knows the items' names, types and signatures; returns NIL then."
                (setf kept keep)
                (return-from compile-source nil))
              (mapc #'check-item items)
-             (multiple-value-bind (type new-vars)
-                 (if (or stmts tail) (check-repl stmts tail) (values nil nil))
+             (multiple-value-bind (type new-vars moves)
+                 (if (or stmts tail) (check-repl stmts tail) (values nil nil nil))
                (let ((instances (check-pending)))
+                 (report-move-errors)
                  (multiple-value-bind (forms groups summaries) (generate-items items instances)
                    (let ((body (and (or stmts tail) (generate-body stmts tail new-vars))))
                      ;; writing the Lisp may be the first to ask for a `Pair<i32>`,
                      ;; and with it for the impls a template gives that
                      (loop while *pending*
-                           do (multiple-value-bind (more-forms more-groups more-summaries)
-                                  (generate-items '() (check-pending))
-                                (setf forms (append forms more-forms)
-                                      groups (append groups more-groups)
-                                      summaries (append summaries more-summaries))))
+                           do (let ((instances (check-pending)))
+                                (report-move-errors)
+                                (multiple-value-bind (more-forms more-groups more-summaries)
+                                    (generate-items '() instances)
+                                  (setf forms (append forms more-forms)
+                                        groups (append groups more-groups)
+                                        summaries (append summaries more-summaries)))))
                      (let ((result (make-compilation
                                     :definitions forms :groups groups :summaries summaries
                                     :body body
-                                    :type type :new-vars new-vars
+                                    :type type
+                                    :drop (and body tail (temporary-p tail)
+                                               (drop-descriptor (ty-of tail)))
+                                    :new-vars new-vars :moves moves
                                     :warnings (reverse *warnings*))))
                        (setf kept keep)
                        result)))))))
@@ -473,11 +498,24 @@ generic function arrive one impl at a time, and add up."
                        (when *debug-codegen* (print-lisp form *trace-output*))
                        (call-with-lisp-compiler (lambda () (compile nil form))))))
       (multiple-value-prog1 (funcall runner function)
-        (let ((crate (crate-for *crate-package*)))
-          ;; oldest first, so a variable bound twice ends up with its last binding
-          (dolist (var (reverse (c-new-vars compilation)))
-            (setf (var-type var) (resolve (var-type var)))
-            (setf (gethash (var-name var) (crate-repl-vars crate)) var)))))))
+        (keep-prompt-vars compilation)))))
+
+(defun keep-prompt-vars (compilation)
+  "The loose statements of COMPILATION have run, or will have: the variables
+they made are the prompt's from here on, and what they moved is gone."
+  (let ((crate (crate-for *crate-package*)))
+    ;; oldest first, so a variable bound twice ends up with its last binding
+    (dolist (var (reverse (c-new-vars compilation)))
+      (setf (var-type var) (resolve (var-type var)))
+      (setf (gethash (var-name var) (crate-repl-vars crate)) var))
+    (keep-prompt-moves crate (c-moves compilation))))
+
+(defmacro showing ((value compilation) &body body)
+  "Run BODY, which shows VALUE: what the line of COMPILATION ended with. If
+that was made for the line, and no variable has it, being shown was all it
+was for, and it is dropped."
+  `(unwind-protect (progn ,@body)
+     (drop-as ,value (c-drop ,compilation))))
 
 (defvar *warning-output* nil
   "Where compiler warnings go; *ERROR-OUTPUT* when NIL.")
@@ -645,10 +683,7 @@ final expression is returned."
     (report-warnings compilation)
     (loop for (name . forms) in (c-groups compilation)
           do (record-lisp-code name forms))
-    (let ((crate (crate-for *package*)))
-      (dolist (var (reverse (c-new-vars compilation)))
-        (setf (var-type var) (resolve (var-type var)))
-        (setf (gethash (var-name var) (crate-repl-vars crate)) var)))
+    (keep-prompt-vars compilation)
     `(progn
        ;; a fasl may be loaded where this macro never ran
        (eval-when (:load-toplevel)

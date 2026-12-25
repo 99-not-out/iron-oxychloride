@@ -1,0 +1,128 @@
+7
+Petrel
+Petrel PETREL
+6
+[4]
+[10, 20, 30]
+17
+8
+7
+5
+5
+day 4
+4
+5
+5
+3 4
+["bow", "stern"]
+Heron 4 ["Ada"]
+1 4
+Berth { ship: "Tern II", quay: 9, crew: [] }
+port starboard
+fore aft
+Tern II [] 9
+ahoy
+long ahoy
+4
+Some(4) Some("ahoy")
+true
+Some("ahoy")
+3 flashes
+Lamp { colour: "green", flashes: 3 }
+red
+Flag("red")
+Quiet
+Tide { hour: 6, metres: 4.2 } true 4.2
+Less Greater true
+Less true
+7 Some(8) Some(7)
+Some(2) None 2
+shoal shoal
+fathom fathom 6
+(1, 'x', 2.5) (1, 'x', 2.5)
+[1, 2, 3] [1, 2, 3]
+8 10
+2 3
+6
+Gannet 14 [3, 4]
+pilot pilot pilot 3
+Berth { ship: "Gannet", quay: 1, crew: ["Gannet"] } Gannet
+4
+6
+6
+[[0], [1]]
+11
+calm
+[2]
+rough
+[2]
+Fulmar!
+Fulmar!
+Fulmar
+2
+15 12
+[3, 4] Some("salt") ["tea", "salt"]
+10 10
+Bo Cy 2 2 2 2 2
+Some(4) true
+Some("anchor") None
+Some("anchor") None
+"ebb" ""
+Some("Bo") false 0
+ballast
+2 Dunlin
+3
+Tide { hour: 1, metres: 0.5 } Tide { hour: 2, metres: 0.5 }
+Berth { ship: "Wren", quay: 7, crew: ["Di"] }
+14
+9
+4
+5
+4
+14 4
+4 8
+5
+1 4
+6 6 6
+8 8 16
+4
+6
+6
+12
+18
+12
+5
+Some(6)
+{"eight bells": "first watch"}
+8 10
+12
+4 6
+3 3
+("echo", "echo") (5, 5)
+1
+12
+7
+8 0
+0 8
+0 6
+8 0
+10 0
+1 10
+14 5
+4 0
+3 1
+9 13
+11 0
+8 0
+9
+11
+3
+10
+riding light out
+19
+6
+ebb and flow
+true
+8 13
+4 8
+exit: 0

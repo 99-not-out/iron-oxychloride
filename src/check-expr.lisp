@@ -242,7 +242,7 @@ with items of the type ITEM."
          ;; a value of this type behind any number of references
          (let ((actual (check-expr arg nil (second param))))
            (must-unify arg (second param) (peel actual))
-           (when (rc-layer-p actual)    ; an `&Rc<T>` where a `&T` will do
+           (when (rc-layer-p actual)    ; an `&Rc<T>`, or a guard, where a `&T` will do
              (setf (info arg :coerce) (list :deref actual)))))
         ((and (consp param) (eq (car param) :key))
          ;; what a HashMap is asked about: a reference to a key
@@ -446,6 +446,14 @@ which `impl IntoIterator`."
                                                  (lambda () (default-form owner-type))))
                    owner-type)
                   (bfn
+                   ;; `Box::new(|| ..)` where a `Box<dyn Fn()>` is wanted: that
+                   ;; is what the closure is written for
+                   (let ((ret (bm-ret bfn)))
+                     (when (and (consp ret) (eq (car ret) :box) (eq (type-head x) :box)
+                                (eq (type-head (prune (second x))) :fn)
+                                (equal (bm-params bfn) (list (second ret)))
+                                (eq (car (first args)) :closure))
+                       (unify (second ret) (second x))))
                    (check-args node args (bm-params bfn) (format nil "`~{~A~^::~}`" segs))
                    (called :builtin :bm bfn)
                    (let ((ret (bm-result bfn node)))
@@ -480,8 +488,12 @@ which `impl IntoIterator`."
       (case (type-head ty)
         (:ref (return (if (second ty) :mut :shared)))
         (:box (setf ty (prune (second ty))))
-        ;; what an Rc holds has other owners, who do not expect it to change
-        (t (return (if (rc-inner ty) :shared :owned)))))))
+        (t (cond
+             ;; what a RefMut has borrowed is changed by whoever may change the RefMut
+             ((std-kind-p ty 'cell-mut) (setf ty (prune (third ty))))
+             ;; what an Rc holds has other owners, who do not expect it to
+             ;; change; and what a Ref has borrowed was lent to be read
+             (t (return (if (pointee ty) :shared :owned)))))))))
 
 (defun place-problem (expr)
   "NIL if EXPR's own storage may be mutated; otherwise a string saying why not."
@@ -494,8 +506,21 @@ which `impl IntoIterator`."
                      (format nil "`~A` is not a `static mut`" (gvar-name g))))
              (t "it is not a variable"))))
     ((:field :index) (reach-problem (second expr)))
-    (:unary (and (eq (second expr) :deref) (reach-problem (third expr))))
+    (:unary (and (eq (second expr) :deref) (deref-problem (third expr))))
     (t nil)))
+
+(defun deref-problem (expr)
+  "NIL if what EXPR points at may be mutated: what `*EXPR` names, one step on
+and no further. (`*slot = Rc::clone(&b)` puts another Rc where `slot` points,
+whatever may be done through an Rc.)"
+  (let ((ty (prune (ty-of expr))))
+    (cond ((eq (type-head ty) :ref) (and (not (second ty)) "it is behind a `&` reference"))
+          ;; what an Rc holds has other owners, and what a Ref has borrowed
+          ;; was lent to be read
+          ((and (pointee ty) (not (std-kind-p ty 'cell-mut))) "it is behind a `&` reference")
+          ;; a Box owns what it points at, and a RefMut may change what it has
+          ;; borrowed: for whoever may change the Box, or the RefMut
+          (t (place-problem expr)))))
 
 (defun reach-problem (expr)
   "NIL if what EXPR leads to (through any references) may be mutated."
@@ -518,7 +543,7 @@ which `impl IntoIterator`."
     (cons ty (case (type-head ty)
                (:ref (deref-chain (third ty)))
                (:box (deref-chain (second ty)))
-               (t (and (rc-inner ty) (deref-chain (rc-inner ty))))))))
+               (t (and (pointee ty) (deref-chain (pointee ty))))))))
 
 (defun lookup-method (node recv-type name targs expected)
   "Returns (values callee self-type): CALLEE is an FSIG or a BM. A method of
@@ -711,7 +736,7 @@ derived, or implemented by hand."
          (:ref (third ty))
          (:box (second ty))
          (t (cond
-              ((rc-inner ty))
+              ((pointee ty))
               ((tv-p ty)
                 (rust-error node "type annotations needed: cannot dereference a value of unknown type"))
               (t

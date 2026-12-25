@@ -1,0 +1,25 @@
+E0507 42:9 cannot move out of `self.owner` which is behind a shared reference
+E0507 46:9 cannot move out of `self.keys` which is behind a mutable reference
+E0507 51:5 cannot move out of `locker.keys` which is behind a shared reference
+E0507 55:5 cannot move out of `locker.owner` which is behind a mutable reference
+E0507 59:17 cannot move out of `*name` which is behind a shared reference
+E0507 64:5 cannot move out of `*locker` which is behind a shared reference
+E0507 68:5 cannot move out of `locker.spare` which is behind a shared reference
+E0507 72:18 cannot move out of an `Rc`
+E0507 77:5 cannot move out of an `Rc`
+E0507 81:17 cannot move out of index of `Vec<String>`
+E0508 86:16 cannot move out of type `[String; 2]`, a non-copy array
+E0508 91:5 cannot move out of type `[String]`, a non-copy slice
+E0507 95:5 cannot move out of index of `Vec<String>`
+E0507 99:18 cannot move out of static item `LEDGER`
+E0507 104:11 cannot move out of `shelf` as enum variant `Books` which is behind a shared reference
+E0507 111:32 cannot move out of `locker.owner` which is behind a shared reference
+E0509 116:5 cannot move out of type `Sealed`, which implements the `Drop` trait
+E0509 120:36 cannot move out of type `Sealed`, which implements the `Drop` trait
+E0507 127:20 cannot move out of `locker.keys` which is behind a shared reference
+E0507 137:16 cannot move out of `locker.keys` which is behind a shared reference
+E0507 142:17 cannot move out of index of `Vec<String>`
+E0507 148:19 cannot move out of an `Rc`
+E0508 155:26 cannot move out of type `[String]`, a non-copy slice
+E0508 162:26 cannot move out of type `[String]`, a non-copy slice
+E0508 172:26 cannot move out of type `[String]`, a non-copy slice

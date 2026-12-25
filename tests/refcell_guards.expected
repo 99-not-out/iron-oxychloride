@@ -1,0 +1,152 @@
+guards with names
+  two looking: a look (2 and 2 readings)
+  one looking: a look
+  the block is over: anything
+  one changing: nothing
+  dropped: anything
+  handed on: a look, 3 readings
+  the function is over: anything
+guards without
+  within the statement: 3 readings, a look
+  after it: anything
+  after a change: anything RefCell { value: [5, 3, 7, 9] }
+  after a let: 4 anything
+  two in one statement: true false
+  9 24 anything
+guards in conditions
+  in an if: anything
+  in its else: anything
+  in an else if: anything
+  in a while: anything
+  in a match: a look
+  after the match: anything
+  in an if let: 5 a look
+  after the if let: anything
+  in a for: 5 a look
+  in a for: 3 a look
+  in a for: 7 a look
+  in a for: 9 a look
+  after the for: anything
+  in a while let: 9 nothing
+  in a while let: 7 nothing
+  after the while let: anything RefCell { value: [5, 3] }
+  after an and: false anything RefCell { value: [5, 3] }
+guards from functions
+  after a block: 5 anything
+  after the function: 5 anything
+  given back by one: 3 readings, a look
+  and to change it through: [5, 3, 4, 3] a look
+  anything
+  kept in a struct: 3 a look
+  and let go: anything
+  kept in a vector: 2 a look
+  taken by a closure: 4 a look
+  and let go: anything
+  looking: 4 a look
+  given another: 1 anything a look
+  lent on as it is: 4 a look
+  and to change through: 5 nothing
+  with no name: 5 6 nothing
+where a body ends
+  RefCell { value: [5, 3, 4, 3, 1, 2, 10, 20, 0, 0] } anything
+  true true RefCell { value: [5, 3, 4, 3, 1, 2, 10, 20] }
+  and in an if: RefCell { value: [5, 3, 4, 3, 1, 2, 10] }
+  (1, 7) (0, 7)
+  RefCell { value: [5, 3, 4, 3, 1, 2, 6, 10] }
+  true
+  (8, 8) (8, 8) (8, 8) (10, 8)
+  (8, 0) anything
+  the watcher goes: a look
+  8 anything
+  the watcher in a block goes: a look
+  the block is over: anything
+  8 anything
+  the watcher over an if goes: anything
+  the watcher over an if let goes: anything
+  the watcher over an if let goes: anything
+  RefCell { value: [5, 3, 4, 3, 1, 2, 6, 10, 5, 6, 0] } anything
+through a guard
+  SKERRY LIGHT [5, 6] nothing
+  RefCell { value: Station { name: "SKERRY LIGHT", readings: [5, 6] } }
+  12 6
+  11
+  [10, 12]
+  3
+  [2, 40, 8] 8
+  229 230 229
+  true true anything
+  Equal Greater true false
+  52441 229 anything
+  None RefCell { value: Some("ebb") }
+  Some("ebb tide") RefCell { value: None } anything
+  Some("flood") None
+  RefCell { value: Some("slack") }
+  AHOY a look
+  RefCell { value: "ahoy" } anything
+  fair and dry 12 FAIR AND DRY true
+  fair and dry true
+pointers in cells
+  north 2 1
+  south 1 2
+  north 5 2 1
+  north 3 anything
+  3 3
+  south 2 2
+  north 3 1
+  gale storm 5
+  storm
+  9 RefCell { value: 9 }
+  Some("south") 2
+  None 1
+  south 3 2
+  north north 5 2
+kept by a let
+  the guard: Fastnet a look
+  what it lends: Fastnet a look
+  a field: Fastnet a look
+  an element: 6 a look
+  a slice: [4] a look
+  a reference to a reference: Fastnet a look
+  to change: 3 nothing
+  a guard lent as what it lends: Fastnet a look
+  given to nothing: a look
+  in a tuple: Fastnet a look
+  in a tuple in a tuple: Fastnet a look
+  in an array: Fastnet a look
+  in a struct: Fastnet 2 a look
+  in a tuple struct: Fastnet a look
+  in a Some: Some("Fastnet") a look
+  taken apart: Fastnet 3 a look
+  a struct taken apart: Fastnet 1 a look
+  the last line of a block: 6 a look
+  out of an if: Fastnet a look
+  out of an if let: 4 a look
+  out of a match: Fastnet a look
+  out of the else of an if: Fastnet a look
+  out of the else of an if let: 6 a look
+  what a method gave: 7 anything
+  a clone: Fastnet anything
+  a count: 4 anything
+  given to a method: Some(7) anything
+  anything
+shared cells
+  2 readings, a look, 2 holders
+  anything
+  [1, 2, 3, 3] a look
+  true false
+what is said of them
+  RefCell { value: [1] }
+  RefCell { value: [1] } [1]
+  Err(BorrowMutError)
+  RefCell already borrowed
+  RefCell { value: <borrowed> } [1]
+  Err(BorrowError)
+  RefCell already mutably borrowed
+  Ok([1])
+  2 a look
+  2 true a look
+  3 nothing
+  RefCell { value: [1, 2, 3] } anything
+  Some(3)
+  no look: RefCell already mutably borrowed
+exit: 0

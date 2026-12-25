@@ -1,0 +1,9 @@
+E0382 21:23 borrow of moved value: `first`
+E0382 28:36 borrow of moved value: `c`
+E0382 35:30 borrow of moved value: `names`
+E0382 42:25 borrow of moved value: `label`
+E0382 49:25 borrow of moved value: `line`
+E0382 56:27 borrow of moved value: `chart`
+E0382 63:18 use of moved value: `c`
+E0382 72:16 use of moved value: `cargo`
+E0382 82:31 use of moved value: `mast`

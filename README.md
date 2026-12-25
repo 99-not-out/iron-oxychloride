@@ -33,8 +33,11 @@ it is used with. A Rust `File` is
 [a Lisp stream, and a Lisp stream is something Rust can read and write](#files-and-streams-are-lisp-streams).
 A `HashMap` is [a Lisp hash table](#a-hashmap-is-a-lisp-hash-table). A value is
 [dropped when its owner is done with it](#a-value-is-dropped-when-its-owner-is-done-with-it),
-and Lisp can be an owner.
-It has no borrow checker; see [what is missing](#what-is-missing).
+and Lisp can be an owner. A value that is used after it was moved is
+[refused, in rustc's words](#a-value-that-was-moved-is-gone), and a `RefCell`
+[counts its borrows](#a-refcell-counts-its-borrows) as the program runs. The
+borrows that rustc checks before a program runs are not checked; see
+[what is missing](#what-is-missing).
 
 ## Quick start
 
@@ -161,7 +164,9 @@ To use this from your own Emacs configuration instead, install `slime` and
 ## The `rust>` prompt
 
 `bin/clrust` reads items, statements and expressions. Definitions and `let`
-variables stay; an expression is printed with its type.
+variables stay; an expression is printed with its type. The lines add up to
+one function body, so what one line moves out of a variable is
+[gone for the next](#a-value-that-was-moved-is-gone).
 
 ```
 rust> fn parse_port(s: &str) -> u16 { s.parse::<u16>().unwrap() }
@@ -250,7 +255,8 @@ A macro receives its arguments as syntax trees and returns one:
 | `Result<T, E>` | `(rust:ok v)` or `(rust:err e)` |
 | `HashMap<K, V>`, `HashSet<T>` | hash tables: `gethash`, `maphash`, `(rust:make-hash-map)`, `(rust:make-hash-set)`; see [below](#a-hashmap-is-a-lisp-hash-table) |
 | `Rc<T>` | a cell with the value and the count of its owners: `(rust:make-rc v)`, `rust:rc-value`, `rust:rc-strong-count`. Every clone is that same cell |
-| `RefCell<T>`, `Cell<T>` | a box: `(rust:make-ref-cell v)`, `rust:ref-cell-value` |
+| `RefCell<T>`, `Cell<T>` | a box: `(rust:make-ref-cell v)`, `rust:ref-cell-value`. A `RefCell` also knows who has borrowed it; see [below](#a-refcell-counts-its-borrows) |
+| `Ref<T>`, `RefMut<T>` | a guard: the borrow lasts until Rust drops it, or Lisp does with `(rust:drop-value guard)` |
 | `impl Drop`, and the end of a scope | `(rust:drop-value x)`, when Lisp is done with what Rust gave it; see [below](#a-value-is-dropped-when-its-owner-is-done-with-it) |
 | closures, `impl Fn`, `Box<dyn Fn>` | functions; pass `#'1+` where Rust wants an `impl Fn(i32) -> i32` |
 | `&mut i32` | a locative: `(bump (rust:locative x))` |
@@ -618,9 +624,9 @@ What follows from this:
 Lisp frees a value some time after the last reference to it has gone. Rust
 promises more than that: `Rc::strong_count` goes down, and `Drop::drop` runs,
 at the moment an owner goes out of scope. So for the types where the
-difference can be seen (an `Rc`, a `Weak`, a type with an `impl Drop`, and
-whatever holds one of those) the Lisp that clrust writes keeps track of who
-owns what:
+difference can be seen (an `Rc`, a `Weak`, a `Ref` or a `RefMut`, a type with
+an `impl Drop`, and whatever holds one of those) the Lisp that clrust writes
+keeps track of who owns what:
 
 ```rust
 fn relight(old: Lamp, name: &str) -> Lamp {
@@ -651,12 +657,21 @@ compiles, where `Lamp` has an `impl Drop`, to
 - **A variable drops what it holds when its scope is left**, however it is
   left: at the end, by a `return`, a `?` or a `break`, by a panic, or by a
   Lisp `throw` or restart that unwinds through it.
-- **A move leaves a mark.** rustc knows when it compiles whether a variable
-  still holds its value. Here the place that a value is moved out of is left
-  holding the symbol `%MOVED`, which nothing is done to: whether something
-  was moved is found out as the program runs.
+- **A move leaves a mark.** Whether a variable still holds its value when
+  its scope is left can hang on the way the code took to get there. Here the
+  place that a value is moved out of is left holding the symbol `%MOVED`,
+  which nothing is done to: what is left to drop is found out as the program
+  runs. (What may be *used* is settled before it runs:
+  [a value that was moved is gone](#a-value-that-was-moved-is-gone).)
 - **A value that no variable was given is dropped when its statement is
-  over**, as the lamp in `glance(&light("mast"))` is.
+  over**, as the lamp in `glance(&light("mast"))` is. Sooner, where Rust says
+  so: one made in the condition of an `if` or a `while`, in a match guard or
+  on either side of `&&` or `||` is dropped as soon as that has its answer,
+  and one made in the last line of the body of an `if`, of a loop or of a
+  match arm goes with the body. And later, where Rust says that:
+  `let mast = &light("mast");` keeps the lamp until the end of the block. So
+  does a `&` in a tuple, an array, a struct or a `Some` that the `let` is
+  given, or at the end of a block or of an arm of an `if` or a `match` there.
 - **Assignment drops what was there**, once the new value is made. And what
   the library throws away, it drops: what `truncate`, `clear` and `retain`
   remove, the value an `insert` puts another in place of, the loser of a
@@ -677,9 +692,12 @@ compiles, where `Lamp` has an `impl Drop`, to
   leaves the rest of `boat` where it is. What it owns is dropped when the
   closure is; an `FnOnce` is used up by being called; and a clone of a
   closure has clones of what it owns.
+- **At the prompt, a line is a statement.** What it made and gave to no
+  variable is dropped when the line is done: if that is the line's value,
+  once it has been shown.
 - **A program that has none of these types pays nothing.** For a crate with
-  no `Rc` and no `impl Drop`, the Lisp is what it would be without any of
-  this.
+  no `Rc`, no `impl Drop` and no `RefCell` that is borrowed, the Lisp is what
+  it would be without any of this.
 
 Lisp is an owner too:
 
@@ -727,6 +745,167 @@ takes all it finds in a vector, an `Option` or a table to be that value's
 own. A struct still knows its own fields. `(rust:make-rc v)` and
 `(rust:make-ref-cell v)` make what Rust expects to be given.
 
+### A RefCell counts its borrows
+
+`borrow()` gives out a `Ref` and `borrow_mut()` a `RefMut`, and the `RefCell`
+counts the ones that are alive: any number of readers, or one writer. One too
+many is a panic, in Rust's words:
+
+```rust
+use std::cell::RefCell;
+
+struct Tally { marks: RefCell<Vec<u32>> }
+
+fn tally() -> Tally { Tally { marks: RefCell::new(vec![3]) } }
+fn mark(tally: &Tally, n: u32) { tally.marks.borrow_mut().push(n); }
+fn settled(tally: &Tally) -> bool { tally.marks.try_borrow_mut().is_ok() }
+
+fn doubled(tally: &Tally) {
+    for n in tally.marks.borrow().iter() {
+        mark(tally, n * 2);         // the `for` is still reading the marks
+    }
+}
+```
+
+```lisp
+(let ((tally (tally)))
+  (mark tally 4)
+  (list (handler-case (doubled tally)
+          (rust:rust-panic (p) (rust:panic-message p)))
+        (settled tally)                       ; the panic gave the borrow back
+        (rust:ref-cell-value (tally-marks tally))))
+;; => ("RefCell already borrowed" T #(3 4))
+```
+
+A `Ref` or a `RefMut` is a value, and the borrow ends where Rust drops that
+value: at the end of its variable's scope, at `drop(page)`, when what holds it
+is dropped, or, for one that no variable was given, at the end of the
+statement, the condition or the body it was made in
+([above](#a-value-is-dropped-when-its-owner-is-done-with-it)). So `mark` has
+given the marks back by the time it returns. And Rust's well-known surprises
+are here as well: `while let Some(n) = queue.borrow_mut().pop() { ... }` has
+the queue borrowed all through the body.
+
+- **`try_borrow()` and `try_borrow_mut()`** give a `Result` in place of the
+  panic. `replace`, `take` and `swap` panic while anything has borrowed the
+  cell, and `clone`, `==` and `<` while something may change it. `{:?}` of a
+  cell that something may change says `<borrowed>` where its value would be.
+- **A panic gives back what it unwinds through**, as any other way out of a
+  scope does. This panic offers no restart to carry on with: there is no
+  borrow to carry on with.
+- **A guard that Rust returns to Lisp is a borrow**, from a function or from
+  `rust:eval`, until Lisp passes it back by value or calls `rust:drop-value`
+  on it. `rust:ref-cell-value` is Lisp's own way in, and asks nobody.
+- **At the prompt**, a guard that is given to a variable is a borrow until
+  `drop(page)`. One that a line only made on its way, or as its value, is
+  dropped with the line; and so is the one that `let peek = &ledger.borrow();`
+  refers to, for a line is all the block there is.
+- **Not there:** `Ref::map`, `Ref::clone`, `RefMut::map` and `replace_with`.
+
+### A value that was moved is gone
+
+The refusal that Rust is known for is clrust's as well:
+
+```rust
+fn main() {
+    let stern = String::from("stern");
+    let lit = stern;
+    println!("{} and {}", stern, lit);
+}
+```
+
+```
+error[E0382]: borrow of moved value: `stern`
+  --> 4:27
+   |
+ 4 |     println!("{} and {}", stern, lit);
+   |                           ^ value borrowed here after move
+   |
+ 3 |     let lit = stern;
+   |               - value moved here
+   = note: move occurs because `stern` has type `String`, which does not implement the `Copy` trait
+```
+
+Nothing here needs that to run the program: the string is still where it was.
+But a program that Rust refuses is not Rust. So the body of every function is
+gone over once its types are known, along every way through it, and what
+rustc refuses on these grounds is refused:
+
+- **A value used after it was moved** (E0382): a variable, or a part of one.
+  `lamp.wicks` can go and leave `lamp.name` where it is, and then `lamp` as a
+  whole is "partially moved". What is moved on one way through an `if` or a
+  `match` is gone after it; what is moved in a loop is gone on the next turn.
+  Giving the variable a new value brings it back.
+- **The ways through a condition.** The right side of an `&&` is come to only
+  where the left side held, and that of an `||` only where it did not: so
+  what the right side gives away, or sets, is gone or set on the ways that
+  lead on from it and on no others. An arm of a `match` that asks something
+  (`Some(n) if n > limit`) is only lent what its pattern binds until the
+  answer is yes: to give it away in the asking is E0507, and where the answer
+  is no the next arm finds the value whole.
+- **A variable that was given no value** (E0381), or was given one on some
+  of the ways only.
+- **A value moved out of where it has to stay** (E0507, E0508, E0509): from
+  behind a reference, out of a `Vec` or a slice by index, out of an `Rc`, out
+  of a value whose type has a `drop` that will want the whole of it.
+- **Closures.** A closure takes what it uses, and a `move` closure takes it
+  for good. One that gives away what it took is used up by being called, and
+  so is anything that is declared to be an `FnOnce`. Where a closure is
+  written for an `Fn` or an `FnMut`, which may be called again, it may not
+  give away what it took at all. A closure can be copied if all that it took
+  can be, and if it writes to nothing outside itself.
+
+The error is rustc's: its number, its first line to the word, at the line and
+column where rustc reports it. Where a value is used several times after one
+move rustc reports one of the uses, and not always the first in the text;
+clrust reports that one. Where parts of a value have gone and it is then used
+whole, rustc holds one of the parts against that, and which one decides
+whether a later use of a part is a mistake of its own to report: clrust keeps
+the order that rustc comes to the parts in, and reports what rustc does.
+`tests/refuse/` holds programs that rustc refuses,
+with what rustc says of each mistake in them, and clrust has to say the same.
+The lines under an error, where the value went and why that emptied the
+place, are in rustc's words too, though rustc says more.
+
+At the prompt, what one line moved is gone for the lines after it, and `:env`
+says so. A variable that is only looked at stays where it is:
+
+```
+rust> let cargo = String::from("tea");
+rust> cargo
+"tea" : String
+rust> let hold = cargo;
+rust> cargo.len()
+error[E0382]: borrow of moved value: `cargo`
+  --> 1:1
+   |
+ 1 | cargo.len()
+   | ^ value borrowed here after move
+   = note: value moved by an earlier line
+   = note: move occurs because `cargo` has type `String`, which does not implement the `Copy` trait
+rust> :env
+let cargo: String  (moved)
+let hold: String
+```
+
+Only what is certain is refused, which leaves these out:
+
+- **Borrows.** That a value is moved while it is borrowed (E0505), or
+  borrowed twice to be written to, is not seen: see
+  [what is missing](#what-is-missing).
+- **A `&mut` that is given away.** It is taken to be lent again, as it nearly
+  always is when it is passed on: so `let second = first;`, which moves a
+  `&mut` for good, does not make a later use of `first` a mistake here.
+- **A value given twice to a variable that is not `mut`.** A variable that
+  has its value from its `let` cannot be given another unless it is `let
+  mut`, and that is refused. But one that was declared with none (`let n;`)
+  can be given a value twice here, which rustc refuses (E0384).
+- **Something generic that nothing uses.** It is checked for each set of
+  types it is used with, like everything else about it; the error says which.
+- **A closure where the library wants something else.** A closure that gives
+  away what it took, handed to `str::find` or `split` as the pattern, is
+  refused by rustc for not being an `FnMut` (E0525), and not here.
+
 ## From Rust
 
 ```rust
@@ -762,7 +941,9 @@ Rust's guarantees stop at what this version implements:
   and `dyn Trait<T>` for a trait with type parameters. Lifetime parameters
   are parsed and ignored, and so is `for<'a>` in a bound.
 - **Traits stop short, too.** A trait cannot be implemented for `&T`, for
-  a `dyn` type or for a closure. A trait object is a `&dyn Trait`, a
+  a `dyn` type or for a closure. An `impl` for `Box<T>` is never the one
+  called: a `Box` is the value that it holds, and what `T` implements is what
+  is found. A trait object is a `&dyn Trait`, a
   `Box<dyn Trait>` or an `impl Trait`: there is no `Rc<dyn Trait>`.
   `Iterator` can be implemented by structs only. A trait's method is not a value: write `|s| s.volume()`, not
   `Solid::volume`. (A method of a built-in type is one under the type's name,
@@ -772,13 +953,13 @@ Rust's guarantees stop at what this version implements:
 - `#[derive]`: `PartialOrd`, `Ord`, `Default` and `Copy` do what they say.
   `{:?}`, `.clone()` and `==` work on every struct and enum, whether or not
   it derives `Debug`, `Clone` and `PartialEq`.
-- **No borrow checker and no move checking.** Using a value after moving it
-  compiles. It runs, too, unless the value is of a type that is
-  [dropped](#a-value-is-dropped-when-its-owner-is-done-with-it): then what is
-  found there is the symbol `%MOVED`, and Lisp signals an error where it is
-  used. Mutability is checked (`let` versus `let mut`, `&` versus `&mut`). A
-  `RefCell` does not count its borrows: a second `borrow_mut()` while the
-  first is alive does not panic, and `try_borrow` is not there.
+- **No borrow checker.** [Moves are checked](#a-value-that-was-moved-is-gone),
+  and so is mutability (`let` versus `let mut`, `&` versus `&mut`). Borrows
+  are not: two `&mut` to one value compile, a value can be changed or moved
+  while something has borrowed it, and a reference can outlive the variable it
+  points into, which here keeps the value alive. Only
+  [a `RefCell` counts its borrows](#a-refcell-counts-its-borrows), as the
+  program runs.
 - **Dropping stops short of iterators.** An iterator that owns what it gives
   out (`v.into_iter()`, `drain(..)`) and is left before its end does not drop
   the rest, though a `for` over a `Vec` does. An adaptor that throws items
@@ -795,9 +976,9 @@ Rust's guarantees stop at what this version implements:
   owns nothing shares the variables it took by value with the original, which
   shows only if it changes them. A `map.entry(key)` that is never used does
   not drop its key. Variables of the `rust>` prompt are never dropped. And
-  what was compiled before a crate had its first `Rc` or `impl Drop`, at the
-  prompt or by an earlier `rust:rust`, drops nothing until it is compiled
-  again. `Arc`, `mem::forget` and `ManuallyDrop` are not there.
+  what was compiled before a crate had its first `Rc`, `impl Drop` or borrow
+  of a `RefCell`, at the prompt or by an earlier `rust:rust`, drops nothing
+  until it is compiled again. `Arc`, `mem::forget` and `ManuallyDrop` are not there.
 - **No modules, no `macro_rules!`, no collections but `Vec`, `HashMap` and
   `HashSet`**, no threads (of `std::thread` there is `sleep`), no
   `std::process::Command`, no `async`. A `use` brings into scope
@@ -880,7 +1061,7 @@ Everything Lisp does to Rust values is unchecked: Lisp can put a string in a
 ## Tests
 
 ```sh
-tests/run.sh           # 123 checks
+tests/run.sh           # 144 checks
 tests/run.sh --rustc   # first regenerate the expected output with rustc
 tests/emacs.sh         # 41 checks through a real SLIME session, in batch
 ```
@@ -892,7 +1073,17 @@ holds the arguments a program is run with, one to a line, and a
 `tests/NAME.stdin` what it reads from standard input. Each program runs in an
 empty directory of its own, so the files it makes are its alone. The expected
 output was recorded on macOS: where it shows the system's error numbers,
-another system's differ. `tests/interop.lisp`
+another system's differ.
+
+`tests/refuse/*.rs` are not valid Rust: each is full of mistakes that rustc
+refuses, a function to a mistake. Its `.expected` file has what rustc says of
+them, a line for each error: the error's number, the line and column it
+points at, and its first line. clrust has to refuse the program with the same
+list, and `--rustc` asks rustc for the list again. A `.said` file beside it
+has every word that clrust prints: the lines under each error are clrust's
+own.
+
+`tests/interop.lisp`
 covers what rustc cannot: calls in both directions, restarts, macros,
 redefinition, traits as generic functions, generics as Lisp sees them,
 files, streams and hash tables shared between Lisp and Rust, what Lisp owns
@@ -932,6 +1123,7 @@ src/types, typeck, check-*      type inference and checking
 src/traits                      traits, impls, trait objects, conversions
 src/generics                    type parameters: a function, struct or impl for each set of types
 src/builtins, builtins-*        the standard library's methods; files and std::io; HashMap; Rc and RefCell; std::time
+src/moves                       a value used after it was moved: what rustc refuses as E0382 and its kin
 src/drops                       when a value is dropped, and what a closure takes
 src/codegen, gen-*              s-expressions to Lisp
 src/runtime, rt-*               what compiled code calls at run time

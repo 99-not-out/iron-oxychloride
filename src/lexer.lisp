@@ -18,18 +18,49 @@
    (source :initarg :source :initform nil :reader compile-error-source)
    (excerpt :initarg :excerpt :initform nil :reader compile-error-excerpt)
    ;; true when the input merely stopped too early (the REPL keeps reading)
-   (incomplete :initarg :incomplete :initform nil :reader compile-error-incomplete-p))
+   (incomplete :initarg :incomplete :initform nil :reader compile-error-incomplete-p)
+   ;; rustc's number for the mistake, "E0382", where what is refused is what
+   ;; rustc refuses and for its reason
+   (code :initarg :code :initform nil :reader compile-error-code)
+   ;; said beside the mark under the excerpt: "value borrowed here after move"
+   (label :initarg :label :initform nil :reader compile-error-label)
+   ;; what else there is to say, in the order to say it: each (text), or
+   ;; (text line col excerpt) where it is about another place in the text
+   (notes :initarg :notes :initform nil :reader compile-error-notes)
+   ;; the other errors found in the same program, to be reported after this one
+   (more :initarg :more :initform nil :accessor compile-error-more))
   (:report (lambda (c s)
-             (format s "error: ~A" (compile-error-message c))
-             (let ((line (compile-error-line c)) (col (compile-error-col c)))
-               (when line
-                 (format s "~%  --> ~@[~A:~]~D:~D" (compile-error-source c) line col)
-                 (when (compile-error-excerpt c)
-                   (let* ((number (princ-to-string line))
-                          (margin (make-string (length number) :initial-element #\Space)))
-                     (format s "~% ~A |~% ~A | ~A~% ~A | ~A^"
-                             margin number (substitute #\Space #\Tab (compile-error-excerpt c))
-                             margin (make-string (max 0 (1- col)) :initial-element #\Space)))))))))
+             (format s "error~@[[~A]~]: ~A" (compile-error-code c) (compile-error-message c))
+             (let* ((line (compile-error-line c)) (col (compile-error-col c))
+                    (shown (and line (compile-error-excerpt c)))
+                    (notes (compile-error-notes c))
+                    ;; the lines of the text that are shown have their numbers in one column
+                    (width (reduce #'max (mapcar (lambda (number) (length (princ-to-string number)))
+                                                 (cons (or line 0)
+                                                       (and shown (remove nil (mapcar #'second notes)))))))
+                    (margin (make-string width :initial-element #\Space))
+                    (last nil))
+               (flet ((excerpt (number text at mark said)
+                        ;; (what is about the line just shown goes under it)
+                        (unless (eql number last)
+                          (format s "~% ~A |~% ~vD | ~A"
+                                  margin width number (substitute #\Space #\Tab text)))
+                        (setf last number)
+                        (format s "~% ~A | ~A~A~@[ ~A~]"
+                                margin (make-string (max 0 (1- at)) :initial-element #\Space)
+                                mark said)))
+                 (when line
+                   (format s "~%  --> ~@[~A:~]~D:~D" (compile-error-source c) line col)
+                   (when shown
+                     (excerpt line shown col "^" (compile-error-label c))))
+                 (dolist (note notes)
+                   (destructuring-bind (text &optional at-line at-col at-text) note
+                     (if (and shown at-text)
+                         (excerpt at-line at-text at-col "-" text)
+                         (format s "~% ~A = note: ~A~@[ (at ~{~D:~D~})~]"
+                                 margin text (and at-line (list at-line at-col))))))))
+             (dolist (other (compile-error-more c))
+               (format s "~2%~A" other)))))
 
 (defun source-line (line)
   "Line LINE (counting from 1) of the text being compiled, or NIL."
@@ -42,11 +73,85 @@
                      (return-from source-line nil))))
       (subseq *source-text* start (position #\Newline *source-text* :start start)))))
 
+(defun literal-char-loc (line col index)
+  "Where in the text being compiled character INDEX of a string is written,
+the string that the literal at LINE and COL spells: (line . col). A character
+may be written as an escape, and so as more than one. NIL if it cannot be
+found: there is no text, or what is there is not a string literal."
+  (let* ((src *source-text*)
+         (n (length src))
+         (pos (and src
+                   (let ((start 0))
+                     (loop repeat (1- line)
+                           do (let ((newline (position #\Newline src :start start)))
+                                (if newline
+                                    (setf start (1+ newline))
+                                    (return-from literal-char-loc nil))))
+                     (+ start (1- col))))))
+    (when (and pos (< pos n))
+      (labels ((peek () (and (< pos n) (char src pos)))
+               (adv ()
+                 (let ((c (char src pos)))
+                   (incf pos)
+                   (if (char= c #\Newline) (setf line (1+ line) col 1) (incf col))
+                   c)))
+        (case (peek)
+          (#\"
+           (adv)
+           (let ((count 0))
+             (loop
+               (cond ((or (null (peek)) (char= (peek) #\")) (return nil))
+                     ;; a backslash at the end of a line spells nothing, and
+                     ;; nor does the white space that the next line starts with
+                     ((and (char= (peek) #\\) (< (1+ pos) n) (char= (char src (1+ pos)) #\Newline))
+                      (adv)
+                      (loop while (member (peek) '(#\Space #\Tab #\Newline #\Return)) do (adv)))
+                     ((= count index) (return (cons line col)))
+                     ((char= (peek) #\\)
+                      (adv)
+                      (case (and (peek) (adv))
+                        (#\x (when (peek) (adv)) (when (peek) (adv)))
+                        (#\u (loop while (and (peek) (char/= (adv) #\})))))
+                      (incf count))
+                     (t (adv) (incf count))))))
+          (#\r
+           (adv)
+           (loop while (eql (peek) #\#) do (adv))
+           (when (eql (peek) #\")
+             (adv)
+             (dotimes (i index)
+               (if (peek) (adv) (return-from literal-char-loc nil)))
+             (cons line col))))))))
+
+(defun compile-error (line col message &key incomplete code label notes)
+  "The error that MESSAGE is, at LINE and COL of the text being compiled.
+LABEL is said beside the mark under that line. NOTES is what else there is to
+say: each (text), or (text line col) where it is about another place in the
+text."
+  (make-condition 'rust-compile-error
+                  :message message
+                  :line (and line (+ line *line-offset*)) :col col
+                  :source *source-name* :excerpt (source-line line)
+                  :incomplete incomplete :code code :label label
+                  :notes (loop for (text at-line at-col) in notes
+                               collect (if at-line
+                                           (list text (+ at-line *line-offset*) at-col
+                                                 (source-line at-line))
+                                           (list text)))))
+
 (defun signal-compile-error (line col incomplete message)
-  (error 'rust-compile-error :message message
-                             :line (and line (+ line *line-offset*)) :col col
-                             :source *source-name* :excerpt (source-line line)
-                             :incomplete incomplete))
+  (error (compile-error line col message :incomplete incomplete)))
+
+(defun headline (message)
+  "The first line of MESSAGE."
+  (subseq message 0 (position #\Newline message)))
+
+(defun same-compile-error-p (a b)
+  "Do A and B say the same thing about the same place?"
+  (and (eql (compile-error-line a) (compile-error-line b))
+       (eql (compile-error-col a) (compile-error-col b))
+       (equal (compile-error-code a) (compile-error-code b))
+       (string= (headline (compile-error-message a)) (headline (compile-error-message b)))))
 
 (defstruct (tok (:constructor make-tok (kind val line col &optional pos end)))
   kind val line col pos end)

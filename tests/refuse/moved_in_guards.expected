@@ -1,0 +1,29 @@
+E0382 41:19 borrow of moved value: `grain`
+E0382 50:22 borrow of moved value: `grain`
+E0382 58:19 borrow of moved value: `grain`
+E0382 65:45 borrow of moved value: `grain`
+E0382 76:19 borrow of moved value: `grain`
+E0382 83:25 borrow of moved value: `grain`
+E0382 92:26 use of moved value: `grain`
+E0382 104:10 borrow of moved value: `grain`
+E0382 112:10 borrow of moved value: `grain`
+E0381 124:19 used binding `grain` is possibly-uninitialized
+E0381 137:10 used binding `grain` is possibly-uninitialized
+E0381 148:10 used binding `grain` is possibly-uninitialized
+E0382 157:10 borrow of moved value: `pair.0`
+E0382 166:10 borrow of moved value: `pair.0`
+E0382 175:21 borrow of moved value
+E0382 184:13 borrow of moved value: `count`
+E0382 193:9 borrow of partially moved value: `pair`
+E0382 202:10 borrow of moved value: `pair.0`
+E0382 212:10 borrow of moved value: `pair.0`
+E0382 221:26 borrow of moved value: `pair.1`
+E0382 231:14 borrow of moved value: `pair.0`
+E0507 240:11 cannot move out of `pair.0` which is behind a shared reference
+E0507 248:28 cannot move out of index of `Vec<String>`
+E0507 256:29 cannot move out of `first` in pattern guard
+E0507 265:24 cannot move out of `grain` in pattern guard
+E0507 275:24 cannot move out of `whole` in pattern guard
+E0382 286:19 borrow of moved value: `pair.0`
+E0382 292:50 borrow of moved value: `pair.0`
+E0382 302:10 borrow of moved value: `pair.0`

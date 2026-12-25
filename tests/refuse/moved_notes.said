@@ -1,0 +1,183 @@
+error[E0382]: borrow of moved value: `skein`
+  --> 20:31
+    |
+ 20 |     println!("{} {}", basket, skein);
+    |                               ^ value borrowed here after move
+    |
+ 19 |     let basket = skein;
+    |                  - value moved here
+    = note: move occurs because `skein` has type `String`, which does not implement the `Copy` trait
+
+error[E0382]: use of partially moved value: `pair`
+  --> 26:10
+    |
+ 26 |     sell(pair);
+    |          ^ value used here after partial move
+    |
+ 25 |     let warp = pair.0;
+    |                - value partially moved here
+    = note: partial move occurs because `pair.0` has type `String`, which does not implement the `Copy` trait
+
+error[E0382]: use of moved value: `skein`
+  --> 38:10
+    |
+ 38 |     sell(skein);
+    |          ^ value used here after move
+    |
+ 33 |         sell(skein);
+    |              - value moved here
+    |
+ 35 |         let kept = skein;
+    |                    - value moved here
+    = note: move occurs because `skein` has type `String`, which does not implement the `Copy` trait
+
+error[E0382]: use of moved value: `skein`
+  --> 44:14
+    |
+ 44 |         sell(skein);
+    |              ^ value moved here, in previous iteration of loop
+    = note: move occurs because `skein` has type `String`, which does not implement the `Copy` trait
+
+error[E0382]: borrow of moved value: `skein`
+  --> 52:20
+    |
+ 52 |     println!("{}", skein.len());
+    |                    ^ value borrowed here after move
+    |
+ 50 |     let wind = move || sell(skein);
+    |                - value moved into closure here
+    = note: move occurs because `skein` has type `String`, which does not implement the `Copy` trait
+
+error[E0382]: use of partially moved value: `bolt`
+  --> 59:10
+    |
+ 59 |     sell(bolt);
+    |          ^ value used here after partial move
+    |
+ 57 |     let Bolt { dye, .. } = bolt;
+    |                - value partially moved here
+    = note: partial move occurs because `bolt.dye` has type `String`, which does not implement the `Copy` trait
+
+error[E0382]: assign to part of moved value: `bolt`
+  --> 65:5
+    |
+ 65 |     bolt.dye = yarn();
+    |     ^ value partially assigned here after move
+    |
+ 64 |     sell(bolt);
+    |          - value moved here
+    = note: move occurs because `bolt` has type `Bolt`, which does not implement the `Copy` trait
+
+error[E0381]: used binding `count` isn't initialized
+  --> 70:20
+    |
+ 70 |     println!("{}", count);
+    |                    ^ `count` used here but it isn't initialized
+    |
+ 69 |     let count: u32;
+    |         - binding declared here but left uninitialized
+
+error[E0381]: used binding `count` is possibly-uninitialized
+  --> 78:20
+    |
+ 78 |     println!("{}", count);
+    |                    ^ `count` used here but it is possibly-uninitialized
+    |
+ 74 |     let count: u32;
+    |         - binding declared here but left uninitialized
+
+error[E0381]: partially assigned binding `bolt` isn't fully initialized
+  --> 83:5
+    |
+ 83 |     bolt.dye = yarn();
+    |     ^ `bolt` partially assigned here but it isn't fully initialized
+    |
+ 82 |     let bolt: Bolt;
+    |         - binding declared here but left uninitialized
+
+error[E0382]: use of moved value: `wind`
+  --> 90:5
+    |
+ 90 |     wind();
+    |     ^ value used here after move
+    |
+ 89 |     wind();
+    |     - `wind` moved due to this call
+    = note: this value implements `FnOnce`, which causes it to be moved when called
+
+error[E0382]: borrow of moved value: `skein`
+  --> 99:24
+     |
+  99 |         println!("{}", skein);
+     |                        ^ value borrowed here after move
+     |
+ 100 |         sell(skein);
+     |              - value moved here, in previous iteration of loop
+     = note: move occurs because `skein` has type `String`, which does not implement the `Copy` trait
+
+error[E0382]: use of moved value: `skein`
+  --> 106:30
+     |
+ 106 |     let basket = skein; sell(skein);
+     |                              ^ value used here after move
+     |                  - value moved here
+     = note: move occurs because `skein` has type `String`, which does not implement the `Copy` trait
+
+error[E0382]: the type `Rc` does not implement `Copy`
+  --> 113:10
+     |
+ 113 |     sell(skein);
+     |          ^ value used here after move
+     |
+ 112 |     sell(skein);
+     |          - value moved here
+     = note: consider using `Rc::clone`
+
+error[E0382]: borrow of moved value: `skein`
+  --> 118:27
+     |
+ 118 |     loop { println!("{}", skein); sell(skein); }
+     |                           ^ value borrowed here after move
+     |                                        - value moved here, in previous iteration of loop
+     = note: move occurs because `skein` has type `String`, which does not implement the `Copy` trait
+
+error[E0382]: borrow of moved value: `wind`
+  --> 125:5
+     |
+ 125 |     wind();
+     |     ^ value borrowed here after move
+     |
+ 124 |     let other = wind;
+     |                 - value moved here
+     = note: move occurs because `wind` is a closure that does not implement the `Copy` trait
+
+error[E0382]: use of moved value: `goods`
+  (in `twice_over::<String>`: something generic is checked for each set of types it is used with; this one is used at 165:15)
+  --> 131:10
+     |
+ 131 |     sell(goods);
+     |          ^ value used here after move
+     |
+ 130 |     sell(goods);
+     |          - value moved here
+     = note: move occurs because `goods` has type `String`, which does not implement the `Copy` trait
+
+error[E0382]: use of partially moved value: `pair`
+  --> 138:10
+     |
+ 138 |     sell(pair);
+     |          ^ value used here after partial move
+     |
+ 137 |     let weft = pair.1;
+     |                - value partially moved here
+     = note: partial move occurs because `pair.1` has type `String`, which does not implement the `Copy` trait
+
+error[E0382]: use of partially moved value: `row`
+  --> 146:20
+     |
+ 146 |     println!("{}", row[which]);
+     |                    ^ value used here after partial move
+     |
+ 144 |     let [first, _] = row;
+     |          - value partially moved here
+     = note: partial move occurs because `row[..]` has type `String`, which does not implement the `Copy` trait

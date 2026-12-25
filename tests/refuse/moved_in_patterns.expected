@@ -1,0 +1,54 @@
+E0382 48:16 use of moved value: `pair.1`
+E0382 56:20 use of moved value: `pair.1`
+E0382 64:10 use of moved value: `pair.0`
+E0382 73:11 borrow of moved value: `pair`
+E0382 79:10 use of moved value: `h.stand.0`
+E0382 86:16 use of moved value: `h.queen`
+E0382 93:13 use of moved value: `tag.0`
+E0382 100:16 use of moved value: `h`
+E0382 107:23 use of moved value: `h.frames`
+E0382 115:9 borrow of moved value: `name`
+E0382 122:10 use of moved value: `row[..]`
+E0382 130:23 use of moved value: `h.queen`
+E0382 139:17 use of moved value
+E0382 147:22 use of moved value: `found`
+E0382 155:12 use of moved value: `found`
+E0382 163:30 use of moved value: `found`
+E0382 173:24 use of moved value
+E0382 183:36 use of partially moved value: `comb`
+E0382 191:31 use of moved value
+E0382 200:18 use of moved value
+E0382 208:27 use of moved value: `pair.0`
+E0382 216:17 borrow of moved value: `found`
+E0381 223:12 used binding `count` isn't initialized
+E0382 231:25 borrow of moved value: `found`
+E0382 242:14 use of moved value
+E0382 250:11 use of moved value: `found`
+E0382 260:9 use of moved value: `found`
+E0382 269:11 use of partially moved value: `comb`
+E0382 279:14 borrow of moved value: `found`
+E0382 287:5 use of moved value: `pair`
+E0381 295:5 used binding `count` isn't initialized
+E0382 305:41 use of moved value
+E0382 314:12 use of moved value: `name`
+E0382 326:21 use of moved value
+E0382 335:14 borrow of moved value: `name`
+E0382 348:20 borrow of moved value: `name`
+E0382 357:14 use of moved value
+E0382 364:11 use of moved value: `found`
+E0382 373:5 use of moved value: `pair`
+E0382 385:15 borrow of moved value: `name`
+E0382 393:15 borrow of moved value: `name`
+E0382 404:20 use of moved value
+E0382 412:20 use of moved value
+E0382 420:17 use of moved value: `names`
+E0382 429:14 use of moved value: `kept`
+E0382 438:14 use of moved value: `found`
+E0382 449:24 use of moved value
+E0382 449:32 use of partially moved value: `comb`
+E0382 464:12 use of partially moved value: `row`
+E0382 471:5 use of partially moved value: `row`
+E0382 478:5 use of partially moved value: `rack.rows`
+E0382 485:5 use of partially moved value: `row`
+E0382 492:10 use of partially moved value: `row`
+E0508 492:10 cannot move out of type `[String; 2]`, a non-copy array

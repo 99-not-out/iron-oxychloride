@@ -1,0 +1,20 @@
+E0381 12:20 used binding `count` isn't initialized
+E0381 20:20 used binding `sign` is possibly-uninitialized
+E0381 25:11 used binding `purse` isn't initialized
+E0381 30:18 used binding `note` isn't initialized
+E0381 37:9 used binding `total` isn't initialized
+E0381 48:20 used binding `word` is possibly-uninitialized
+E0381 53:5 partially assigned binding `pair` isn't fully initialized
+E0381 58:5 used binding `name` isn't initialized
+E0381 67:5 used binding `last` is possibly-uninitialized
+E0381 72:5 used binding `answer` isn't initialized
+E0381 77:15 used binding `base` isn't initialized
+E0382 86:26 borrow of moved value: `till`
+E0382 97:22 borrow of moved value: `till`
+E0381 106:30 used binding `count` is possibly-uninitialized
+E0381 115:30 used binding `count` is possibly-uninitialized
+E0381 130:24 used binding `count` is possibly-uninitialized
+E0381 140:24 used binding `count` is possibly-uninitialized
+E0381 153:30 used binding `count` is possibly-uninitialized
+E0381 158:5 used binding `slot` isn't initialized
+E0381 165:5 used binding `coins` isn't initialized

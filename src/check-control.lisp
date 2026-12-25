@@ -489,6 +489,10 @@ generator, when the arms provably cover everything."
                          (hints (third hints))
                          (t (fresh)))))
     (setf (info node :depth) *closure-depth*)
+    ;; where an `Fn` or an `FnMut` is wanted, that is what the closure is,
+    ;; whatever its body does: see "Closures" in moves.lisp
+    (when (and hints (member (fourth hints) '(:shared :mut)))
+      (setf (info node :kind) (fourth hints)))
     (with-scope
       (loop for (pat nil) in params
             for ty in param-types
@@ -500,11 +504,12 @@ generator, when the arms provably cover everything."
 ;;; ------------------------------------------------------------------
 ;;; Format strings: println!("{:>8.2} {name:?}", x)
 
-(defun parse-format-spec (node spec)
+(defun parse-format-spec (node spec &optional (at 0))
   "The part after the colon in {arg:spec}. Returns a plist. A width or a
 precision that is not written there but taken from an argument, as in
 `{:width$}`, `{:.2$}` or `{:.*}`, is (:arg which): WHICH is a position, a
-name, or :next for the `*`."
+name, or :next for the `*`. A name is followed by where it is in the format
+string, which SPEC is the part of that starts at AT."
   (let ((i 0) (n (length spec)) (result '()))
     (labels ((peek (&optional (k 0)) (and (< (+ i k) n) (char spec (+ i k))))
              (put (key value) (setf (getf result key) value))
@@ -521,7 +526,7 @@ name, or :next for the `*`."
                        ;; (a name with no `$` after it is the trait: `x`, `e`)
                        (when (and (> end start) (< end n) (char= (char spec end) #\$))
                          (setf i (1+ end))
-                         (list :arg (subseq spec start end))))))))
+                         (list :arg (subseq spec start end) (+ at start))))))))
       (let ((aligns '((#\< . :left) (#\^ . :center) (#\> . :right))))
         (cond ((and (peek 1) (assoc (peek 1) aligns))
                (put :fill (peek)) (put :align (cdr (assoc (peek 1) aligns))) (incf i 2))
@@ -548,8 +553,8 @@ name, or :next for the `*`."
     result))
 
 (defun parse-format-string (node string)
-  "=> a list of literal strings and (:arg which spec) entries, where WHICH is
-:next, a position, or a name."
+  "=> a list of literal strings and (:arg which spec at) entries, where WHICH
+is :next, a position, or a name; AT is where in STRING a name is written."
   (let ((pieces '()) (text (make-string-output-stream)) (i 0) (n (length string)))
     (flet ((flush ()
              (let ((s (get-output-stream-string text)))
@@ -572,7 +577,8 @@ name, or :next for the `*`."
                                         (cond ((string= arg "") :next)
                                               ((every #'digit-char-p arg) (parse-integer arg))
                                               (t arg))
-                                        (parse-format-spec node spec))
+                                        (parse-format-spec node spec (+ i 2 (or colon 0)))
+                                        (+ i 1 (or (position #\Space inside :test-not #'char=) 0)))
                                   pieces)
                             (setf i (1+ close)))))
                        ((char= c #\})
@@ -594,7 +600,7 @@ name, or :next for the `*`."
     (setf positional (nreverse positional))
     ;; the arguments as they are written, which is the order they are evaluated in
     (setf (info node :format-args) (append positional (reverse (mapcar #'cdr named))))
-    (labels ((argument (which)
+    (labels ((argument (which &optional at)
                (cond ((eq which :next)
                       (or (nth (prog1 next (incf next)) positional)
                           (rust-error node "the format string wants more arguments than were given")))
@@ -602,16 +608,20 @@ name, or :next for the `*`."
                       (or (nth which positional)
                           (rust-error node "invalid reference to positional argument ~D" which)))
                      ((cdr (assoc which named :test #'string=)))
-                     (t ;; {name}: capture a variable in scope
-                      (let ((path (list :path (list which) nil)))
-                        (setf (gethash path *locs*) (node-loc node))
+                     (t ;; {name}: capture a variable in scope, which is written
+                        ;; nowhere but in the string
+                      (let ((path (list :path (list which) nil))
+                            (string (node-loc (first args))))
+                        (setf (gethash path *locs*)
+                              (or (and at string (literal-char-loc (car string) (cdr string) at))
+                                  (node-loc node)))
                         (push (cons which path) named)
                         path))))
              (counted (count)
                ;; a width or a precision: as written, or (:arg expr) for the
                ;; argument that holds it, which has to be a usize
                (if (consp count)
-                   (let ((expr (argument (second count))))
+                   (let ((expr (argument (second count) (third count))))
                      (cond ((member expr used) (must-unify expr :usize (ty-of expr)))
                            (t (check-expr expr :usize)
                               (push expr used)))
@@ -622,12 +632,12 @@ name, or :next for the `*`."
                     collect
                     (if (stringp piece)
                         piece
-                        (destructuring-bind (which spec) (cdr piece)
+                        (destructuring-bind (which spec at) (cdr piece)
                           (let* ((spec (copy-list spec))
                                  ;; `.*` takes its precision from the argument
                                  ;; before the one that is printed
                                  (precision (counted (getf spec :precision)))
-                                 (expr (argument which)))
+                                 (expr (argument which at)))
                             (when precision (setf (getf spec :precision) precision))
                             (when (getf spec :width)
                               (setf (getf spec :width) (counted (getf spec :width))))
@@ -762,18 +772,23 @@ name, or :next for the `*`."
             for ty in (fsig-params sig)
             do (check-pattern pat ty))
       (check-expr (getf plist :body) *fn-ret*)
-      (finish-inference))))
+      (finish-inference)
+      (check-moves (getf plist :body)))))
 
 (defun check-global (gvar &optional self-type)
   (with-inference
     (setf *self-type* self-type)
     (check-expr (gvar-value gvar) (gvar-type gvar))
-    (finish-inference)))
+    (finish-inference)
+    (check-moves (gvar-value gvar))))
 
 (defun check-repl (stmts tail)
-  "Check statements typed at the rust> prompt. Returns (values type new-vars)."
+  "Check statements typed at the rust> prompt. Returns (values type new-vars
+moves): MOVES is what running them does to what the prompt's variables hold,
+for CHECK-MOVES-IN-STATEMENTS to know of next time."
   (with-inference
     (let ((*repl-level* :top) (*new-repl-vars* nil))
       (let ((ty (check-block-contents stmts tail nil)))
         (finish-inference)
-        (values (if tail (known-type tail ty) ty) *new-repl-vars*)))))
+        (let ((moves (check-moves-in-statements stmts tail)))
+          (values (if tail (known-type tail ty) ty) *new-repl-vars* moves))))))

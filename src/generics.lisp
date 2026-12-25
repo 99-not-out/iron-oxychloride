@@ -88,7 +88,7 @@ or an iterator. The second value names the parameter that the items of an
 iterator are, where the bound does not say."
   (dolist (bound bounds)
     (cond ((eq (car bound) :t-fn)
-           (return (values (resolve (resolve-type bound)) nil)))
+           (return (values (resolve (closure-type-among bound bounds)) nil)))
           ((iterator-bound-p bound)
            (let ((item (find-if (lambda (a) (and (eq (car a) :t-binding) (string= (second a) "Item")))
                                 (third bound))))

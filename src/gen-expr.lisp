@@ -126,8 +126,10 @@ iterator, which goes on calling the closure."
       (:value
        (multiple-value-bind (form inner)
            ;; taken by value, the receiver is the method's now, unless it is
-           ;; reached through a reference or an Rc (and so is a copy of what is there)
-           (deref-all (if (or (ref-type-p recv-type) (and (rc-inner recv-type) (not to-rc)))
+           ;; reached through a reference, an Rc or a guard (and so is a copy
+           ;; of what is there)
+           (deref-all (if (or (ref-type-p recv-type) (guard-inner recv-type)
+                              (and (rc-inner recv-type) (not to-rc)))
                           (gen recv)
                           (gen-value recv))
                       recv-type to-rc)
@@ -137,6 +139,7 @@ iterator, which goes on calling the closure."
       (:mut
        (cond ((container-type-p self-type) (values (deref-all (gen recv) recv-type)))
              ((locative-ref-p recv-type) (gen recv))
+             ((guard-layer-p recv-type) (guarded-locative (gen recv) recv-type))
              (t (gen-locative recv)))))))
 
 (defun range-contains-form (range item)
@@ -271,8 +274,9 @@ looked through, and copied where Rust would copy."
            ((:lt :gt :le :ge) `(ordering-test ,op ,call)))))
       (t
        (case op
-         (:and `(and ,(gen lhs) ,(gen rhs)))
-         (:or `(or ,(gen lhs) ,(gen rhs)))
+         ;; (each side is over, and what it made dropped, before the next)
+         (:and `(and ,(with-temps (gen lhs)) ,(with-temps (gen rhs))))
+         (:or `(or ,(with-temps (gen lhs)) ,(with-temps (gen rhs))))
          ((:eq :ne :lt :gt :le :ge) (compare-form op lhs rhs))
          (t (case (if (info node :library-op) :library (info node :op))
               ;; a Duration or an Instant: see TIME-OPERATOR
@@ -469,7 +473,7 @@ x, and it is dropped."
 
 (defgen (:block stmts tail) (progn-form (gen-body stmts tail)))
 
-(defun clause-forms (node) (or (block-forms node) (list nil)))
+(defun clause-forms (node) (or (body-forms node) (list nil)))
 
 (defgen (:if condition then else)
   (let ((clauses (list (cons (with-temps (gen condition)) then))) (rest else))
@@ -479,26 +483,26 @@ x, and it is dropped."
              (setf rest (fourth rest)))
     (setf clauses (nreverse clauses))
     (cond ((and (null (cdr clauses)) (null rest))
-           `(when ,(car (first clauses)) ,@(block-forms then)))
+           `(when ,(car (first clauses)) ,@(body-forms then)))
           ((null (cdr clauses))
            `(if ,(car (first clauses))
-                ,(progn-form (block-forms then))
-                ,(progn-form (block-forms rest))))
+                ,(progn-form (body-forms then))
+                ,(progn-form (body-forms rest))))
           (t `(cond ,@(mapcar (lambda (c) `(,(car c) ,@(clause-forms (cdr c)))) clauses)
                     ,@(when rest `((t ,@(clause-forms rest)))))))))
 
 (defun guarded-test (tests bindings guard)
   (and-form (if guard
-                (append tests (list (progn-form (bind-forms bindings (list (gen guard))))))
+                (append tests (list (progn-form (bind-forms bindings (list (with-temps (gen guard)))))))
                 tests)))
 
 (defgen (:if-let pat scrutinee then else)
   (call-with-scrutinee scrutinee
     (lambda (m)
       (multiple-value-bind (tests bindings) (compile-pattern-at pat m scrutinee)
-        (let ((then-forms (bind-forms bindings (block-forms then) :owning t)))
+        (let ((then-forms (bind-forms bindings (body-forms then) :owning t)))
           (if else
-              `(if ,(and-form tests) ,(progn-form then-forms) ,(progn-form (block-forms else)))
+              `(if ,(and-form tests) ,(progn-form then-forms) ,(progn-form (body-forms else)))
               `(when ,(and-form tests) ,@then-forms)))))
     (binds-whole-p pat)))
 
@@ -603,14 +607,14 @@ that establishes a NIL block."
           form))))
 
 (defgen (:loop body label)
-  (gen-loop node (lambda () (block-forms body)) (lambda (forms) `(loop ,@forms))))
+  (gen-loop node (lambda () (body-forms body)) (lambda (forms) `(loop ,@forms))))
 
 (defgen (:while condition body label)
-  (gen-loop node (lambda () (block-forms body))
+  (gen-loop node (lambda () (body-forms body))
             (lambda (forms) `(loop while ,(with-temps (gen condition)) do ,@forms))))
 
 (defgen (:while-let pat scrutinee body label)
-  (gen-loop node (lambda () (block-forms body))
+  (gen-loop node (lambda () (body-forms body))
             (lambda (forms)
               ;; each turn is a statement of its own: what `stack.pop()` made
               ;; and the pattern did not take is dropped before the next
@@ -631,7 +635,7 @@ that establishes a NIL block."
         (setf var (make-symbol (symbol-name inner))
               wrap (let ((outer var))
                      (lambda (forms) `((let ((,inner ,outer)) ,@(funcall previous forms))))))))
-    (gen-loop node (lambda () (funcall wrap (block-forms body)))
+    (gen-loop node (lambda () (funcall wrap (body-forms body)))
               (lambda (forms)
                 (ecase (info node :iter)
                   (:range

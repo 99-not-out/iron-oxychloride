@@ -5,17 +5,19 @@
 ;;;; `Rc<T>` is (:std rc T) and `Weak<T>` (:std weak T). Neither is a
 ;;;; container, in the sense of types.lisp: an Rc is the pointer, not what it
 ;;;; points at, so a `&mut Rc<T>` is a locative to where the pointer is kept.
-;;;; `RefCell<T>` is (:std ref-cell T) and `Cell<T>` (:std cell T).
+;;;; `RefCell<T>` is (:std ref-cell T) and `Cell<T>` (:std cell T); a `Ref<T>`,
+;;;; which is what `borrow()` gives, is (:std cell-ref T), and a `RefMut<T>`
+;;;; (:std cell-mut T).
 
 (in-package :clrust)
 
 (defun rc-type-p (ty) (std-kind-p ty 'rc))
 
 (defun rc-layer-p (ty)
-  "Is there an Rc among the references and boxes that TY is?"
+  "Is there an Rc, or a guard, among the references and boxes that TY is?"
   (let ((ty (prune ty)))
     (loop
-      (cond ((rc-type-p ty) (return t))
+      (cond ((pointee ty) (return t))
             ((eq (type-head ty) :ref) (setf ty (prune (third ty))))
             ((eq (type-head ty) :box) (setf ty (prune (second ty))))
             (t (return nil))))))
@@ -57,10 +59,11 @@
 ;;; ------------------------------------------------------------------
 ;;; RefCell<T> and Cell<T>
 ;;;
-;;; `borrow()` gives a `Ref<T>` in Rust, which is used as a `&T`: here it is
-;;; one. `borrow_mut()` gives the `&mut T`. Rust counts the borrows as the
-;;; program runs, and panics at a second while a `&mut` is out; nothing here
-;;; counts them.
+;;; `borrow()` gives a `Ref<T>`, and `borrow_mut()` a `RefMut<T>`: guards,
+;;; which are used as a `&T` and a `&mut T` are, and which the RefCell counts.
+;;; The borrow is over when the guard is dropped, and a borrow that cannot be
+;;; had meanwhile is a panic. A guard has no methods of its own: whatever it
+;;; is asked, what it has borrowed answers. See rt-rc.lisp.
 
 (defun inner-mut-form (cell inner)
   "The `&mut` to what the RefCell or Cell computed by CELL holds, a value of the type INNER."
@@ -68,23 +71,41 @@
       `(ref-cell-value ,cell)
       `(let ((cell ,cell)) (locative (ref-cell-value cell)))))
 
+(defun held-method (ty name counted)
+  "What a RefCell and a Cell both do. COUNTED: TY is a RefCell, which is
+asked first whether what it holds has been lent out."
+  (let ((inner (third ty)))
+    (flet ((default ()
+             (unless (has-default-p inner)
+               (rust-error nil "`.take()` needs a type with a `Default`, and `~A` has none"
+                           (type-string inner)))
+             (default-form inner)))
+      (string-case name
+        ("into_inner" (builtin :value nil inner (cell) `(ref-cell-value ,cell)))
+        ("get_mut" (builtin :mut nil (list :ref t inner) (cell) (inner-mut-form cell inner)))
+        ("replace" (builtin :ref (list inner) inner (cell value)
+                     (if counted
+                         `(ref-cell-replace ,cell ,value)
+                         `(let ((cell ,cell)) (shiftf (ref-cell-value cell) ,value)))))
+        ("take" (builtin :ref nil inner (cell)
+                  (if counted
+                      `(ref-cell-replace ,cell ,(default))
+                      `(let ((cell ,cell)) (shiftf (ref-cell-value cell) ,(default))))))
+        ("swap" (builtin :ref (list (list :ref nil ty)) :unit (a b)
+                  (if counted
+                      `(ref-cell-swap ,a ,b)
+                      `(let ((a ,a) (b ,b)) (rotatef (ref-cell-value a) (ref-cell-value b)) nil))))))))
+
 (defun ref-cell-method (ty name)
   (let ((inner (third ty)))
-    (string-case name
-      (("borrow" "try_borrow_unguarded")
-       (builtin :ref nil (list :ref nil inner) (cell) `(ref-cell-value ,cell)))
-      (("borrow_mut" "get_mut")
-       (builtin :ref nil (list :ref t inner) (cell) (inner-mut-form cell inner)))
-      ("into_inner" (builtin :value nil inner (cell) `(ref-cell-value ,cell)))
-      ("replace" (builtin :ref (list inner) inner (cell value)
-                   `(let ((cell ,cell)) (shiftf (ref-cell-value cell) ,value))))
-      ("take" (builtin :ref nil inner (cell)
-                (unless (has-default-p inner)
-                  (rust-error nil "`.take()` needs a type with a `Default`, and `~A` has none"
-                              (type-string inner)))
-                `(let ((cell ,cell)) (shiftf (ref-cell-value cell) ,(default-form inner)))))
-      ("swap" (builtin :ref (list (list :ref nil ty)) :unit (a b)
-                `(let ((a ,a) (b ,b)) (rotatef (ref-cell-value a) (ref-cell-value b)) nil))))))
+    (flet ((lent (kind) (setf (crate-drops *crate*) t) (list :std kind inner))) ; see drops.lisp
+      (string-case name
+        ("borrow" (rt :ref nil (lent 'cell-ref) 'cell-borrow))
+        ("borrow_mut" (rt :ref nil (lent 'cell-mut) 'cell-borrow-mut))
+        ("try_borrow" (rt :ref nil (list :result (lent 'cell-ref) :borrow-error) 'cell-try-borrow))
+        ("try_borrow_mut"
+         (rt :ref nil (list :result (lent 'cell-mut) :borrow-mut-error) 'cell-try-borrow-mut))
+        (t (held-method ty name t))))))
 
 (defun cell-method (ty name)
   (let ((inner (third ty)))
@@ -96,9 +117,7 @@
                    `(let ((cell ,cell) (value ,value))
                       ,(drop-form '(shiftf (ref-cell-value cell) value) inner))
                    `(progn (setf (ref-cell-value ,cell) ,value) nil))))
-      ("get_mut" (builtin :mut nil (list :ref t inner) (cell) (inner-mut-form cell inner)))
-      (t (and (member name '("into_inner" "replace" "take" "swap") :test #'string=)
-              (ref-cell-method ty name))))))
+      (t (held-method ty name nil)))))
 
 ;;; ------------------------------------------------------------------
 ;;; Rc::new() and the like

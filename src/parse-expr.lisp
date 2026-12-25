@@ -190,9 +190,11 @@ place from its variable, from left to right."
              do (push (parse-expr) elts)
                 (setf trailing (and (accept-punct ",") t))
                 (unless (or trailing (at-punct ")")) (expect-punct ",")))
-       (if (and (= (length elts) 1) (not trailing))
-           (first elts)
-           (list :tuple (nreverse elts)))))
+       (cond ((and (= (length elts) 1) (not trailing))
+              (when (consp (first elts))
+                (setf (gethash (first elts) *parenthesized*) t))
+              (first elts))
+             (t (list :tuple (nreverse elts))))))
     ((accept-punct "[")
      (let ((*no-struct* nil))
        (if (accept-punct "]")
@@ -289,7 +291,7 @@ place from its variable, from left to right."
                       (pat (parse-pattern))
                       (guard (and (accept-kw "if") (parse-expr))))
                  (expect-punct "=>")
-                 (let ((body (parse-expr)))
+                 (let ((body (parse-expr-ending-with-its-block)))
                    (unless (cfg-off-p attrs) ; an arm that a #[cfg] leaves out
                      (push (list pat guard body) arms))
                    (unless (accept-punct ",")
@@ -412,6 +414,21 @@ place from its variable, from left to right."
   (and (consp node)
        (member (car node) '(:block :labeled-block :if :if-let :match :loop :while :while-let :for))))
 
+(defun parse-expr-ending-with-its-block ()
+  "An expression where a statement or the body of a `match` arm begins. One
+that begins with a block, or with what has one -- an `if`, a `match`, a loop
+-- ends where that does: after it `(a, b)` is not the arguments of a call,
+nor `[a, b]` an index, nor `-1` the rest of a difference, but what comes
+next, the next statement or the pattern of the next arm. Only a `.` or a `?`
+carries it on."
+  (if (or (at-punct "{") (tok-is (cur) :lifetime)
+          (some-kw '("if" "match" "loop" "while" "for" "unsafe")))
+      (let ((prim (parse-primary)))
+        (if (or (at-punct ".") (at-punct "?"))
+            (parse-postfix-rest prim)
+            prim))
+      (parse-expr)))
+
 (defun parse-let (&optional repl)
   (expect-kw "let")
   (let* ((pat (parse-pattern))
@@ -438,14 +455,7 @@ is a bare trailing expression (the value of the block, or of the REPL input)."
       ((at-kw "let") (values (mark tok (parse-let repl)) nil))
       ((item-start-p) (values (mark tok (list :item (parse-item))) nil))
       (t
-       (let* ((block-like (or (at-punct "{") (tok-is tok :lifetime)
-                              (some-kw '("if" "match" "loop" "while" "for" "unsafe"))))
-              (e (cond (block-like
-                        (let ((prim (parse-primary)))
-                          (if (or (at-punct ".") (at-punct "?"))
-                              (parse-postfix-rest prim)
-                              prim)))
-                       (t (parse-expr)))))
+       (let ((e (parse-expr-ending-with-its-block)))
          (cond ((accept-punct ";") (values (mark tok (list :expr e)) nil))
                ((if repl (tok-is (cur) :eof) (at-punct "}")) (values e t))
                ((block-like-p e) (values (mark tok (list :expr e)) nil))

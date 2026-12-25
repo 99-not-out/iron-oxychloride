@@ -2,9 +2,11 @@
 ;;;;
 ;;;; Most values need nothing done when their owner is done with them: the
 ;;;; garbage collector has them in the end. An Rc is different, because a
-;;;; program can ask it how many owners it has; and so is a type with an
-;;;; `impl Drop`, which is told. For values of such types, and of types that
-;;;; hold them, the generated code does three things:
+;;;; program can ask it how many owners it has; so is what a RefCell lends
+;;;; itself out by, a Ref or a RefMut, because the RefCell is asked for
+;;;; another; and so is a type with an `impl Drop`, which is told. For values
+;;;; of such types, and of types that hold them, the generated code does
+;;;; three things:
 ;;;;
 ;;;;   * a variable that owns one drops it when its scope is left, however it
 ;;;;     is left: (unwind-protect body (drop-value x));
@@ -29,6 +31,13 @@
 (defvar *temp-frame* nil
   "While the code of a statement is generated: (variable . used-p), for the
 variable that the statement's temporaries are pushed on.")
+
+(defvar *kept-frame* nil
+  "While the code for what a `let` gives its variable is generated: the same,
+for the temporaries that last as long as the block the `let` is in.")
+
+(defvar *kept-nodes* '()
+  "And the expressions whose values those are: see KEPT-TEMPORARIES.")
 
 (defun drop-impl-p (ty)
   "Has the struct or enum type TY an `impl Drop` of its own?"
@@ -71,27 +80,30 @@ having implemented it for types of its own: a `dyn Display` may be an Rc."
            (trait-closure (second ty))))
 
 (defun drops-in-use-p ()
-  "Has the crate an Rc, or an `impl Drop`? Until it has, nothing in it needs
-dropping, and the Lisp written for it is what it would be without this file."
+  "Has the crate an Rc, a RefCell that is borrowed, or an `impl Drop`? Until
+it has, nothing in it needs dropping, and the Lisp written for it is what it
+would be without this file."
   (and *crate* (crate-drops *crate*)))
 
 (defun needs-drop-p (ty &optional seen)
   "Does a value of the type TY have something done to it when its owner is
-done with it? An Rc does, and a Weak, and a type with an `impl Drop`, and
-whatever holds one of those. A closure may own one that it captured, and only
-the closure knows: so, in a crate that has such types at all, does a closure."
+done with it? An Rc does, and a Weak, and a Ref or a RefMut, and a type with
+an `impl Drop`, and whatever holds one of those. A closure may own one that
+it captured, and only the closure knows: so, in a crate that has such types
+at all, does a closure."
   (let ((ty (prune ty)))
     (and (consp ty)
          (case (car ty)
            (:std (case (second ty)
-                   ((rc weak) t)
+                   ((rc weak cell-ref cell-mut) t)
                    (map-entry nil)
                    (t (cl:some (lambda (arg) (needs-drop-p arg seen)) (cddr ty)))))
            ((:box :vec :option :array :slice) (needs-drop-p (second ty) seen))
            (:result (or (needs-drop-p (second ty) seen) (needs-drop-p (third ty) seen)))
            (:tuple (cl:some (lambda (part) (needs-drop-p part seen)) (cdr ty)))
            (:adt (adt-needs-drop-p ty seen))
-           (:dyn (dyn-needs-drop-p ty))
+           ;; (nothing that is Copy has a `drop`)
+           (:dyn (and (not (copy-type-p ty)) (dyn-needs-drop-p ty)))
            ((:fn :param) (drops-in-use-p))
            (t nil)))))
 
@@ -106,6 +118,7 @@ closure; otherwise the parts of it that are owned, by their own types."
            (:std (case (second ty)
                    (rc (list :rc (drop-descriptor (third ty))))
                    (weak :weak)
+                   ((cell-ref cell-mut) :guard)
                    (hash-map (list :map (drop-descriptor (third ty)) (drop-descriptor (fourth ty))))
                    (hash-set (list :map (drop-descriptor (third ty)) nil))
                    ((ref-cell cell) (list :cell (drop-descriptor (third ty))))
@@ -413,12 +426,53 @@ what the closure took of the place PATH."
 ;;; ------------------------------------------------------------------
 ;;; Temporaries
 
-(defun temp-form (form type)
-  "FORM makes a value of the type TYPE that no variable is given. => a form
-that makes it and puts it among the temporaries of the statement being generated"
-  (cond ((null *temp-frame*) form)
-        (t (setf (cdr *temp-frame*) t)
-           `(note-temp ,form ,(car *temp-frame*) ,(drop-descriptor type)))))
+(defun temp-form (form type &optional node)
+  "FORM makes a value of the type TYPE that no variable is given: the value
+of the expression NODE. => a form that makes it and puts it among the
+temporaries of the statement being generated, or of the block, if it is one
+that a `let` keeps"
+  (let ((frame (if (member node *kept-nodes* :test #'eq) *kept-frame* *temp-frame*)))
+    (cond ((null frame) form)
+          (t (setf (cdr frame) t)
+             `(note-temp ,form ,(car frame) ,(drop-descriptor type))))))
+
+(defun kept-temporaries (init)
+  "The expressions in INIT, which a `let` gives to its pattern, whose values
+Rust keeps until the end of the block when no variable has them. That is what
+a `&` is taken of, where the `&` is the whole of INIT or stands where its
+value comes from: an element of a tuple or an array, a field of a struct,
+what a tuple struct or `Some` is made of, the last line of a block, an arm of
+an `if` or a `match`. And if that is a field or an element of something, or
+what something points at, it is the something. (`let n = &log.borrow().len();`
+keeps the number. The Ref was only made on the way to it, and goes at the end
+of the `let`.)"
+  (let ((kept '()))
+    (labels ((where-it-comes-from (node)
+               (case (car node)
+                 (:ref (keep (third node))
+                  (where-it-comes-from (third node)))
+                 ((:tuple :array) (mapc #'where-it-comes-from (second node)))
+                 (:cast (where-it-comes-from (second node)))
+                 (:struct-lit (loop for (nil value) in (third node)
+                                    do (where-it-comes-from value)))
+                 (:call (when (member (info node :call) '(:some :ok :err :variant :struct))
+                          (mapc #'where-it-comes-from (third node))))
+                 (:block (when (third node) (where-it-comes-from (third node))))
+                 (:if (where-it-comes-from (third node))
+                  (when (fourth node) (where-it-comes-from (fourth node))))
+                 (:if-let (where-it-comes-from (fourth node))
+                  (when (fifth node) (where-it-comes-from (fifth node))))
+                 (:match (loop for (nil nil body) in (third node)
+                               do (where-it-comes-from body)))))
+             (keep (node)
+               (case (car node)
+                 ((:field :index) (keep (second node)))
+                 (:unary (if (eq (second node) :deref)
+                             (keep (third node))
+                             (push node kept)))
+                 (t (push node kept)))))
+      (where-it-comes-from init))
+    kept))
 
 (defun frame-forms (frame forms)
   "FORMS were generated with FRAME as *TEMP-FRAME*. => forms that do the same
@@ -438,6 +492,19 @@ made in them are dropped after them."
 (defmacro with-temps (&body body)
   "BODY returns one form. => that form as a statement of its own"
   `(progn-form (call-with-temps (lambda () (list (progn ,@body))))))
+
+;;; Rust drops a temporary at the end of the statement it was made in, or
+;;; sooner: at the end of the body of an `if`, of a loop or of a match arm,
+;;; of the condition of an `if` or a `while`, of what an arm asks, and of
+;;; each side of an `&&` or an `||`. A block that is none of those keeps what
+;;; its last line made for the statement it is in (until the 2024 edition).
+;;; Where that matters is a RefCell, which will not be borrowed to be written
+;;; while a Ref of the turn before is still about.
+
+(defun body-forms (block)
+  "The forms of BLOCK, the body of an `if`, of a loop or of a match arm:
+temporaries made in its last line are dropped with it."
+  (call-with-temps (lambda () (block-forms block))))
 
 ;;; ------------------------------------------------------------------
 ;;; Owners

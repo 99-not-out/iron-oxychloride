@@ -1,0 +1,64 @@
+E0382 61:5 use of moved value: `print`
+E0382 68:5 use of moved value: `print`
+E0382 78:18 use of moved value: `print`
+E0382 86:9 use of moved value: `print`
+E0382 96:5 use of moved value: `print`
+E0382 104:5 use of moved value: `again`
+E0382 111:10 use of moved value: `print`
+E0382 118:18 use of moved value: `print`
+E0382 126:5 borrow of moved value: `count`
+E0382 134:5 use of moved value: `print`
+E0382 142:9 use of moved value: `inner`
+E0382 151:5 use of moved value: `print`
+E0382 164:5 borrow of moved value: `pull`
+E0382 174:14 use of moved value: `pull`
+E0382 181:5 borrow of moved value: `retitle`
+E0382 188:5 borrow of moved value: `add`
+E0382 198:5 borrow of moved value: `outer`
+E0382 204:21 borrow of moved value: `sheet`
+E0382 211:22 borrow of moved value: `sheet`
+E0382 219:13 use of moved value: `f`
+E0382 224:13 use of moved value: `f`
+E0382 229:13 use of moved value: `f`
+E0382 234:13 use of moved value: `job.run`
+E0382 240:24 use of moved value: `f`
+E0382 247:17 use of moved value: `f`
+E0382 256:11 borrow of moved value: `sheet`
+E0382 263:11 borrow of moved value: `sheet`
+E0382 270:11 borrow of moved value: `forme.title`
+E0382 277:10 borrow of partially moved value: `forme`
+E0382 285:19 use of moved value: `sheet`
+E0382 293:14 use of moved value: `sheet`
+E0382 301:10 use of moved value: `sheet`
+E0507 309:23 cannot move out of `sheet`, a captured variable in an `Fn` closure
+E0507 314:22 cannot move out of `sheet`, a captured variable in an `FnMut` closure
+E0507 319:28 cannot move out of `sheet`, a captured variable in an `Fn` closure
+E0507 324:23 cannot move out of `forme.title`, a captured variable in an `Fn` closure
+E0507 331:22 cannot move out of `forme.title`, as `forme` is a captured variable in an `Fn` closure
+E0507 337:23 cannot move out of `*boxed`, as `boxed` is a captured variable in an `Fn` closure
+E0507 343:21 cannot move out of `sheet`, a captured variable in an `Fn` closure
+E0507 351:20 cannot move out of `sheet`, a captured variable in an `Fn` closure
+E0507 359:14 cannot move out of `sheet`, a captured variable in an `Fn` closure
+E0507 360:14 cannot move out of `sheet`, a captured variable in an `Fn` closure
+E0507 366:23 cannot move out of `sheet`, a captured variable in an `Fn` closure
+E0382 367:11 borrow of moved value: `sheet`
+E0507 372:18 cannot move out of `sheet`, a captured variable in an `Fn` closure
+E0507 377:46 cannot move out of `sheet`, a captured variable in an `Fn` closure
+E0507 383:63 cannot move out of `sheet`, a captured variable in an `Fn` closure
+E0507 391:14 cannot move out of `sheet`, a captured variable in an `FnMut` closure
+E0507 399:14 cannot move out of `sheet`, a captured variable in an `FnMut` closure
+E0507 408:20 cannot move out of `sheet`, a captured variable in an `FnMut` closure
+E0507 416:62 cannot move out of `sheet`, a captured variable in an `FnMut` closure
+E0507 422:47 cannot move out of `sheet`, a captured variable in an `FnMut` closure
+E0507 428:21 cannot move out of `sheet`, a captured variable in an `Fn` closure
+E0382 431:11 borrow of moved value: `sheet`
+E0382 443:5 borrow of moved value: `pull`
+E0382 452:17 borrow of moved value: `forme`
+E0382 465:11 borrow of moved value: `sheet`
+E0382 472:11 use of moved value: `pair`
+E0382 479:21 use of moved value: `sheet`
+E0382 484:22 use of moved value: `sheet`
+E0509 513:25 cannot move out of type `Press`, which implements the `Drop` trait
+E0382 515:20 borrow of moved value: `press`
+E0382 521:20 borrow of moved value: `press`
+E0382 528:17 use of partially moved value: `shop`

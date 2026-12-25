@@ -1,0 +1,21 @@
+E0382 40:34 borrow of partially moved value: `hold`
+E0382 46:34 use of partially moved value: `hold`
+E0382 52:22 borrow of moved value: `hold.grain`
+E0382 58:16 use of partially moved value: `pair`
+E0382 65:29 borrow of moved value: `pair.0`
+E0382 71:30 borrow of partially moved value: `hold`
+E0382 79:22 borrow of partially moved value: `load`
+E0382 88:22 borrow of partially moved value: `load`
+E0382 97:22 borrow of moved value: `load`
+E0382 103:38 use of partially moved value: `vessel.hold`
+E0382 109:38 borrow of partially moved value: `vessel`
+E0382 115:32 borrow of moved value: `hold.tag`
+E0382 121:20 borrow of moved value: `hold`
+E0382 127:5 assign to part of moved value: `hold`
+E0382 133:33 borrow of partially moved value: `pair`
+E0382 139:32 borrow of partially moved value: `cells`
+E0382 147:22 borrow of partially moved value: `hold`
+E0382 153:32 borrow of moved value: `hold.tag`
+E0382 159:34 borrow of partially moved value: `boxed`
+E0382 165:31 borrow of moved value: `boxed`
+E0382 171:41 borrow of moved value: `hold`

@@ -87,14 +87,23 @@
     (:std (list* :std (second ty) (mapcar fn (cddr ty))))
     ((:dyn :param) ty)
     (:proj (list :proj (funcall fn (second ty)) (third ty) (fourth ty)))
-    ;; (what follows the result says how it may be called: see FN-ONCE-TYPE-P)
+    ;; (what follows the result says how it may be called: see FN-TRAIT-MARK)
     (:fn (list* :fn (mapcar fn (second ty)) (funcall fn (third ty)) (cdddr ty)))))
+
+(defun fn-trait-mark (trait)
+  "What follows the result in the type of something that is said to be an
+`Fn(..)`, an `FnMut(..)` or an `FnOnce(..)`: a list of :SHARED, :MUT or :ONCE.
+Nothing follows it in the type of a closure as it is written, or of a
+`fn(..)`; and two types that differ in this alone are the same type."
+  (cond ((equal trait "FnOnce") '(:once))
+        ((equal trait "FnMut") '(:mut))
+        ((equal trait "Fn") '(:shared))))
 
 (defun fn-once-type-p (ty)
   "Is TY an `FnOnce`, boxed or not: a closure that calling uses up?"
   (let ((ty (prune ty)))
     (when (eq (type-head ty) :box) (setf ty (prune (second ty))))
-    (and (eq (type-head ty) :fn) (fourth ty) t)))
+    (and (eq (type-head ty) :fn) (eq (fourth ty) :once))))
 
 (defun type-parts (ty)
   "The types that TY, which is not atomic, is made of."
@@ -180,6 +189,7 @@
     (:stdin-lock . "StdinLock") (:stdout-lock . "StdoutLock") (:stderr-lock . "StderrLock")
     (:utf8-error . "Utf8Error") (:from-utf8-error . "FromUtf8Error")
     (:try-from-int-error . "TryFromIntError")
+    (:borrow-error . "BorrowError") (:borrow-mut-error . "BorrowMutError")
     (:duration . "Duration") (:instant . "Instant"))
   "The types of the standard library that are a thing of their own at run
 time, with nothing for a program to see inside: keyword . Rust name. A name
@@ -193,11 +203,12 @@ builtins-io.lisp for what can be done with each.")
 (defparameter *std-generics*
   '((buf-reader "BufReader" 1) (buf-writer "BufWriter" 1) (cursor "Cursor" 1)
     (hash-map "HashMap" 2) (hash-set "HashSet" 1) (map-entry "Entry" 2)
-    (rc "Rc" 1) (weak "Weak" 1) (ref-cell "RefCell" 1) (cell "Cell" 1))
+    (rc "Rc" 1) (weak "Weak" 1) (ref-cell "RefCell" 1) (cell "Cell" 1)
+    (cell-ref "Ref" 1) (cell-mut "RefMut" 1))
   "The types of the standard library that are a thing of their own at run
 time and take type arguments: symbol, Rust name, how many. `BufReader<File>`
-is (:std buf-reader :file). See builtins-io.lisp and builtins-hash.lisp for
-what can be done with each.")
+is (:std buf-reader :file). See builtins-io.lisp, builtins-hash.lisp and
+builtins-rc.lisp for what can be done with each.")
 
 (defun std-generic-named (name) (find name *std-generics* :key #'second :test #'string=))
 
@@ -238,7 +249,9 @@ only a type that takes its module to name."
                        (format nil "~A~@[<~{~A~^, ~}>~]"
                                (if adt (adt-name adt) (string-downcase (second ty)))
                                (mapcar #'type-string (cddr ty)))))
-               (:std (format nil "~A<~{~A~^, ~}>" (second (assoc (second ty) *std-generics*))
+               ;; (rustc writes the lifetime that a guard has: Ref<'_, u32>)
+               (:std (format nil "~A<~:[~;'_, ~]~{~A~^, ~}>" (second (assoc (second ty) *std-generics*))
+                             (guard-inner ty)
                              (mapcar #'type-string (cddr ty))))
                (:param (second ty))
                (:proj (let ((trait (get (third ty) 'trait)))
@@ -315,14 +328,24 @@ struct or enum whose type arguments were not known yet.")
   "What the type TY points at, when it is an `Rc<T>`. TY is pruned."
   (and (eq (type-head ty) :std) (eq (second ty) 'rc) (third ty)))
 
+(defun guard-inner (ty)
+  "What the type TY has borrowed, when it is a `Ref<T>` or a `RefMut<T>`: the
+guards that a RefCell lends what it holds by. TY is pruned."
+  (and (eq (type-head ty) :std) (member (second ty) '(cell-ref cell-mut)) (third ty)))
+
+(defun pointee (ty)
+  "What a value of the type TY stands for wherever more is asked of it than
+it can do itself, TY being an Rc or one of a RefCell's guards. TY is pruned."
+  (or (rc-inner ty) (guard-inner ty)))
+
 (defun peel (ty)
-  "Strip every reference, Box and Rc layer: the type auto-deref arrives at."
+  "Strip every reference, Box, Rc and guard layer: the type auto-deref arrives at."
   (let ((ty (prune ty)))
     (loop
       (setf ty (prune (case (type-head ty)
                         (:ref (third ty))
                         (:box (second ty))
-                        (t (or (rc-inner ty) (return)))))))
+                        (t (or (pointee ty) (return)))))))
     ty))
 
 ;;; ------------------------------------------------------------------
@@ -384,6 +407,10 @@ For these, `&mut T` is simply the object. For everything else it is a locative."
                (:result (and (copy-type-p (second ty)) (copy-type-p (third ty))))
                (:adt (let ((adt (adt-of ty))) (and adt (adt-copy-p adt))))
                (:fn t)
+               ;; an `impl Copy`, or an `impl` of a trait that only `Copy` types
+               ;; have: no more is known of it, and no more need be
+               (:dyn (let ((copy (std-trait "Copy")))
+                       (and copy (member copy (trait-closure (second ty))) t)))
                (t nil))))))
 
 (defun needs-copy-p (ty)
@@ -397,6 +424,8 @@ out of a place has to duplicate it to keep Rust's value semantics."
            (:adt (let ((adt (adt-of ty)))
                    (or (eq (adt-kind adt) :struct)
                        (cl:some #'variant-sym (adt-variants adt)))))
+           ;; (an `impl Copy`: whether it is one, COPY-VALUE finds out)
+           (:dyn t)
            (t nil)))))
 
 (defun cl-type (ty)
@@ -509,6 +538,7 @@ out of a place has to duplicate it to keep Rust's value semantics."
   (traits (make-hash-table :test 'equal))    ; "Shape" -> TRAIT
   (imports (make-hash-table :test 'equal))   ; variants brought in by `use`: see IMPORTED-VARIANT
   (repl-vars (make-hash-table :test 'equal)) ; "x" -> VAR
+  repl-moves                                 ; which of them have nothing in them: see moves.lisp
   (owners (make-hash-table :test 'equal))    ; (symbol . namespace) -> Rust path
   drops)                                     ; has it an Rc or an `impl Drop`? See drops.lisp
 

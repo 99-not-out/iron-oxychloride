@@ -31,6 +31,7 @@
                (:file "generics")
                (:file "check-expr")
                (:file "check-control")
+               (:file "moves")
                (:file "drops")
                (:file "codegen")
                (:file "gen-expr")

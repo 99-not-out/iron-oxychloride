@@ -214,12 +214,110 @@ rust> ; fn berth() -> u8  =>  #'RUST-USER::BERTH
 rust> rust> 1 : u8
 rust> rust> rust> 6 : i32
 rust> true : bool
-rust> struct Both<T>  =>  BOTH<&STR>, BOTH<CHAR>, BOTH<I32>, BOTH<U8>
+rust> rust> rust> error[E0382]: borrow of moved value: `cargo`
+  --> 1:1
+   |
+ 1 | cargo.len()
+   | ^ value borrowed here after move
+   = note: value moved by an earlier line
+   = note: move occurs because `cargo` has type `String`, which does not implement the `Copy` trait
+rust> rust> 4 : usize
+rust> rust> rust> 3 : usize
+rust> error[E0382]: borrow of moved value: `ends.0`
+  --> 1:1
+   |
+ 1 | ends.0.len()
+   | ^ value borrowed here after move
+   = note: value moved by an earlier line
+   = note: move occurs because `ends.0` has type `String`, which does not implement the `Copy` trait
+rust> error[E0382]: borrow of partially moved value: `ends`
+  --> 1:1
+   |
+ 1 | ends
+   | ^ value borrowed here after partial move
+   = note: value partially moved by an earlier line
+   = note: partial move occurs because `ends.0` has type `String`, which does not implement the `Copy` trait
+rust> rust> error[E0382]: borrow of partially moved value: `ends`
+  --> 1:1
+   |
+ 1 | ends
+   | ^ value borrowed here after partial move
+   = note: value partially moved by an earlier line
+   = note: partial move occurs because `ends.1` has type `String`, which does not implement the `Copy` trait
+rust> ; fn stow(_: String)  =>  #'RUST-USER::STOW
+rust> rust> error[E0382]: borrow of moved value: `cargo`
+  --> 1:1
+   |
+ 1 | cargo
+   | ^ value borrowed here after move
+   = note: value moved by an earlier line
+   = note: move occurs because `cargo` has type `String`, which does not implement the `Copy` trait
+rust> error: cannot find function `undeclared_thing` in this scope
+  --> 1:29
+   |
+ 1 | stow(hold); undeclared_thing()
+   |                             ^
+rust> 3 : usize
+rust> rust> error[E0381]: used binding `late` isn't initialized
+  --> 1:1
+   |
+ 1 | late
+   | ^ `late` used here but it isn't initialized
+   = note: binding declared by an earlier line, and left uninitialized
+rust> rust> 4 : i32
+rust> rust> rust> error[E0382]: use of moved value: `shout`
+  --> 1:1
+   |
+ 1 | shout()
+   | ^ value used here after move
+   = note: `shout` moved due to a call in an earlier line
+   = note: this value implements `FnOnce`, which causes it to be moved when called
+rust> rust> 3 : i32
+rust> ; struct Flare  =>  RUST-USER::FLARE
+rust> ; fn <Flare as Drop>::drop(&mut self)  =>  #'RUST-USER::FLARE.DROP.DROP
+rust> rust> Flare(1) : Flare
+rust> Flare(1) : Flare
+rust> rust> error[E0382]: borrow of moved value: `flare`
+  --> 1:1
+   |
+ 1 | flare
+   | ^ value borrowed here after move
+   = note: value moved by an earlier line
+   = note: move occurs because `flare` has type `Flare`, which does not implement the `Copy` trait
+rust> (Flare(1), 2) : (Flare, i32)
+flare 1 spent
+rust> error[E0382]: borrow of moved value: `other`
+  --> 1:1
+   |
+ 1 | other
+   | ^ value borrowed here after move
+   = note: value moved by an earlier line
+   = note: move occurs because `other` has type `Flare`, which does not implement the `Copy` trait
+rust> rust> rust> <closure> : fn() -> u8
+rust> 7 : u8
+rust> flare 5 spent
+6 : i32
+rust> rust> rust> [4, 9] : Ref<'_, Vec<i32>>
+rust> rust> true : bool
+rust> rust> 3 : usize
+rust> [4, 9, 1] : Ref<'_, Vec<i32>>
+rust> thread 'main' panicked:
+RefCell already borrowed
+rust> true : bool
+rust> rust> rust> RefCell { value: [4, 9, 1, 2] } : RefCell<Vec<i32>>
+rust> rust> true : bool
+rust> 4 : usize
+rust> false : bool
+rust> true : bool
+rust> rust> true : bool
+rust> 8 : usize
+rust> rust> struct Both<T>  =>  BOTH<&STR>, BOTH<CHAR>, BOTH<I32>, BOTH<U8>
     fn Both::show(&self) -> String
         fn Both<i32>::show(&self) -> String  =>  #'BOTH<I32>.SHOW
     fn Both::swap(self) -> Both<T>
         fn Both<&str>::swap(self) -> Both<&str>  =>  #'BOTH<&STR>.SWAP
 enum Color  =>  COLOR
+struct Flare  =>  FLARE
 struct Pin  =>  PIN
 struct Point  =>  POINT
     fn Point::norm1(&self) -> i32  =>  #'POINT.NORM1
@@ -232,6 +330,8 @@ trait Sink
     fn Sink::accept<T: std::fmt::Debug>(&mut self, item: T)
 trait Weigh
     fn Weigh::grams(&self) -> u32  =>  #'WEIGH.GRAMS
+impl Drop for Flare
+    fn <Flare as Drop>::drop(&mut self)  =>  #'FLARE.DROP.DROP
 impl Loud for Point
     fn <Point as Loud>::say(&self) -> String  =>  a method of #'LOUD.SAY
     fn <Point as Loud>::shout(&self) -> String  =>  a method of #'LOUD.SHOUT
@@ -254,20 +354,39 @@ fn blank<T: Default>() -> T
     fn blank::<String>() -> String  =>  #'BLANK<STRING>
     fn blank::<u8>() -> u8  =>  #'BLANK<U8>
 fn halve(s: &str) -> Result<i32, Box<dyn Error>>  =>  #'HALVE
+fn stow(_: String)  =>  #'STOW
 fn tally<T: PartialEq>(items: &[T], wanted: T) -> usize
     fn tally::<&str>(items: &[&str], wanted: &str) -> usize  =>  #'TALLY<&STR>
     fn tally::<bool>(items: &[bool], wanted: bool) -> usize  =>  #'TALLY<BOOL>
     fn tally::<i32>(items: &[i32], wanted: i32) -> usize  =>  #'TALLY<I32>
+let aft: String
 let b: Both<i32>
+let burn: fn() -> u8
+let cargo: String  (moved)
+let ends: (String, String)  (`ends.0`, `ends.1` moved)
+let flare: Flare  (moved)
+let fore: String
+let glance: &Ref<'_, Vec<i32>>
+let glimpsed: &Ref<'_, Vec<i32>>
+let hold: i32
 let keel: i32
+let late: i32
+let ledger: RefCell<Vec<i32>>
 let n: u8
 let name: &str
 let o: Option<i32>
+let other: Flare  (moved)
 let p: Point
+let page: Ref<'_, Vec<i32>>  (moved)
+let peeked: &Ref<'_, Vec<i32>>
 let pin: Pin
 let s: String
 let seen: Vec<String>
+let shout: fn()  (moved)
+let spare: Flare  (moved)
 let things: Vec<Box<dyn Loud>>
+let twice: usize
+let unset: u8  (no value yet)
 let v: Vec<i32>
 let x: i32
 let y: i32

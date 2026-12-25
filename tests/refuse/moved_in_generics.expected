@@ -1,0 +1,8 @@
+E0382 20:24 borrow of moved value: `name`
+E0382 49:6 borrow of moved value: `one`
+E0382 54:29 borrow of moved value: `seed`
+E0382 59:17 use of partially moved value: `pair`
+E0382 66:5 use of moved value: `grow`
+E0382 72:17 use of moved value: `self.seeds`
+E0382 77:15 use of moved value: `label`
+E0382 84:10 borrow of moved value: `seeds`

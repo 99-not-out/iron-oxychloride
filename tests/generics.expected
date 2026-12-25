@@ -22,6 +22,9 @@ true true false
 [-1.0, 0.0, 2.5]
 ['a', 'm', 'q']
 4 four
+plain=7 boxed=7
+5
+tin lead 6
 9 4
 [2, 4]
 (1, 1) ("z", "z")

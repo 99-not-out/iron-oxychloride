@@ -19,9 +19,23 @@
 (defstruct (weak-ref (:constructor make-weak-ref (&optional cell)) (:copier nil))
   cell)                                 ; NIL for Weak::new(), which points at nothing
 
-;;; A RefCell or a Cell: a value that can be changed through a `&`.
+;;; A RefCell or a Cell: a value that can be changed through a `&`. A RefCell
+;;; counts who has borrowed it meanwhile; nothing borrows what a Cell holds.
 (defstruct (ref-cell (:constructor make-ref-cell (value)) (:copier nil))
-  value)
+  value
+  (borrows 0 :type fixnum))             ; how many are reading it; -1 while one may write
+
+;;; What `borrow()` and `borrow_mut()` give, a Ref or a RefMut: the borrow
+;;; lasts until this is dropped.
+(defstruct (cell-guard (:constructor make-cell-guard (cell)) (:copier nil))
+  cell)
+
+(declaim (inline guard-value (setf guard-value)))
+(defun guard-value (guard)
+  "What GUARD, a Ref or a RefMut, has borrowed."
+  (ref-cell-value (cell-guard-cell guard)))
+(defun (setf guard-value) (value guard)
+  (setf (ref-cell-value (cell-guard-cell guard)) value))
 
 (defun rc-clone (cell)
   "Rc::clone: one more owner of the same value."
@@ -98,12 +112,14 @@ needs dropping), T (X knows: it is a struct, a trait object or a closure), or
   (:option how)      (:result how how)
   (:map how how)     a HashMap, by key and by value; a HashSet has no values
   (:cell how)        a RefCell or a Cell
+  :guard             a Ref or a RefMut
 What was moved out of a place left the symbol %MOVED there, which nothing is
 done to."
   (cond ((or (null how) (symbolp x)) nil)
         ((eq how t) (drop-value x))
         ((eq how :weak) (let ((cell (weak-ref-cell x)))
                           (when cell (decf (rc-cell-weak cell)))))
+        ((eq how :guard) (guard-release x))
         (t (let ((part (second how)))
              (ecase (first how)
                (:rc (rc-release x part))
@@ -153,7 +169,7 @@ same thing), or the parts of X, as for DROP-AS."
                                           (if set k* (clone-as v value-how)))))
                                 x)
                        copy))
-               (:cell (make-ref-cell (clone-as (ref-cell-value x) part))))))))
+               (:cell (make-ref-cell (clone-as (cell-read x) part))))))))
 
 (defun drop-value (x)
   "X's owner is done with it, and nothing was said about its type: Lisp code
@@ -180,6 +196,7 @@ fields are. All that is in X is taken to be X's own."
     (err (drop-value (err-value x)))
     (dyn-box (drop-as (dyn-box-value x) (dyn-box-drop x))) ; (by the type it was made from)
     (ref-cell (drop-value (ref-cell-value x)))
+    (cell-guard (guard-release x))
     (buffered (drop-value (buffered-inner x))) ; a BufReader around a reader of your own
     (rust-object
      (let ((own (impl-of x :drop)))     ; your `impl Drop`: the value first, then its fields
@@ -369,13 +386,77 @@ own clone, if it was shared, made as HOW says."
 ;;; ------------------------------------------------------------------
 ;;; RefCell<T> and Cell<T>
 
-(defun ref-cell-clone (cell) (make-ref-cell (clone-value (ref-cell-value cell))))
+;;; A RefCell lends what it holds: to any number at once who will only read
+;;; it, or to one who may write. It panics when asked for more than that; so
+;;; it has to know when each borrow is over, and that is when the guard that
+;;; `borrow()` gave is dropped. See drops.lisp for when that is.
+
+(defun borrow-panic (message)
+  "The panic of a RefCell asked for a borrow that it cannot give. (Not one to
+carry on from: the count of its borrows would be wrong ever after.)"
+  (error 'rust-panic :message message))
+
+(defun cell-borrow (cell)
+  "RefCell::borrow => a Ref: one more is reading what CELL holds."
+  (when (minusp (ref-cell-borrows cell))
+    (borrow-panic "RefCell already mutably borrowed"))
+  (incf (ref-cell-borrows cell))
+  (make-cell-guard cell))
+
+(defun cell-borrow-mut (cell)
+  "RefCell::borrow_mut => a RefMut: what CELL holds is lent out to be written."
+  (unless (zerop (ref-cell-borrows cell))
+    (borrow-panic "RefCell already borrowed"))
+  (setf (ref-cell-borrows cell) -1)
+  (make-cell-guard cell))
+
+(defun cell-try-borrow (cell)
+  "RefCell::try_borrow => Ok(a Ref), or the error that `borrow` panics with."
+  (if (minusp (ref-cell-borrows cell))
+      (err :borrow-error)
+      (ok (cell-borrow cell))))
+
+(defun cell-try-borrow-mut (cell)
+  "RefCell::try_borrow_mut => Ok(a RefMut), or the error that `borrow_mut` panics with."
+  (if (zerop (ref-cell-borrows cell))
+      (ok (cell-borrow-mut cell))
+      (err :borrow-mut-error)))
+
+(defun guard-release (guard)
+  "GUARD is dropped, and its borrow is over. (While a cell is lent out to be
+written there is the one guard, so the cell knows which kind this is.)"
+  (let ((cell (cell-guard-cell guard)))
+    (if (minusp (ref-cell-borrows cell))
+        (setf (ref-cell-borrows cell) 0)
+        (decf (ref-cell-borrows cell))))
+  nil)
+
+(defun cell-read (cell)
+  "What CELL holds, to be read for a moment: cloned, or compared."
+  (when (minusp (ref-cell-borrows cell))
+    (borrow-panic "RefCell already mutably borrowed"))
+  (ref-cell-value cell))
+
+(defun ref-cell-replace (cell value)
+  "RefCell::replace => what CELL held, which holds VALUE now."
+  (unless (zerop (ref-cell-borrows cell))
+    (borrow-panic "RefCell already borrowed"))
+  (shiftf (ref-cell-value cell) value))
+
+(defun ref-cell-swap (a b)
+  "RefCell::swap: A is borrowed to be written, and then B."
+  (unless (and (zerop (ref-cell-borrows a)) (zerop (ref-cell-borrows b)) (not (eq a b)))
+    (borrow-panic "RefCell already borrowed"))
+  (rotatef (ref-cell-value a) (ref-cell-value b))
+  nil)
+
+(defun ref-cell-clone (cell) (make-ref-cell (clone-value (cell-read cell))))
 
 (defun ref-cell-equal (a b)
-  (and (ref-cell-p b) (rust-equal (ref-cell-value a) (ref-cell-value b))))
+  (and (ref-cell-p b) (rust-equal (cell-read a) (cell-read b))))
 
 (defun ref-cell-ordering (a b)
-  (ordering-of (rust-compare (ref-cell-value a) (ref-cell-value b))))
+  (ordering-of (rust-compare (cell-read a) (cell-read b))))
 
 (setf (get 'ref-cell 'rust-impls)
       (list :eq 'ref-cell-equal :cmp 'ref-cell-ordering :clone 'ref-cell-clone))
@@ -384,6 +465,23 @@ own clone, if it was shared, made as HOW says."
 
 (setf (get 'rc 'shown-as)
       (lambda (cell type) (values (rc-cell-value cell) (third type))))
+
+;;; a guard shows as what it has borrowed
+(dolist (kind '(cell-ref cell-mut))
+  (setf (get kind 'shown-as)
+        (lambda (guard type) (values (guard-value guard) (third type)))
+        (get kind 'debug-writer)
+        (lambda (guard type stream indent)
+          (write-debug (guard-value guard) (third type) stream indent))))
+
+(setf (get :borrow-error 'display-text)
+      (lambda (e) (declare (ignore e)) "RefCell already mutably borrowed")
+      (get :borrow-mut-error 'display-text)
+      (lambda (e) (declare (ignore e)) "RefCell already borrowed")
+      (get :borrow-error 'debug-writer)
+      (lambda (e stream indent) (declare (ignore e indent)) (write-string "BorrowError" stream))
+      (get :borrow-mut-error 'debug-writer)
+      (lambda (e stream indent) (declare (ignore e indent)) (write-string "BorrowMutError" stream)))
 
 (setf (get 'rc 'debug-writer)
       (lambda (cell type stream indent)
@@ -395,7 +493,12 @@ own clone, if it was shared, made as HOW says."
       (get 'ref-cell 'debug-writer)
       (lambda (cell type stream indent)
         (write-items stream indent "RefCell" "}"
-                     (list (debug-item (ref-cell-value cell) (third type) "value"))
+                     (list (if (minusp (ref-cell-borrows cell))
+                               ;; (lent out to be written: it is not looked at)
+                               (cons "value" (lambda (stream indent)
+                                               (declare (ignore indent))
+                                               (write-string "<borrowed>" stream)))
+                               (debug-item (ref-cell-value cell) (third type) "value")))
                      :braces t))
       (get 'cell 'debug-writer)
       (lambda (cell type stream indent)

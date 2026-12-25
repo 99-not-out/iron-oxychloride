@@ -1,0 +1,19 @@
+E0382 20:31 borrow of moved value: `skein`
+E0382 26:10 use of partially moved value: `pair`
+E0382 38:10 use of moved value: `skein`
+E0382 44:14 use of moved value: `skein`
+E0382 52:20 borrow of moved value: `skein`
+E0382 59:10 use of partially moved value: `bolt`
+E0382 65:5 assign to part of moved value: `bolt`
+E0381 70:20 used binding `count` isn't initialized
+E0381 78:20 used binding `count` is possibly-uninitialized
+E0381 83:5 partially assigned binding `bolt` isn't fully initialized
+E0382 90:5 use of moved value: `wind`
+E0382 99:24 borrow of moved value: `skein`
+E0382 106:30 use of moved value: `skein`
+E0382 113:10 the type `Rc` does not implement `Copy`
+E0382 118:27 borrow of moved value: `skein`
+E0382 125:5 borrow of moved value: `wind`
+E0382 131:10 use of moved value: `goods`
+E0382 138:10 use of partially moved value: `pair`
+E0382 146:20 use of partially moved value: `row`

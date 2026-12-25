@@ -69,6 +69,12 @@ their names and BOUNDS to what they have to implement: see GENERIC-SCOPE."
                   (and loc (remove nil (list *source-name* (+ (car loc) *line-offset*) (cdr loc)))))
           *warnings*)))
 
+(defvar *move-errors* :signal
+  "What is done with a use of a moved value, when one is found: see
+moves.lisp. A cons whose CAR is the list of the errors found so far, which
+are reported together once the whole program has been checked; or :SIGNAL,
+and the first is signalled there and then, as any other compile error is.")
+
 (defmacro defcheck ((head &rest fields) &body body)
   "Define how to type-check the AST node (HEAD . FIELDS). NODE and EXPECTED
 are bound in BODY, which returns the node's type."
@@ -113,12 +119,19 @@ NODE's info under :COERCE, for GEN to carry out."
                                 (> (ref-depth ai) (ref-depth xi)))
                      do (setf ai (prune (third ai)))))
              ;; &Rc<T> -> &T: what the Rc points at does where a reference to
-             ;; it is wanted. (Not where a trait object is: that is made of the
-             ;; Rc, if the trait is implemented for it, and of nothing if not.)
-             (loop while (and (rc-inner ai) (not (tv-p xi)) (not (rc-inner xi))
+             ;; it is wanted, and so does what a guard has borrowed; a `&mut
+             ;; RefMut<T>` where a `&mut T` is. (Not where a trait object is:
+             ;; that is made of the Rc, if the trait is implemented for it,
+             ;; and of nothing if not.) And no further than is wanted: a
+             ;; `&Ref<Rc<T>>` is looked through once where a `&Rc<T>` is.
+             (loop for layers from 1
+                   while (and (pointee ai) (not (tv-p xi))
+                              (not (and (pointee xi) (eq (second xi) (second ai))))
                               (not (member (type-head xi) '(:dyn :iter))))
-                   do (setf ai (prune (rc-inner ai))
-                            (info node :coerce) (list :deref a)))
+                   do (when (and xm (not (std-kind-p ai 'cell-mut)))
+                        (type-mismatch node x a))
+                      (setf ai (prune (pointee ai))
+                            (info node :coerce) (list :deref a (and xm t) layers)))
              (cond ((and xm (not am)) (type-mismatch node x a))
                    ((and (eq xi :str) (eq ai :string)))             ; &String -> &str
                    ((and (eq xi :path) (eq ai :path-buf)))          ; &PathBuf -> &Path
@@ -369,7 +382,7 @@ library's own names for an iterator: std::iter::Rev<I>, Chain<A, B>, ..."
     (:t-array (list :array (resolve-type (second syn)) (const-usize (third syn))))
     (:t-slice (list :slice (resolve-type (second syn))))
     (:t-fn (list* :fn (mapcar #'resolve-type (second syn)) (resolve-type (third syn))
-                  (and (equal (fourth syn) "FnOnce") '(:once))))
+                  (fn-trait-mark (fourth syn))))
     (:t-never :never)
     (:t-infer (fresh))
     (:t-dyn (resolve-dyn-type syn))
@@ -428,7 +441,7 @@ library's own names for an iterator: std::iter::Rev<I>, Chain<A, B>, ..."
              (let ((opaque (opaque-type-named name head))) (and opaque (progn (arity 0) opaque)))
              ;; BufReader<File>
              (let ((generic (std-generic-named name)))
-               (when (member (first generic) '(rc weak))
+               (when (member (first generic) '(rc weak cell-ref cell-mut))
                  (setf (crate-drops *crate*) t)) ; see drops.lisp
                (and generic
                     (progn (arity (third generic))
@@ -478,6 +491,18 @@ library's own names for an iterator: std::iter::Rev<I>, Chain<A, B>, ..."
 (defparameter *marker-traits* '("Send" "Sync" "Sized" "Unpin")
   "Bounds that say nothing a garbage-collected, single-threaded Rust needs to know.")
 
+(defun closure-type-among (bound bounds)
+  "The type of what BOUND, an `Fn(..)`, an `FnMut(..)` or an `FnOnce(..)`
+among BOUNDS, is a bound on. Where `Copy` is another of them there is no more
+to say of it than what it takes and gives: it can be passed on and called as
+often as you like, for calling a copy of it uses up the copy."
+  (let ((ty (resolve-type bound)))
+    (if (cl:some (lambda (other)
+                   (and (eq (car other) :t-path) (string= (car (last (second other))) "Copy")))
+                 bounds)
+        (list :fn (second ty) (third ty))
+        ty)))
+
 (defun resolve-dyn-type (syn)
   "dyn Shape, impl Shape + Send, impl Fn(i32) -> i32, impl Iterator<Item = T>"
   (destructuring-bind (bounds impl) (cdr syn)
@@ -486,7 +511,7 @@ library's own names for an iterator: std::iter::Rev<I>, Chain<A, B>, ..."
         (unless (member (car bound) '(:t-fn :t-path))
           (rust-error bound "expected the name of a trait here"))
         (when (eq (car bound) :t-fn)    ; a closure type
-          (return-from resolve-dyn-type (resolve-type bound)))
+          (return-from resolve-dyn-type (closure-type-among bound bounds)))
         (let ((name (car (last (second bound)))) (args (third bound)))
           (cond ((member name *marker-traits* :test #'string=))
                 ((member name '("Iterator" "IntoIterator" "DoubleEndedIterator" "ExactSizeIterator")

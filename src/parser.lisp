@@ -16,6 +16,11 @@
 
 (defun node-loc (node) (and (consp node) (gethash node *locs*)))
 
+(defvar *parenthesized* (make-hash-table :test 'eq :weakness :key :synchronized t)
+  "The AST nodes that were written in parentheses. `(a.b)` is the node of
+`a.b` and no other, and where it is said to be is where the `(` is: so this
+is what tells where the whole of it begins from where its first part does.")
+
 (defun mark (tok node)
   "Record the location of TOK (a token, or another node) for NODE."
   (when (consp node)

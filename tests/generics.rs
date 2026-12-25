@@ -467,6 +467,13 @@ fn main() {
     println!("{:?}", sorted(&[2.5, -1.0, 0.0]));
     println!("{:?}", sorted(&['q', 'a', 'm']));
     println!("{} {}", same(4), same("four"));
+    // a type and a Box of it are two sets of type arguments, and so are a
+    // struct of each
+    println!("{} {}", labelled("plain", 7u8), labelled("boxed", Box::new(7u8)));
+    println!("{}", *same(Box::new(same(4u16))) + 1);
+    let plain = Crate { label: String::from("tin"), contents: 3u8 };
+    let boxed = Crate { label: String::from("lead"), contents: Box::new(3u8) };
+    println!("{} {} {}", plain.label, boxed.label, plain.contents + *boxed.contents);
     println!("{} {}", call(same::<u8>, 9), call(|s: &str| s.len(), "nine"));
     let doubled: Vec<i32> = vec![1, 2].into_iter().map(same).map(|n| n * 2).collect();
     println!("{:?}", doubled);
