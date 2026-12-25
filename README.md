@@ -34,10 +34,10 @@ it is used with. A Rust `File` is
 A `HashMap` is [a Lisp hash table](#a-hashmap-is-a-lisp-hash-table). A value is
 [dropped when its owner is done with it](#a-value-is-dropped-when-its-owner-is-done-with-it),
 and Lisp can be an owner. A value that is used after it was moved is
-[refused, in rustc's words](#a-value-that-was-moved-is-gone), and a `RefCell`
-[counts its borrows](#a-refcell-counts-its-borrows) as the program runs. The
-borrows that rustc checks before a program runs are not checked; see
-[what is missing](#what-is-missing).
+[refused, in rustc's words](#a-value-that-was-moved-is-gone), and so is one
+that is changed, moved or dropped
+[while it is lent](#what-is-lent-is-left-alone). A `RefCell`
+[counts its borrows](#a-refcell-counts-its-borrows) as the program runs.
 
 ## Quick start
 
@@ -890,12 +890,9 @@ let hold: String
 
 Only what is certain is refused, which leaves these out:
 
-- **Borrows.** That a value is moved while it is borrowed (E0505), or
-  borrowed twice to be written to, is not seen: see
-  [what is missing](#what-is-missing).
-- **A `&mut` that is given away.** It is taken to be lent again, as it nearly
-  always is when it is passed on: so `let second = first;`, which moves a
-  `&mut` for good, does not make a later use of `first` a mistake here.
+- **A `&mut` that is given away.** `let second = first;` moves a `&mut` for
+  good, and a later use of `first` is not a mistake here. (To give it away
+  while what it refers to is lent [is one](#what-is-lent-is-left-alone).)
 - **A value given twice to a variable that is not `mut`.** A variable that
   has its value from its `let` cannot be given another unless it is `let
   mut`, and that is refused. But one that was declared with none (`let n;`)
@@ -905,6 +902,117 @@ Only what is certain is refused, which leaves these out:
 - **A closure where the library wants something else.** A closure that gives
   away what it took, handed to `str::find` or `split` as the pattern, is
   refused by rustc for not being an `FnMut` (E0525), and not here.
+
+### What is lent is left alone
+
+A reference is a loan, and for as long as it may still be used the value is
+not all its owner's:
+
+```rust
+struct Chart {
+    soundings: Vec<u32>,
+}
+
+fn main() {
+    let mut chart = Chart { soundings: vec![4, 7, 5] };
+    let deepest = chart.soundings.iter().max();
+    chart.soundings.sort();
+    println!("{:?}", deepest);
+}
+```
+
+```
+error[E0502]: cannot borrow `chart.soundings` as mutable because it is also borrowed as immutable
+  --> 8:5
+   |
+ 8 |     chart.soundings.sort();
+   |     ^ mutable borrow occurs here
+   |
+ 7 |     let deepest = chart.soundings.iter().max();
+   |                   - immutable borrow occurs here
+   |
+ 9 |     println!("{:?}", deepest);
+   |                      - immutable borrow later used here
+```
+
+Nothing here needs this either: `deepest` would have gone on pointing at a
+number. But it is what Rust promises before a program runs. So the body of
+every function is gone over once more, for what is lent and until when: a
+loan lasts until whatever holds it is used for the last time, and no longer.
+What rustc refuses on these grounds is refused:
+
+- **A place that is used while it is lent** (E0499, E0502, E0503, E0505,
+  E0506): read, or lent again, while it is lent to be written to; written to,
+  moved, or lent to be written to, while it is lent at all. One field can be
+  lent while another is written to, and so can one part of a tuple, what
+  another variant of an enum holds, and an element that a slice pattern
+  names. Two elements that are named by index cannot, as in Rust.
+- **A value that goes while it is lent** (E0597, E0716): a variable whose
+  block is left, by whatever way out, or a value in no variable when its
+  statement ends, as in `let crumb: &str = String::from("rye").as_str();`.
+- **Something of the function's own that it hands back** (E0515): a
+  reference to one of its variables, or a value that holds one.
+- **What a call hands back** holds what the signature says it can. `fn
+  filed<'s, 'n>(shelf: &'s [String], note: &'n str) -> &'s str` says the
+  shelf and not the note; where no lifetime is written Rust's rules say which
+  was meant, and where they say nothing one has to be written (E0106). What a
+  `&mut Vec<&'a str>` refers to may be given what another argument was lent
+  for `'a`, and what a `&'a mut Vec<&'a str>` refers to is lent for as long
+  as it is there at all. For the standard library there are lists: `first`,
+  `get`, `iter`, `as_str`, `trim`, `split` and their like hand back a view of
+  what they were lent; `push`, `insert` and `extend` put what they are given
+  in the collection; `unwrap`, `pop`, `next` and `collect` hand on what was
+  in it.
+- **A `&mut` that is passed on** is lent anew wherever a reference is asked
+  for by name, and is back when the one it was passed to is done with it.
+  Anywhere else it is given away, and to do that while what it refers to is
+  lent is E0505. `v.push(v.len())` is no mistake: the `Vec` is not lent to
+  `push` until what `push` is called with has been worked out.
+- **Closures** (E0373, E0500, E0501, E0524). A closure borrows what its body
+  uses, as much of it as Rust says and in the way that asks for most, for as
+  long as the closure may be called. One that is handed back, as it is or
+  inside something else, may not have borrowed what the function owns.
+- **Patterns.** `ref` and `ref mut`, and a pattern that is matched against
+  what a reference refers to, borrow the part that they name.
+
+The error is rustc's here too: its number, its first line, the line and
+column. The lines under it are in rustc's words as well: where the first loan
+was made, where it is used later, where the value goes, which use in a
+closure's body made the closure ask for what it did. `tests/refuse/` has 19
+programs of this kind with close to 400 mistakes in them, and
+`tests/borrows_allowed.rs` is the other half: 1,800 lines that a careless
+borrow checker would turn away and Rust does not.
+
+A program that rustc compiles must never be refused. So wherever what a value
+holds cannot be told for certain it is taken to hold nothing, and these are
+left out:
+
+- **Lifetimes inside a body.** A signature is read for what it promises, and
+  the body is not held to it: that a function hands back something lent for
+  less long than it said (E0621, "lifetime may not live long enough") is not
+  seen, nor that something is asked to be `'static` and is not.
+- **A value with two lifetimes or more in it, taken apart.** A pair of two
+  references is known to hold what both were lent; `let (a, b) = pair;`
+  forgets it, since which part went where is not kept.
+- **What a closure hands back** when it is called holds nothing, and so
+  neither do the things that `.map(|entry| &entry.name)` gives. Calling a
+  closure that writes to what it took is not taken as borrowing the closure,
+  and a closure that is called in the body of another is not seen to be
+  taken by it.
+- **What is put behind a `Cell` or a `RefCell`, or in a `Vec` by index.**
+  What `push` or `insert` puts in a collection is in it from then on, and so
+  is what is given to a field or to an element of an array; what
+  `cell.set(..)`, `list.borrow_mut().push(..)` or `list[0] = ..` puts in is
+  not followed.
+- **The order that values are dropped in.** That a value with a `drop` of
+  its own outlives what it borrowed by a line, or that a value in no variable
+  lasts to the end of a block's last expression, is not seen.
+- **`?`**: nothing is looked at on the way out of the function that it is.
+- **At the prompt**, the functions that are defined are gone over and the
+  lines that are typed are not: what a variable of the prompt was lent would
+  have to be kept from one line to the next.
+- rustc's further advice ("consider cloning", "consider using a `let`
+  binding") is not given.
 
 ## From Rust
 
@@ -953,12 +1061,13 @@ Rust's guarantees stop at what this version implements:
 - `#[derive]`: `PartialOrd`, `Ord`, `Default` and `Copy` do what they say.
   `{:?}`, `.clone()` and `==` work on every struct and enum, whether or not
   it derives `Debug`, `Clone` and `PartialEq`.
-- **No borrow checker.** [Moves are checked](#a-value-that-was-moved-is-gone),
-  and so is mutability (`let` versus `let mut`, `&` versus `&mut`). Borrows
-  are not: two `&mut` to one value compile, a value can be changed or moved
-  while something has borrowed it, and a reference can outlive the variable it
-  points into, which here keeps the value alive. Only
-  [a `RefCell` counts its borrows](#a-refcell-counts-its-borrows), as the
+- **The borrow checker refuses only what it is sure of.**
+  [Moves are checked](#a-value-that-was-moved-is-gone), and so is mutability
+  (`let` versus `let mut`, `&` versus `&mut`), and so is
+  [what is lent](#what-is-lent-is-left-alone): that section says what is
+  left out. Nothing at run time depends on any of it: a reference that
+  outlived its variable would keep the value alive. Only
+  [a `RefCell` counts its borrows](#a-refcell-counts-its-borrows) as the
   program runs.
 - **Dropping stops short of iterators.** An iterator that owns what it gives
   out (`v.into_iter()`, `drain(..)`) and is left before its end does not drop
@@ -1061,7 +1170,7 @@ Everything Lisp does to Rust values is unchecked: Lisp can put a string in a
 ## Tests
 
 ```sh
-tests/run.sh           # 144 checks
+tests/run.sh           # 164 checks
 tests/run.sh --rustc   # first regenerate the expected output with rustc
 tests/emacs.sh         # 41 checks through a real SLIME session, in batch
 ```
@@ -1124,6 +1233,8 @@ src/traits                      traits, impls, trait objects, conversions
 src/generics                    type parameters: a function, struct or impl for each set of types
 src/builtins, builtins-*        the standard library's methods; files and std::io; HashMap; Rc and RefCell; std::time
 src/moves                       a value used after it was moved: what rustc refuses as E0382 and its kin
+src/lifetimes                   what a signature says of lifetimes: what the value handed back can hold
+src/borrows                     what is lent, and until when: what rustc refuses as E0502, E0597 and their kin
 src/drops                       when a value is dropped, and what a closure takes
 src/codegen, gen-*              s-expressions to Lisp
 src/runtime, rt-*               what compiled code calls at run time

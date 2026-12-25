@@ -1,0 +1,24 @@
+E0500 15:37 closure requires unique access to `*self` but it is already borrowed
+E0499 22:18 cannot borrow `dough` as mutable more than once at a time
+E0502 30:5 cannot borrow `loaves` as mutable because it is also borrowed as immutable
+E0502 37:17 cannot borrow `loaves` as immutable because it is also borrowed as mutable
+E0506 44:5 cannot assign to `oven` because it is borrowed
+E0505 51:10 cannot move out of `dough` because it is borrowed
+E0503 58:15 cannot use `oven` because it was mutably borrowed
+E0597 66:16 `dough` does not live long enough
+E0716 72:23 temporary value dropped while borrowed
+E0515 78:5 cannot return reference to local variable `dough`
+E0515 83:5 cannot return value referencing local variable `dough`
+E0499 90:18 cannot borrow `loaves` as mutable more than once at a time
+E0502 98:20 cannot borrow `loaves` as immutable because it is also borrowed as mutable
+E0502 109:17 cannot borrow `shelf.0` as immutable because it is also borrowed as mutable
+E0524 116:24 two closures require unique access to `*bakery` at the same time
+E0501 123:16 cannot borrow `bakery.baker` as immutable because previous closure requires unique access
+E0373 130:14 closure may outlive the current function, but it borrows `dough`, which is owned by the current function
+E0373 135:28 closure may outlive the current function, but it borrows `extra`, which is owned by the current function
+E0597 140:20 `dough` does not live long enough
+E0373 146:23 closure may outlive the current function, but it borrows `extra`, which is owned by the current function
+E0597 153:14 `order.0` does not live long enough
+E0502 166:9 cannot borrow `batch` as immutable because it is also borrowed as mutable
+E0505 172:15 cannot move out of `batch` because it is borrowed
+E0506 179:9 cannot assign to `order` because it is borrowed

@@ -1,0 +1,28 @@
+E0373 22:5 closure may outlive the current function, but it borrows `nights`, which is owned by the current function
+E0373 27:14 closure may outlive the current function, but it borrows `log`, which is owned by the current function
+E0597 32:21 `log` does not live long enough
+E0373 38:19 closure may outlive the current function, but it borrows `log`, which is owned by the current function
+E0373 43:27 closure may outlive the current function, but it borrows `oil`, which is owned by the current function
+E0373 48:5 closure may outlive the current function, but it borrows `turns`, which is owned by the current function
+E0373 57:5 closure may outlive the current function, but it borrows `day`, which is owned by the current function
+E0373 57:5 closure may outlive the current function, but it borrows `night`, which is owned by the current function
+E0373 62:18 closure may outlive the current function, but it borrows `log`, which is owned by the current function
+E0373 68:11 closure may outlive the current function, but it borrows `log`, which is owned by the current function
+E0597 73:24 `log` does not live long enough
+E0597 78:13 `log` does not live long enough
+E0373 82:5 closure may outlive the current function, but it borrows `log`, which is owned by the current function
+E0373 86:5 closure may outlive the current function, but it borrows `watch.0`, which is owned by the current function
+E0373 92:18 closure may outlive the current function, but it borrows `log`, which is owned by the current function
+E0373 101:25 closure may outlive the current function, but it borrows `log`, which is owned by the current function
+E0373 109:23 closure may outlive the current function, but it borrows `log`, which is owned by the current function
+E0373 115:20 closure may outlive the current function, but it borrows `longest`, which is owned by the current function
+E0373 120:22 closure may outlive the current function, but it borrows `oil`, which is owned by the current function
+E0597 127:21 `log` does not live long enough
+E0597 137:30 `log` does not live long enough
+E0373 144:18 closure may outlive the current function, but it borrows `log`, which is owned by the current function
+E0597 151:46 `oil` does not live long enough
+E0373 157:10 closure may outlive the current function, but it borrows `log`, which is owned by the current function
+E0597 161:21 `log` does not live long enough
+E0373 167:6 closure may outlive the current function, but it borrows `log`, which is owned by the current function
+E0373 183:12 closure may outlive the current function, but it borrows `log`, which is owned by the current function
+E0373 188:11 closure may outlive the current function, but it borrows `log`, which is owned by the current function

@@ -1,0 +1,13 @@
+E0502 16:5 cannot borrow `*comb` as mutable because it is also borrowed as immutable
+E0502 24:13 cannot borrow `*hives` as mutable because it is also borrowed as immutable
+E0506 35:5 cannot assign to `*nectar` because it is borrowed
+E0499 41:29 cannot borrow `*comb` as mutable more than once at a time
+E0499 44:9 cannot borrow `*comb` as mutable more than once at a time
+E0502 53:5 cannot borrow `*comb` as mutable because it is also borrowed as immutable
+E0502 62:5 cannot borrow `*queen` as mutable because it is also borrowed as immutable
+E0515 70:16 cannot return value referencing local variable `cells`
+E0506 72:5 cannot assign to `cells` because it is borrowed
+E0502 85:13 cannot borrow `*comb` as mutable because it is also borrowed as immutable
+E0502 95:5 cannot borrow `*comb` as mutable because it is also borrowed as immutable
+E0503 104:17 cannot use `*near` because it was mutably borrowed
+E0499 114:21 cannot borrow `*comb` as mutable more than once at a time

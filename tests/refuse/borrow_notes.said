@@ -1,0 +1,281 @@
+error[E0500]: closure requires unique access to `*self` but it is already borrowed
+  --> 15:37
+    |
+ 15 |         self.loaves.iter().for_each(|l| self.sell(*l));
+    |                                     ^ closure construction occurs here
+    |         - borrow occurs here
+    |                            - first borrow later used by call
+    |                                         - second borrow occurs due to use of `*self` in closure
+
+error[E0499]: cannot borrow `dough` as mutable more than once at a time
+  --> 22:18
+    |
+ 22 |     let second = &mut dough;
+    |                  ^ second mutable borrow occurs here
+    |
+ 21 |     let first = &mut dough;
+    |                 - first mutable borrow occurs here
+    |
+ 23 |     first.push(4);
+    |     - first borrow later used here
+
+error[E0502]: cannot borrow `loaves` as mutable because it is also borrowed as immutable
+  --> 30:5
+    |
+ 30 |     loaves.push(3);
+    |     ^ mutable borrow occurs here
+    |
+ 29 |     let first = &loaves[0];
+    |                  - immutable borrow occurs here
+    |
+ 31 |     println!("{}", first);
+    |                    - immutable borrow later used here
+
+error[E0502]: cannot borrow `loaves` as immutable because it is also borrowed as mutable
+  --> 37:17
+    |
+ 37 |     let count = loaves.len();
+    |                 ^ immutable borrow occurs here
+    |
+ 36 |     let first = &mut loaves;
+    |                 - mutable borrow occurs here
+    |
+ 38 |     first.insert(0, count);
+    |     - mutable borrow later used here
+
+error[E0506]: cannot assign to `oven` because it is borrowed
+  --> 44:5
+    |
+ 44 |     oven = 220;
+    |     ^ `oven` is assigned to here but it was already borrowed
+    |
+ 43 |     let heat = &oven;
+    |                - `oven` is borrowed here
+    |
+ 45 |     println!("{}", heat);
+    |                    - borrow later used here
+
+error[E0505]: cannot move out of `dough` because it is borrowed
+  --> 51:10
+    |
+ 51 |     drop(dough);
+    |          ^ move out of `dough` occurs here
+    |
+ 49 |     let dough = String::from("rye");
+    |         - binding `dough` declared here
+    |
+ 50 |     let lent = &dough;
+    |                - borrow of `dough` occurs here
+    |
+ 52 |     println!("{}", lent);
+    |                    - borrow later used here
+
+error[E0503]: cannot use `oven` because it was mutably borrowed
+  --> 58:15
+    |
+ 58 |     let now = oven;
+    |               ^ use of borrowed `oven`
+    |
+ 57 |     let heat = &mut oven;
+    |                - `oven` is borrowed here
+    |
+ 59 |     *heat += now;
+    |     - borrow later used here
+
+error[E0597]: `dough` does not live long enough
+  --> 66:16
+    |
+ 66 |         kept = &dough;
+    |                ^ borrowed value does not live long enough
+    |
+ 65 |         let dough = String::from("rye");
+    |             - binding `dough` declared here
+    |
+ 67 |     }
+    |     - `dough` dropped here while still borrowed
+    |
+ 68 |     println!("{}", kept);
+    |                    - borrow later used here
+
+error[E0716]: temporary value dropped while borrowed
+  --> 72:23
+    |
+ 72 |     let crumb: &str = String::from("rye").as_str();
+    |                       ^ creates a temporary value which is freed while still in use
+    |                                                   - temporary value is freed at the end of this statement
+    |
+ 73 |     println!("{}", crumb);
+    |                    - borrow later used here
+
+error[E0515]: cannot return reference to local variable `dough`
+  --> 78:5
+    |
+ 78 |     &dough
+    |     ^ returns a reference to data owned by the current function
+
+error[E0515]: cannot return value referencing local variable `dough`
+  --> 83:5
+    |
+ 83 |     dough.trim()
+    |     ^ returns a value referencing data owned by the current function
+    |     - `dough` is borrowed here
+
+error[E0499]: cannot borrow `loaves` as mutable more than once at a time
+  --> 90:18
+    |
+ 90 |         all.push(&mut loaves);
+    |                  ^ `loaves` was mutably borrowed here in the previous iteration of the loop
+    |         - first borrow used here, in later iteration of loop
+
+error[E0502]: cannot borrow `loaves` as immutable because it is also borrowed as mutable
+  --> 98:20
+    |
+ 98 |     println!("{}", loaves.len());
+    |                    ^ immutable borrow occurs here
+    |
+ 97 |     let mut bake = || loaves.push(2);
+    |                    - mutable borrow occurs here
+    |                       - first borrow occurs due to use of `loaves` in closure
+    |
+ 99 |     bake();
+    |     - mutable borrow later used here
+
+error[E0502]: cannot borrow `shelf.0` as immutable because it is also borrowed as mutable
+  --> 109:17
+     |
+ 109 |     let other = &shelf.0;
+     |                 ^ immutable borrow occurs here
+     |
+ 104 |     let mut stack = || {
+     |                     - mutable borrow occurs here
+     |
+ 106 |         shelf.0.push(n as u32);
+     |         - capture is mutable because of use here
+     |
+ 107 |         println!("{:?}", shelf);
+     |                          - first borrow occurs due to use of `shelf` in closure
+     |
+ 110 |     stack();
+     |     - mutable borrow later used here
+
+error[E0524]: two closures require unique access to `*bakery` at the same time
+  --> 116:24
+     |
+ 116 |     let mut sell_two = || bakery.sell(2);
+     |                        ^ second closure is constructed here
+     |
+ 115 |     let mut sell = || bakery.sell(1);
+     |                    - first closure is constructed here
+     |                       - first borrow occurs due to use of `*bakery` in closure
+     |
+ 116 |     let mut sell_two = || bakery.sell(2);
+     |                           - second borrow occurs due to use of `*bakery` in closure
+     |
+ 117 |     sell();
+     |     - first borrow later used here
+
+error[E0501]: cannot borrow `bakery.baker` as immutable because previous closure requires unique access
+  --> 123:16
+     |
+ 123 |     let name = bakery.baker.len();
+     |                ^ second borrow occurs here
+     |
+ 122 |     let mut sell = || bakery.sell(1);
+     |                    - closure construction occurs here
+     |                       - first borrow occurs due to use of `*bakery` in closure
+     |
+ 124 |     sell();
+     |     - first borrow later used here
+
+error[E0373]: closure may outlive the current function, but it borrows `dough`, which is owned by the current function
+  --> 130:14
+     |
+ 130 |     Box::new(|| dough.len())
+     |              ^ may outlive borrowed value `dough`
+     |     - closure is returned here
+     |                 - `dough` is borrowed here
+     = help: to force the closure to take ownership of `dough` (and any other referenced variables), use the `move` keyword
+
+error[E0373]: closure may outlive the current function, but it borrows `extra`, which is owned by the current function
+  --> 135:28
+     |
+ 135 |     loaves.into_iter().map(|l| l + extra)
+     |                            ^ may outlive borrowed value `extra`
+     |     - function requires argument type to outlive `'static`
+     |                                    - `extra` is borrowed here
+     = help: to force the closure to take ownership of `extra` (and any other referenced variables), use the `move` keyword
+
+error[E0597]: `dough` does not live long enough
+  --> 140:20
+     |
+ 140 |     let weigh = || dough.len();
+     |                    ^ borrowed value does not live long enough
+     |
+ 139 |     let dough = String::from("rye");
+     |         - binding `dough` declared here
+     |
+ 140 |     let weigh = || dough.len();
+     |                 - value captured here
+     |
+ 142 | }
+     | - `dough` dropped here while still borrowed
+
+error[E0373]: closure may outlive the current function, but it borrows `extra`, which is owned by the current function
+  --> 146:23
+     |
+ 146 |     loaves.iter().map(|l| l + extra)
+     |                       ^ may outlive borrowed value `extra`
+     |     - closure is returned here
+     |                               - `extra` is borrowed here
+     = help: to force the closure to take ownership of `extra` (and any other referenced variables), use the `move` keyword
+
+error[E0597]: `order.0` does not live long enough
+  --> 153:14
+     |
+ 153 |         let (ref kind, _) = order;
+     |              ^ borrowed value does not live long enough
+     |
+ 155 |     }
+     |     - `order.0` dropped here while still borrowed
+     |
+ 156 |     println!("{}", kept);
+     |                    - borrow later used here
+
+error[E0502]: cannot borrow `batch` as immutable because it is also borrowed as mutable
+  --> 166:9
+     |
+ 166 |     n + batch.len()
+     |         ^ immutable borrow occurs here
+     |
+ 165 |     let n = kneaded(&mut batch);
+     |                     - mutable borrow occurs here
+     |
+ 166 |     n + batch.len()
+     |         - mutable borrow later used here
+
+error[E0505]: cannot move out of `batch` because it is borrowed
+  --> 172:15
+     |
+ 172 |     let tin = batch;
+     |               ^ move out of `batch` occurs here
+     |
+ 170 |     let mut batch = vec!["rye"];
+     |         - binding `batch` declared here
+     |
+ 171 |     let n = kneaded(&mut batch);
+     |                     - borrow of `batch` occurs here
+     |
+ 172 |     let tin = batch;
+     |               - borrow later used here
+
+error[E0506]: cannot assign to `order` because it is borrowed
+  --> 179:9
+     |
+ 179 |         order = None;
+     |         ^ `order` is assigned to here but it was already borrowed
+     |
+ 178 |     if let Some(ref kind) = order {
+     |                 - `order` is borrowed here
+     |
+ 180 |         println!("{}", kind);
+     |                        - borrow later used here

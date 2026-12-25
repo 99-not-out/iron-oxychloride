@@ -473,8 +473,10 @@ out of a place has to duplicate it to keep Rust's value semantics."
   boxed                                 ; the receiver is passed as a trait object
   env                                   ; *type-env* for the body: type parameters that
                                         ; stand for closures, or for an instance's types
-  use)                                  ; of a generic function at one call: the USE that
+  use                                   ; of a generic function at one call: the USE that
                                         ; will say which Lisp function SYM is
+  flow)                                 ; what its signature says of lifetimes: a FLOW, for the
+                                        ; borrow checker
 
 ;;; A generic function: `fn largest<T: PartialOrd>(items: &[T]) -> T`. Each
 ;;; set of type arguments it is used with gets a Lisp function of its own.

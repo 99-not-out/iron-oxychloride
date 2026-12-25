@@ -1,0 +1,30 @@
+E0597 14:19 `inside` does not live long enough
+E0597 23:17 `crate_` does not live long enough
+E0597 32:19 `label` does not live long enough
+E0597 41:19 `label` does not live long enough
+E0597 50:16 `bale` does not live long enough
+E0597 60:19 `bales` does not live long enough
+E0597 71:17 `labels` does not live long enough
+E0597 80:29 `weight` does not live long enough
+E0597 89:20 `inside` does not live long enough
+E0597 99:19 `*tin` does not live long enough
+E0597 108:28 `inside` does not live long enough
+E0597 117:9 `inside` does not live long enough
+E0515 124:5 cannot return reference to local variable `label`
+E0515 129:5 cannot return value referencing local variable `label`
+E0515 133:5 cannot return reference to function parameter `label`
+E0515 138:5 cannot return value referencing local variable `bales`
+E0515 143:5 cannot return value referencing local variable `bales`
+E0515 148:5 cannot return reference to local data `pair.0`
+E0515 153:5 cannot return reference to local data `*tin`
+E0515 158:5 cannot return value referencing local variable `copy`
+E0515 164:16 cannot return reference to local variable `bale`
+E0515 173:5 cannot return value referencing local variable `bale`
+E0515 179:5 cannot return value referencing local variable `label`
+E0515 184:5 cannot return value referencing local variable `bale`
+E0515 189:5 cannot return value referencing local variable `weight`
+E0515 193:5 cannot return reference to function parameter `weight`
+E0515 198:5 cannot return reference to local data `row[_]`
+E0515 202:5 cannot return value referencing function parameter `bales`
+E0515 208:9 cannot return reference to local variable `bale`
+E0716 215:23 temporary value dropped while borrowed

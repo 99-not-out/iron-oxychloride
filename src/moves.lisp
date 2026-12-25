@@ -257,7 +257,11 @@ a place too, one with no root."
       (:index
        (let ((inner (peel (ty-of (second expr)))) (index (third expr)))
          (extend (of (second expr))
-                 (make-leg :index (and (member (type-head inner) '(:array :slice)) t)
+                 ;; (a range of an array is not a part of it that is known
+                 ;; of: `Index::index` hands it out, as it does with a Vec)
+                 (make-leg :index (and (member (type-head inner) '(:array :slice))
+                                       (not (info expr :slice))
+                                       t)
                            inner (ty-of expr)
                            (and (eq (car index) :path) (info index :var)
                                 (var-name (info index :var)))))))

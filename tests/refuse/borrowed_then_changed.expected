@@ -1,0 +1,12 @@
+E0506 11:5 cannot assign to `jar` because it is borrowed
+E0506 18:5 cannot assign to `jar` because it is borrowed
+E0503 25:5 cannot use `jar` because it was mutably borrowed
+E0503 32:16 cannot use `jar` because it was mutably borrowed
+E0506 51:5 cannot assign to `scale.0` because it is borrowed
+E0506 58:5 cannot assign to `scale` because it is borrowed
+E0503 73:18 cannot use `shelf.1` because it was mutably borrowed
+E0506 80:5 cannot assign to `row[_]` because it is borrowed
+E0506 87:5 cannot assign to `row[_]` because it is borrowed
+E0505 94:17 cannot move out of `name` because it is borrowed
+E0505 101:21 cannot move out of `name` because it is borrowed
+E0506 108:5 cannot assign to `tin` because it is borrowed

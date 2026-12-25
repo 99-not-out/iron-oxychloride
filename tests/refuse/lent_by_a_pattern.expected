@@ -1,0 +1,23 @@
+E0506 25:17 cannot assign to `self.spring` because it is borrowed
+E0506 36:9 cannot assign to `slot` because it is borrowed
+E0502 44:26 cannot borrow `slot` as immutable because it is also borrowed as mutable
+E0506 51:9 cannot assign to `*slot` because it is borrowed
+E0506 60:9 cannot assign to `local` because it is borrowed
+E0499 68:10 cannot borrow `pair.0` as mutable more than once at a time
+E0506 76:5 cannot assign to `ticks` because it is borrowed
+E0506 83:9 cannot assign to `top` because it is borrowed
+E0505 92:18 cannot move out of `slot` because it is borrowed
+E0515 102:27 cannot return value referencing local data `slot.0`
+E0506 110:5 cannot assign to `case.glass` because it is borrowed
+E0506 118:13 cannot assign to `*part` because it is borrowed
+E0506 130:9 cannot assign to `slot` because it is borrowed
+E0506 138:13 cannot assign to `pair.0` because it is borrowed
+E0503 146:5 cannot use `watch.ticks` because it was mutably borrowed
+E0506 154:5 cannot assign to `own.ticks` because it is borrowed
+E0506 164:5 cannot assign to `slot` because it is borrowed
+E0506 171:5 cannot assign to `slot` because it is borrowed
+E0499 177:5 cannot borrow `*slot` as mutable more than once at a time
+E0506 184:9 cannot assign to `nested` because it is borrowed
+E0506 193:13 cannot assign to `reading` because it is borrowed
+E0597 204:18 `slot.0` does not live long enough
+E0506 214:9 cannot assign to `row` because it is borrowed

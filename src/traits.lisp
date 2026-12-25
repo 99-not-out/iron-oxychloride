@@ -106,6 +106,12 @@ default method compiled for three impls is three trees."
           (when found (setf (gethash copy *locs*) loc)))
         (when (gethash node *parenthesized*)
           (setf (gethash copy *parenthesized*) t))
+        (multiple-value-bind (end found) (gethash node *ends*)
+          (when found (setf (gethash copy *ends*) end)))
+        (multiple-value-bind (lifetimes found) (gethash node *lifetimes*)
+          (when found (setf (gethash copy *lifetimes*) lifetimes)))
+        (multiple-value-bind (home found) (gethash node *item-home*)
+          (when found (setf (gethash copy *item-home*) home)))
         copy)
       node))
 

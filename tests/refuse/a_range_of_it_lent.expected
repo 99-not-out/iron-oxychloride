@@ -1,0 +1,6 @@
+E0499 7:21 cannot borrow `*threads` as mutable more than once at a time
+E0506 14:5 cannot assign to `picks[_]` because it is borrowed
+E0502 21:17 cannot borrow `picks` as immutable because it is also borrowed as mutable
+E0515 27:5 cannot return value referencing local variable `picks`
+E0515 32:5 cannot return value referencing local variable `picks`
+E0597 39:17 `picks` does not live long enough

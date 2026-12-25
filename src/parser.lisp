@@ -21,6 +21,63 @@
 `a.b` and no other, and where it is said to be is where the `(` is: so this
 is what tells where the whole of it begins from where its first part does.")
 
+(defvar *ends* (make-hash-table :test 'eq :weakness :key :synchronized t)
+  "AST node -> (line . col) of the token that ends it, for the nodes of which
+it is ever said where they end: the `}` of a block, the `;` of a statement.")
+
+(defun node-end (node) (and (consp node) (gethash node *ends*)))
+
+(defun mark-end (tok node)
+  "Record where the token TOK is as where NODE ends. => NODE."
+  (when (and tok (consp node))
+    (setf (gethash node *ends*) (cons (tok-line tok) (tok-col tok))))
+  node)
+
+(defvar *lifetimes* (make-hash-table :test 'eq :weakness :key :synchronized t)
+  "A type as it is written -> the lifetimes that are written in it, each as
+(name line . col): the one of `&'a T`, those of `Parser<'a, 'b>` in order,
+those that `dyn Shape + 'a` is bound by. The types that the checker works
+with have no lifetimes, and what is written here changes nothing that a
+program does: it is the borrow checker that asks what a signature says.")
+
+(defun lifetimes-of (syn) (and (consp syn) (values (gethash syn *lifetimes*))))
+
+(defun with-lifetimes (node lifetimes)
+  "Record LIFETIMES as those written in the type NODE. => NODE."
+  (when (and lifetimes (consp node))
+    (setf (gethash node *lifetimes*) lifetimes))
+  node)
+
+(defvar *item-home* (make-hash-table :test 'eq :weakness :key :synchronized t)
+  "A fn item -> the impl or the trait that it is written in: which says what
+`Self` is in its signature, and what other type parameters there are.")
+
+(defun item-home (item) (and (consp item) (values (gethash item *item-home*))))
+
+(defvar *declared-lifetimes* (make-hash-table :test 'equal :synchronized t)
+  "The name of a struct or an enum -> how many lifetime parameters it is
+declared with; :UNSURE if two of the name have been read that differ in it.")
+
+(defun declare-lifetimes (name count)
+  (let ((had (gethash name *declared-lifetimes*)))
+    (setf (gethash name *declared-lifetimes*)
+          (if (and had (not (eql had count))) :unsure count))))
+
+(defvar *generic-lifetimes* nil
+  "The lifetimes that PARSE-GENERICS read the last time, each with what it is
+to outlive: `<'a, 'b: 'a>` is ((\"a\") (\"b\" \"a\")).")
+
+(defvar *where-lifetimes* nil
+  "The same, of the last `where` that PARSE-WHERE read.")
+
+(defvar *type-outlives* nil
+  "The type parameters that PARSE-GENERICS read the last time, and
+PARSE-WHERE since, which are bound by lifetimes, each with those: `<'a, F:
+Fn() + 'a>` is ((\"F\" \"a\")).")
+
+(defvar *self-lifetime* nil
+  "The lifetime of the last `&'a self` that PARSE-PARAMS read, if it had one.")
+
 (defun mark (tok node)
   "Record the location of TOK (a token, or another node) for NODE."
   (when (consp node)
@@ -102,13 +159,15 @@ is what tells where the whole of it begins from where its first part does.")
     (mark tok
           (cond
             ((accept-punct "&")
-             (when (tok-is (cur) :lifetime) (next))
-             (let ((mut (and (accept-kw "mut") t)))
-               (list :t-ref mut (parse-type))))
+             (let* ((lifetime (take-lifetime))
+                    (mut (and (accept-kw "mut") t)))
+               (with-lifetimes (list :t-ref mut (parse-type)) (and lifetime (list lifetime)))))
             ((accept-punct "&&")
-             (when (tok-is (cur) :lifetime) (next))
-             (let ((mut (and (accept-kw "mut") t)))
-               (list :t-ref nil (list :t-ref mut (parse-type)))))
+             (let* ((lifetime (take-lifetime))
+                    (mut (and (accept-kw "mut") t)))
+               (list :t-ref nil
+                     (mark tok (with-lifetimes (list :t-ref mut (parse-type))
+                                 (and lifetime (list lifetime)))))))
             ((accept-punct "(")
              (let ((elts '()) (trailing nil))
                (loop until (accept-punct ")")
@@ -131,7 +190,8 @@ is what tells where the whole of it begins from where its first part does.")
             ((or (at-kw "dyn") (at-kw "impl"))
              ;; dyn Shape + Send, impl Fn(i32) -> i32, impl Iterator<Item = u32>
              (let ((impl (string= (tok-val (next)) "impl")))
-               (list :t-dyn (parse-bounds) impl)))
+               (multiple-value-bind (bounds lifetimes) (parse-bounds)
+                 (with-lifetimes (list :t-dyn bounds impl) lifetimes))))
             ((accept-punct "<")
              ;; <Type as Trait>::Name
              (let* ((ty (parse-type))
@@ -141,7 +201,7 @@ is what tells where the whole of it begins from where its first part does.")
                (list :t-qpath ty trait (expect-ident))))
             ((at-kw "fn") (next) (parse-fn-type-tail))
             ((at-ident)
-             (let ((segs (list (expect-ident))) (args nil))
+             (let ((segs (list (expect-ident))) (args nil) (lifetimes '()))
                (loop while (and (at-punct "::") (tok-is (la) :ident))
                      do (next) (push (expect-ident) segs))
                (setf segs (nreverse segs))
@@ -153,7 +213,7 @@ is what tells where the whole of it begins from where its first part does.")
                       (when (and (not (member (car (last segs)) *primitive-type-names* :test #'string=))
                                  (accept-punct "<"))
                         (loop
-                          (cond ((tok-is (cur) :lifetime) (next))
+                          (cond ((tok-is (cur) :lifetime) (push (take-lifetime) lifetimes))
                                 ((and (at-ident) (tok-is (la) :punct "="))
                                  ;; Iterator<Item = u32>
                                  (let ((name (expect-ident)))
@@ -162,13 +222,20 @@ is what tells where the whole of it begins from where its first part does.")
                                 (t (push (parse-type) args)))
                           (unless (accept-punct ",") (return)))
                         (expect-close-angle))
-                      (list :t-path segs (nreverse args))))))
+                      (with-lifetimes (list :t-path segs (nreverse args)) (nreverse lifetimes))))))
             (t (rust-error tok "expected a type, found ~A" (describe-tok tok)))))))
 
+(defun take-lifetime ()
+  "The lifetime that comes next, if one does: (name line . col)."
+  (when (tok-is (cur) :lifetime)
+    (let ((tok (next)))
+      (list* (tok-val tok) (tok-line tok) (tok-col tok)))))
+
 (defun parse-bounds ()
-  "Shape + Send + 'a  =>  the bounds as a list of types. Lifetimes say nothing
-here, and neither does `?Sized`."
-  (let ((bounds '()))
+  "Shape + Send + 'a  =>  the bounds as a list of types: and, as a second
+value, the lifetimes among them (see *LIFETIMES*), which say nothing to the
+checker. Neither does `?Sized`."
+  (let ((bounds '()) (lifetimes '()))
     (loop
       ;; for<'a> Fn(&'a str) -> usize: the lifetimes, again, say nothing
       (when (and (tok-is (cur) :kw "for") (tok-is (la) :punct "<"))
@@ -178,11 +245,11 @@ here, and neither does `?Sized`."
               do (next)
                  (when (tok-is (cur) :eof) (return)))
         (expect-close-angle))
-      (cond ((tok-is (cur) :lifetime) (next))
+      (cond ((tok-is (cur) :lifetime) (push (take-lifetime) lifetimes))
             ((accept-punct "?") (parse-type))
             (t (push (parse-type) bounds)))
       (unless (accept-punct "+") (return)))
-    (nreverse bounds)))
+    (values (nreverse bounds) (nreverse lifetimes))))
 
 (defun parse-fn-type-tail (&optional trait)
   "TRAIT: \"Fn\", \"FnMut\" or \"FnOnce\", for a closure type; NIL for `fn(..)`."
@@ -474,24 +541,31 @@ of: so brackets are matched, and nothing else about it is looked at."
 (defun parse-generics ()
   "<'a, T, U: Display + Clone>  =>  ((name bounds default) ...), the type
 parameters with what each is bound by. Lifetimes say nothing here."
+  (setf *generic-lifetimes* nil
+        *type-outlives* nil)
   (when (accept-punct "<")
     (let ((params '()))
       (loop
         (cond ((at-punct ">") (return))
               ((tok-is (cur) :lifetime)
-               (next)
-               (when (accept-punct ":")  ; 'a: 'b + 'c
-                 (loop while (tok-is (cur) :lifetime)
-                       do (next) (unless (accept-punct "+") (return)))))
+               (let ((entry (list (tok-val (next)))))
+                 (when (accept-punct ":") ; 'a: 'b + 'c
+                   (loop while (tok-is (cur) :lifetime)
+                         do (setf entry (append entry (list (tok-val (next)))))
+                            (unless (accept-punct "+") (return))))
+                 (setf *generic-lifetimes* (append *generic-lifetimes* (list entry)))))
               ((at-kw "const")
                (rust-error (cur) "const generics are not supported yet: only type parameters are"))
               (t (let ((name (expect-ident)))
-                   (push (list name
-                               (and (accept-punct ":")
-                                    (not (or (at-punct ",") (at-punct ">") (at-punct "=")))
-                                    (parse-bounds))
-                               (and (accept-punct "=") (parse-type)))
-                         params))))
+                   (multiple-value-bind (bounds lifetimes)
+                       (and (accept-punct ":")
+                            (not (or (at-punct ",") (at-punct ">") (at-punct "=")))
+                            (parse-bounds))
+                     (when lifetimes
+                       (setf *type-outlives*
+                             (append *type-outlives* (list (cons name (mapcar #'car lifetimes))))))
+                     (push (list name bounds (and (accept-punct "=") (parse-type)))
+                           params)))))
         (unless (accept-punct ",") (return)))
       (expect-close-angle)
       (nreverse params))))
@@ -591,6 +665,7 @@ of (segments alias glob-p). `use a::{b, c as d, e::*};` is three of them."
 (defun parse-params ()
   "Parse a parenthesised parameter list. Returns (values params self-kind)."
   (expect-punct "(")
+  (setf *self-lifetime* nil)
   (let ((self-kind nil) (params '()))
     ;; self forms: self, mut self, &self, &mut self, &'a self
     (let ((save *pos*))
@@ -598,11 +673,12 @@ of (segments alias glob-p). `use a::{b, c as d, e::*};` is three of them."
             ((and (at-kw "mut") (tok-is (la) :ident "self")) (next) (next) (setf self-kind :value))
             ((at-punct "&")
              (next)
-             (when (tok-is (cur) :lifetime) (next))
+             (when (tok-is (cur) :lifetime) (setf *self-lifetime* (tok-val (next))))
              (let ((mut (accept-kw "mut")))
                (if (at-ident "self")
                    (progn (next) (setf self-kind (if mut :mut :ref)))
-                   (setf *pos* save)))))
+                   (setf *pos* save
+                         *self-lifetime* nil)))))
       (when self-kind
         (when (accept-punct ":") (parse-type))
         (unless (at-punct ")") (expect-punct ","))))
@@ -616,19 +692,29 @@ of (segments alias glob-p). `use a::{b, c as d, e::*};` is three of them."
 (defun parse-where ()
   "where T: Display, Option<T>: Debug, 'a: 'b  =>  ((type bounds) ...): each
 type with what it is bound by."
+  (setf *where-lifetimes* nil)
   (when (accept-kw "where")
     (let ((clauses '()))
       (loop until (or (at-punct "{") (at-punct ";") (tok-is (cur) :eof))
             do (cond ((tok-is (cur) :lifetime)
-                      (next)
-                      (expect-punct ":")
-                      (loop while (tok-is (cur) :lifetime)
-                            do (next) (unless (accept-punct "+") (return))))
+                      (let ((entry (list (tok-val (next)))))
+                        (expect-punct ":")
+                        (loop while (tok-is (cur) :lifetime)
+                              do (setf entry (append entry (list (tok-val (next)))))
+                                 (unless (accept-punct "+") (return)))
+                        (setf *where-lifetimes* (append *where-lifetimes* (list entry)))))
                      (t (let ((ty (parse-type)))
                           (expect-punct ":")
-                          (push (list ty (and (not (or (at-punct ",") (at-punct "{") (at-punct ";")))
-                                              (parse-bounds)))
-                                clauses))))
+                          (multiple-value-bind (bounds lifetimes)
+                              (and (not (or (at-punct ",") (at-punct "{") (at-punct ";")))
+                                   (parse-bounds))
+                            ;; `F: 'a`, of a type parameter
+                            (when (and lifetimes (eq (car ty) :t-path)
+                                       (null (cdr (second ty))) (null (third ty)))
+                              (setf *type-outlives*
+                                    (append *type-outlives*
+                                            (list (cons (first (second ty)) (mapcar #'car lifetimes))))))
+                            (push (list ty bounds) clauses)))))
                (unless (accept-punct ",") (return)))
       (nreverse clauses))))
 
@@ -637,16 +723,23 @@ type with what it is bound by."
 a trait, where the body is optional."
   (expect-kw "fn")
   (let* ((name (expect-ident))
-         (generics (parse-generics)))
+         (generics (parse-generics))
+         (lifetimes *generic-lifetimes*))
     (multiple-value-bind (params self-kind) (parse-params)
-      (let* ((ret (and (accept-punct "->") (parse-type)))
+      (let* ((self-lifetime *self-lifetime*)
+             (ret (and (accept-punct "->") (parse-type)))
              (where (parse-where))
+             (lifetimes (append lifetimes *where-lifetimes*))
+             (outlives *type-outlives*)
              (body (cond ((and (eq signature-only :maybe) (not (at-punct ";"))) (parse-block))
                          (signature-only (expect-punct ";") nil)
                          (t (parse-block)))))
         (list :fn :name name :params params :ret ret :body body
                   :self self-kind :pub pub :attrs attrs
-                  :generics generics :where where)))))
+                  :generics generics :where where
+                  ;; (what the borrow checker asks of: see *LIFETIMES*)
+                  :lifetimes lifetimes :self-lifetime self-lifetime
+                  :outlives outlives)))))
 
 (defun parse-field-list ()
   "After `{`: name: Type, ...  => ((name type pub) ...), less any field that
@@ -676,7 +769,9 @@ once a #[cfg] has had its say."
   (expect-kw "struct")
   (let* ((name (expect-ident))
          (generics (parse-generics))
+         (lifetimes (declare-lifetimes name (length *generic-lifetimes*)))
          (where (parse-where)))
+    (declare (ignore lifetimes))
     (flet ((struct (style fields)
              (list :struct :name name :style style :fields fields :pub pub :attrs attrs
                            :generics generics :where where)))
@@ -693,7 +788,9 @@ once a #[cfg] has had its say."
   (expect-kw "enum")
   (let* ((name (expect-ident))
          (generics (parse-generics))
+         (lifetimes (declare-lifetimes name (length *generic-lifetimes*)))
          (where (parse-where)))
+    (declare (ignore lifetimes))
     (expect-punct "{")
     (let ((variants
             (remove nil
@@ -753,8 +850,11 @@ once a #[cfg] has had its say."
                                             (t (rust-error itok "expected `fn`~:[ or `const`~;, `const` or `type`~] in impl block, found ~A"
                                                            trait (describe-tok itok)))))
                                 items)))))
-      (list :impl :type ty :trait trait :items (nreverse items)
-                  :generics generics :where where))))
+      (let ((impl (list :impl :type ty :trait trait :items (nreverse items)
+                              :generics generics :where where)))
+        (dolist (item (getf (cdr impl) :items))
+          (when (eq (car item) :fn) (setf (gethash item *item-home*) impl)))
+        impl))))
 
 (defun parse-trait-params ()
   "<T, Rhs = Self>  =>  ((name default-type) ...)"
@@ -790,8 +890,11 @@ once a #[cfg] has had its say."
                                           (t (rust-error itok "expected `fn`, `const` or `type` in a trait, found ~A"
                                                          (describe-tok itok)))))
                               items)))))
-    (list :trait :name name :params params :supers supers :items (nreverse items)
-                 :pub pub :attrs attrs)))
+    (let ((trait (list :trait :name name :params params :supers supers :items (nreverse items)
+                              :pub pub :attrs attrs)))
+      (dolist (item (getf (cdr trait) :items))
+        (when (eq (car item) :fn) (setf (gethash item *item-home*) trait)))
+      trait)))
 
 (defun parse-const-tail (kind attrs pub mut &key value-optional)
   (let ((name (expect-ident)))

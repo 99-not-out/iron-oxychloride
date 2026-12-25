@@ -1,0 +1,7 @@
+E0499 15:16 cannot borrow `kiln` as mutable more than once at a time
+E0502 23:16 cannot borrow `shelf` as mutable because it is also borrowed as immutable
+E0502 31:16 cannot borrow `glaze` as immutable because it is also borrowed as mutable
+E0499 49:30 cannot borrow `pots` as mutable more than once at a time
+E0502 55:22 cannot borrow `pots` as immutable because it is also borrowed as mutable
+E0499 68:28 cannot borrow `slip` as mutable more than once at a time
+E0502 74:24 cannot borrow `slip` as mutable because it is also borrowed as immutable

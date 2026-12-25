@@ -1,0 +1,25 @@
+E0502 48:5 cannot borrow `*lines` as mutable because it is also borrowed as immutable
+E0499 54:9 cannot borrow `*lines` as mutable more than once at a time
+E0502 60:11 cannot borrow `*lines` as immutable because it is also borrowed as mutable
+E0499 65:20 cannot borrow `*lines` as mutable more than once at a time
+E0502 69:5 cannot borrow `*lines` as mutable because it is also borrowed as immutable
+E0502 74:32 cannot borrow `*lines` as mutable because it is also borrowed as immutable
+E0505 81:16 cannot move out of `lines` because it is borrowed
+E0502 88:32 cannot borrow `*lines` as mutable because it is also borrowed as immutable
+E0502 95:17 cannot borrow `*lines` as mutable because it is also borrowed as immutable
+E0502 102:5 cannot borrow `*forme.lines` as mutable because it is also borrowed as immutable
+E0502 110:5 cannot borrow `*lines` as mutable because it is also borrowed as immutable
+E0499 116:5 cannot borrow `*lines` as mutable more than once at a time
+E0499 122:5 cannot borrow `*lines` as mutable more than once at a time
+E0502 128:16 cannot borrow `*lines` as mutable because it is also borrowed as immutable
+E0502 134:5 cannot borrow `*lines` as mutable because it is also borrowed as immutable
+E0502 140:5 cannot borrow `*lines` as mutable because it is also borrowed as immutable
+E0499 146:17 cannot borrow `*lines` as mutable more than once at a time
+E0502 153:5 cannot borrow `*lines` as mutable because it is also borrowed as immutable
+E0499 159:9 cannot borrow `*lines` as mutable more than once at a time
+E0502 166:13 cannot borrow `*lines` as mutable because it is also borrowed as immutable
+E0502 175:15 cannot borrow `*lines` as mutable because it is also borrowed as immutable
+E0505 185:16 cannot move out of `lines` because it is borrowed
+E0505 193:19 cannot move out of `lines` because it is borrowed
+E0505 200:17 cannot move out of `lines` because it is borrowed
+E0505 207:20 cannot move out of `lines` because it is borrowed

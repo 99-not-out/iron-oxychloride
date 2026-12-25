@@ -1,0 +1,5 @@
+E0597 11:27 `verse` does not live long enough
+E0502 21:5 cannot borrow `verse` as mutable because it is also borrowed as immutable
+E0597 30:32 `verse` does not live long enough
+E0515 39:5 cannot return value referencing local variable `verse`
+E0597 46:31 `verse` does not live long enough

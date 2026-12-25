@@ -1,0 +1,25 @@
+E0502 12:5 cannot borrow `shelf` as mutable because it is also borrowed as immutable
+E0502 19:9 cannot borrow `shelf` as mutable because it is also borrowed as immutable
+E0502 26:5 cannot borrow `shelf` as mutable because it is also borrowed as immutable
+E0502 33:9 cannot borrow `shelf` as mutable because it is also borrowed as immutable
+E0502 41:5 cannot borrow `title` as mutable because it is also borrowed as immutable
+E0502 48:5 cannot borrow `title` as mutable because it is also borrowed as immutable
+E0502 55:5 cannot borrow `pages` as mutable because it is also borrowed as immutable
+E0499 62:5 cannot borrow `pages` as mutable more than once at a time
+E0505 69:10 cannot move out of `cell` because it is borrowed
+E0506 76:5 cannot assign to `cell` because it is borrowed
+E0499 83:5 cannot borrow `shelf` as mutable more than once at a time
+E0502 90:5 cannot borrow `shelf` as mutable because it is also borrowed as immutable
+E0502 97:5 cannot borrow `shelf` as mutable because it is also borrowed as immutable
+E0502 107:5 cannot borrow `shelf` as mutable because it is also borrowed as immutable
+E0502 114:5 cannot borrow `title` as mutable because it is also borrowed as immutable
+E0506 121:5 cannot assign to `slot` because it is borrowed
+E0502 130:5 cannot borrow `shelf` as mutable because it is also borrowed as immutable
+E0502 137:5 cannot borrow `shelf` as mutable because it is also borrowed as immutable
+E0502 144:9 cannot borrow `text` as mutable because it is also borrowed as immutable
+E0502 151:5 cannot borrow `shelf` as mutable because it is also borrowed as immutable
+E0506 160:5 cannot assign to `row[_]` because it is borrowed
+E0502 169:5 cannot borrow `title` as mutable because it is also borrowed as immutable
+E0502 177:5 cannot borrow `shelf` as mutable because it is also borrowed as immutable
+E0502 185:5 cannot borrow `shelf` as mutable because it is also borrowed as immutable
+E0502 192:5 cannot borrow `shelf` as mutable because it is also borrowed as immutable

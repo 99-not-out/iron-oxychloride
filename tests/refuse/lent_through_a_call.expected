@@ -1,0 +1,14 @@
+E0502 78:5 cannot borrow `address` as mutable because it is also borrowed as immutable
+E0597 87:25 `homes` does not live long enough
+E0597 96:23 `town` does not live long enough
+E0502 104:5 cannot borrow `weights` as mutable because it is also borrowed as immutable
+E0499 111:5 cannot borrow `weights` as mutable more than once at a time
+E0597 119:25 `note` does not live long enough
+E0597 129:17 `sorter` does not live long enough
+E0502 138:5 cannot borrow `sorter` as mutable because it is also borrowed as immutable
+E0597 147:25 `other` does not live long enough
+E0597 156:19 `letter` does not live long enough
+E0502 164:5 cannot borrow `rack` as mutable because it is also borrowed as immutable
+E0502 171:16 cannot borrow `rack` as immutable because it is also borrowed as mutable
+E0515 177:5 cannot return value referencing local variable `towns`
+E0515 183:5 cannot return value referencing local variable `towns`

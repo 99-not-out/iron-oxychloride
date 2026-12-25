@@ -112,12 +112,22 @@ NODE's info under :COERCE, for GEN to carry out."
           ((and (ref-type-p a) (ref-type-p x))
            (let ((am (second a)) (xm (second x))
                  (ai (prune (third a))) (xi (prune (third x))))
+             ;; a `&mut` where a reference is asked for by name is not given
+             ;; away: what it refers to is lent anew, as by `&mut *r`, or by
+             ;; `&*r` if a `&` is what is wanted. (Nothing is done about that
+             ;; at run time: the borrow checker is told.)
+             (when am
+               (setf (info node :reborrow) (if xm :mut :shared)))
              ;; &&T -> &T: a reference to a shared reference does where the
              ;; reference itself is wanted, and at run time is the same thing
              (unless (or (tv-p xi) (member (type-head xi) '(:dyn :iter)))
                (loop while (and (ref-type-p ai) (not (second ai))
                                 (> (ref-depth ai) (ref-depth xi)))
-                     do (setf ai (prune (third ai)))))
+                     do (setf ai (prune (third ai))
+                              ;; (what is taken is the inner reference, which
+                              ;; was not lent what the outer one was: the
+                              ;; borrow checker is told so)
+                              (info node :seen-as) x)))
              ;; &Rc<T> -> &T: what the Rc points at does where a reference to
              ;; it is wanted, and so does what a guard has borrowed; a `&mut
              ;; RefMut<T>` where a `&mut T` is. (Not where a trait object is:
@@ -756,7 +766,8 @@ then over (:param ...) types."
                  :self-kind (getf plist :self)
                  :self-type self-type
                  :kind kind
-                 :env *type-env*))))
+                 :env *type-env*
+                 :flow (signature-flow item)))))
 
 (defun note-signature-change (old new item)
   (when (and (fsig-p old)

@@ -1,0 +1,16 @@
+E0502 9:5 cannot borrow `hive` as mutable because it is also borrowed as immutable
+E0499 16:5 cannot borrow `hive` as mutable more than once at a time
+E0502 21:10 cannot borrow `hive` as immutable because it is also borrowed as mutable
+E0502 28:13 cannot borrow `hive` as immutable because it is also borrowed as mutable
+E0499 35:18 cannot borrow `hive` as mutable more than once at a time
+E0499 43:13 cannot borrow `comb[_]` as mutable more than once at a time
+E0499 51:5 cannot borrow `song` as mutable more than once at a time
+E0502 58:5 cannot borrow `song` as mutable because it is also borrowed as immutable
+E0502 65:5 cannot borrow `song` as mutable because it is also borrowed as immutable
+E0502 72:13 cannot borrow `song` as immutable because it is also borrowed as mutable
+E0502 80:20 cannot borrow `song` as immutable because it is also borrowed as mutable
+E0502 88:8 cannot borrow `song` as immutable because it is also borrowed as mutable
+E0502 96:5 cannot borrow `*hive` as mutable because it is also borrowed as immutable
+E0506 102:5 cannot assign to `*hive` because it is borrowed
+E0502 109:9 cannot borrow `hive` as mutable because it is also borrowed as immutable
+E0499 116:9 cannot borrow `hive` as mutable more than once at a time

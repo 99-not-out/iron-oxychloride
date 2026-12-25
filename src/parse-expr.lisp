@@ -436,9 +436,9 @@ carries it on."
          (init (and (accept-punct "=") (parse-expr)))
          (else-block (and (accept-kw "else") (parse-block))))
     ;; at the rust> prompt, a final `let x = 5` may omit its semicolon
-    (unless (and repl (tok-is (cur) :eof))
-      (expect-punct ";"))
-    (list :let pat ty init else-block)))
+    (let ((semi (unless (and repl (tok-is (cur) :eof))
+                  (expect-punct ";"))))
+      (mark-end semi (list :let pat ty init else-block)))))
 
 (defun parse-statement (&optional repl)
   "Parse one statement. Returns (values node tail-p): TAIL-P is true when NODE
@@ -455,8 +455,9 @@ is a bare trailing expression (the value of the block, or of the REPL input)."
       ((at-kw "let") (values (mark tok (parse-let repl)) nil))
       ((item-start-p) (values (mark tok (list :item (parse-item))) nil))
       (t
-       (let ((e (parse-expr-ending-with-its-block)))
-         (cond ((accept-punct ";") (values (mark tok (list :expr e)) nil))
+       (let* ((e (parse-expr-ending-with-its-block))
+              (semi (accept-punct ";")))
+         (cond (semi (values (mark-end semi (mark tok (list :expr e))) nil))
                ((if repl (tok-is (cur) :eof) (at-punct "}")) (values e t))
                ((block-like-p e) (values (mark tok (list :expr e)) nil))
                (t (rust-error (cur) "expected `;`, found ~A" (describe-tok (cur))))))))))
@@ -465,11 +466,11 @@ is a bare trailing expression (the value of the block, or of the REPL input)."
   (let ((tok (cur)) (*no-struct* nil))
     (expect-punct "{")
     (let ((stmts '()) (tail nil))
-      (loop until (accept-punct "}")
+      (loop until (at-punct "}")
             do (multiple-value-bind (stmt tail-p) (parse-statement)
                  (cond (tail-p (setf tail stmt))
                        (stmt (push stmt stmts)))))
-      (mark tok (list :block (nreverse stmts) tail)))))
+      (mark-end (next) (mark tok (list :block (nreverse stmts) tail))))))
 
 ;;; ------------------------------------------------------------------
 

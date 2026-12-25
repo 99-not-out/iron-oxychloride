@@ -1,0 +1,32 @@
+E0597 64:21 `rope` does not live long enough
+E0502 73:9 cannot borrow `slate` as immutable because it is also borrowed as mutable
+E0373 79:13 closure may outlive the current function, but it borrows `tides`, which is owned by the current function
+E0597 87:17 `word` does not live long enough
+E0502 96:14 cannot borrow `catch` as mutable because it is also borrowed as immutable
+E0597 110:20 `entry` does not live long enough
+E0499 123:31 cannot borrow `*hold` as mutable more than once at a time
+E0597 136:26 `name` does not live long enough
+E0502 146:16 cannot borrow `buoys` as immutable because it is also borrowed as mutable
+E0502 159:15 cannot borrow `decks.1` as immutable because it is also borrowed as mutable
+E0502 171:16 cannot borrow `fathoms` as immutable because it is also borrowed as mutable
+E0515 179:5 cannot return value referencing local variable `ours`
+E0597 188:35 `port` does not live long enough
+E0597 199:29 `fish` does not live long enough
+E0597 210:22 `crew` does not live long enough
+E0499 219:5 cannot borrow `crates` as mutable more than once at a time
+E0505 226:17 cannot move out of `winch` because it is borrowed
+E0515 235:9 cannot return reference to local variable `paint`
+E0502 246:5 cannot borrow `boat` as mutable because it is also borrowed as immutable
+E0515 256:21 cannot return reference to local variable `ours`
+E0502 267:5 cannot borrow `catch.0` as mutable because it is also borrowed as immutable
+E0597 277:22 `bow` does not live long enough
+E0597 277:36 `stern` does not live long enough
+E0502 290:9 cannot borrow `catch` as mutable because it is also borrowed as immutable
+E0502 301:5 cannot borrow `marks` as mutable because it is also borrowed as immutable
+E0502 309:5 cannot borrow `sails` as mutable because it is also borrowed as immutable
+E0499 318:18 cannot borrow `line` as mutable more than once at a time
+E0505 327:16 cannot move out of `net` because it is borrowed
+E0502 335:5 cannot borrow `tide` as mutable because it is also borrowed as immutable
+E0597 346:27 `fore` does not live long enough
+E0597 346:42 `aft` does not live long enough
+E0502 358:9 cannot borrow `log.entries` as immutable because it is also borrowed as mutable

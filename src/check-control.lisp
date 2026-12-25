@@ -308,15 +308,21 @@ them matches. :ANY if PAT matches everything."
                          (append (loop repeat (first missing) collect "_")
                                  (unless open (list "..")))))))))
 
+(defun type-heads (scrutinee-type)
+  "The names of the constructors of what a match on a value of
+SCRUTINEE-TYPE looks at, where there is a known handful of them: else NIL."
+  (let ((ty (peel scrutinee-type)))
+    (cond ((eq ty :bool) '("true" "false"))
+          ((eq (type-head ty) :option) '("None" "Some"))
+          ((eq (type-head ty) :result) '("Ok" "Err"))
+          ((and (adt-of ty) (eq (adt-kind (adt-of ty)) :enum))
+           (mapcar #'variant-name (adt-variants (adt-of ty)))))))
+
 (defun check-exhaustive (node scrutinee-type arms)
   "Reject a match that certainly misses a case. Also notes, for the code
 generator, when the arms provably cover everything."
   (let* ((ty (peel scrutinee-type))
-         (all (cond ((eq ty :bool) '("true" "false"))
-                    ((eq (type-head ty) :option) '("None" "Some"))
-                    ((eq (type-head ty) :result) '("Ok" "Err"))
-                    ((and (adt-of ty) (eq (adt-kind (adt-of ty)) :enum))
-                     (mapcar #'variant-name (adt-variants (adt-of ty))))))
+         (all (type-heads scrutinee-type))
          (mentioned '()) (covered '()))
     (loop for (pat guard) in arms
           do (let ((heads (pattern-heads pat)))
@@ -773,14 +779,21 @@ is :next, a position, or a name; AT is where in STRING a name is written."
             do (check-pattern pat ty))
       (check-expr (getf plist :body) *fn-ret*)
       (finish-inference)
-      (check-moves (getf plist :body)))))
+      (check-moves (getf plist :body))
+      (check-borrows (getf plist :body)
+                     :params (parameter-variables item (getf plist :params))
+                     :ret (fsig-ret sig)
+                     :ret-syn (getf plist :ret)
+                     :opaque (let ((syn (getf plist :ret)))
+                               (and syn (eq (car syn) :t-dyn) (third syn) t))))))
 
 (defun check-global (gvar &optional self-type)
   (with-inference
     (setf *self-type* self-type)
     (check-expr (gvar-value gvar) (gvar-type gvar))
     (finish-inference)
-    (check-moves (gvar-value gvar))))
+    (check-moves (gvar-value gvar))
+    (check-borrows (gvar-value gvar) :global t)))
 
 (defun check-repl (stmts tail)
   "Check statements typed at the rust> prompt. Returns (values type new-vars

@@ -1,0 +1,18 @@
+E0500 22:36 closure requires unique access to `*self` but it is already borrowed
+E0501 27:21 cannot borrow `*self` as immutable because previous closure requires unique access
+E0502 33:21 cannot borrow `*self` as immutable because it is also borrowed as mutable
+E0506 41:5 cannot assign to `mill.flour` because it is borrowed
+E0503 47:17 cannot use `mill.flour` because it was mutably borrowed
+E0524 54:23 two closures require unique access to `mill.flour` at the same time
+E0500 61:19 closure requires unique access to `mill.flour` but it is already borrowed
+E0501 68:5 cannot borrow `*mill` as mutable because previous closure requires unique access
+E0501 74:17 cannot borrow `*mill` as immutable because previous closure requires unique access
+E0500 81:19 closure requires unique access to `*mill` but it is already borrowed
+E0501 88:17 cannot borrow `*mill` as mutable because previous closure requires unique access
+E0500 94:27 closure requires unique access to `*sacks` but it is already borrowed
+E0502 98:5 cannot borrow `*sacks` as mutable because it is also borrowed as immutable
+E0505 105:10 cannot move out of `mill` because it is borrowed
+E0502 111:17 cannot borrow `*mill` as immutable because it is also borrowed as mutable
+E0501 120:18 cannot borrow `*sacks` as immutable because previous closure requires unique access
+E0505 131:24 cannot move out of `mill` because it is borrowed
+E0505 138:22 cannot move out of `mill` because it is borrowed

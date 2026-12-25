@@ -400,6 +400,10 @@ crate knows the items' names, types and signatures; returns NIL then."
     (unwind-protect
          (multiple-value-bind (items stmts tail)
              (if repl (parse-repl-input source) (parse-program source))
+           ;; (a lifetime that had to be written and was not: rustc says so
+           ;; before it looks at anything else)
+           (keep-move-errors (written-lifetime-errors (list items stmts tail)))
+           (report-move-errors)
            (let ((items (declare-items items)))
              (when declare-only
                ;; nothing is compiled: so nothing was made from a template, either

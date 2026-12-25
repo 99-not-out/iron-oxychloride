@@ -1,0 +1,27 @@
+E0502 20:48 cannot borrow `*self` as immutable because it is also borrowed as mutable
+E0502 27:20 cannot borrow `apples` as immutable because it is also borrowed as mutable
+E0502 34:5 cannot borrow `crates` as mutable because it is also borrowed as immutable
+E0499 41:22 cannot borrow `crates` as mutable more than once at a time
+E0506 49:5 cannot assign to `apples` because it is borrowed
+E0505 56:10 cannot move out of `crates` because it is borrowed
+E0502 63:20 cannot borrow `crates` as mutable because it is also borrowed as immutable
+E0502 71:16 cannot borrow `crates` as immutable because it is also borrowed as mutable
+E0502 80:16 cannot borrow `cart.0` as immutable because it is also borrowed as mutable
+E0505 89:10 cannot move out of `label` because it is borrowed
+E0502 95:28 cannot borrow `crates` as mutable because it is also borrowed as immutable
+E0502 100:5 cannot borrow `crates` as mutable because it is also borrowed as immutable
+E0502 110:20 cannot borrow `weight` as immutable because it is also borrowed as mutable
+E0499 120:5 cannot borrow `crates` as mutable more than once at a time
+E0506 127:5 cannot assign to `apples` because it is borrowed
+E0502 134:16 cannot borrow `trees[_]` as immutable because it is also borrowed as mutable
+E0502 143:16 cannot borrow `cart.0` as immutable because it is also borrowed as mutable
+E0505 151:15 cannot move out of `crates` because it is borrowed
+E0505 159:16 cannot move out of `crates` because it is borrowed
+E0502 170:17 cannot borrow `cart.1` as immutable because it is also borrowed as mutable
+E0503 182:16 cannot use `apples` because it was mutably borrowed
+E0503 190:24 cannot use `apples` because it was mutably borrowed
+E0499 199:31 cannot borrow `crates` as mutable more than once at a time
+E0502 208:18 cannot borrow `label` as immutable because it is also borrowed as mutable
+E0502 217:5 cannot borrow `label` as mutable because it is also borrowed as immutable
+E0502 226:14 cannot borrow `labels` as mutable because it is also borrowed as immutable
+E0499 238:5 cannot borrow `tally` as mutable more than once at a time

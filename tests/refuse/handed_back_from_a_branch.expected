@@ -1,0 +1,47 @@
+E0515 10:17 cannot return reference to local variable `near`
+E0515 18:17 cannot return reference to local variable `berth`
+E0515 27:19 cannot return reference to local variable `low`
+E0515 28:20 cannot return reference to local variable `high`
+E0515 33:5 cannot return value referencing local variable `fathoms`
+E0515 42:14 cannot return reference to local variable `sounded`
+E0515 49:14 cannot return reference to local variable `low`
+E0515 49:37 cannot return reference to local variable `high`
+E0515 55:5 cannot return value referencing local variable `high`
+E0515 55:5 cannot return value referencing local variable `low`
+E0515 65:5 cannot return value referencing local variable `near`
+E0515 73:5 cannot return value referencing local variable `near`
+E0515 83:17 cannot return value referencing local variable `low`
+E0515 84:18 cannot return value referencing local variable `high`
+E0515 91:5 cannot return value referencing local variable `low`
+E0515 100:5 cannot return value referencing local variable `high`
+E0515 100:5 cannot return value referencing local variable `low`
+E0515 109:5 cannot return value referencing local variable `high`
+E0515 109:5 cannot return value referencing local variable `low`
+E0515 116:9 cannot return value referencing local variable `high`
+E0515 116:9 cannot return value referencing local variable `low`
+E0515 132:9 cannot return value referencing local variable `low`
+E0515 138:5 cannot return value referencing local variable `low`
+E0515 148:20 cannot return reference to local variable `near`
+E0515 154:33 cannot return reference to local variable `fathoms`
+E0515 162:17 cannot return value referencing local variable `berth`
+E0515 169:12 cannot return value referencing local variable `low`
+E0515 177:21 cannot return reference to local variable `low`
+E0515 182:5 cannot return reference to local variable `low`
+E0515 186:5 cannot return value referencing local variable `fathoms`
+E0515 195:16 cannot return reference to local variable `low`
+E0515 203:15 cannot return reference to local variable `low`
+E0515 209:7 cannot return reference to local variable `low`
+E0515 215:9 cannot return reference to local variable `low`
+E0515 222:5 cannot return value referencing temporary value
+E0515 226:5 cannot return reference to temporary value
+E0515 231:5 cannot return value referencing temporary value
+E0515 239:5 cannot return reference to local variable `low`
+E0515 245:16 cannot return reference to local variable `low`
+E0515 255:14 cannot return reference to local variable `low`
+E0515 265:5 cannot return value referencing local variable `low`
+E0515 272:5 cannot return value referencing local variable `high`
+E0515 272:5 cannot return value referencing local variable `low`
+E0515 277:5 cannot return value referencing local variable `low`
+E0515 286:5 cannot return value referencing local variable `low`
+E0515 293:16 cannot return value referencing local variable `low`
+E0597 299:5 `depths` does not live long enough

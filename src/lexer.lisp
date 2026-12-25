@@ -57,8 +57,10 @@
                    (destructuring-bind (text &optional at-line at-col at-text) note
                      (if (and shown at-text)
                          (excerpt at-line at-text at-col "-" text)
-                         (format s "~% ~A = note: ~A~@[ (at ~{~D:~D~})~]"
-                                 margin text (and at-line (list at-line at-col))))))))
+                         ;; (what rustc calls help says so itself)
+                         (format s "~% ~A = ~:[note: ~;~]~A~@[ (at ~{~D:~D~})~]"
+                                 margin (eql 0 (search "help: " text)) text
+                                 (and at-line (list at-line at-col))))))))
              (dolist (other (compile-error-more c))
                (format s "~2%~A" other)))))
 
@@ -147,11 +149,15 @@ text."
   (subseq message 0 (position #\Newline message)))
 
 (defun same-compile-error-p (a b)
-  "Do A and B say the same thing about the same place?"
+  "Do A and B say the same thing about the same place, and point at the same
+other places as they do so? (What they say of those places may differ: the
+same mistake in two instances of something generic is one mistake, though
+the types that are named are not the same.)"
   (and (eql (compile-error-line a) (compile-error-line b))
        (eql (compile-error-col a) (compile-error-col b))
        (equal (compile-error-code a) (compile-error-code b))
-       (string= (headline (compile-error-message a)) (headline (compile-error-message b)))))
+       (string= (headline (compile-error-message a)) (headline (compile-error-message b)))
+       (equal (mapcar #'cdr (compile-error-notes a)) (mapcar #'cdr (compile-error-notes b)))))
 
 (defstruct (tok (:constructor make-tok (kind val line col &optional pos end)))
   kind val line col pos end)
