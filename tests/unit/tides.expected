@@ -1,0 +1,170 @@
+$ test 
+
+running 19 tests
+test outside_any_module ... ok
+test tests::a_fault_inside_a_success ... FAILED
+test tests::a_spring_tide_is_a_big_one ... ok
+test tests::a_success_inside_a_success ... ok
+test tests::a_wrong_answer_comes_back ... FAILED
+test tests::and_says_why - should panic ... ok
+test tests::at_night::a_message_of_its_own ... FAILED
+test tests::at_night::a_neap_is_no_spring ... ok
+test tests::at_night::an_overflow_is_a_panic ... FAILED
+test tests::but_does_not_blame_the_moon - should panic ... FAILED
+test tests::in_fathoms ... ok
+test tests::low_water_above_high_water_is_refused - should panic ... ok
+test tests::nothing_is_refused_here - should panic ... FAILED
+test tests::slack_water_is_the_first_hour ... FAILED
+test tests::so_does_one_of_another_kind ... FAILED
+test tests::the_gauge_agrees ... ignored, the gauge is away for repair
+test tests::the_gauge_is_upside_down ... ignored
+test tests::the_range_is_the_difference ... ok
+test tests::the_whole_year ... ignored
+
+failures:
+
+---- tests::a_fault_inside_a_success stdout ----
+Error: Fouled { by: "an old mooring" }
+
+---- tests::a_wrong_answer_comes_back stdout ----
+asking the lead line
+Error: "no soundings were taken"
+
+---- tests::at_night::a_message_of_its_own stdout ----
+
+thread 'tests::at_night::a_message_of_its_own' panicked:
+the ebb runs at 7 knots
+
+---- tests::at_night::an_overflow_is_a_panic stdout ----
+
+thread 'tests::at_night::an_overflow_is_a_panic' panicked:
+attempt to add with overflow
+
+---- tests::but_does_not_blame_the_moon stdout ----
+
+thread 'tests::but_does_not_blame_the_moon' panicked:
+low water above high water: 0.5 > 0
+note: panic did not contain expected string
+      panic message: "low water above high water: 0.5 > 0"
+ expected substring: "the moon"
+---- tests::nothing_is_refused_here stdout ----
+note: test did not panic as expected at tides.rs:73:8
+---- tests::slack_water_is_the_first_hour stdout ----
+looking at three hours
+
+thread 'tests::slack_water_is_the_first_hour' panicked:
+assertion `left == right` failed
+  left: Some(3)
+ right: Some(4)
+
+---- tests::so_does_one_of_another_kind stdout ----
+Error: Fouled { by: "kelp" }
+
+
+failures:
+    tests::a_fault_inside_a_success
+    tests::a_wrong_answer_comes_back
+    tests::at_night::a_message_of_its_own
+    tests::at_night::an_overflow_is_a_panic
+    tests::but_does_not_blame_the_moon
+    tests::nothing_is_refused_here
+    tests::slack_water_is_the_first_hour
+    tests::so_does_one_of_another_kind
+
+test result: FAILED. 8 passed; 8 failed; 3 ignored; 0 measured; 0 filtered out; finished in no time
+
+exit: 101
+$ test spring
+
+running 2 tests
+test tests::a_spring_tide_is_a_big_one ... ok
+test tests::at_night::a_neap_is_no_spring ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in no time
+
+exit: 0
+$ test --ignored
+
+running 3 tests
+test tests::the_gauge_agrees ... ok
+test tests::the_gauge_is_upside_down - should panic ... ok
+test tests::the_whole_year ... FAILED
+
+failures:
+
+---- tests::the_whole_year stdout ----
+
+thread 'tests::the_whole_year' panicked:
+assertion `left == right` failed
+  left: 0.0
+ right: 1.0
+
+
+failures:
+    tests::the_whole_year
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in no time
+
+exit: 101
+$ test --include-ignored at_night gauge
+
+running 5 tests
+test tests::at_night::a_message_of_its_own ... FAILED
+test tests::at_night::a_neap_is_no_spring ... ok
+test tests::at_night::an_overflow_is_a_panic ... FAILED
+test tests::the_gauge_agrees ... ok
+test tests::the_gauge_is_upside_down - should panic ... ok
+
+failures:
+
+---- tests::at_night::a_message_of_its_own stdout ----
+
+thread 'tests::at_night::a_message_of_its_own' panicked:
+the ebb runs at 7 knots
+
+---- tests::at_night::an_overflow_is_a_panic stdout ----
+
+thread 'tests::at_night::an_overflow_is_a_panic' panicked:
+attempt to add with overflow
+
+
+failures:
+    tests::at_night::a_message_of_its_own
+    tests::at_night::an_overflow_is_a_panic
+
+test result: FAILED. 3 passed; 2 failed; 0 ignored; 0 measured; 14 filtered out; finished in no time
+
+exit: 101
+$ test --exact outside_any_module tests::in_fathoms in_fathoms
+
+running 2 tests
+test outside_any_module ... ok
+test tests::in_fathoms ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in no time
+
+exit: 0
+$ test no_test_is_called_this
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in no time
+
+exit: 0
+$ test tests::the_range
+
+running 1 test
+test tests::the_range_is_the_difference ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in no time
+
+exit: 0
+$ test --exact in_fathoms
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in no time
+
+exit: 0
+$ test --nonsense
+exit: 101

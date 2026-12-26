@@ -22,7 +22,7 @@ compiles to
 ```
 
 This is a first version. It covers functions, closures, integers, floats,
-strings, structs, enums, traits, generics, `match`, `Vec`/`Option`/`Result`,
+strings, structs, enums, traits, generics, modules, `match`, `Vec`/`Option`/`Result`,
 `HashMap`/`HashSet`, `Rc`/`RefCell` and `Drop`, iterators, `println!`,
 panics, files, paths, readers and writers, other programs run with `Command`,
 and threads with what they share: `Arc`, `Mutex`, channels, atomics, and
@@ -44,7 +44,11 @@ that is changed, moved or dropped
 thread is [a Lisp thread](#a-thread-is-a-lisp-thread), and what Rust will not
 let a thread have, it is not given here either. Another program is
 [started by `run-program`](#a-command-is-started-by-run-program), and the
-ends of its pipes are Lisp streams.
+ends of its pipes are Lisp streams. A `mod` is
+[a package](#a-module-is-a-package), which exports what is `pub`, in this
+file or in one of its own. A `#[test]` is
+[a function that is run when it is asked for](#a-test-is-a-function-run-when-it-is-asked-for),
+and reported as `cargo test` reports it.
 
 ## Quick start
 
@@ -155,6 +159,7 @@ REPL, in the package `RUST-USER`, on the right.
 | `C-c C-c` (also `C-M-x`) | compile the item around the cursor |
 | `C-c C-k` | compile the whole buffer |
 | `C-c C-r` | call `main` |
+| `C-c M-t` | compile the buffer with its tests, and run them |
 | `C-c C-e` | evaluate Rust: the region, or an expression you type |
 | `C-c RET` | show the Lisp that the item compiles to |
 | `C-c M-d` | disassemble the function around the cursor |
@@ -204,7 +209,7 @@ Enter a Lisp form to evaluate and use: 80
 ```
 
 `:help` lists the commands: `:expand`, `:type`, `:dis`, `:ast`, `:time`,
-`:trace`, `:load`, `:env`, `:checks on|off`, and `:lisp <form>` (or
+`:trace`, `:load`, `:test`, `:env`, `:checks on|off`, and `:lisp <form>` (or
 `,<form>`) to evaluate Lisp. The ones that take a name take a path as well:
 `:expand Solid::volume` is the generic function, and
 `:expand <Sphere as Solid>::volume` is one method of it. The name of
@@ -214,6 +219,8 @@ something with type parameters means every function made from it:
 writes it, or `tally<i32>`, as Lisp does.
 
 Other commands: `clrust run FILE.rs ARGS...`, `clrust repl FILE.rs ...`,
+`clrust test FILE.rs NAME...`
+([run its tests](#a-test-is-a-function-run-when-it-is-asked-for)),
 `clrust expand FILE.rs` (print the generated Lisp), `clrust eval 'RUST'`, and
 `clrust build`. What follows the file in `clrust run FILE.rs ...`, or in
 `clrust FILE.rs ...`, belongs to the program: `std::env::args()` yields the
@@ -232,6 +239,7 @@ file's name. A program that panics exits with status 101, as in Rust.
 (add 1 2)                          ; => 3
 (rust:eval "add(1, 2) * 10")       ; => 30
 (rust:load "examples/demo.rs")     ; rust:run also calls main
+(rust:test "tests/unit/tides.rs")  ; compile it with its #[test] functions, and run those
 (rust:expand "fn id(x: u8) -> u8 { x }")
 (rust:parse "fn id(x: u8) -> u8 { x }")   ; the syntax tree macros work on
 (rust:repl)
@@ -266,6 +274,8 @@ A macro receives its arguments as syntax trees and returns one:
 | `impl Point { fn new }` | function `POINT.NEW` |
 | `enum Shape { Circle { radius }, Empty }` | struct `SHAPE-CIRCLE` with `make-shape-circle`; the unit variant is the keyword `:EMPTY` |
 | `const MAX`, `static COUNTER` | `+MAX+`, `*COUNTER*` |
+| `mod quarry`, and `pub fn haul` in it | the package `RUST-USER.QUARRY`, which exports `HAUL`: `(quarry:haul ...)`; see [below](#a-module-is-a-package) |
+| `#[test] fn holds_water` | function `HOLDS-WATER`, where tests are compiled, and one of what `(rust:run-tests)` runs; see [below](#a-test-is-a-function-run-when-it-is-asked-for) |
 | `fn tally<T>`, `struct Ring<T>` | one for each set of types in use: `TALLY<I32>`, `(make-ring<f64> ...)`; see [below](#generics-are-a-function-for-each-set-of-types) |
 | integers, `bool`, `char`, `f64` | integers, `t`/`nil`, characters, double floats |
 | `String`, `&str` | strings |
@@ -453,6 +463,120 @@ What follows from this:
   `Into<f64>`. The body is another matter: see
   [what is missing](#what-is-missing).
 
+### A module is a package
+
+```rust
+mod quarry {
+    pub const SEAMS: u32 = 3;
+
+    pub struct Block {
+        pub tonnes: u32,
+        flaws: u8,
+    }
+
+    impl Block {
+        pub fn cut(tonnes: u32) -> Block {
+            Block { tonnes, flaws: 0 }
+        }
+    }
+
+    pub fn haul(blocks: &[Block]) -> u32 {
+        blocks.iter().map(|b| b.tonnes).sum::<u32>() + tare()
+    }
+
+    fn tare() -> u32 {
+        2
+    }
+
+    pub mod yard {
+        pub fn stacked() -> usize {
+            super::SEAMS as usize * 4
+        }
+    }
+}
+
+use quarry::{haul, Block};
+
+fn main() {
+    let blocks = [Block::cut(5), Block::cut(7)];
+    println!("{} tonnes, {} stacked", haul(&blocks), quarry::yard::stacked());
+}
+```
+
+A `mod` is a Lisp package, named after the crate's package and the module's
+path: `RUST-USER.QUARRY`, and `RUST-USER.QUARRY.YARD` for the module inside
+it. In the crate's own packages each is known by its path alone, a nickname
+that is local to them. So Lisp writes one colon where Rust writes two:
+
+```lisp
+(rust:load "quarry.rs")
+(quarry:haul (vector (quarry:block.cut 5) (quarry:block.cut 7)))   ; => 14
+(quarry.yard:stacked)                                              ; => 12
+quarry:+seams+                                                     ; => 3
+(quarry::tare)                                                     ; => 2
+```
+
+`pub` is `export`. The package of a module exports the symbols of what is
+`pub` in the module and no others: here `HAUL`, `+SEAMS+`, `BLOCK`,
+`BLOCK-P`, `BLOCK.CUT`, and `BLOCK-TONNES`, the accessor of the one field that
+is `pub`. `tare` is private, and Lisp reaches it as it reaches any symbol that
+a package keeps to itself, with two colons. `make-block` is not exported
+either, since Rust code outside the module could not write the struct out:
+one of its fields is private. `pub(crate)`, `pub(super)` and `pub(in path)`
+are for the crate, which Lisp code in another package is not, and export
+nothing. What a `pub use` names is exported again by the module that says
+so: the same symbol, from one more package. The crate's own package is left
+alone, whatever is `pub` at the top of the program: that package is whoever's
+it is.
+
+Generated code is printed as it would be read in the crate's package,
+by `clrust expand quarry.rs` and by `:expand quarry::haul`:
+
+```lisp
+(defun quarry:haul (blocks)
+  "fn quarry::haul(blocks: &[Block]) -> u32"
+  (declare (type vector blocks))
+  (u32+
+   (iter-sum (iter-map (vec-iter blocks) (lambda (b) (quarry:block-tonnes b))) 0 32 nil)
+   (quarry::tare)))
+```
+
+Rust code is held to what rustc holds it to. A path means what it means where
+it is written: `self::`, `super::` and `crate::` are where they say, and a
+name is what the module declares or what a `use` brought in, by name, `as`
+another name or with a `*`, in the module or in a block. A name that may not
+be used from there is refused in rustc's words:
+
+```
+error[E0603]: function `tare` is private
+  --> 1:9
+   |
+ 1 | quarry::tare() + 1
+   |         ^
+```
+
+So are a private field (E0616, and E0451 where a struct is written out or
+taken apart), a private method or associated constant (E0624), a `use` that
+names nothing in the crate (E0432), and a path that leads nowhere (E0433,
+E0425 and their kin).
+
+`mod rigging;` is a module in a file of its own: `rigging.rs` or
+`rigging/mod.rs`, beside the file that says so. The modules that one of those
+declares, and the ones declared in a `mod rigging { ... }` that is written
+out, are looked for in the directory `rigging/`, as rustc looks. They are
+found for whatever is given a file: `clrust run`, `test`, `build` and
+`expand`, `rust:load` and `rust:test`, `:load` at the prompt, and the keys of
+an Emacs buffer that has a file. What is wrong in the file of a module is
+reported under that file's name. A file that is not there is E0583, and one
+that is there twice E0761.
+
+A `mod` can be typed at the prompt, whose lines are written in the crate
+itself. The commands that take a name take a path through modules, and look
+past what is private: `:expand quarry::tare` shows a function that
+`quarry::tare()`, typed as Rust, may not call. In Emacs, "the function around
+the cursor" may be one in a module, and `C-c C-c` inside a `mod` compiles the
+whole module.
+
 ### `#[cfg]` is answered by Lisp
 
 ```rust
@@ -489,7 +613,8 @@ A string in the list is a name that is set, `unix`; a pair is a name with a
 value, `target_os = "macos"`. The list starts out describing the machine this
 Lisp runs on, worked out from `*features*`; the tests compare it with what
 `rustc --print cfg` says. Nothing else is set: `test` is not, so a
-`#[cfg(test)]` module is left out, as it is by rustc outside `cargo test`, and
+`#[cfg(test)]` module is left out, as it is by rustc outside `cargo test`
+([`clrust test` sets it](#a-test-is-a-function-run-when-it-is-asked-for)), and
 no `feature` is until you add one. `debug_assertions` is the one name that is
 not in the list. It is `rust:*overflow-checks*`, so `--release` turns it off,
 as `rustc -O` does.
@@ -504,6 +629,115 @@ go, so a file can carry a module, a `union`, or inline assembly for another
 machine, as long as the condition on it does not hold here. A field, a
 variant or a match arm that is left out is parsed before it is dropped, so it
 has to be Rust that clrust knows: a field of type `*mut u8` is still an error.
+
+### A test is a function, run when it is asked for
+
+```rust
+fn knots(metres_per_second: f64) -> f64 {
+    metres_per_second * 3600.0 / 1852.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_metre_a_second_is_nearly_two_knots() {
+        assert!((knots(1.0) - 1.94).abs() < 0.01);
+    }
+
+    #[test]
+    fn five_metres_a_second_is_ten_knots() {
+        println!("reading the log");
+        assert_eq!(knots(5.0) as u32, 10);
+    }
+
+    #[test]
+    #[should_panic(expected = "too fast")]
+    fn nothing_does_a_thousand() {
+        assert!(knots(600.0) < 1000.0, "too fast for the log line");
+    }
+
+    #[test]
+    #[ignore = "needs a calm day"]
+    fn the_log_line_agrees() {
+        unimplemented!()
+    }
+
+    #[test]
+    fn slack_water_is_still() -> Result<(), String> {
+        if knots(0.0) == 0.0 { Ok(()) } else { Err("drifting".to_string()) }
+    }
+}
+```
+
+```
+$ bin/clrust test log.rs
+
+running 5 tests
+test tests::a_metre_a_second_is_nearly_two_knots ... ok
+test tests::five_metres_a_second_is_ten_knots ... FAILED
+test tests::nothing_does_a_thousand - should panic ... ok
+test tests::slack_water_is_still ... ok
+test tests::the_log_line_agrees ... ignored, needs a calm day
+
+failures:
+
+---- tests::five_metres_a_second_is_ten_knots stdout ----
+reading the log
+
+thread 'tests::five_metres_a_second_is_ten_knots' panicked:
+assertion `left == right` failed
+  left: 9
+ right: 10
+
+
+failures:
+    tests::five_metres_a_second_is_ten_knots
+
+test result: FAILED. 3 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+That is what the program that `rustc --test` builds prints, but for where the
+panic was; and it exits with 101 as that does, or with 0 when nothing failed.
+`clrust test log.rs still thousand` runs the tests that have one of those
+words in their names, and the rest are counted as filtered out. `--exact`
+takes the words for whole names, `--ignored` runs the ignored tests alone,
+and `--include-ignored` runs them with the others.
+
+`clrust test` compiles the file with `test` added to
+[`rust:*cfg*`](#cfg-is-answered-by-lisp), which is what brings a
+`#[cfg(test)]` module in, and a `#[test]` function is compiled only then. It
+is an ordinary function. Compiling it also notes it among the tests of its
+crate, and `main` is not called. From Lisp:
+
+```lisp
+(rust:test "log.rs")                             ; prints that report
+;; => NIL, 3, 1, 1, 0     not all passed: 3 did, 1 failed, 1 was ignored, none were left out
+(rust:run-tests :filters '("still" "thousand"))  ; the tests that are compiled already
+;; => T, 2, 0, 0, 3
+(tests::a-metre-a-second-is-nearly-two-knots)    ; => NIL: it returned, which is passing
+(tests::five-metres-a-second-is-ten-knots)       ; a panic, and so the debugger
+```
+
+`rust:run-tests` runs the tests of a crate one after another, in the thread
+that called it, and keeps back what each prints unless it fails. `:package`
+says which crate, `:exact`, `:ignored` and `:include-ignored` are the
+command's options, and `:stream` is where the report goes.
+
+A piece that is compiled by itself is compiled with its tests. A `#[test] fn`
+typed at the prompt is defined and noted, and `:test` runs what there is:
+`:test still` those with `still` in their names, and `:test log.rs` compiles
+a file as `clrust test` does and runs the tests in it. In Emacs `C-c C-c` on
+a test compiles it, and `C-c M-t` compiles the buffer with its tests, runs
+them, and shows the report in a buffer of its own. `clrust run`, `rust:load`
+and `C-c C-k` leave the tests out, as `cargo build` does.
+
+What rustc refuses of a test is refused here in the same words: a `#[test]`
+on anything but a function that is no member of an impl or a trait; a test
+that takes arguments, or has type parameters; one that is to panic and
+returns something; and one that returns anything but `()` or a `Result` of
+that (E0277). A `#[test]` inside a function is warned of and never run.
 
 ### Files and streams are Lisp streams
 
@@ -1408,12 +1642,36 @@ Rust's guarantees stop at what this version implements:
   what was compiled before a crate had its first `Rc`, `impl Drop` or borrow
   of a `RefCell`, at the prompt or by an earlier `rust:rust`, drops nothing
   until it is compiled again. `mem::forget` and `ManuallyDrop` are not there.
-- **No modules, no `macro_rules!`, no collections but `Vec`, `HashMap` and
-  `HashSet`**, no `async`. A `use` brings into scope
-  the variants of an enum (`use Shape::*;`) and the standard library's
-  functions, constants and types, under other names if it says so (`use
-  std::fmt::Result as Written;`); any other `use` is accepted and ignored,
-  since nothing lives in a module.
+- **No `macro_rules!`, no collections but `Vec`, `HashMap` and
+  `HashSet`**, no `async`. A `use` of the standard library's brings in the
+  functions, constants and types that are known here, under other names if it
+  says so (`use std::fmt::Result as Written;`); one that names something
+  there that is not known is accepted and ignored, where rustc would say that
+  it names nothing.
+- **[Modules](#a-module-is-a-package) stop at the crate, and at the function.**
+  There is one crate: no `extern crate`, and a `use` of another crate's is an
+  unresolved import. An item that a function declares is kept in the module
+  around the function, and not in its block: the rest of the module can name
+  it, which rustc would refuse, and a program in which two such items have
+  one name, or one has the name of an item of the module, is refused here
+  unless the two are declared alike, where rustc tells them apart. A trait's
+  methods can be called wherever a value has them, without the `use` of the
+  trait that rustc asks for. `#[path]` is refused. The file of a module,
+  opened in Emacs, is compiled as a program of its own: `C-c C-c` on the
+  `mod name;` line of the file that declares it compiles it as the module
+  that it is, from what is on disk. A `pub use ... as` another name, and a
+  `pub use` of a module, give Lisp no new symbol and no new package: Rust
+  code can use the new path, and Lisp uses the old one. `lisp!` and the
+  names of an `extern "Lisp"` block are read in the crate's package, whatever
+  module they are written in.
+- **[Tests](#a-test-is-a-function-run-when-it-is-asked-for) are run one after
+  another**, in the thread that asked for them, where Rust starts a thread
+  for each: `--test-threads` is taken and ignored, and no other option of
+  Rust's test runner is known but `--exact`, `--ignored` and
+  `--include-ignored`; one that is not known ends the run with 101, as it
+  does Rust's. There are no benchmarks and no tests in doc comments.
+  A `#[should_panic]` or an `#[ignore]` that is written wrongly is not said
+  to be. The report does not say where a panic was.
 - The standard library is a subset: the common methods of integers, floats,
   `char`, `str`/`String`, slices/`Vec`, `Option`, `Result`, `Ordering`,
   iterators, `HashMap`, `HashSet`, `Rc`, `Weak`, `RefCell`, `Cell`,
@@ -1494,7 +1752,8 @@ Rust's guarantees stop at what this version implements:
   types that are not structs: those are plain functions.
 - A Rust function whose name is also a Common Lisp function, such as
   `fn describe`, takes over that name in the crate's package; the compiler
-  warns, and `cl:describe` still reaches the original.
+  warns, and `cl:describe` still reaches the original. In the package of a
+  module it does the same, and nothing is said: Lisp is not read there.
 
 Everything Lisp does to Rust values is unchecked: Lisp can put a string in a
 `Vec<i32>`, and Rust will find out when it uses the element.
@@ -1502,16 +1761,18 @@ Everything Lisp does to Rust values is unchecked: Lisp can put a string in a
 ## Tests
 
 ```sh
-tests/run.sh           # 190 checks
+tests/run.sh           # 204 checks
 tests/run.sh --rustc   # first regenerate the expected output with rustc
-tests/emacs.sh         # 48 checks through a real SLIME session, in batch
+tests/emacs.sh         # 59 checks through a real SLIME session, in batch
 ```
 
-`tests/*.rs`, `examples/demo.rs`, `examples/solids.rs`, `examples/ring.rs`
-and `examples/crew.rs` are valid Rust. Each is compiled by rustc and by
-clrust, and the two must agree on standard output, exit status and panic
-message. A `tests/NAME.args` holds the arguments a program is run with, one
-to a line, and a `tests/NAME.stdin` what it reads from standard input. Each
+`tests/*.rs`, `tests/files/*.rs`, `examples/demo.rs`, `examples/solids.rs`,
+`examples/ring.rs` and `examples/crew.rs` are valid Rust. Each is compiled by
+rustc and by clrust, and the two must agree on standard output, exit status
+and panic message. (A program in `tests/files/` has modules in files of
+their own, in the directories beside it.) A `tests/NAME.args` holds the
+arguments a program is run with, one to a line, and a `tests/NAME.stdin` what
+it reads from standard input. Each
 program runs in an empty directory of its own, so the files it makes are its
 alone. The expected output was recorded on macOS: where it shows the system's
 error numbers, another system's differ. The programs that start threads are
@@ -1533,14 +1794,23 @@ list, and `--rustc` asks rustc for the list again. A `.said` file beside it
 has every word that clrust prints: the lines under each error are clrust's
 own.
 
+`tests/unit/*.rs` are programs with tests in them. `rustc --test` builds
+each, and its `.expected` file has what that program says of its tests, once
+for each line of a `.args` file: the names to look for, `--ignored` and the
+like. `clrust test` has to say the same, and exit with the same status. Two
+things are left out of the comparison: how long the tests took, and where a
+panic was. `tests/unit/refuse/*.rs` are programs whose tests rustc will not
+build, which `clrust test` has to refuse with the same errors.
+
 `tests/interop.lisp`
 covers what rustc cannot: calls in both directions, restarts, macros,
 redefinition, traits as generic functions, generics as Lisp sees them,
 files, streams and hash tables shared between Lisp and Rust, what Lisp owns
 and drops, durations and the environment, threads that Lisp starts and
 threads that Rust starts, what is made once and what each thread has of its
-own, where a child process's output goes, and what `rust:*cfg*` and
-`rust:*args*` decide.
+own, where a child process's output goes, the packages of a program's
+modules and what they export, a program in several files, tests run from
+Lisp, and what `rust:*cfg*` and `rust:*args*` decide.
 `tests/repl.in` is a transcript of the prompt. `tests/compiled.lisp` is Rust
 inside a Lisp file, which is compiled to a fasl in one Lisp and loaded into
 another. `examples/crew.rs` is built into a standalone executable as well,
@@ -1551,7 +1821,7 @@ printed. It is run where there is a python3.
 
 ## Conformance
 
-<!-- conformance -->Rust by Example: 237 of 257 programs run identically (92%)<!-- /conformance -->.
+<!-- conformance -->Rust by Example: 246 of 257 programs run identically (96%)<!-- /conformance -->.
 
 ```sh
 conformance/run.py          # score the whole book, rewrite conformance/README.md
@@ -1592,6 +1862,7 @@ conformance/                    the score against Rust by Example
 src/lexer, parser, parse-expr   Rust source to s-expressions
 src/cfg                         what #[cfg] asks: rust:*cfg*, from Lisp's *features*
 src/types, typeck, check-*      type inference and checking
+src/modules                     what a path names from where it is written, who may name it, and the package of each module
 src/traits                      traits, impls, trait objects, conversions
 src/generics                    type parameters: a function, struct or impl for each set of types
 src/builtins, builtins-*        the standard library's methods; files and std::io; HashMap; Rc and RefCell; std::time; threads and std::sync; OnceLock and LazyLock; std::process
@@ -1601,7 +1872,7 @@ src/borrows                     what is lent, and until when: what rustc refuses
 src/drops                       when a value is dropped, and what a closure takes
 src/codegen, gen-*              s-expressions to Lisp
 src/runtime, rt-*               what compiled code calls at run time
-src/driver, repl, cli, emacs    loading, the prompt, the command line, SLIME's entry points
+src/driver, repl, cli, emacs    loading (and the files of modules), the prompt, the command line, SLIME's entry points
 emacs/clrust.el, emacs/init.el  the minor mode, and the demo configuration
 examples/                       demo.rs, live.rs, interop.rs, macros.lisp, solids.rs + solids.lisp, ring.rs, crew.rs
 ```

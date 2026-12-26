@@ -76,7 +76,7 @@ associated types will turn out to be.")
   (and (eq (car bound) :t-path)
        (let ((name (car (last (second bound)))))
          (and (member name *iterator-bounds* :test #'string=)
-              (not (gethash name (crate-traits *crate*))))))) ; unless it is a trait of yours
+              (not (own-trait-at (second bound))))))) ; unless it is a trait of yours
 
 (defun standing-bound-p (bounds)
   "Do BOUNDS, the bounds on a type parameter, make it a closure or an iterator?"
@@ -104,11 +104,10 @@ for a bound that says nothing here."
     (:t-fn nil)
     (:t-path
      (let* ((segs (second syn))
+            (own (own-trait-at segs))
             (name (let ((name (car (last segs)))) (if (string= name "ToString") "Display" name)))
-            (trait (or (and (cdr segs) (member (first segs) '("std" "core") :test #'string=)
-                            (std-trait name))
-                       (find-trait name))))
-       (cond ((member name *marker-traits* :test #'string=) nil)
+            (trait (or own (std-trait name))))
+       (cond ((and (not own) (member name *marker-traits* :test #'string=)) nil)
              (trait
               (make-bound :subject subject :trait trait
                           :args (trait-arguments trait syn subject)
@@ -413,6 +412,8 @@ arguments ARGS, which are known in full."
             (error "clrust bug: `~A` would have to be made outside any compilation"
                    (type-string (list* :adt (adt-sym def) args))))
           (let* ((*crate* crate)
+                 (*module* (getf (cdr item) :module))
+                 (*block-uses* (getf (cdr item) :frames))
                  (*type-env* (mapcar #'cons (adt-params def) args))
                  (*self-type* nil)
                  (description (adt-description item (cons (adt-sym def) args)))
@@ -598,12 +599,17 @@ it is generic, that is its signature for this one use, at NODE."
     (when def
       (dolist (entry (inherent-candidates def name))
         (etypecase entry
-          (fsig (cond ((null (adt-params def)) (return entry))
+          (fsig (cond ((null (adt-params def))
+                       (check-member-privacy entry node name)
+                       (return entry))
                       ((could-unify (fsig-self-type entry) ty)
                        (unify (fsig-self-type entry) ty)
+                       (check-member-privacy entry node name)
                        (return entry))))
           (gfn (let ((sig (use-gfn entry node :targs targs :self ty)))
-                 (when sig (return sig)))))))))
+                 (when sig
+                   (check-member-privacy entry node name)
+                   (return sig)))))))))
 
 ;;; Trait impls
 
@@ -867,7 +873,7 @@ types, as far as they say it yet."
 (defun instance-names (gfn types self)
   "For the function made from GFN for TYPES: its Rust path and its Lisp name."
   (let* ((item (gfn-item gfn))
-         (fn-name (getf (cdr item) :name))
+         (fn-name (shown-name (getf (cdr item) :name)))
          (own (last types (gfn-own gfn))))
     (cond
       ((gfn-impl gfn)                   ; <Log as Visitor>::visit::<i32>, LOG.VISITOR.VISIT<I32>
@@ -877,11 +883,20 @@ types, as far as they say it yet."
       (self
         (values (format nil "~A::~A~@[::<~{~A~^, ~}>~]" (type-string self) fn-name
                         (mapcar #'type-string own))
-                (format nil "~A.~A~@[<~{~A~^*~}>~]" (type-key-name self) (lisp-name fn-name)
+                (format nil "~A.~A~@[<~{~A~^*~}>~]" (type-own-name self) (lisp-name fn-name)
                         (mapcar #'type-key-name own))))
-      (t
-        (values (format nil "~A::<~{~A~^, ~}>" fn-name (mapcar #'type-string own))
+      (t                                ; orchard::graft::<i32>, GRAFT<I32> in the module's package
+        (values (format nil "~A::<~{~A~^, ~}>" (getf (cdr item) :name) (mapcar #'type-string own))
                 (format nil "~A<~{~A~^*~}>" (lisp-name fn-name) (mapcar #'type-key-name own)))))))
+
+(defun member-package (self &optional gfn)
+  "The package for the name of a function of the type SELF: the one that the
+type's own name is in, for a struct or an enum. One that belongs to an impl
+of a trait (GFN says) or to no type at all is named where it is written."
+  (let ((self (and self (prune self))))
+    (if (and (consp self) (eq (car self) :adt) (not (and gfn (gfn-impl gfn))))
+        (symbol-package (second self))
+        (here-package))))
 
 (defun fn-instance (gfn types &key lenient where)
   "The function made from GFN for TYPES, the types of its parameters: an
@@ -903,10 +918,14 @@ is what asks for it."
            (check-instantiation-depth types (gfn-name gfn))
            (multiple-value-bind (path lisp) (instance-names gfn types self)
              (setf (info item :instance-env) env)
-             (let ((sig (let ((*type-env* nil))
-                          (make-signature item path
-                                          (claim (global-symbol lisp) :function path item)
-                                          :self-type self))))
+             ;; (what the template is written with means what it means
+             ;; where the template is)
+             (let ((sig (with-source-context ((gfn-source gfn))
+                          (let ((*type-env* nil))
+                            (make-signature item path
+                                            (claim (global-symbol lisp (member-package self gfn))
+                                                   :function path item)
+                                            :self-type self)))))
                (set-table (gfn-instances gfn) types (cons sig item))
                (schedule-p sig)
                (pending item sig)))))

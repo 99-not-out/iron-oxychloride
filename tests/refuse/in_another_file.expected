@@ -1,0 +1,4 @@
+E0603 8:31 function `tar` is private
+E0425 9:20 cannot find value `oakum` in this scope
+E0425 13:24 cannot find value `slack` in this scope
+E0425 18:5 cannot find value `pitch` in this scope

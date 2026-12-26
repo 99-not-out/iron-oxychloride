@@ -59,8 +59,12 @@ sight of its size or of what it is: a `&[T; 3]` as a `&[T]`, a `&String` as a
     (list :vec elt)))
 
 (defcheck (:struct-lit segs fields base &optional targs)
-  (multiple-value-bind (adt variant ty) (resolve-adt-path segs node)
-    (unless adt (rust-error node "cannot find struct or variant `~{~A~^::~}` in this scope" segs))
+  (multiple-value-bind (adt variant ty) (resolve-adt-path (fold-value-path segs :struct :type) node)
+    (unless adt
+      (unresolved-path segs)
+      (if (cdr segs)
+          (rust-error node "cannot find struct or variant `~{~A~^::~}` in this scope" segs)
+          (unresolved-name node segs :struct)))
     ;; Pair::<i32> { .. }; or what is wanted here says what a generic struct's fields are
     (loop for syn in targs
           for arg in (cddr ty)
@@ -69,14 +73,26 @@ sight of its size or of what it is: a `&[T; 3]` as a `&[T]`, a `&String` as a
       (when (eq (type-head x) :adt) (unify ty x)))
     (let ((defs (if variant (variant-fields variant) (adt-fields adt)))
           (seen '()))
-      (loop for (fname value) in fields
-            do (let ((def (find fname defs :key #'field-name :test #'string=)))
-                 (unless def
-                   (rust-error value "`~{~A~^::~}` has no field named `~A`" segs fname))
-                 (when (member fname seen :test #'string=)
-                   (rust-error value "field `~A` specified more than once" fname))
-                 (push fname seen)
-                 (check-expr value (field-type def))))
+      (dolist (given fields)
+        (destructuring-bind (fname value) given
+          (let ((def (find fname defs :key #'field-name :test #'string=)))
+            (unless def
+              (rust-error value "`~{~A~^::~}` has no field named `~A`" segs fname))
+            (when (member fname seen :test #'string=)
+              (rust-error value "field `~A` specified more than once" fname))
+            ;; a struct cannot be made by someone who may not name every field of it
+            (when (and (not variant) (field-private-p adt fname))
+              (coded-error (or (node-loc given) (node-loc value)) "E0451"
+                           "field `~A` of struct `~A` is private" fname (adt-name adt)))
+            (push fname seen)
+            (check-expr value (field-type def)))))
+      ;; ... nor by leaving the fields that may not be named to another one
+      (when (and base (not variant) (not (eq (car base) :rest)))
+        (dolist (def defs)
+          (when (and (not (member (field-name def) seen :test #'string=))
+                     (field-private-p adt (field-name def)))
+            (coded-error (expr-start base) "E0451" "field `~A` of struct `~A` is private"
+                         (field-name def) (adt-name adt)))))
       (if base
           (check-expr base ty)
           (let ((missing (remove-if (lambda (d) (member (field-name d) seen :test #'string=)) defs)))

@@ -595,15 +595,26 @@ were kept apart: they are errors of the program."
   "Signal the errors that going over the program's moves found, if any did:
 as one error, the first where the program is first wrong."
   (let ((errors (and (consp *move-errors*) (car *move-errors*))))
+    ;; who may name the fields of a struct that is made or taken apart is the
+    ;; last thing rustc asks, and only of a program with nothing else wrong
+    (when (cl:some (lambda (e) (not (equal (compile-error-code e) "E0451"))) errors)
+      (setf errors (remove "E0451" errors :key #'compile-error-code :test #'equal)))
     (when errors
       (setf (car *move-errors*) '())
       (let ((errors (stable-sort (remove-duplicates (reverse errors) :test #'same-compile-error-p
                                                                      :from-end t)
                                  (lambda (a b)
-                                   (let ((la (or (compile-error-line a) 0)) (lb (or (compile-error-line b) 0)))
-                                     (or (< la lb)
-                                         (and (= la lb) (< (or (compile-error-col a) 0)
-                                                           (or (compile-error-col b) 0)))))))))
+                                   (flet ((place (e)
+                                            ;; (the program's own file is before those of its modules)
+                                            (list (or (position (compile-error-source e) *module-files*
+                                                                :test #'equal)
+                                                      -1)
+                                                  (or (compile-error-line e) 0)
+                                                  (or (compile-error-col e) 0))))
+                                     (loop for x in (place a)
+                                           for y in (place b)
+                                           do (cond ((< x y) (return t))
+                                                    ((> x y) (return nil)))))))))
         (setf (compile-error-more (first errors)) (rest errors))
         (error (first errors))))))
 

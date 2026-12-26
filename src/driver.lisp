@@ -33,8 +33,10 @@ and loaded into another image, so type definitions carry their own metadata.")
         (t (cons (mark-empty-lists (car form)) (mark-empty-lists (cdr form))))))
 
 (defun print-symbol-plainly (stream symbol)
-  (let ((name (symbol-name symbol)))
+  (let ((name (symbol-name symbol))
+        (prefix (module-symbol-prefix symbol))) ; `quarry:`, in a module of the crate
     (when (keywordp symbol) (write-char #\: stream))
+    (when prefix (write-string prefix stream))
     (if (and (plusp (length name))
              (or (eq symbol *empty-list*)
                  (notany (lambda (c) (or (lower-case-p c) (find c " ()\"';|"))) name)))
@@ -59,32 +61,80 @@ and loaded into another image, so type definitions carry their own metadata.")
 ;;; ------------------------------------------------------------------
 ;;; Checking and generating a batch of items
 
+(defvar *compiled-tests* '()
+  "The names of the #[test] functions that this compilation has defined.")
+
+(defun no-outcome-type (type)
+  "What keeps a test from returning a TYPE, if anything does: the type in it
+that has not Rust's `Termination`. Nothing, a function that never returns,
+and a Result of something that has it, have it: so of a Result it is what is
+inside that is at fault, however far in that is."
+  (let ((type (prune type)))
+    (cond ((member type '(:unit :never)) nil)
+          ((eq (type-head type) :result) (no-outcome-type (second type)))
+          (t type))))
+
+(defun check-test-result (item sig)
+  "Say so if ITEM, a #[test] function whose signature is SIG, returns
+something that a test cannot be told the outcome of."
+  (let ((at-fault (no-outcome-type (fsig-ret sig))))
+    (when at-fault
+      (coded-error (node-loc (getf (cdr item) :ret)) "E0277"
+                   "the trait bound `~A: Termination` is not satisfied"
+                   (type-string at-fault)))))
+
+(defun test-registration (item sig)
+  "The form that notes ITEM, a #[test] function whose signature is SIG, among
+the tests of its crate: see rt-test.lisp."
+  (let* ((plist (cdr item))
+         (attrs (getf plist :attrs))
+         (panics (attr-named attrs "should_panic"))
+         (ignore (attr-named attrs "ignore"))
+         (ret (resolve (fsig-ret sig)))
+         (at (getf plist :at)))
+    `(register-test ,(package-name (crate-package *crate*)) ,(fsig-name sig) ',(fsig-sym sig)
+                    ;; #[should_panic], #[should_panic(expected = "...")]
+                    ,@(when panics `(:should-panic ,(if (rest panics) (car (last panics)) t)))
+                    ;; #[ignore], #[ignore = "..."]
+                    ,@(when ignore `(:ignore ,(if (rest ignore) (car (last ignore)) t)))
+                    ,@(when (eq (type-head ret) :result) `(:ret ',ret))
+                    ,@(when at
+                        `(:at ,(format nil "~@[~A:~]~D:~D" *source-name*
+                                       (+ (car at) *line-offset*) (cdr at)))))))
+
 (defun check-item (item)
+  "Check ITEM, where it is written. What is wrong with a function of it is
+kept, and the rest of it is gone on with: see CONTAINING-ERRORS."
   (let ((plist (cdr item)))
     (ecase (car item)
       ;; (a generic function is checked for each set of types it is used with)
-      (:fn (let ((sig (find-fn (getf plist :name))))
-             (when (fsig-p sig) (check-fn item sig))))
+      (:fn (let ((sig (gethash (getf plist :name) (crate-fns *crate*))))
+             (when (fsig-p sig)
+               (when (attr-named (getf plist :attrs) "test") (check-test-result item sig))
+               (containing-errors (check-fn item sig)))))
       (:impl
        (if (info item :impl)
-           (check-work (info item :work)) ; impl Trait for Type
+           (containing-errors (check-work (info item :work))) ; impl Trait for Type
            (let ((adt (info item :adt)))
              (dolist (member (getf plist :items))
                (let ((name (getf (cdr member) :name)))
                  (ecase (car member)
                    (:fn (let ((sig (info member :sig)))
-                          (when (fsig-p sig) (check-fn member sig))))
-                   (:const (check-global (gethash name (adt-consts adt))
-                                         (or (info item :self-type)
-                                             (list :adt (adt-sym adt)))))))))))
-      (:trait (check-trait item))
-      (:const (check-global (find-global (getf plist :name))))
-      (:static (let ((gvar (find-global (getf plist :name))))
-                 (check-shared-static item gvar)
-                 (check-global gvar)))
+                          (when (fsig-p sig) (containing-errors (check-fn member sig)))))
+                   (:const (containing-errors
+                             (check-global (gethash name (adt-consts adt))
+                                           (or (info item :self-type)
+                                               (list :adt (adt-sym adt))))))))))))
+      (:trait (containing-errors (check-trait item)))
+      (:const (containing-errors
+                (check-global (gethash (getf plist :name) (crate-globals *crate*)))))
+      (:static (let ((gvar (gethash (getf plist :name) (crate-globals *crate*))))
+                 (containing-errors
+                   (check-shared-static item gvar)
+                   (check-global gvar))))
       (:extern-lisp
        (dolist (f (getf plist :fns))
-         (let ((sig (find-fn (getf (cdr f) :name))))
+         (let ((sig (gethash (getf (cdr f) :name) (crate-fns *crate*))))
            ;; (in a file being compiled, it may be defined a few lines up
            ;; and simply not loaded yet)
            (unless (or (fboundp (fsig-sym sig)) *compile-file-truename*)
@@ -160,7 +210,8 @@ NIL if it is an old instance that the template, redefined, no longer allows."
         t)
     (rust-compile-error (e)
       (forget-instance entry)
-      (cond ((instance-lenient-p entry)
+      (cond ((typep e 'quiet-failure) (error e)) ; what is wrong has been said
+            ((instance-lenient-p entry)
              (rust-warn nil "`~A` can no longer be compiled, and keeps its old definition:~%  ~A"
                         (instance-name entry) (compile-error-message e))
              nil)
@@ -177,22 +228,43 @@ turn. Returns what there is to compile, oldest first."
                  (when (check-instance entry) (push entry checked)))))
     (nreverse checked)))
 
+(defun shown-symbol (symbol)
+  "SYMBOL as ~S will write it once what is being compiled is kept: the package
+of a module exports what is `pub` in it then, and nothing else."
+  (let ((text (prin1-to-string symbol))
+        (package (symbol-package symbol)))
+    (if (and package (gethash package *module-packages*))
+        (let* ((name (let ((*package* package)) (prin1-to-string symbol)))
+               (prefix (string-right-trim ":" (subseq text 0 (- (length text) (length name))))))
+          (if (string= prefix "")       ; (written in the module's own package)
+              text
+              (format nil "~A~:[::~;:~]~A" prefix (member symbol *shown-public*) name)))
+        text)))
+
 (defun generate-items (items &optional instances)
   "=> (values forms groups summaries). FORMS are in the order they must be
 evaluated; GROUPS maps each defined Lisp name to its forms. INSTANCES are
 the entries of *PENDING* to compile with them."
-  (let ((types '()) (functions '()) (globals '()) (groups '()) (summaries '()))
+  (let ((types '()) (functions '()) (globals '()) (groups '()) (summaries '())
+        (*shown-public* (public-symbols *crate*)))
     (labels ((group (sym forms) (push (cons sym forms) groups) forms)
              (note (fmt &rest args) (push (apply #'format nil fmt args) summaries))
              (fn (item sig)
-               (setf functions (append functions (group (fsig-sym sig) (gen-fn item sig))))
-               (note "~A  =>  #'~S" (fsig-string sig) (fsig-sym sig)))
+               (setf functions
+                     (append functions
+                             (group (fsig-sym sig)
+                                    (append (gen-fn item sig)
+                                            ;; a #[test] is noted as one where it is defined
+                                            (when (attr-named (getf (cdr item) :attrs) "test")
+                                              (push (fsig-name sig) *compiled-tests*)
+                                              (list (test-registration item sig)))))))
+               (note "~A  =>  #'~A" (fsig-string sig) (shown-symbol (fsig-sym sig))))
              (global (gvar)
                (multiple-value-bind (form references calls) (gen-global gvar)
                  (group (gvar-sym gvar) (list form))
                  (setf globals (append globals (list (list gvar form references calls))))
-                 (note "~:[static~;const~] ~A: ~A  =>  ~S" (eq (gvar-kind gvar) :const)
-                       (gvar-name gvar) (type-string (gvar-type gvar)) (gvar-sym gvar))))
+                 (note "~:[static~;const~] ~A: ~A  =>  ~A" (eq (gvar-kind gvar) :const)
+                       (gvar-name gvar) (type-string (gvar-type gvar)) (shown-symbol (gvar-sym gvar)))))
              (work (entries)
                ;; the functions and constants of trait implementations
                (dolist (entry entries)
@@ -209,9 +281,11 @@ the entries of *PENDING* to compile with them."
                               (let ((forms (gen-impl-fn impl member sig tm)))
                                 (setf functions (append functions (group (fsig-sym sig) forms)))
                                 (if (eq (car (first forms)) 'defmethod)
-                                    (note "~A  =>  a method of #'~S" (fsig-string sig) (fsig-sym sig))
-                                    (note "~A  =>  #'~S" (fsig-string sig) (fsig-sym sig)))))))))))))
-      (dolist (item items)
+                                    (note "~A  =>  a method of #'~A" (fsig-string sig)
+                                          (shown-symbol (fsig-sym sig)))
+                                    (note "~A  =>  #'~A" (fsig-string sig)
+                                          (shown-symbol (fsig-sym sig))))))))))))))
+      (do-items (item items)
         (let ((plist (cdr item)))
           (case (car item)
             ((:struct :enum)
@@ -223,7 +297,7 @@ the entries of *PENDING* to compile with them."
                     (setf types (append types (list (adt-registration adt)))))
                   (note "~(~A~) ~A<~{~A~^, ~}>  =>  a Lisp ~:[type~;struct~] for each ~
                          ~:*~:[enum~;struct~] made from it, such as ~A<I32>"
-                        (adt-kind adt) (adt-name adt) (adt-params adt)
+                        (adt-kind adt) (getf plist :name) (adt-params adt)
                         (eq (adt-kind adt) :struct) (adt-sym adt)))
                  (t
                   (setf types (append types
@@ -231,8 +305,9 @@ the entries of *PENDING* to compile with them."
                                              (append (when *emit-registration*
                                                        (list (adt-registration adt)))
                                                      (gen-adt adt)))))
-                  (note "~(~A~) ~A  =>  ~S" (adt-kind adt) (adt-name adt) (adt-sym adt))))))
-            (:fn (let ((sig (find-fn (getf plist :name))))
+                  (note "~(~A~) ~A  =>  ~A" (string (adt-kind adt)) (getf plist :name)
+                        (shown-symbol (adt-sym adt)))))))
+            (:fn (let ((sig (gethash (getf plist :name) (crate-fns *crate*))))
                    (if (gfn-p sig)
                        (note "~A  =>  a Lisp function for each set of types it is used with"
                              (gfn-string sig))
@@ -262,7 +337,8 @@ the entries of *PENDING* to compile with them."
                ;; the generic functions come before any method on them
                (loop for (sym . forms) in generics
                      do (setf types (append types (group sym forms))))
-               (note "trait ~A~@[  =>  ~{#'~S~^, ~}~]" (trait-name trait) (mapcar #'car generics))
+               (note "trait ~A~@[  =>  ~{#'~A~^, ~}~]" (getf plist :name)
+                     (mapcar (lambda (generic) (shown-symbol (car generic))) generics))
                (loop for tm in (trait-methods-in-order trait)
                      for default = (tmethod-default tm)
                      when default
@@ -271,12 +347,13 @@ the entries of *PENDING* to compile with them."
                                         (group (tmethod-sym tm)
                                                (gen-method (car default) (cdr default) t)))))
                (work (info item :work))))
-            ((:const :static) (global (find-global (getf plist :name))))
+            ((:const :static) (global (gethash (getf plist :name) (crate-globals *crate*))))
             (:type-alias (note "~A" (alias-string (getf plist :name))))
             (:extern-lisp
              (dolist (f (getf plist :fns))
-               (let ((sig (find-fn (getf (cdr f) :name))))
-                 (note "extern \"Lisp\" ~A  =>  #'~S" (fsig-string sig) (fsig-sym sig))))))))
+               (let ((sig (gethash (getf (cdr f) :name) (crate-fns *crate*))))
+                 (note "extern \"Lisp\" ~A  =>  #'~A" (fsig-string sig)
+                       (shown-symbol (fsig-sym sig)))))))))
       ;; what was made from templates for the types this code uses
       (dolist (entry instances)
         (with-instance-context (entry)
@@ -379,7 +456,102 @@ value: the line is a statement."
                                         ; was made for the line and is in no variable: see DROP-AS
   new-vars                              ; variables the body adds to the prompt
   moves                                 ; what the body moves out of the prompt's variables
+  public                                ; the symbols that its modules' packages export
+  tests                                 ; the names of the #[test] functions among them
   warnings)
+
+(defun file-there-p (path)
+  "Is there a file at PATH? (A directory is not one.)"
+  (let ((found (probe-file path)))
+    (and found (or (pathname-name found) (pathname-type found)) t)))
+
+(defun module-file-paths (names)
+  "Where the file of a module is looked for, as rustc looks: NAMES are the
+names of the modules that it is in, the outermost first, and its own. Two
+paths: `a/b.rs` and `a/b/mod.rs` for `a::b`, beside the file that the program
+was read from."
+  (let* ((root (pathname *source-file*))
+         (directory (append (or (pathname-directory root) (list :relative)) (butlast names)))
+         (name (car (last names))))
+    (values (make-pathname :directory directory :name name :type "rs" :version nil :defaults root)
+            (make-pathname :directory (append directory (list name)) :name "mod" :type "rs"
+                           :version nil :defaults root))))
+
+(defun module-file-error (item code notes fmt &rest args)
+  "Something is wrong with the file of the module that ITEM, `mod name;`,
+declares: an error that the compiler goes on after."
+  (let ((loc (node-loc item)))
+    (keep-move-errors (list (compile-error (car loc) (cdr loc) (apply #'format nil fmt args)
+                                           :code code :notes (mapcar #'list notes))))))
+
+(defun read-module-files (items &optional path
+                                  (stack (and *source-file*
+                                              (list (cons (ignore-errors (truename *source-file*))
+                                                          (sb-ext:native-namestring *source-file*))))))
+  "ITEMS are items as they were read, written in the module that PATH names
+(the names of the modules that it is in and its own, the outermost first:
+none, for the crate itself). Each `mod name;` among them, and in the modules
+that are written out among them, is given the items of its file, which are
+read in turn; and it is given the text of that file as its :SOURCE, for what
+is said of those items. STACK is the files being read, the innermost first:
+each (truename . the name it is shown by)."
+  (dolist (item items)
+    (when (eq (car item) :mod)
+      (let ((names (append path (list (getf (cdr item) :name)))))
+        (if (getf (cdr item) :file)
+            (read-module-file item names stack)
+            (read-module-files (getf (cdr item) :items) names stack))))))
+
+(defun read-module-file (item names stack)
+  "READ-MODULE-FILES, for ITEM: `mod name;`, the module that NAMES name."
+  (let ((name (getf (cdr item) :name)))
+    (cond ((attr-named (getf (cdr item) :attrs) "path")
+           (setf (getf (cdr item) :file) nil)
+           (module-file-error item nil '()
+                              "`#[path]` is not supported: the file of `mod ~A;` is looked for ~
+                               where its name says"
+                              name))
+          ((null *source-file*))        ; (FLATTEN-MODULES says what is wrong with that)
+          (t
+           (setf (getf (cdr item) :file) nil)
+           (multiple-value-bind (beside inside) (module-file-paths names)
+             (let ((beside-p (file-there-p beside))
+                   (inside-p (file-there-p inside))
+                   (beside-name (sb-ext:native-namestring beside))
+                   (inside-name (sb-ext:native-namestring inside)))
+               (cond ((and beside-p inside-p)
+                      (module-file-error
+                       item "E0761" '("help: delete or rename one of them to remove the ambiguity")
+                       "file for module `~A` found at both ~S and ~S" name beside-name inside-name))
+                     ((not (or beside-p inside-p))
+                      (module-file-error
+                       item "E0583"
+                       (list (format nil "help: to create the module `~A`, create file ~S or ~S"
+                                     name beside-name inside-name)
+                             (format nil "if there is a `mod ~A` elsewhere in the crate already, ~
+                                          import it with `use crate::...` instead"
+                                     name))
+                       "file not found for module `~A`" name))
+                     (t
+                      (let* ((file (if beside-p beside inside))
+                             (shown (if beside-p beside-name inside-name))
+                             (true (truename file))
+                             (around (member true stack :key #'car :test #'equal)))
+                        (if around
+                            ;; the files from that one in to this, and that one again
+                            (module-file-error
+                             item nil '() "circular modules: ~{~A~^ -> ~}"
+                             (append (reverse (mapcar #'cdr (ldiff stack (cdr around))))
+                                     (list shown)))
+                            (let ((text (read-file file)))
+                              (setf *module-files* (append *module-files* (list shown)))
+                              (with-source ((list text shown 0))
+                                (let ((items (parse-program text)))
+                                  (setf (getf (cdr item) :items) items)
+                                  ;; (after the rest: an item starts with its name)
+                                  (nconc item (list :source (list text shown 0)))
+                                  (read-module-files items names
+                                                     (cons (cons true shown) stack)))))))))))))))
 
 (defun compile-source (source &key repl (keep t) declare-only)
   "Parse, check and generate code for SOURCE in the crate of *CRATE-PACKAGE*.
@@ -396,6 +568,12 @@ crate knows the items' names, types and signatures; returns NIL then."
          (*drop-memo* (make-hash-table :test 'equal))
          (*new-adts* '())
          (*move-errors* (list nil))
+         (*tainted* nil)
+         (*dropped* nil)
+         (*module* nil)
+         (*block-uses* nil)
+         (*compiled-tests* '())
+         (*module-files* '())
          (*scheduled* (and *emit-registration* (scheduled-table)))
          (loose (loop for var being the hash-values of (crate-repl-vars *crate*)
                       append (type-vars-in (var-type var))))
@@ -403,47 +581,72 @@ crate knows the items' names, types and signatures; returns NIL then."
     (unwind-protect
          (multiple-value-bind (items stmts tail)
              (if repl (parse-repl-input source) (parse-program source))
+           ;; (a module in a file of its own is read with the rest)
+           (read-module-files items)
            ;; (a lifetime that had to be written and was not: rustc says so
-           ;; before it looks at anything else)
-           (keep-move-errors (written-lifetime-errors (list items stmts tail)))
-           (report-move-errors)
-           (let ((items (declare-items items)))
-             (when declare-only
-               ;; nothing is compiled: so nothing was made from a template, either
-               (mapc #'forget-instance *pending*)
-               (mapc #'forget-adt-instance *new-adts*)
+           ;; before it looks at anything else. What reading the program found
+           ;; wrong with a #[test] is said with that, or else with what is
+           ;; found from here on.)
+           (let ((unwritten (written-lifetime-errors (list items stmts tail))))
+             (when unwritten
+               (keep-move-errors unwritten)
+               (report-move-errors)))
+           (handler-case
+               (compile-parsed items stmts tail declare-only)
+             (rust-compile-error (e)
+               ;; what stopped the compiler is said with what was found wrong
+               ;; before it (unless it is only wrong because of that)
+               (let ((found (car *move-errors*)))
+                 (cond ((null found) (error e)) ; nothing was: or this is all of it, already
+                       ((consequence-p e) (report-move-errors))
+                       (t (keep-move-errors (list e))
+                          (report-move-errors)))))
+             (:no-error (result)
                (setf kept keep)
-               (return-from compile-source nil))
-             (mapc #'check-item items)
-             (multiple-value-bind (type new-vars moves)
-                 (if (or stmts tail) (check-repl stmts tail) (values nil nil nil))
-               (let ((instances (check-pending)))
-                 (report-move-errors)
-                 (multiple-value-bind (forms groups summaries) (generate-items items instances)
-                   (let ((body (and (or stmts tail) (generate-body stmts tail new-vars))))
-                     ;; writing the Lisp may be the first to ask for a `Pair<i32>`,
-                     ;; and with it for the impls a template gives that
-                     (loop while *pending*
-                           do (let ((instances (check-pending)))
-                                (report-move-errors)
-                                (multiple-value-bind (more-forms more-groups more-summaries)
-                                    (generate-items '() instances)
-                                  (setf forms (append forms more-forms)
-                                        groups (append groups more-groups)
-                                        summaries (append summaries more-summaries)))))
-                     (let ((result (make-compilation
-                                    :definitions forms :groups groups :summaries summaries
-                                    :body body
-                                    :type type
-                                    :drop (and body tail (temporary-p tail)
-                                               (drop-descriptor (ty-of tail)))
-                                    :new-vars new-vars :moves moves
-                                    :warnings (reverse *warnings*))))
-                       (setf kept keep)
-                       result)))))))
+               (when keep (sync-module-exports *crate*))
+               result)))
       (unless kept
         (mapc #'funcall *undo-log*)
         (dolist (tv loose) (setf (tv-ref tv) nil))))))
+
+(defun compile-parsed (items stmts tail declare-only)
+  "COMPILE-SOURCE, for what the source was parsed into."
+  (let ((items (declare-items items)))
+    (when declare-only
+      ;; nothing is compiled: so nothing was made from a template, either
+      (mapc #'forget-instance *pending*)
+      (mapc #'forget-adt-instance *new-adts*)
+      (report-move-errors)
+      (return-from compile-parsed nil))
+    (do-items (item items) (check-item item))
+    (multiple-value-bind (type new-vars moves)
+        (if (or stmts tail) (check-repl stmts tail) (values nil nil nil))
+      (let ((instances (check-pending)))
+        (report-move-errors)
+        ;; (nothing was said of something, and nothing else was said)
+        (when *dropped* (error *dropped*))
+        (multiple-value-bind (forms groups summaries) (generate-items items instances)
+          (let ((body (and (or stmts tail) (generate-body stmts tail new-vars))))
+            ;; writing the Lisp may be the first to ask for a `Pair<i32>`,
+            ;; and with it for the impls a template gives that
+            (loop while *pending*
+                  do (let ((instances (check-pending)))
+                       (report-move-errors)
+                       (multiple-value-bind (more-forms more-groups more-summaries)
+                           (generate-items '() instances)
+                         (setf forms (append forms more-forms)
+                               groups (append groups more-groups)
+                               summaries (append summaries more-summaries)))))
+            (make-compilation
+             :definitions forms :groups groups :summaries summaries
+             :body body
+             :type type
+             :drop (and body tail (temporary-p tail)
+                        (drop-descriptor (ty-of tail)))
+             :new-vars new-vars :moves moves
+             :public (public-symbols *crate*)
+             :tests (reverse *compiled-tests*)
+             :warnings (reverse *warnings*))))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Evaluating what was generated
@@ -531,11 +734,14 @@ was for, and it is dropped."
   (dolist (warning (c-warnings compilation))
     (format stream "~&~A~%" warning)))
 
-(defun process (source &key repl (package *crate-package*) name (line 1) (runner #'funcall))
-  "Compile SOURCE, define its items and run its statements.
-Returns (values value compilation)."
+(defun process (source &key repl (package *crate-package*) name file (line 1) (runner #'funcall))
+  "Compile SOURCE, define its items and run its statements. FILE is the file
+that it was read from, if it was read from one: the modules that it says are
+in files of their own are looked for beside that. Returns (values value
+compilation)."
   (let* ((*crate-package* (crate-package (crate-for package)))
          (*source-name* name)
+         (*source-file* file)
          (*line-offset* (1- line))
          (compilation (compile-source source :repl repl)))
     (report-warnings compilation)
@@ -563,7 +769,7 @@ expression and, as a second value, its Rust type as a string."
   "Compile and load the Rust source file FILE into PACKAGE. Returns the Lisp
 names it defined."
   (multiple-value-bind (value compilation)
-      (process (read-file file) :package package :name (namestring file))
+      (process (read-file file) :package package :name (namestring file) :file file)
     (declare (ignore value))
     (remove-duplicates (mapcar #'car (c-groups compilation)) :from-end t)))
 
@@ -590,13 +796,31 @@ names it defined."
   (load file :package package)
   (call-main package))
 
-(defun expand (source &key (package *crate-package*) (stream *standard-output*))
-  "Print the Lisp code that the Rust SOURCE compiles to. Nothing is defined."
+(defun test (file &key (package *crate-package*) filters exact ignored include-ignored
+                       (stream *standard-output*))
+  "Compile and load the Rust source file FILE as `rustc --test` compiles it,
+with `test` set for #[cfg] and its #[test] functions kept, and run those
+tests: see RUN-TESTS, which the other arguments are for, and whose values
+these are. The program's `main` is not called."
+  (let ((compilation (let ((*cfg* (adjoin "test" *cfg* :test #'equal)))
+                       (nth-value 1 (process (read-file file) :package package
+                                                               :name (namestring file) :file file)))))
+    (run-tests :package package :names (c-tests compilation)
+               :filters filters :exact exact :ignored ignored :include-ignored include-ignored
+               :stream stream)))
+
+(defun expand (source &key (package *crate-package*) (stream *standard-output*) file)
+  "Print the Lisp code that the Rust SOURCE compiles to. Nothing is defined.
+FILE is the file that SOURCE was read from, if it was read from one: see
+PROCESS."
   (let* ((*crate-package* (crate-package (crate-for package)))
          (*source-name* nil)
+         (*source-file* file)
          (*line-offset* 0)
          (compilation (compile-source source :repl t :keep nil))
-         (forms (append (c-definitions compilation) (c-body compilation))))
+         (forms (append (c-definitions compilation) (c-body compilation)))
+         ;; (nothing was defined, so nothing is exported: but it would be)
+         (*shown-public* (c-public compilation)))
     (dolist (form forms)
       (print-lisp form stream))
     ;; something generic that nothing uses yet has no Lisp to show

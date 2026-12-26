@@ -127,26 +127,54 @@ second value if NAME is such a path at all:
                       (setf known t))))))))))
     (values (nreverse found) known)))
 
-(defun generic-item-sigs (name)
-  "If NAME is something generic, the functions made from it so far, a list of
-FSIGs, and true as a second value. Generic here is a function or method with
-type parameters, or a method of an `impl<T>`: whatever is a Lisp function for
-each set of types it is used with."
-  (let* ((crate (crate-for *crate-package*))
-         (parts (split-path name))
-         (found (if (cdr parts)
-                    (let ((adt (gethash (first parts) (crate-types crate))))
-                      (and adt (null (cddr parts)) (gethash (second parts) (adt-methods adt))))
-                    (gethash name (crate-fns crate)))))
-    (if (or (gfn-p found) (consp found))
-        (values (instance-sigs (if (listp found) found (list found))) t)
-        (multiple-value-bind (entries known) (impl-method-entries name crate)
-          (values (instance-sigs entries) known)))))
+(defun typed-module (typed)
+  "TYPED, a path as someone typed it at the prompt, without the modules that
+it starts with. => the rest of it, and the MODULE that they name: the crate
+itself, for a path that starts with none. Anyone may look into any module
+from here, whatever is `pub`."
+  (let* ((*crate* (crate-for *crate-package*))
+         (module (root-module))
+         (parts (split-path typed)))
+    (when (and (cdr parts) (string= (first parts) "crate")) (pop parts))
+    (loop while (cdr parts)
+          do (let ((binding (gethash (cons :type (first parts)) (module-items module))))
+               (unless (and binding (eq (binding-kind binding) :module)) (return))
+               (setf module (binding-key binding))
+               (pop parts)))
+    (values (format nil "~{~A~^::~}" parts) module)))
 
-(defun generic-struct (name)
-  "The generic struct or enum called NAME, if there is one."
-  (let ((adt (gethash name (crate-types (crate-for *crate-package*)))))
-    (and adt (adt-params adt) adt)))
+(defmacro with-typed-path ((name typed) &body body)
+  "Run BODY where TYPED, a path typed at the prompt, says: in the module that
+it starts with, with NAME bound to the rest of it. What a name means there is
+what it means to code written there: see OWN-TYPE and its like."
+  (let ((module (gensym "MODULE")))
+    `(multiple-value-bind (,name ,module) (typed-module ,typed)
+       (let ((*crate* (crate-for *crate-package*))
+             (*module* ,module)
+             (*block-uses* '()))
+         ,@body))))
+
+(defun generic-item-sigs (typed)
+  "If TYPED names something generic, the functions made from it so far, a list
+of FSIGs, and true as a second value. Generic here is a function or method
+with type parameters, or a method of an `impl<T>`: whatever is a Lisp function
+for each set of types it is used with."
+  (with-typed-path (name typed)
+    (let* ((parts (split-path name))
+           (found (if (cdr parts)
+                      (let ((adt (own-type (first parts))))
+                        (and adt (null (cddr parts)) (gethash (second parts) (adt-methods adt))))
+                      (own-fn name))))
+      (if (or (gfn-p found) (consp found))
+          (values (instance-sigs (if (listp found) found (list found))) t)
+          (multiple-value-bind (entries known) (impl-method-entries name *crate*)
+            (values (instance-sigs entries) known))))))
+
+(defun generic-struct (typed)
+  "The generic struct or enum that TYPED names, if it names one."
+  (with-typed-path (name typed)
+    (let ((adt (and (null (cdr (split-path name))) (own-type name))))
+      (and adt (adt-params adt) adt))))
 
 (defun generic-struct-code (name)
   "The Lisp that the structs or enums made from the generic definition NAME
@@ -168,55 +196,57 @@ something generic that nothing has been made from. NIL if it is not that."
              (format nil "`~A` is generic, and nothing has used it yet: there is a Lisp function ~
                           for each set of types it is used with." name))))))
 
-(defun lookup-item (name &key make)
-  "The Lisp symbol behind the Rust name NAME: \"add\", \"Point\", \"Point::new\",
-\"MAX\", \"Shape::area\", \"<Circle as Shape>::area\" or \"tally::<i32>\". A Lisp
-name will do as well. For one method of a generic function, the second value
-is its class. `tally::<char>` may name a function that is not there yet,
-nothing having used `tally` with a `char`: that is NIL, unless MAKE is true,
-when naming it is taken as using it."
-  (let* ((crate (crate-for *crate-package*))
-         (parts (split-path name)))
-    (flet ((path-item ()
-             ;; ask the compiler: it knows about traits and their impls
-             (multiple-value-bind (sym class unmade) (resolve-path name)
-               (when (and sym unmade)
-                 (setf sym nil)
-                 (when make
-                   (multiple-value-bind (value compilation) (process name :repl t)
-                     (declare (ignore value))
-                     (let ((*package* *crate-package*))
-                       (format t "~{; ~A~%~}" (c-summaries compilation))))
-                   (multiple-value-setq (sym class) (resolve-path name))))
-               (values sym class)))
-           (lisp-name ()
-             (let ((sym (find-symbol (string-upcase name) (crate-package crate))))
-               (and sym (or (fboundp sym) (get sym 'lisp-code)) sym))))
-      (cond ((find #\< name)
-             (or (lisp-name)            ; tally<i32>
-                 (path-item)))
-            ((cdr parts)
-             (let* ((adt (gethash (first parts) (crate-types crate)))
-                    (trait (gethash (first parts) (crate-traits crate)))
-                    (sig (and adt (gethash (second parts) (adt-methods adt))))
-                    (const (and adt (gethash (second parts) (adt-consts adt))))
-                    (tm (and trait (gethash (second parts) (trait-methods trait)))))
-               (cond ((fsig-p sig) (fsig-sym sig))
-                     (sig (only-instance (if (listp sig) sig (list sig))))
-                     (const (gvar-sym const))
-                     ((and tm (tmethod-sym tm)))
-                     (t (path-item)))))
-            (t
-             (let ((sig (gethash name (crate-fns crate)))
-                   (adt (gethash name (crate-types crate)))
-                   (trait (gethash name (crate-traits crate)))
-                   (global (gethash name (crate-globals crate))))
-               (cond ((fsig-p sig) (fsig-sym sig))
-                     (sig (only-instance (list sig)))
-                     (adt (adt-sym adt))
-                     (trait (trait-sym trait))
-                     (global (gvar-sym global))
-                     (t (lisp-name)))))))))
+(defun lookup-item (typed &key make)
+  "The Lisp symbol behind the Rust name TYPED: \"add\", \"Point\", \"Point::new\",
+\"MAX\", \"Shape::area\", \"<Circle as Shape>::area\" or \"tally::<i32>\", and
+any of those after the modules it is in: \"ferry::hold::stow\". A Lisp name
+will do as well. For one method of a generic function, the second value is
+its class. `tally::<char>` may name a function that is not there yet, nothing
+having used `tally` with a `char`: that is NIL, unless MAKE is true, when
+naming it is taken as using it."
+  (with-typed-path (name typed)
+    (let ((parts (split-path name)))
+      (flet ((path-item ()
+               ;; ask the compiler: it knows about traits and their impls
+               (multiple-value-bind (sym class unmade) (resolve-path name)
+                 (when (and sym unmade)
+                   (setf sym nil)
+                   (when make
+                     ;; (as it was typed: it is compiled as what the prompt was given)
+                     (multiple-value-bind (value compilation) (process typed :repl t)
+                       (declare (ignore value))
+                       (let ((*package* *crate-package*))
+                         (format t "~{; ~A~%~}" (c-summaries compilation))))
+                     (multiple-value-setq (sym class) (resolve-path name))))
+                 (values sym class)))
+             (lisp-name ()
+               (let ((sym (find-symbol (string-upcase name) (here-package))))
+                 (and sym (or (fboundp sym) (get sym 'lisp-code)) sym))))
+        (cond ((find #\< name)
+               (or (lisp-name)          ; tally<i32>
+                   (path-item)))
+              ((cdr parts)
+               (let* ((adt (own-type (first parts)))
+                      (trait (own-trait (first parts)))
+                      (sig (and adt (gethash (second parts) (adt-methods adt))))
+                      (const (and adt (gethash (second parts) (adt-consts adt))))
+                      (tm (and trait (gethash (second parts) (trait-methods trait)))))
+                 (cond ((fsig-p sig) (fsig-sym sig))
+                       (sig (only-instance (if (listp sig) sig (list sig))))
+                       (const (gvar-sym const))
+                       ((and tm (tmethod-sym tm)))
+                       (t (path-item)))))
+              (t
+               (let ((sig (own-fn name))
+                     (adt (own-type name))
+                     (trait (own-trait name))
+                     (global (own-global name)))
+                 (cond ((fsig-p sig) (fsig-sym sig))
+                       (sig (only-instance (list sig)))
+                       (adt (adt-sym adt))
+                       (trait (trait-sym trait))
+                       (global (gvar-sym global))
+                       (t (lisp-name))))))))))
 
 (defun name-like-p (text)
   "Could TEXT be the name of something, rather than code? `add`, `Point::new`,
@@ -282,6 +312,10 @@ printed with its type. Everything you define is an ordinary Lisp function.
   :time <expr>        run an expression and report time and allocation
   :trace <name>       trace calls to a function;  :untrace [<name>]  stops
   :load <file>        compile and load a .rs file
+  :test [<file>] [<name>...]
+                      run the #[test] functions: of a .rs file, which is
+                      compiled with them first, or else those defined so
+                      far; with names, the ones that have one in theirs
   :env                what is defined
   :checks on|off      integer overflow checks (on: panic; off: wrap, like --release)
   :lisp <form>        evaluate a Lisp form in this crate's package
@@ -416,11 +450,23 @@ impls of every crate.)"
         (format t "~A : ~A~%" (debug-string value type) (type-string type))))))
 
 (defun repl-evaluate (source &key (runner #'funcall))
-  (multiple-value-bind (value compilation) (process source :repl t :runner runner)
+  (multiple-value-bind (value compilation)
+      ;; (what is typed here is wanted, a #[test] too)
+      (let ((*cfg* (adjoin "test" *cfg* :test #'equal)))
+        (process source :repl t :runner runner))
     (let ((*package* *crate-package*))
       (dolist (summary (c-summaries compilation))
         (format t "; ~A~%" summary)))
     (print-result value compilation)))
+
+(defun split-sequence-on-spaces (text)
+  "The words of TEXT: what stands between its spaces."
+  (loop with start = 0
+        for end = (position #\Space text :start start)
+        for word = (subseq text start end)
+        unless (string= word "") collect word
+        while end
+        do (setf start (1+ end))))
 
 (defun repl-command (line)
   "Run the command on LINE. Returns :QUIT when it is time to leave."
@@ -469,6 +515,13 @@ impls of every crate.)"
       ("load"
        (let ((names (load (string-trim "\"" arg))))
          (format t "; loaded ~A: ~D definition~:P~%" arg (length names)))
+       nil)
+      ("test"
+       (let* ((words (split-sequence-on-spaces arg))
+              (file (and words (string-trim "\"" (first words)))))
+         (if (and file (> (length file) 3) (string-equal ".rs" file :start2 (- (length file) 3)))
+             (test file :filters (rest words))
+             (run-tests :filters words)))
        nil)
       ("env" (print-environment) nil)
       ("checks"

@@ -10,6 +10,7 @@
 ;;   C-c C-c   compile the item around the cursor (fn, struct, impl...)
 ;;   C-c C-k   compile the whole buffer
 ;;   C-c C-r   call `main'
+;;   C-c M-t   compile the buffer with its #[test] functions, and run them
 ;;   C-c C-e   evaluate Rust: the region, or an expression you type
 ;;   C-c RET   show the Lisp that the item around the cursor compiles to
 ;;   C-c M-d   disassemble the function around the cursor
@@ -149,6 +150,10 @@ and SLIME's Lisp side.  For the first run of bin/clrust-emacs."
 (defun clrust--name ()
   (if buffer-file-name (file-name-nondirectory buffer-file-name) (buffer-name)))
 
+(defun clrust--file ()
+  "The file of this buffer, for the Lisp to look beside: `mod name;' is there."
+  (and buffer-file-name (expand-file-name buffer-file-name)))
+
 (defun clrust--show-error (buffer message line column)
   "Show the compile error MESSAGE, and put BUFFER's cursor on LINE, COLUMN."
   (when (and line (buffer-live-p buffer))
@@ -223,7 +228,8 @@ It takes effect at once, in the running Lisp: callers of a function pick
 up its new definition.  A loose statement or expression is run instead."
   (interactive)
   (clrust--call `(clrust::emacs-eval-at ,(clrust--source) ,(clrust--offset)
-                                        :name ,(clrust--name) :package ,clrust-package)
+                                        :name ,(clrust--name) :file ,(clrust--file)
+                                        :package ,clrust-package)
                 (lambda (text &optional start end)
                   (clrust--flash start end)
                   (clrust--show text))))
@@ -232,7 +238,8 @@ up its new definition.  A loose statement or expression is run instead."
   "Compile everything in this buffer."
   (interactive)
   (clrust--call `(clrust::emacs-load ,(clrust--source)
-                                     :name ,(clrust--name) :package ,clrust-package)
+                                     :name ,(clrust--name) :file ,(clrust--file)
+                                     :package ,clrust-package)
                 (lambda (text &optional has-main)
                   (message "%s%s" text
                            (if has-main
@@ -244,6 +251,19 @@ up its new definition.  A loose statement or expression is run instead."
   "Call the Rust `main'.  What it prints goes to the Lisp REPL."
   (interactive)
   (clrust--call `(clrust::emacs-run-main :package ,clrust-package) #'clrust--show))
+
+(defun clrust-test-buffer ()
+  "Compile this buffer as it is built for testing, and run its tests.
+The functions marked #[test] are compiled only for this, and so is what
+stands under #[cfg(test)].  What came of each is shown as `cargo test'
+shows it; `main' is not called."
+  (interactive)
+  (clrust--call `(clrust::emacs-test ,(clrust--source)
+                                     :name ,(clrust--name) :file ,(clrust--file)
+                                     :package ,clrust-package)
+                (lambda (summary report)
+                  (clrust--popup "*clrust tests*" report #'clrust-text-view-mode)
+                  (message "%s" summary))))
 
 (defun clrust-eval (rust &optional line)
   "Evaluate the string RUST: statements, with an expression last if you like.
@@ -348,6 +368,7 @@ with: if there are several, this asks which."
     (define-key map (kbd "C-c C-k") #'clrust-compile-buffer)
     (define-key map (kbd "C-c C-l") #'clrust-compile-buffer)
     (define-key map (kbd "C-c C-r") #'clrust-run-main)
+    (define-key map (kbd "C-c M-t") #'clrust-test-buffer)
     (define-key map (kbd "C-c C-e") #'clrust-eval)
     (define-key map (kbd "C-c C-m") #'clrust-expand)
     (define-key map (kbd "C-c M-d") #'clrust-disassemble)

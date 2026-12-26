@@ -35,14 +35,21 @@
 (defun std-trait (name) (gethash name (crate-traits *std-crate*)))
 
 (defun find-trait (name)
-  (or (gethash name (crate-traits *crate*)) (std-trait name)))
+  "The trait that NAME means here: one of the crate's own, or else the
+standard library's of that name."
+  (or (own-trait name) (std-trait name)))
 
 (defmacro with-trait-scope ((trait) &body body)
   "Run BODY where a name means what it means where TRAIT is declared. In a
 trait of the standard library, `Result` is the standard library's, whatever
-the crate being compiled calls `Result`."
-  `(let ((*crate* (if (trait-std ,trait) *std-crate* *crate*)))
-     ,@body))
+the crate being compiled calls `Result`; and in a trait of a module, a name
+is what it is in that module."
+  (let ((tr (gensym "TRAIT")))
+    `(let* ((,tr ,trait)
+            (*crate* (if (trait-std ,tr) *std-crate* *crate*))
+            (*module* (getf (cdr (trait-item ,tr)) :module))
+            (*block-uses* (getf (cdr (trait-item ,tr)) :frames)))
+       ,@body)))
 
 (defun trait-named (syn)
   "The trait that the path SYN names: `Shape`, `fmt::Display`, `Mul<f64>`.
@@ -52,10 +59,8 @@ has given the same name to."
     (rust-error syn "expected the name of a trait here"))
   (let* ((segs (second syn))
          (name (car (last segs))))
-    (or (and (cdr segs)
-             (member (first segs) '("std" "core") :test #'string=)
-             (std-trait name))
-        (find-trait name)
+    (or (own-trait-at segs)
+        (std-trait name)
         (rust-error syn "cannot find trait `~A` in this scope" name))))
 
 (defun all-traits ()
@@ -112,6 +117,9 @@ default method compiled for three impls is three trees."
           (when found (setf (gethash copy *lifetimes*) lifetimes)))
         (multiple-value-bind (home found) (gethash node *item-home*)
           (when found (setf (gethash copy *item-home*) home)))
+        ;; the statements of a block with a `use` in it
+        (multiple-value-bind (frame found) (gethash node *block-frames*)
+          (when found (setf (gethash copy *block-frames*) frame)))
         copy)
       node))
 
@@ -148,25 +156,26 @@ function for each set of types it is used with, as for any generic function."
 (defun declare-trait-shell (item)
   "Phase 1: make the trait's name known."
   (let* ((plist (cdr item))
-         (name (getf plist :name))
-         (sym (claim (global-symbol (lisp-name name)) :type name item))
-         (old (gethash name (crate-traits *crate*)))
+         (key (getf plist :name))       ; see modules.lisp
+         (name (shown-name key))
+         (sym (claim (global-symbol (lisp-name name)) :type key item))
+         (old (gethash key (crate-traits *crate*)))
          (trait (make-trait :name name :sym sym :params (getf plist :params)
                             :supers (getf plist :supers) :item item
                             :std (eq *crate* *std-crate*))))
     ;; an earlier compilation made this the name of a struct or an enum
-    (let ((adt (gethash name (crate-types *crate*))))
+    (let ((adt (gethash key (crate-types *crate*))))
       (when adt
         (rust-warn item "`~A` was ~:[an enum~;a struct~], and is now a trait; what was compiled ~
                          with the ~:*~:[enum~;struct~] keeps using it until it is compiled again"
                    name (eq (adt-kind adt) :struct))
-        (unset-table (crate-types *crate*) name)))
+        (unset-table (crate-types *crate*) key)))
     (let ((previous (get sym 'trait)))
       (push (lambda () (setf (get sym 'trait) previous)) *undo-log*))
     (setf (get sym 'trait) trait
           (info item :trait) trait
           (info item :old) old)
-    (set-table (crate-traits *crate*) name trait)))
+    (set-table (crate-traits *crate*) key trait)))
 
 (defun declare-trait-members (item)
   "Phase 2: the trait's methods, constants and associated types."
@@ -420,12 +429,12 @@ here (the item then says which template it comes from)."
                       (format nil "~A<~{~A~^*~}>" head (mapcar #'type-key-name parts))))
                (case (car ty)
                  (:adt (if (cddr ty)   ; PAIR<I32*STRING>
-                           (apply #'of (symbol-name (second ty)) (cddr ty))
-                           (symbol-name (second ty))))
+                           (apply #'of (symbol-key-name (second ty)) (cddr ty))
+                           (symbol-key-name (second ty))))
                  (:fn (format nil "FN<~{~A~^*~}>~@[->~A~]" (mapcar #'type-key-name (second ty))
                               (and (not (eq (prune (third ty)) :unit)) (type-key-name (third ty)))))
                  (:iter (of "ITER" (second ty)))
-                 (:dyn (format nil "DYN<~{~A~^+~}>" (mapcar #'symbol-name (second ty))))
+                 (:dyn (format nil "DYN<~{~A~^+~}>" (mapcar #'symbol-key-name (second ty))))
                  (:vec (of "VEC" (second ty)))
                  (:option (of "OPTION" (second ty)))
                  (:slice (of "SLICE" (second ty)))
@@ -436,11 +445,19 @@ here (the item then says which template it comes from)."
                  (:ref (format nil "&~A" (type-key-name (third ty))))
                  (t (string-upcase (remove #\Space (type-string ty))))))))))
 
+(defun type-own-name (ty)
+  "TYPE-KEY-NAME for a name in the package that the struct or enum TY is in
+itself: the module that it is in goes without saying there."
+  (let ((ty (prune ty)))
+    (if (and (consp ty) (eq (car ty) :adt))
+        (format nil "~A~@[<~{~A~^*~}>~]" (symbol-name (second ty)) (mapcar #'type-key-name (cddr ty)))
+        (type-key-name ty))))
+
 (defun impl-name-prefix (impl)
   "CIRCLE.SHAPE, V2.MUL<F64>: what the functions of an impl are named after."
   (format nil "~A.~A~@[<~{~A~^*~}>~]"
           (type-key-name (timpl-self-type impl))
-          (lisp-name (trait-name (timpl-trait impl)))
+          (symbol-key-name (trait-sym (timpl-trait impl)))
           (and (plusp (timpl-explicit-args impl))
                (mapcar #'type-key-name (subseq (timpl-args impl) 0 (timpl-explicit-args impl))))))
 
@@ -625,7 +642,7 @@ EXPLICIT-WORK does."
 (defun finish-traits (items)
   "The last declaration phase: every impl gets the defaults it did not
 replace, and each item learns what there is to compile for it."
-  (dolist (item items)
+  (do-items (item items)
     (case (car item)
       (:impl
        (let ((impl (info item :impl)))
@@ -636,7 +653,9 @@ replace, and each item learns what there is to compile for it."
        (let ((trait (info item :trait)) (work '()))
          (dolist (impl (trait-impls trait))
            (unless (member (timpl-item impl) items)
-             (setf work (append work (impl-work impl nil)))))
+             (setf work (append work (if (timpl-item impl)
+                                         (with-item-scope ((timpl-item impl)) (impl-work impl nil))
+                                         (impl-work impl nil))))))
          (setf (info item :work) work))))))
 
 (defun impl-work (impl item)

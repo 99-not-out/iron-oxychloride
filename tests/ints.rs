@@ -88,4 +88,11 @@ fn main() {
     println!("{} {}", u32::from_str_radix("ff", 16).unwrap(), i64::from_str_radix("-1010", 2).unwrap());
     println!("{} {} {}", 10i32.is_positive(), 0i32.is_negative(), 16u32.is_power_of_two());
     println!("{} {}", 1_000_000i32.to_string().len(), (1u64 << 40).to_string());
+
+    // an integer from a narrower one, and from a bool
+    let lamps = [true, false, true, true];
+    let lit: usize = lamps.iter().map(|&on| usize::from(on)).sum();
+    let wide: Vec<u64> = [3u8, 250].iter().map(|&small| u64::from(small)).collect();
+    let widened: Vec<i64> = vec![-4i32, 9].into_iter().map(i64::from).collect();
+    println!("{lit} {} {} {wide:?} {widened:?}", u8::from(lit > 2), i32::from(false) - 1);
 }

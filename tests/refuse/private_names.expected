@@ -1,0 +1,25 @@
+E0603 99:24 function `oil` is private
+E0603 107:13 function `oil` is private
+E0603 111:13 module `loft` is private
+E0603 115:13 constant `PEAL` is private
+E0603 119:13 static `CRACKED` is private
+E0603 122:33 type alias `Tally` is private
+E0603 127:22 function `roster` is private
+E0603 131:22 function `rota` is private
+E0603 135:22 function `tally` is private
+E0603 139:27 unit struct `Louvre` is private
+E0603 142:53 struct `Shutter` is private
+E0603 145:34 enum `Rank` is private
+E0603 148:49 trait `Quiet` is private
+E0603 151:13 tuple struct constructor `Rope` is private
+E0603 155:17 tuple struct constructor `Rope` is private
+E0624 160:20 associated function `forge` is private
+E0624 164:20 associated constant `HEAVIEST` is private
+E0624 168:11 method `crack` is private
+E0624 172:11 method `tune` is private
+E0616 176:11 field `weight` of struct `Tenor` is private
+E0616 180:11 field `weight` of struct `Tenor` is private
+E0616 184:10 field `0` of struct `Rope` is private
+E0603 187:13 module `loft` is private
+E0603 188:13 function `oil` is private
+E0603 189:29 function `hidden` is private

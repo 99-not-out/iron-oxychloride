@@ -9,3 +9,4 @@
 2026-12-25	313adf3	229	258	A program that does not print in one order counts, and is compared in any order: one that goes over a HashMap, and four that start threads, which are not there yet
 2026-12-25	313adf3+	233	258	Threads as Lisp threads: spawn, scope and join, Arc, Mutex, RwLock, Condvar, Barrier, channels and atomics; what a thread may not be given is refused as rustc refuses it
 2026-12-25	4d6d522+	237	257	std::process: Command, Stdio and Child, with pipes that are Lisp streams; iterators taken from the back; OnceLock, LazyLock and thread_local!. A program that prints where it is itself no longer counts
+2026-12-26	4d6d522+	246	257	Modules, each a Lisp package: mod, use, pub and its kinds, a module in a file of its own; privacy and unresolved names refused as rustc refuses them; #[test] functions, and clrust test to run them

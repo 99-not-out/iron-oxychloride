@@ -929,8 +929,8 @@ fn temp() -> String { std::env::temp_dir().display().to_string() }
               t)))
 (check "a type error is a compile error, with rustc's wording"
        (compile-error "let x: i32 = \"hello\";") "error: mismatched types: expected `i32`, found `&str`")
-(check "an unknown name" (compile-error "fn f() -> i32 { nope }")
-       "error: cannot find value `nope` in this scope")
+(check "an unknown name, with rustc's code for it" (compile-error "fn f() -> i32 { nope }")
+       "error[E0425]: cannot find value `nope` in this scope")
 (check "mutating without mut"
        (and (search "not declared as mutable" (compile-error "let v = vec![1]; v.push(2);")) t))
 (check "a failed compile defines nothing"
@@ -2053,6 +2053,556 @@ fn overheard(word: &str) -> String {
                       (setf heard (overheard "below")))))
          (list said heard))
        (list "" (format nil "below~%")))
+
+;;; ------------------------------------------------------------------
+;;; A module is a package, and what is `pub` in it is what the package exports
+
+(defun stamp (tons) (* tons 100))
+
+(rust:rust "
+mod quarry {
+    pub const DEPTH: u32 = 40;
+    pub static SEAMS: [&str; 2] = [\"slate\", \"flint\"];
+
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct Block { pub tons: u32, seam: u8 }
+
+    impl Block {
+        pub const LIMIT: u32 = 12;
+        pub fn cut(tons: u32) -> Block { Block { tons, seam: 1 } }
+        pub fn heft(&self) -> u32 { self.tons * seam_worth(self.seam) }
+        fn halved(&self) -> u32 { self.tons / 2 }
+    }
+
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct Wedge(pub u32);
+
+    #[derive(Debug, PartialEq)]
+    pub enum Finish { Rough, Dressed(u8) }
+
+    pub trait Haul { fn burden(&self) -> u32; }
+    impl Haul for Block { fn burden(&self) -> u32 { self.tons + 1 } }
+
+    fn seam_worth(seam: u8) -> u32 { seam as u32 + 2 }
+    pub fn dress(block: &Block) -> Finish {
+        if block.halved() > 2 { Finish::Dressed(block.seam) } else { Finish::Rough }
+    }
+
+    pub mod cart {
+        extern \"Lisp\" { fn stamp(tons: u32) -> u32; }
+        pub fn loads(tons: u32) -> u32 { tons / super::DEPTH + 1 }
+        pub(crate) fn axles() -> u32 { 2 }
+        pub fn docket(tons: u32) -> u32 {
+            let sealed: u32 = lisp!(\"(stamp tons)\");
+            sealed + stamp(1)
+        }
+    }
+}
+
+mod yard {
+    pub use crate::quarry::cart::loads;
+    pub use crate::quarry::Block;
+    pub use crate::quarry::dress as finish;
+    pub fn stack(blocks: &[Block]) -> u32 { blocks.iter().map(|block| block.tons).sum() }
+}
+
+mod depot {
+    pub use crate::quarry::cart::*;
+    use crate::quarry::Wedge;
+    pub fn chock(wedge: &Wedge) -> u32 { wedge.0 + loads(1) }
+}
+
+fn tally() -> u32 {
+    quarry::cart::loads(90) + yard::stack(&[quarry::Block::cut(5)]) + quarry::cart::axles()
+}
+")
+
+(defun in-module (text)
+  "What TEXT reads as here: a name with a module's package in front of it.
+:UNREADABLE if that package has no such name to give."
+  (handler-case (read-from-string text)
+    (error () :unreadable)))
+
+(defun exports (package-name)
+  "The names that the package called PACKAGE-NAME exports, in order."
+  (let ((package (find-package package-name)) (names '()))
+    (when package
+      (do-external-symbols (sym package) (push (symbol-name sym) names)))
+    (sort names #'string<)))
+
+(check "a module is a package, named after the crate's package and its own path"
+       (mapcar (lambda (name) (and (find-package name) t))
+               '("CLRUST-INTEROP-TEST.QUARRY" "CLRUST-INTEROP-TEST.QUARRY.CART"
+                 "CLRUST-INTEROP-TEST.YARD"))
+       '(t t t))
+(check "in the crate's package, a module is known by its path alone"
+       (list (package-name (symbol-package (in-module "quarry:dress")))
+             (package-name (symbol-package (in-module "quarry.cart:loads"))))
+       '("CLRUST-INTEROP-TEST.QUARRY" "CLRUST-INTEROP-TEST.QUARRY.CART"))
+(check "and so are the crate's other modules, in a module's package"
+       (let ((*package* (find-package "CLRUST-INTEROP-TEST.YARD")))
+         (package-name (symbol-package (in-module "quarry.cart:loads"))))
+       "CLRUST-INTEROP-TEST.QUARRY.CART")
+(check "what is `pub` is what the package exports: with a struct, the fields that are"
+       (exports "CLRUST-INTEROP-TEST.QUARRY")
+       '("*SEAMS*" "+BLOCK.LIMIT+" "+DEPTH+" "BLOCK" "BLOCK-P" "BLOCK-TONS" "BLOCK.CUT" "BLOCK.HEFT"
+         "DRESS" "FINISH" "FINISH-DRESSED" "FINISH-DRESSED-0" "HAUL" "HAUL.BURDEN"
+         "MAKE-FINISH-DRESSED" "MAKE-WEDGE" "WEDGE" "WEDGE-0" "WEDGE-P"))
+(check "`pub(crate)` is not for another crate, nor for another package"
+       (exports "CLRUST-INTEROP-TEST.QUARRY.CART")
+       '("DOCKET" "LOADS"))
+(check "`pub use` hands on the symbols themselves: of a struct, all that its own package exports"
+       (list (exports "CLRUST-INTEROP-TEST.YARD")
+             (eq (in-module "yard:loads") (in-module "quarry.cart:loads"))
+             (eq (in-module "yard:block") (in-module "quarry:block"))
+             (funcall (in-module "yard:block-tons") (funcall (in-module "yard:block.cut") 6)))
+       '(("+BLOCK.LIMIT+" "BLOCK" "BLOCK-P" "BLOCK-TONS" "BLOCK.CUT" "BLOCK.HEFT" "LOADS" "STACK")
+         t t 6))
+(check "`pub use path::*` hands on whatever is `pub` there"
+       (list (exports "CLRUST-INTEROP-TEST.DEPOT")
+             (funcall (in-module "depot:chock") (funcall (in-module "quarry:make-wedge") 4)))
+       '(("CHOCK" "DOCKET" "LOADS") 5))
+(check "a module's functions, called by the names it exports"
+       (let ((block (funcall (in-module "quarry:block.cut") 4)))
+         (list (funcall (in-module "quarry:block.heft") block)
+               (funcall (in-module "quarry:block-tons") block)
+               (funcall (in-module "quarry.cart:loads") 90)
+               (funcall (in-module "quarry:haul.burden") block)
+               (symbol-value (in-module "quarry:+depth+"))
+               (funcall (in-module "yard:stack") (vector block block))))
+       '(12 4 3 5 40 8))
+(check "what is not `pub` is there for Lisp all the same, behind two colons"
+       (list (in-module "quarry:seam-worth")
+             (funcall (in-module "quarry::seam-worth") 1)
+             (in-module "quarry:block.halved")
+             (in-module "quarry.cart:axles"))
+       '(:unreadable 3 :unreadable :unreadable))
+(check "a struct with a field that is not `pub` is not for others to make"
+       (list (in-module "quarry:make-block")
+             (in-module "quarry:block-seam")
+             (funcall (in-module "quarry:wedge-0") (funcall (in-module "quarry:make-wedge") 7)))
+       '(:unreadable :unreadable 7))
+(check "the crate itself is in the package it always was, which exports nothing for that"
+       (list (tally) (exports "CLRUST-INTEROP-TEST"))
+       '(10 ()))
+(check "`lisp!` and `extern \"Lisp\"` in a module are read in the crate's package"
+       (funcall (in-module "quarry.cart:docket") 3)
+       400)
+(check "an expansion says which package each name is in, and whether it is exported"
+       (let* ((rust:*crate-package* (find-package :clrust-interop-test))
+              (text (with-output-to-string (out)
+                      (rust:expand "fn weighed() -> u32 { quarry::Block::cut(3).heft() + quarry::cart::axles() }"
+                                   :stream out))))
+         (list (and (search "(quarry:block.heft (quarry:block.cut 3))" text) t)
+               (and (search "(quarry.cart::axles)" text) t)))
+       '(t t))
+(check "a private name is refused as rustc refuses it"
+       (list (compile-error "fn peek() -> u32 { quarry::seam_worth(1) }")
+             (compile-error "fn peek() -> u32 { quarry::Block::cut(1).halved() }")
+             (compile-error "fn peek() -> u8 { quarry::Block::cut(1).seam }"))
+       '("error[E0603]: function `seam_worth` is private"
+         "error[E0624]: method `halved` is private"
+         "error[E0616]: field `seam` of struct `Block` is private"))
+(check "who may make a struct is asked last, and not of a program that is wrong some other way"
+       (let ((source "mod crypt { pub struct Urn { ashes: u8 } }
+                      fn fill() -> crypt::Urn { crypt::Urn { ashes: 1 } }"))
+         (list (compile-error source)
+               (compile-error (concatenate 'string source " fn weigh() -> u32 { \"heavy\" }"))))
+       '("error[E0451]: field `ashes` of struct `Urn` is private"
+         "error: mismatched types: expected `u32`, found `&str`"))
+
+;;; What a module has can be defined again, a piece at a time, as anything can.
+(rust:rust "
+mod quarry {
+    fn dress(block: &Block) -> Finish { Finish::Rough }
+    pub fn seam_worth(seam: u8) -> u32 { seam as u32 + 5 }
+}")
+(check "what stops being `pub` stops being exported, and the other way about"
+       (list (in-module "quarry:dress")
+             (funcall (in-module "quarry:seam-worth") 1)
+             (funcall (in-module "quarry:block.heft") (funcall (in-module "quarry:block.cut") 4)))
+       '(:unreadable 6 24))
+
+;;; Two modules may each have a type of one name: they are two Lisp types.
+(rust:rust "
+trait Swing { fn creak(&self) -> u32; }
+mod north { pub struct Gate; impl crate::Swing for Gate { fn creak(&self) -> u32 { 1 } } }
+mod south { pub struct Gate; impl crate::Swing for Gate { fn creak(&self) -> u32 { 2 } } }
+")
+(check "one name in two modules is two types, each with its own impl"
+       (list (swing.creak (funcall (in-module "north:make-gate")))
+             (swing.creak (funcall (in-module "south:make-gate")))
+             (eq (in-module "north:gate") (in-module "south:gate")))
+       '(1 2 nil))
+
+(check "a function with the name of one of Lisp's is warned of where Lisp is read, in the crate's package: not in a module's"
+       (let ((warnings (make-string-output-stream)))
+         (let ((*error-output* warnings))
+           (rust:eval "fn reverse(n: u8) -> u8 { 255 - n }
+                       mod spar { pub fn length() -> u8 { 9 } pub fn count() -> u8 { 2 } }"
+                      :package "RIGGING"))
+         (let ((said (get-output-stream-string warnings)))
+           (list (and (search (format nil "warning: `fn reverse` takes over the name REVERSE in the ~
+                                           package RIGGING; to call Lisp's own REVERSE there, write cl:reverse")
+                              said)
+                      t)
+                 (search "LENGTH" said)
+                 (search "COUNT" said)
+                 (funcall (find-symbol "LENGTH" "RIGGING.SPAR"))
+                 (funcall (find-symbol "REVERSE" "RIGGING") 5))))
+       '(t nil nil 9 250))
+
+;;; An item that a function declares is kept in the module around the function, and
+;;; not in its block. Where that would make one name two things, the program is
+;;; refused, though Rust would have it: it is not given the wrong one.
+(defparameter *twice-over*
+  "error: `~A` is declared more than once in this module, counting what its functions declare: here an item of a function is kept in the module around it, where a name is one thing")
+(check "a function's own item is not taken for the module's of that name"
+       (compile-error "fn lead() -> u8 { 1 }
+                       fn sound() -> u8 { fn lead() -> u8 { 2 } lead() }")
+       (format nil *twice-over* "lead"))
+(check "whichever of the two comes first"
+       (compile-error "fn sound() -> u8 { fn lead() -> u8 { 2 } lead() }
+                       fn lead() -> u8 { 1 }")
+       (format nil *twice-over* "lead"))
+(check "nor for the one that another function declares"
+       (compile-error "fn port() -> u8 { const LIMIT: u8 = 3; LIMIT }
+                       fn starboard() -> u8 { const LIMIT: u8 = 30; LIMIT }")
+       (format nil *twice-over* "LIMIT"))
+(check "nor a type for the type of another block"
+       (compile-error "fn lamps() -> u8 {
+                           let one = { struct Lamp(u8); Lamp(1).0 };
+                           let two = { struct Lamp(u8, u8); Lamp(1, 2).1 };
+                           one + two
+                       }")
+       (format nil *twice-over* "Lamp"))
+(check "where each declares the same thing, it is that"
+       (rust:eval "fn fore() -> u8 { fn lights() -> u8 { 2 } const MAST: u8 = 1; lights() + MAST }
+                   fn aft() -> u8 { fn lights() -> u8 { 2 } const MAST: u8 = 1; lights() * 4 + MAST }
+                   fore() * 10 + aft()"
+                  :package "LIT-TWICE")
+       39)
+
+;;; A name that Rust knows with no `use`, a trait of the prelude, is not said to be
+;;; out of scope where it is only that nothing is known here of what the path means:
+;;; that would be to say what rustc says of a program that it refuses.
+(check "a path through a trait of the prelude that is not known here is not said to be out of scope"
+       (list (compile-error "fn labels(counts: &[u32]) -> Vec<String> { counts.iter().map(ToString::to_string).collect() }")
+             (compile-error "fn longest(names: &[&str]) -> usize { names.iter().map(ExactSizeIterator::len).max().unwrap_or(0) }"))
+       '("error: cannot find `ToString::to_string` in this scope"
+         "error: cannot find `ExactSizeIterator::len` in this scope"))
+(check "a name that nothing knows is, and so is a module that is not there"
+       (list (compile-error "fn labels(counts: &[u32]) -> Vec<String> { counts.iter().map(ToText::to_text).collect() }")
+             (compile-error "fn roll() -> u8 { dice::throw() }"))
+       '("error[E0433]: cannot find type `ToText` in this scope"
+         "error[E0433]: cannot find module or crate `dice` in this scope"))
+
+;;; A type of the program's own that has the name of one of the library's hides
+;;; it: what the library's has and the program's has not is then not there.
+(check "a Duration of the program's own has no function of the library's Duration"
+       (compile-error "mod galley {
+                           pub struct Duration { pub watches: u32 }
+                           impl Duration { pub fn from_secs(secs: u64) -> Duration { Duration { watches: (secs / 14_400) as u32 } } }
+                           pub fn a_moment() -> Duration { Duration::from_millis(250) }
+                       }")
+       "error: cannot find function `Duration::from_millis` in this scope")
+(check "nor a constant of it"
+       (compile-error "mod galley {
+                           pub struct Duration { pub watches: u32 }
+                           pub fn for_ever() -> Duration { Duration::MAX }
+                       }")
+       "error: cannot find `galley::Duration::MAX` in this scope")
+(check "and an Instant of the program's own cannot be asked the time"
+       (compile-error "mod galley {
+                           pub struct Instant;
+                           pub fn cast_off() -> Instant { Instant::now() }
+                       }")
+       "error: cannot find function `Instant::now` in this scope")
+(check "where the path says `time::`, it is the library's all the same"
+       (rust:eval "mod galley {
+                       pub struct Duration { pub watches: u32 }
+                       pub fn a_moment() -> u128 { std::time::Duration::from_millis(250).as_millis() }
+                       pub fn for_ever() -> bool { std::time::Duration::MAX > std::time::Duration::ZERO }
+                   }
+                   (galley::a_moment(), galley::for_ever())"
+                  :package "GALLEY-TIME")
+       #(250 t))
+(check "a module that the program's own is out of sight of has not the library's either, until it says `use`"
+       (flet ((refused (in-the-module)
+                (handler-case
+                    (progn (rust:eval (format nil "struct Duration { watches: u32 }
+                                                   struct Instant;
+                                                   mod bridge { ~A }"
+                                              in-the-module)
+                                      :package "OUT-OF-SIGHT")
+                           nil)
+                  (rust:rust-compile-error () t))))
+         (list (refused "pub fn a_moment() -> u64 { Duration::from_millis(250).as_secs() }")
+               (refused "pub fn for_ever() -> bool { Duration::MAX > Duration::ZERO }")
+               (refused "pub fn cast_off() -> bool { Instant::now().elapsed().as_secs() < 60 }")
+               (refused "use std::time::{Duration, Instant};
+                         pub fn a_moment() -> u64 { Duration::from_millis(2500).as_secs() }
+                         pub fn for_ever() -> bool { Duration::MAX > Duration::ZERO }
+                         pub fn cast_off() -> bool { Instant::now().elapsed().as_secs() < 60 }")
+               (funcall (find-symbol "A-MOMENT" "OUT-OF-SIGHT.BRIDGE"))
+               (funcall (find-symbol "FOR-EVER" "OUT-OF-SIGHT.BRIDGE"))
+               (funcall (find-symbol "CAST-OFF" "OUT-OF-SIGHT.BRIDGE"))))
+       '(t t t nil 2 t t))
+
+;;; ------------------------------------------------------------------
+;;; `mod name;`: a program in several files
+
+(defun write-text (name &rest lines)
+  "Make the scratch file NAME, with LINES in it. => its path."
+  (let ((path (scratch name)))
+    (ensure-directories-exist path)
+    (with-open-file (out path :direction :output :if-exists :supersede)
+      (format out "~{~A~%~}" lines))
+    path))
+
+(defmacro load-error (file package)
+  "What the error says that loading the Rust in FILE gives, or :LOADED."
+  `(handler-case (progn (rust:load ,file :package ,package) :loaded)
+     (rust:rust-compile-error (e) (princ-to-string e))))
+
+(defvar *wharf* (write-text "wharf.rs"
+                            "mod shed;"
+                            "pub fn landed() -> u32 { shed::crates() + shed::loft::bales() }"))
+(write-text "shed.rs" "pub mod loft;" "pub fn crates() -> u32 { 7 }")
+(write-text "shed/loft.rs" "pub fn bales() -> u32 { 5 }" "" "fn dust() -> u32 { motes }")
+
+(check "what is wrong in the file of a module is said of that file, with the line that it is in"
+       (let ((said (load-error *wharf* "WHARF")))
+         (list (subseq said 0 (position #\Newline said))
+               (and (search (format nil "--> ~A:3:20~%" (namestring (scratch "shed/loft.rs"))) said) t)
+               (and (search (format nil " 3 | fn dust() -> u32 { motes }~%") said) t)))
+       '("error[E0425]: cannot find value `motes` in this scope" t t))
+
+(write-text "shed/loft.rs" "pub fn bales() -> u32 { 5 }")
+(check "a program in several files is loaded as one"
+       (progn (rust:load *wharf* :package "WHARF")
+              (list (funcall (find-symbol "LANDED" "WHARF"))
+                    (funcall (find-symbol "BALES" "WHARF.SHED.LOFT"))
+                    (sort (let ((names '()))
+                            (do-external-symbols (s "WHARF.SHED" names) (push (symbol-name s) names)))
+                          #'string<)))
+       '(12 5 ("CRATES")))
+
+(write-text "shed/mod.rs" "pub fn crates() -> u32 { 70 }")
+(check "a module may not be in two files"
+       (let ((said (load-error *wharf* "WHARF-TWICE")))
+         (subseq said 0 (position #\Newline said)))
+       (format nil "error[E0761]: file for module `shed` found at both ~S and ~S"
+               (namestring (scratch "shed.rs")) (namestring (scratch "shed/mod.rs"))))
+(delete-file (scratch "shed/mod.rs"))
+
+(check "a module that has no file is said to have none, and where one would be looked for"
+       (let ((said (load-error (write-text "jetty.rs" "mod piles;" "mod deck { pub mod planks; }")
+                               "JETTY")))
+         (list (subseq said 0 (position #\Newline said))
+               (and (search (format nil "= help: to create the module `piles`, create file ~S or ~S~%"
+                                    (namestring (scratch "piles.rs")) (namestring (scratch "piles/mod.rs")))
+                            said)
+                    t)
+               (and (search (format nil "= help: to create the module `planks`, create file ~S or ~S~%"
+                                    (namestring (scratch "deck/planks.rs"))
+                                    (namestring (scratch "deck/planks/mod.rs")))
+                            said)
+                    t)))
+       '("error[E0583]: file not found for module `piles`" t t))
+
+(defun occurrences (piece text)
+  "How many times PIECE is in TEXT."
+  (loop with start = 0
+        for at = (search piece text :start2 start)
+        while at
+        count t
+        do (setf start (+ at (length piece)))))
+
+;; what is wrong in each file of a program: the program's own file first,
+;; then the files of its modules, in the order that they were read
+(write-text "tug.rs" "use crate::lighter::Hook;"
+            "pub fn pull() -> u8 { use super::winch::Drum; slack }")
+(write-text "barge.rs" "use crate::lighter::Hook;"
+            "pub fn pull() -> u8 { use super::winch::Drum; slack }")
+(check "what is wrong in a program is said file by file: its own first, then those of its modules"
+       (let* ((said (load-error (write-text "convoy.rs" "mod tug;" "mod barge;"
+                                            "pub fn towed() -> u8 { hawser }")
+                                "CONVOY"))
+              (tug (namestring (scratch "tug.rs")))
+              (barge (namestring (scratch "barge.rs"))))
+         (flet ((at (file place) (search (format nil "--> ~A:~A~%" file place) said)))
+           (list (subseq said 0 (position #\Newline said))
+                 (occurrences "error[E0432]: unresolved import `crate::lighter`" said)
+                 (occurrences "error[E0432]: unresolved import `super::winch`" said)
+                 (occurrences "error[E0425]: cannot find value `slack` in this scope" said)
+                 (and (at tug "1:12") (at tug "2:34") (at tug "2:47")
+                      (at barge "1:12") (at barge "2:34") (at barge "2:47")
+                      (< (at tug "1:12") (at tug "2:34") (at tug "2:47")
+                         (at barge "1:12") (at barge "2:34") (at barge "2:47")))
+                 (occurrences (format nil " 2 | pub fn pull() -> u8 { use super::winch::Drum; slack }~%")
+                              said))))
+       '("error[E0425]: cannot find value `hawser` in this scope" 2 2 2 t 4))
+
+(write-text "sloop.rs" "// (one mast)" "pub fn jib(a: &str, b: &str) -> &str { a }")
+(check "a lifetime that is not written in the file of a module is missed in that file"
+       (let ((said (load-error (write-text "fleet.rs" "mod sloop;" "pub fn masts() -> u8 { 1 }")
+                               "FLEET")))
+         (list (subseq said 0 (position #\Newline said))
+               (and (search (format nil "--> ~A:2:33~%" (namestring (scratch "sloop.rs"))) said) t)
+               (and (search (format nil " 2 | pub fn jib(a: &str, b: &str) -> &str { a }~%") said) t)))
+       '("error[E0106]: missing lifetime specifier" t t))
+
+(check "a file is not a module of itself"
+       (let ((said (load-error (write-text "eddy.rs" "mod eddy;" "pub fn turns() -> u8 { 3 }") "EDDY")))
+         (subseq said 0 (position #\Newline said)))
+       (format nil "error: circular modules: ~A -> ~:*~A" (namestring (scratch "eddy.rs"))))
+(write-text "whirl.rs" "pub mod pool;")
+(write-text "whirl/pool.rs" "#[cfg(test)] mod deep;" "pub fn depth() -> u8 { 9 }")
+(check "the file of a module may say that modules of its own are in files, which are other modules than their namesakes"
+       (progn (rust:load (write-text "tarn.rs" "mod whirl;" "mod pool { pub fn depth() -> u8 { 1 } }"
+                                     "pub fn sounded() -> u8 { whirl::pool::depth() + pool::depth() }")
+                         :package "TARN")
+              (funcall (find-symbol "SOUNDED" "TARN")))
+       10)
+
+(write-text "whirl/pool/deep.rs"
+            "use super::depth;"
+            "#[test] fn it_is_deep_enough() { assert!(depth() > 8); }"
+            "#[test] fn it_is_bottomless() { assert_eq!(depth(), 0, \"sounding\"); }")
+(check "the tests of a program are those of all its files, each named by where its module is"
+       (let ((report (with-output-to-string (out)
+                       (rust:test (scratch "tarn.rs") :package "TARN-TESTED" :stream out))))
+         (list (and (search (format nil "test whirl::pool::deep::it_is_deep_enough ... ok~%") report) t)
+               (and (search (format nil "test whirl::pool::deep::it_is_bottomless ... FAILED~%") report) t)
+               (and (search "1 passed; 1 failed; 0 ignored" report) t)))
+       '(t t t))
+(check "what a plain build leaves out is not looked for, and the next build is none the worse for it"
+       (progn (delete-file (scratch "whirl/pool/deep.rs"))
+              (rust:load (scratch "tarn.rs") :package "TARN")
+              (funcall (find-symbol "SOUNDED" "TARN")))
+       10)
+
+(check "what is not read from a file has no files beside it"
+       (compile-error "mod adrift; fn afloat() -> bool { true }")
+       "error: `mod adrift;` is a module in a file of its own, which can only be found for a program that is in a file itself")
+(check "the file of a module is where its name says: #[path] is not known here"
+       (compile-error "#[path = \"lee/shore.rs\"] mod windward;")
+       "error: `#[path]` is not supported: the file of `mod windward;` is looked for where its name says")
+
+;;; ------------------------------------------------------------------
+;;; #[test]: a program's tests, compiled when they are asked for and run from Lisp
+
+(defvar *tides* (merge-pathnames "unit/tides.rs" (or *load-truename* *default-pathname-defaults*)))
+
+(defmacro tested (&body call)
+  "What CALL, which runs tests, returned: with what it said of them, and what
+was printed meanwhile where a program prints."
+  `(let* ((said (make-string-output-stream))
+          (printed (make-string-output-stream))
+          (values (let ((*standard-output* printed))
+                    (multiple-value-list (,@(first call) :stream said)))))
+     (list values (get-output-stream-string said) (get-output-stream-string printed))))
+
+(defun says (text report) (and (search text (second report)) t))
+
+(let ((whole (tested (rust:test *tides* :package "TIDE-CHECK"))))
+  (check "the tests of a file are compiled and run: none failed? and how many passed, failed, were ignored, were left out"
+         (first whole) '(nil 8 8 3 0))
+  (check "what is said of them is what Rust's test runner says"
+         (list (says (format nil "~%running 19 tests~%test outside_any_module ... ok~%") whole)
+               (says "test tests::and_says_why - should panic ... ok" whole)
+               (says "test tests::the_gauge_agrees ... ignored, the gauge is away for repair" whole)
+               (says (format nil "---- tests::slack_water_is_the_first_hour stdout ----~%looking at three hours~%~%~
+                                  thread 'tests::slack_water_is_the_first_hour' panicked:~%") whole)
+               (says "test result: FAILED. 8 passed; 8 failed; 3 ignored; 0 measured; 0 filtered out;" whole))
+         '(t t t t t))
+  (check "what a test that passes printed is kept back, and nothing is printed but the report: `main` is not called"
+         (list (says "measuring from the quay" whole) (third whole))
+         '(nil "")))
+
+(check "tests are picked by a piece of their names"
+       (first (tested (rust:test *tides* :package "TIDE-CHECK" :filters '("spring" "fathoms"))))
+       '(t 3 0 0 16))
+(check "or by the whole of them"
+       (first (tested (rust:test *tides* :package "TIDE-CHECK" :filters '("tests::in_fathoms" "spring") :exact t)))
+       '(t 1 0 0 18))
+(check "those that are ignored are run when that is asked for: alone"
+       (first (tested (rust:test *tides* :package "TIDE-CHECK" :ignored t)))
+       '(nil 2 1 0 16))
+(check "or with the rest"
+       (first (tested (rust:test *tides* :package "TIDE-CHECK" :include-ignored t :filters '("gauge" "outside"))))
+       '(t 3 0 0 16))
+
+(check "a test is a function like any other, in the package of its module"
+       (with-output-to-string (*standard-output*)
+         (funcall (find-symbol "THE-RANGE-IS-THE-DIFFERENCE" "TIDE-CHECK.TESTS")))
+       (format nil "measuring from the quay~%"))
+(check "and what only the tests want is there with them"
+       (funcall (find-symbol "FATHOMS" "TIDE-CHECK") 3.6576d0)
+       2d0)
+
+(check "RUN-TESTS runs the tests that a package has, without compiling anything"
+       (first (tested (rust:run-tests :package "TIDE-CHECK" :filters '("at_night"))))
+       '(nil 1 2 0 16))
+(check "or the ones that are named, and no others are counted"
+       (first (tested (rust:run-tests :package "TIDE-CHECK"
+                                      :names '("outside_any_module" "tests::a_wrong_answer_comes_back" "no_such_test")
+                                      :filters '("a"))))
+       '(nil 1 1 0 0))
+
+(check "a test that is defined again is the test from then on"
+       (progn
+         (let ((rust:*cfg* (cons "test" rust:*cfg*)))
+           (rust:eval "#[test] #[ignore = \"the tide is out\"] fn outside_any_module() { panic!(\"it is high water\"); }"
+                      :package "TIDE-CHECK"))
+         (let ((ignored (tested (rust:run-tests :package "TIDE-CHECK" :filters '("outside"))))
+               (run (tested (rust:run-tests :package "TIDE-CHECK" :filters '("outside") :include-ignored t))))
+           (list (first ignored) (says "test outside_any_module ... ignored, the tide is out" ignored)
+                 (first run) (says (format nil "panicked:~%it is high water~%") run))))
+       '((t 0 0 1 18) t (nil 0 1 0 18) t))
+
+(check "a build that is not for testing has no tests in it, nor what stands under #[cfg(test)]"
+       (progn
+         (rust:load *tides* :package "TIDE-PLAIN")
+         (list (first (tested (rust:run-tests :package "TIDE-PLAIN")))
+               (find-package "TIDE-PLAIN.TESTS")
+               (find-symbol "FATHOMS" "TIDE-PLAIN")
+               (funcall (find-symbol "RANGE" "TIDE-PLAIN") 5.5d0 1.25d0)))
+       '((t 0 0 0 0) nil nil 4.25d0))
+
+(check "whatever Lisp signals in a test is the end of that test, and of no other"
+       (let ((report (with-output-to-string (out)
+                       (let ((rust:*cfg* (cons "test" rust:*cfg*)))
+                         (rust:eval "#[test] fn aground() { let depth: i32 = lisp!(\"(error \\\"no bottom\\\")\"); assert!(depth > 0); }
+                                     #[test] fn afloat() { assert!(1 + 1 == 2); }"
+                                    :package "TIDE-LISP"))
+                       (rust:run-tests :package "TIDE-LISP" :stream out))))
+         (list (and (search (format nil "test afloat ... ok~%") report) t)
+               (and (search (format nil "test aground ... FAILED~%") report) t)
+               (and (search (format nil "thread 'aground' panicked:~%no bottom~%") report) t)
+               (and (search "1 passed; 1 failed" report) t)))
+       '(t t t t))
+
+(check "a #[test] in a function is out of reach: it is warned of, and is no test"
+       (let ((warnings (make-string-output-stream)))
+         (let ((rust:*cfg* (cons "test" rust:*cfg*))
+               (*error-output* warnings))
+           (rust:eval "fn moored() -> u8 { #[test] fn below_decks() { panic!(\"unseen\"); } 4 }
+                       #[test] fn on_deck() { assert_eq!(moored(), 4); }"
+                      :package "TIDE-INNER"))
+         (list (first (tested (rust:run-tests :package "TIDE-INNER")))
+               (and (search "warning: cannot test inner items" (get-output-stream-string warnings)) t)))
+       '((t 1 0 0 0) t))
+
+(check "what is wrong with a test is said as rustc says it"
+       (let ((rust:*cfg* (cons "test" rust:*cfg*)))
+         (list (compile-error "#[test] fn wants(tide: u8) {}")
+               (compile-error "#[test] fn answers() -> u8 { 3 }")
+               (compile-error "struct Quay; impl Quay { #[test] fn inside() {} }")))
+       '("error: functions used as tests can not have any arguments"
+         "error[E0277]: the trait bound `u8: Termination` is not satisfied"
+         "error: the `test` attribute may only be used on a free function"))
 
 ;;; ------------------------------------------------------------------
 ;;; (This one is the last: from here on `list` is Rust's, in this package.)

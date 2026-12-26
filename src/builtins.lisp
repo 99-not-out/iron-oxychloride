@@ -1214,9 +1214,14 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
                                            :error-payload :key :stdio-like :path-likes
                                            :path-like-pairs)))
                  (bm-params bm))
-         (if (member '(:path-like) (bm-params bm) :test #'equal)
-             (make-bm nil (open-path-likes (bm-params bm)) (bm-ret bm) (bm-emit bm))
-             bm))))
+         (cond ((member '(:path-like) (bm-params bm) :test #'equal)
+                (make-bm nil (open-path-likes (bm-params bm)) (bm-ret bm) (bm-emit bm)))
+               ;; .map(u64::from): of integers, there
+               ((member '(:int-or-bool) (bm-params bm) :test #'equal)
+                (make-bm nil (substitute-if (fresh :int) (lambda (p) (equal p '(:int-or-bool)))
+                                            (bm-params bm))
+                         (bm-ret bm) (bm-emit bm)))
+               (t bm)))))
 
 (defun builtin-fn-at (segs targs)
   (declare (ignorable targs))
@@ -1306,7 +1311,9 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
                                `(let ((c (digit-char ,d ,radix)))
                                   (if c (some (char-downcase c)) :none)))))))
         ((and prim (int-type-p prim) (string= last "from"))
-         (fn (list (fresh :int)) prim (lambda (x) x)))
+         ;; from a narrower integer, or from a bool: 1 for true
+         (fn (list '(:int-or-bool)) prim
+             (lambda (x) `(let ((x ,x)) (if (integerp x) x (if x 1 0))))))
         ((and prim (int-type-p prim) (string= last "try_from")) ; from another integer type
          (fn (list (fresh :int)) (list :result prim :try-from-int-error)
              (lambda (x) `(int-try-from ,x ,(int-bits prim) ,(int-signed-p prim)))))

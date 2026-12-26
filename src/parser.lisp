@@ -201,10 +201,10 @@ Fn() + 'a>` is ((\"F\" \"a\")).")
                (list :t-qpath ty trait (expect-ident))))
             ((at-kw "fn") (next) (parse-fn-type-tail))
             ((at-ident)
-             (let ((segs (list (expect-ident))) (args nil) (lifetimes '()))
+             (let ((segs (list (expect-ident))) (toks (list tok)) (args nil) (lifetimes '()))
                (loop while (and (at-punct "::") (tok-is (la) :ident))
-                     do (next) (push (expect-ident) segs))
-               (setf segs (nreverse segs))
+                     do (next) (push (cur) toks) (push (expect-ident) segs))
+               (setf segs (mark-segments (nreverse segs) (nreverse toks)))
                (cond ((and (member (car (last segs)) '("Fn" "FnMut" "FnOnce") :test #'string=)
                            (at-punct "("))
                       (parse-fn-type-tail (car (last segs))))
@@ -347,9 +347,9 @@ lo..=hi, lo..hi or lo.. ; NIL otherwise. LO is NIL for ..=hi."
                     (sub (and (accept-punct "@") (parse-pattern-1))))
                (list :p-bind name (and mut (not by-ref)) (cond ((and by-ref mut) :ref-mut) (by-ref :ref)) sub)))
             ((at-ident)
-             (let ((segs (list (expect-ident))))
-               (loop while (accept-punct "::") do (push (expect-ident) segs))
-               (setf segs (nreverse segs))
+             (let ((segs (list (expect-ident))) (toks (list tok)))
+               (loop while (accept-punct "::") do (push (cur) toks) (push (expect-ident) segs))
+               (setf segs (mark-segments (nreverse segs) (nreverse toks)))
                (cond ((or (at-punct "..=") (at-punct "...") (at-punct ".."))
                       ;; a constant as the low end of a range: i32::MIN..=-1
                       (parse-range-rest (mark tok (list :path segs nil))))
@@ -366,13 +366,14 @@ lo..=hi, lo..hi or lo.. ; NIL otherwise. LO is NIL for ..=hi."
                                                  (name (if (tok-is (cur) :int)
                                                            (princ-to-string (car (tok-val (next))))
                                                            (expect-ident))))
-                                            (push (list name
-                                                        (if (and (not by-ref) (not mut) (accept-punct ":"))
-                                                            (parse-pattern)
-                                                            (mark ftok
-                                                                  (list :p-bind name (and mut (not by-ref))
-                                                                        (cond ((and by-ref mut) :ref-mut) (by-ref :ref))
-                                                                        nil))))
+                                            (push (mark ftok
+                                                        (list name
+                                                              (if (and (not by-ref) (not mut) (accept-punct ":"))
+                                                                  (parse-pattern)
+                                                                  (mark ftok
+                                                                        (list :p-bind name (and mut (not by-ref))
+                                                                              (cond ((and by-ref mut) :ref-mut) (by-ref :ref))
+                                                                              nil)))))
                                                   fields))))
                                  (unless (at-punct "}") (expect-punct ",")))
                         (list :p-struct segs (nreverse fields) rest)))
@@ -438,8 +439,8 @@ then leaves out what they stand on (see CFG-OFF-P). #[cfg_attr(condition, ...)]
 leaves the attributes it stands for when the condition holds."
   (let ((attrs '()))
     (loop while (attribute-start-p)
-          do (next)
-             (let ((inner (accept-punct "!")))
+          do (let ((hash (next))
+                   (inner (accept-punct "!")))
                (expect-punct "[")
                (cond ((and (at-ident "cfg") (tok-is (la) :punct "("))
                       (next)
@@ -455,9 +456,10 @@ leaves the attributes it stands for when the condition holds."
                       (let ((holds (cfg-holds-p (parse-cfg-condition))))
                         (loop while (and (accept-punct ",") (not (at-punct ")")))
                               do (let ((words (attribute-words "," ")")))
-                                   (when (and holds words) (push words attrs))))
+                                   (when (and holds words) (push (mark hash words) attrs))))
                         (expect-punct ")")))
-                     (t (push (attribute-words "]") attrs)))
+                     ;; (where it stands is kept: see STRAY-TEST)
+                     (t (push (mark hash (attribute-words "]")) attrs)))
                (expect-punct "]")))
     (nreverse attrs)))
 
@@ -586,27 +588,63 @@ of what generic functions and structs would.)"
       (expect-close-angle))
     (nreverse params)))
 
-(defun parse-use-tree (prefix)
+(defun parse-use-tree (prefix &optional prefix-toks)
   "The rest of a `use` declaration after the path PREFIX, flattened: a list
-of (segments alias glob-p). `use a::{b, c as d, e::*};` is three of them."
-  (let ((segs (copy-list prefix)))
-    (loop
-      (cond ((accept-punct "*") (return (list (list segs nil t))))
-            ((accept-punct "{")
-             (let ((all '()))
-               (loop until (accept-punct "}")
-                     do (setf all (append all (parse-use-tree segs)))
-                        (unless (accept-punct ",")
-                          (expect-punct "}")
-                          (return)))
-               (return all)))
-            ((member (tok-kind (cur)) '(:ident :kw))
-             (setf segs (append segs (list (tok-val (next)))))
-             (cond ((accept-punct "::"))
-                   ((accept-kw "as")
-                    (return (list (list segs (tok-val (next)) nil))))
-                   (t (return (list (list segs nil nil))))))
-            (t (rust-error (cur) "expected a path in this `use`, found ~A" (describe-tok (cur))))))))
+of (segments alias glob-p). `use a::{b, c as d, e::*};` is three of them.
+PREFIX-TOKS are the tokens that the names of PREFIX were: each list of
+segments is marked with where its names are (see MARK-SEGMENTS)."
+  (let ((segs (copy-list prefix)) (toks (copy-list prefix-toks)))
+    (flet ((placed () (mark-segments (copy-list segs) toks)))
+      (loop
+        (cond ((accept-punct "*") (return (list (list (placed) nil t))))
+              ((accept-punct "{")
+               (let ((all '()))
+                 (loop until (accept-punct "}")
+                       do (setf all (append all (parse-use-tree segs toks)))
+                          (unless (accept-punct ",")
+                            (expect-punct "}")
+                            (return)))
+                 (return all)))
+              ((member (tok-kind (cur)) '(:ident :kw))
+               (setf toks (append toks (list (cur)))
+                     segs (append segs (list (tok-val (next)))))
+               (cond ((accept-punct "::"))
+                     ((accept-kw "as")
+                      (return (list (list (placed) (tok-val (next)) nil))))
+                     (t (return (list (list (placed) nil nil))))))
+              (t (rust-error (cur) "expected a path in this `use`, found ~A" (describe-tok (cur)))))))))
+
+(defun mark-segments (segs toks)
+  "Record where each name of the path SEGS was written: TOKS are the tokens
+they were. The cons that holds a name stands for it, so SEGMENT-LOC finds the
+place of the Nth name from the list alone."
+  (loop for cell on segs
+        for tok in toks
+        do (mark tok cell))
+  segs)
+
+(defun segment-loc (segs n)
+  "Where the Nth name of the path SEGS was written: (line . column), or NIL
+for a path that no parser made."
+  (node-loc (nthcdr n segs)))
+
+(defun parse-visibility ()
+  "What stands in front of an item, a field or a method to say who may name
+it: NIL for nothing, which is private; :PUB; or (:IN . path) for `pub(crate)`,
+`pub(super)`, `pub(self)` and `pub(in some::path)`, where the path is the
+module that it is public in, as it was written."
+  (when (accept-kw "pub")
+    (cond ((and (at-punct "(")
+                (or (tok-is (la) :kw "in")
+                    (and (tok-is (la) :ident) (tok-is (la 2) :punct ")")
+                         (member (tok-val (la)) '("crate" "self" "super") :test #'string=))))
+           (next)
+           (accept-kw "in")
+           (let ((segs (list (expect-ident))) (toks (list (cur))))
+             (loop while (accept-punct "::") do (push (cur) toks) (push (expect-ident) segs))
+             (expect-punct ")")
+             (cons :in (mark-segments (nreverse segs) (nreverse toks)))))
+          (t :pub))))
 
 (defun item-start-p ()
   "Is the cursor at an item, attributes aside? (ATTRIBUTE-START-P asks about those.)"
@@ -617,19 +655,70 @@ of (segments alias glob-p). `use a::{b, c as d, e::*};` is three of them."
 
 (defun some-kw (kws) (cl:some #'at-kw kws))
 
-(defun parse-item (&optional (attrs (parse-attributes)))
+(defun test-off-p (attrs)
+  "Is what ATTRS are in front of a #[test], where tests are not wanted? They
+are when `test` is set in *CFG*, as `clrust test` sets it."
+  (and (attr-named attrs "test")
+       (not (member "test" *cfg* :test #'equal))))
+
+(defun function-next-p ()
+  "Is the item that comes next a function: `fn`, after whatever may stand in
+front of it?"
+  (let ((save *pos*))
+    (parse-visibility)
+    (loop while (some-kw '("unsafe" "const" "async")) do (next))
+    (prog1 (at-kw "fn")
+      (setf *pos* save))))
+
+(defun stray-test (attrs)
+  "Say that the #[test] among ATTRS, if there is one, is on something that is
+not a function of its own. That is wrong in any build."
+  (let ((test (attr-named attrs "test")))
+    (when test
+      (coded-error (node-loc test) nil "the `test` attribute may only be used on a free function"))))
+
+(defun test-shape-error (item attrs)
+  "What is wrong with the looks of ITEM, a function that is a test with ATTRS
+in front of it: the message, or NIL. (What it returns is for whoever knows
+the types: see CHECK-TEST-RESULT.)"
+  (let* ((plist (cdr item))
+         (ret (getf plist :ret)))
+    (cond ((or (getf plist :params) (getf plist :self))
+           "functions used as tests can not have any arguments")
+          ((and (attr-named attrs "should_panic") ret (not (equal ret '(:t-tuple nil))))
+           "functions using `#[should_panic]` must return `()`")
+          ((getf plist :generics)
+           "functions used as tests can not have any non-lifetime generic parameters"))))
+
+(defun parse-item (&optional (attrs (parse-attributes)) inner)
   "One item, with the attributes in front of it. NIL for an item that a
-#[cfg] leaves out."
-  (if (cfg-off-p attrs)
-      (progn (skip-configured-out) nil)
-      (parse-item-1 attrs)))
+#[cfg] leaves out, and for a #[test] in a build that is not for testing.
+
+A #[test] makes a test of a function that stands in a module, takes nothing
+and is of no type but its own. In front of anything else it is a mistake,
+and so is a test of another shape: they are said, and the item is compiled
+as what it is. INNER is true of an item in a block, where a test is out of
+anyone's reach: that is warned of, and it is no test."
+  (cond ((cfg-off-p attrs) (skip-configured-out) nil)
+        ((not (attr-named attrs "test")) (parse-item-1 attrs))
+        (t (let ((function (function-next-p))
+                 (test (attr-named attrs "test")))
+             (unless function (stray-test attrs))
+             (cond ((test-off-p attrs) (skip-configured-out) nil)
+                   ((not function) (parse-item-1 (remove test attrs)))
+                   (inner
+                    (rust-warn test "cannot test inner items")
+                    (parse-item-1 (remove test attrs)))
+                   (t (let* ((item (parse-item-1 attrs))
+                             (wrong (test-shape-error item attrs)))
+                        (when wrong
+                          (coded-error (node-loc item) nil "~A" wrong)
+                          (setf (getf (cdr item) :attrs) (remove test attrs)))
+                        item)))))))
 
 (defun parse-item-1 (attrs)
   (let* ((tok (cur))
-         (pub (when (accept-kw "pub")
-                (when (accept-punct "(")  ; pub(crate)
-                  (loop until (accept-punct ")") do (next)))
-                t)))
+         (pub (parse-visibility)))
     (accept-kw "unsafe")
     (mark tok
           (cond
@@ -647,7 +736,7 @@ of (segments alias glob-p). `use a::{b, c as d, e::*};` is three of them."
              (accept-punct "::")
              (let ((imports (parse-use-tree '())))
                (expect-punct ";")
-               (list :use :imports imports)))
+               (list :use :imports imports :pub pub)))
             ((at-kw "type")
              (next)
              (let* ((name (expect-ident))
@@ -655,8 +744,8 @@ of (segments alias glob-p). `use a::{b, c as d, e::*};` is three of them."
                (expect-punct "=")
                (let ((ty (parse-type)))
                  (expect-punct ";")
-                 (list :type-alias :name name :params params :type ty))))
-            ((at-kw "mod") (rust-error tok "modules are not supported yet; keep everything in one crate"))
+                 (list :type-alias :name name :params params :type ty :pub pub))))
+            ((at-kw "mod") (parse-module attrs pub))
             ((at-kw "trait") (parse-trait attrs pub))
             ((at-ident "thread_local") (parse-thread-locals))
             ((at-ident "macro_rules")
@@ -724,7 +813,8 @@ type with what it is bound by."
   "SIGNATURE-ONLY is true for a declaration that ends in `;`, and :MAYBE inside
 a trait, where the body is optional."
   (expect-kw "fn")
-  (let* ((name (expect-ident))
+  (let* ((name-tok (cur))
+         (name (expect-ident))
          (generics (parse-generics))
          (lifetimes *generic-lifetimes*))
     (multiple-value-bind (params self-kind) (parse-params)
@@ -738,6 +828,8 @@ a trait, where the body is optional."
                          (t (parse-block)))))
         (list :fn :name name :params params :ret ret :body body
                   :self self-kind :pub pub :attrs attrs
+                  ;; (where the name is: a test is said to be there)
+                  :at (cons (tok-line name-tok) (tok-col name-tok))
                   :generics generics :where where
                   ;; (what the borrow checker asks of: see *LIFETIMES*)
                   :lifetimes lifetimes :self-lifetime self-lifetime
@@ -749,8 +841,7 @@ a #[cfg] leaves out."
   (remove nil
           (comma-list ("}")
             (let* ((attrs (parse-attributes))
-                   (pub (and (accept-kw "pub")
-                             (progn (when (accept-punct "(") (loop until (accept-punct ")") do (next))) t)))
+                   (pub (parse-visibility))
                    (name (expect-ident)))
               (expect-punct ":")
               (let ((ty (parse-type)))
@@ -763,7 +854,7 @@ once a #[cfg] has had its say."
     (remove nil
             (comma-list (")")
               (let* ((attrs (parse-attributes))
-                     (pub (and (accept-kw "pub") t))
+                     (pub (parse-visibility))
                      (ty (parse-type)))
                 (and (not (cfg-off-p attrs)) (list (princ-to-string (incf i)) ty pub)))))))
 
@@ -839,10 +930,10 @@ once a #[cfg] has had its say."
       (loop until (accept-punct "}")
             do (let* ((attrs (parse-attributes))
                       (itok (cur))
-                      (off (cfg-off-p attrs))
-                      (pub (and (not off)
-                                (accept-kw "pub")
-                                (progn (when (accept-punct "(") (loop until (accept-punct ")") do (next))) t))))
+                      (off (or (cfg-off-p attrs) (test-off-p attrs)))
+                      (pub (and (not off) (parse-visibility))))
+                 ;; (a function of a type is no test)
+                 (unless (cfg-off-p attrs) (stray-test attrs))
                  (cond (off (skip-configured-out))
                        (t (accept-kw "unsafe")
                           (push (mark itok
@@ -882,7 +973,8 @@ once a #[cfg] has had its say."
     (expect-punct "{")
     (loop until (accept-punct "}")
           do (let ((member-attrs (parse-attributes)) (itok (cur)))
-               (cond ((cfg-off-p member-attrs) (skip-configured-out))
+               (unless (cfg-off-p member-attrs) (stray-test member-attrs))
+               (cond ((or (cfg-off-p member-attrs) (test-off-p member-attrs)) (skip-configured-out))
                      (t (accept-kw "unsafe")
                         (push (mark itok
                                     (cond ((at-kw "fn") (parse-fn member-attrs nil :signature-only :maybe))
@@ -897,6 +989,19 @@ once a #[cfg] has had its say."
       (dolist (item (getf (cdr trait) :items))
         (when (eq (car item) :fn) (setf (gethash item *item-home*) trait)))
       trait)))
+
+(defun parse-module (attrs pub)
+  "mod name { ... }  => (:mod :name name :items items :pub pub :attrs attrs).
+`mod name;` says that the module is in a file of its own: it has :FILE for
+its items, until the file is read (see driver.lisp)."
+  (expect-kw "mod")
+  (let ((name (expect-ident)))
+    (cond ((accept-punct ";")
+           (list :mod :name name :file t :items '() :pub pub :attrs attrs))
+          (t (expect-punct "{")
+             (let ((items (loop until (accept-punct "}")
+                                append (spliced-items (parse-item)))))
+               (list :mod :name name :items items :pub pub :attrs attrs))))))
 
 (defun parse-const-tail (kind attrs pub mut &key value-optional)
   (let ((name (expect-ident)))
@@ -923,10 +1028,7 @@ whose value is what makes a thread's own. See SPLICED-ITEMS."
     (loop until (accept-punct close)
           do (let* ((attrs (parse-attributes))
                     (tok (cur))
-                    (pub (when (accept-kw "pub")
-                           (when (accept-punct "(") ; pub(crate)
-                             (loop until (accept-punct ")") do (next)))
-                           t)))
+                    (pub (parse-visibility)))
                (expect-kw "static")
                (let ((name (expect-ident)))
                  (expect-punct ":")

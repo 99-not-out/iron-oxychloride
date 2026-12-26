@@ -1,0 +1,4 @@
+E0451 33:32 field `weight` of struct `Tenor` is private
+E0451 37:25 field `weight` of struct `Tenor` is private
+E0451 42:41 field `bells` of struct `Peal` is private
+E0451 47:25 field `weight` of struct `Tenor` is private

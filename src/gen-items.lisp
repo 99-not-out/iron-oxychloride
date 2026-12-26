@@ -254,11 +254,19 @@ where the argument forms alone would not do that, BINDINGS does."
   "May we define a convenience function on SYM without stepping on a Rust item?"
   (null (gethash (cons sym :function) (crate-owners *crate*))))
 
-(defun constructor-form (lisp-name style fields ctor)
-  "MAKE-POINT: the constructor meant for people calling from Lisp. Named
-fields become keyword arguments; tuple fields are positional."
-  (let ((name (global-symbol (format nil "MAKE-~A" lisp-name))))
-    (when (free-function-name-p name)
+(defun constructor-name (ctor)
+  "MAKE-POINT, for the struct that %MAKE-POINT makes: the constructor meant
+for people calling from Lisp, in the package that the struct's own name is
+in. NIL if that is the name of a Rust item already."
+  (let ((name (global-symbol (format nil "MAKE-~A" (subseq (symbol-name ctor) (length "%MAKE-")))
+                             (symbol-package ctor))))
+    (and (free-function-name-p name) name)))
+
+(defun constructor-form (style fields ctor)
+  "MAKE-POINT. Named fields become keyword arguments; tuple fields are
+positional."
+  (let ((name (constructor-name ctor)))
+    (when name
       (let ((vars (loop for f in fields
                         for i from 0
                         collect (if (eq style :named)
@@ -285,24 +293,25 @@ fields become keyword arguments; tuple fields are positional."
                     lambda-list)
          ,@body))))
 
-(defun predicate-name (lisp-name fields)
-  (let ((sym (global-symbol (format nil "~A-P" lisp-name))))
+(defun predicate-name (type-sym fields)
+  "POINT-P, for the struct POINT: NIL if that is the name of something else."
+  (let ((sym (global-symbol (format nil "~A-P" (symbol-name type-sym)) (symbol-package type-sym))))
     (and (free-function-name-p sym)
          (not (member sym fields :key #'field-accessor))
          sym)))
 
 (defun gen-adt (adt)
   "The forms defining the struct or enum ADT."
-  (let ((lname (symbol-name (adt-sym adt))))
+  (progn
     (ecase (adt-kind adt)
       (:struct
        (remove nil
                (list (record-form (adt-sym adt) (adt-ctor adt) (adt-fields adt)
-                                  (predicate-name lname (adt-fields adt)))
+                                  (predicate-name (adt-sym adt) (adt-fields adt)))
                      (and (drops-in-use-p) (drop-plan-form (adt-sym adt) (adt-fields adt)))
                      (clone-plan-form (adt-sym adt) (adt-fields adt))
                      (simplify-key-parameters
-                      (constructor-form lname (adt-style adt) (adt-fields adt) (adt-ctor adt))))))
+                      (constructor-form (adt-style adt) (adt-fields adt) (adt-ctor adt))))))
       (:enum
        (let ((keywords (remove nil (mapcar #'variant-keyword (adt-variants adt))))
              (records (remove nil (mapcar #'variant-sym (adt-variants adt)))))
@@ -320,8 +329,7 @@ fields become keyword arguments; tuple fields are positional."
                                             (drop-plan-form (variant-sym v) (variant-fields v)))
                                        (clone-plan-form (variant-sym v) (variant-fields v))
                                        (simplify-key-parameters
-                                        (constructor-form (symbol-name (variant-sym v))
-                                                          (variant-style v) (variant-fields v)
+                                        (constructor-form (variant-style v) (variant-fields v)
                                                           (variant-ctor v))))))))))))
 
 (defun adt-registration (adt)

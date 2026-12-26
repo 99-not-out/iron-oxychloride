@@ -1,6 +1,6 @@
 # Conformance
 
-**Rust by Example: 237 of 257 programs run identically (92%).**
+**Rust by Example: 246 of 257 programs run identically (96%).**
 
 A program is a Rust code block of [Rust by Example](https://github.com/rust-lang/rust-by-example) at commit `dcc14f9`; a block with no
 `fn main` gets one, as rustdoc would give it. It counts when rustc (1.100.1) compiles it and it
@@ -14,7 +14,7 @@ Where rustc points at a line and the book has FIXME, TODO or Error beside it, th
 commented out first; 14 programs count that way.
 
 75 of the 257 print nothing. For those, passing only means that clrust accepts the program
-and it ends quietly; 70 of them do.
+and it ends quietly; 72 of them do.
 
 5 of the 257 do not print in one order: 4 start threads and 1 printed in another order from one
 of rustc's runs to the next. The order is then no part of the answer: the same lines in any
@@ -36,7 +36,6 @@ Each failing program is listed once, under the first thing clrust complains abou
 
 | Programs | Stopped by |
 |---:|---|
-| 9 | Modules and other crates |
 | 7 | `macro_rules!` |
 | 4 | Unsafe Rust: raw pointers, unions, C functions |
 
@@ -56,13 +55,13 @@ Each failing program is listed once, under the first thing clrust complains abou
 | generics | 17 | 17 | 100% |
 | hello | 11 | 11 | 100% |
 | macros | 0 | 7 | 0% |
-| meta | 2 | 3 | 67% |
-| mod | 2 | 7 | 29% |
+| meta | 3 | 3 | 100% |
+| mod | 7 | 7 | 100% |
 | primitives | 4 | 4 | 100% |
 | scope | 20 | 20 | 100% |
-| std | 13 | 15 | 87% |
+| std | 15 | 15 | 100% |
 | std_misc | 14 | 15 | 93% |
-| testing | 7 | 8 | 88% |
+| testing | 8 | 8 | 100% |
 | trait | 15 | 15 | 100% |
 | types | 4 | 4 | 100% |
 | unsafe | 16 | 19 | 84% |
@@ -85,6 +84,7 @@ changes that were not yet committed.
 | 2026-12-25 | `313adf3` | 229 | 258 | 89% | A program that does not print in one order counts, and is compared in any order: one that goes over a HashMap, and four that start threads, which are not there yet |
 | 2026-12-25 | `313adf3+` | 233 | 258 | 90% | Threads as Lisp threads: spawn, scope and join, Arc, Mutex, RwLock, Condvar, Barrier, channels and atomics; what a thread may not be given is refused as rustc refuses it |
 | 2026-12-25 | `4d6d522+` | 237 | 257 | 92% | std::process: Command, Stdio and Child, with pipes that are Lisp streams; iterators taken from the back; OnceLock, LazyLock and thread_local!. A program that prints where it is itself no longer counts |
+| 2026-12-26 | `4d6d522+` | 246 | 257 | 96% | Modules, each a Lisp package: mod, use, pub and its kinds, a module in a file of its own; privacy and unresolved names refused as rustc refuses them; #[test] functions, and clrust test to run them |
 
 ## Left out
 

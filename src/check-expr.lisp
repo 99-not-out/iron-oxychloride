@@ -113,7 +113,8 @@ type arguments of a generic struct or enum are otherwise left to inference."
                  (:unit (found :variant :variant variant) (turbofish ty))
                  (:tuple (found :variant-fn :variant variant)
                   (list :fn (mapcar #'field-type (variant-fields variant)) (turbofish ty)))
-                 (:named (rust-error node "`~{~A~^::~}` is a struct-like variant; write `~:*~{~A~^::~} { .. }`" segs)))))
+                 (:named (rust-error node "`~{~A~^::~}` is a struct-like variant; write `~:*~{~A~^::~} { .. }`"
+                                     (written-path segs))))))
       (cond
         ((eq builtin :none)
          (found :none)
@@ -139,6 +140,9 @@ type arguments of a generic struct or enum are otherwise left to inference."
                     (found :unit-struct :adt adt)
                     (turbofish ty)))
                  ((and adt (eq (adt-kind adt) :struct) (eq (adt-style adt) :tuple))
+                  (when (constructor-private-p adt)
+                    (coded-error (name-loc node) "E0603" "tuple struct constructor `~A` is private"
+                                 (adt-name adt)))
                   (multiple-value-bind (adt variant ty) (located adt nil)
                     (declare (ignore variant))
                     (found :struct-fn :adt adt)
@@ -157,7 +161,11 @@ type arguments of a generic struct or enum are otherwise left to inference."
                             (cond (const-type (found :literal :value const-value) const-type)
                                   (bm (found :builtin-fn :bm bm)
                                       (list :fn (bm-params bm) (bm-ret bm)))
-                                  (t (rust-error node "cannot find value `~A` in this scope" name)))))))))))
+                                  ((folded-p name)
+                                   ;; a struct with named fields, a trait, an alias
+                                   (rust-error node "expected a value, found `~A`"
+                                               (shown-name name)))
+                                  (t (unresolved-name node segs :value)))))))))))
         (t
          (multiple-value-bind (const-type const-value) (builtin-const segs)
            (if const-type
@@ -180,7 +188,8 @@ type arguments of a generic struct or enum are otherwise left to inference."
                            (candidates (and owner-type (not method) (not const)
                                             (trait-function-candidates owner-type name))))
                       (cond (method (found :fn :fsig method) (fn-value-type method))
-                            (const (found :global :gvar const) (gvar-type const))
+                            (const (check-member-privacy const node name)
+                                   (found :global :gvar const) (gvar-type const))
                             ((and candidates (null (cdr candidates)))
                              (found :fn :fsig (cdr (first candidates)))
                              (fn-value-type (cdr (first candidates))))
@@ -200,15 +209,20 @@ type arguments of a generic struct or enum are otherwise left to inference."
                                    (when tm
                                      (rust-error node "`~{~A~^::~}` cannot be used as a value here, only called; write ~
                                                        ~:[`<Type as ~A>::~A`~;a closure, `|x| x.~*~A()`~]"
-                                                 segs (tmethod-self-kind tm) (trait-name trait) name)))
-                                 (rust-error node "cannot find `~{~A~^::~}` in this scope" segs))
+                                                 (written-path segs) (tmethod-self-kind tm)
+                                                 (trait-name trait) name)))
+                                 (progn
+                                   (unresolved-path segs)
+                                   (rust-error node "cannot find `~{~A~^::~}` in this scope"
+                                               (written-path segs))))
                                (found :builtin-fn :bm bm)
                                (list :fn (bm-params bm) (bm-ret bm))))))))))))))))
 
 (defcheck (:path segs targs &optional type-targs)
   (let ((var (and (null (cdr segs)) (lookup-var (first segs)))))
     (cond (var (setf (info node :var) var) (var-type var))
-          (t (resolve-value-path node segs)))))
+          ;; what the path means where it is written: see modules.lisp
+          (t (resolve-value-path node (fold-value-path segs :value))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Calls
@@ -254,6 +268,10 @@ with items of the type ITEM."
          ;; and for what is written to a file: text, or bytes
          (require-bytes-like arg (check-expr arg)))
         ((equal param '(:error-payload)) (check-error-payload arg))
+        ;; what an integer can be made `from`: an integer, or a bool
+        ((equal param '(:int-or-bool))
+         (let ((ty (prune (check-expr arg))))
+           (unless (eq ty :bool) (must-unify arg (fresh :int) ty))))
         ;; what a Command is given: see builtins-process.lisp
         ((equal param '(:stdio-like)) (require-stdio-like arg (check-expr arg)))
         ((equal param '(:path-likes)) (require-path-likes arg (check-expr arg)))
@@ -283,6 +301,9 @@ several functions they fit). Hold each to its parameter type."
                   (must-unify arg (second param) (peel (ty-of arg))))
                  ((equal param '(:path-like)) (require-path-like arg (ty-of arg)))
                  ((equal param '(:bytes-like)) (require-bytes-like arg (ty-of arg)))
+                 ((equal param '(:int-or-bool))
+                  (let ((ty (prune (ty-of arg))))
+                    (unless (eq ty :bool) (must-unify arg (fresh :int) ty))))
                  ((equal param '(:stdio-like)) (require-stdio-like arg (ty-of arg)))
                  ((equal param '(:path-likes)) (require-path-likes arg (ty-of arg)))
                  ((equal param '(:path-like-pairs)) (require-path-like-pairs arg (ty-of arg)))
@@ -331,7 +352,12 @@ which `impl IntoIterator`."
           (t (rust-error node "expected a function, found `~A`" (type-string ty))))))
 
 (defun check-path-call (node callee args expected)
-  (let* ((segs (second callee))
+  (let* ((written (second callee))
+         ;; what the path means where it is written (see modules.lisp), unless
+         ;; it is a variable
+         (segs (if (and (null (cdr written)) (lookup-var (first written)))
+                   written
+                   (fold-value-path written :function)))
          (n (length segs))
          (name (car (last segs)))
          (targs (mapcar #'resolve-type (third callee)))
@@ -365,7 +391,7 @@ which `impl IntoIterator`."
          (let* ((f (find-fn name))
                 ;; a generic function: its signature for the types of this call
                 (sig (if (gfn-p f) (use-gfn f node :targs targs) f)))
-           (check-args node args (fsig-params sig) (format nil "function `~A`" name)
+           (check-args node args (fsig-params sig) (format nil "function `~A`" (car (last written)))
                        (fsig-conv sig))
            (settle-use sig)
            (called :fn :fsig sig)
@@ -390,16 +416,21 @@ which `impl IntoIterator`."
            (cond
              (variant
               (unless (eq (variant-style variant) :tuple)
-                (rust-error node "`~{~A~^::~}` is not a tuple variant" segs))
+                (rust-error node "`~{~A~^::~}` is not a tuple variant" written))
               (check-args node args (mapcar #'field-type (variant-fields variant))
-                          (format nil "variant `~{~A~^::~}`" segs))
+                          (format nil "variant `~{~A~^::~}`" written))
               (called :variant :variant variant)
               adt-type)
              (adt
               (unless (eq (adt-style adt) :tuple)
-                (rust-error node "`~A` is not a tuple struct; build it with `~:*~A { .. }`" name))
+                (rust-error node "`~A` is not a tuple struct; build it with `~:*~A { .. }`"
+                            (car (last written))))
+              ;; it cannot be made by someone who may not name all of it
+              (when (constructor-private-p adt)
+                (coded-error (name-loc callee) "E0603" "tuple struct constructor `~A` is private"
+                             (adt-name adt)))
               (check-args node args (mapcar #'field-type (adt-fields adt))
-                          (format nil "struct `~A`" name))
+                          (format nil "struct `~A`" (car (last written))))
               (called :struct :adt adt)
               adt-type)
              (t
@@ -420,7 +451,7 @@ which `impl IntoIterator`."
                      (builtin-segs (builtin-path segs owner-type))
                      (chosen (and candidates
                                   (choose-candidate node args candidates
-                                                    (format nil "function `~{~A~^::~}`" segs)
+                                                    (format nil "function `~{~A~^::~}`" written)
                                                     :optional (and (find-builtin-fn builtin-segs targs) t)
                                                     :expected x)))
                      (bfn (and (not method) (not chosen) (not trait)
@@ -461,7 +492,7 @@ which `impl IntoIterator`."
                                 (equal (bm-params bfn) (list (second ret)))
                                 (eq (car (first args)) :closure))
                        (unify (second ret) (second x))))
-                   (check-args node args (bm-params bfn) (format nil "`~{~A~^::~}`" segs))
+                   (check-args node args (bm-params bfn) (format nil "`~{~A~^::~}`" written))
                    (called :builtin :bm bfn)
                    (let ((ret (bm-result bfn node)))
                      ;; Vec::new() for a T that is Vec<u8>: a Vec<u8>
@@ -476,7 +507,13 @@ which `impl IntoIterator`."
                        (unless (unify (peel (ty-of (first args))) owner-type)
                          (type-mismatch (first args) owner-type (ty-of (first args))))
                        ty)))
-                  (t (rust-error node "cannot find function `~{~A~^::~}` in this scope" segs))))))))))))
+                  ((and (= n 1) (not (folded-p name)))
+                   (unresolved-name callee written :function))
+                  ((and (= n 1) (not (lookup-var name)))
+                   ;; a struct with named fields, a constant, a trait
+                   (rust-error node "expected a function, found `~A`" (car (last written))))
+                  (t (unresolved-path written)
+                     (rust-error node "cannot find function `~{~A~^::~}` in this scope" written))))))))))))
 
 (defcheck (:call callee args)
   (setf (info node :args-checked) nil)
@@ -655,6 +692,9 @@ through `x[i]` on a type of yours, that takes IndexMut."
              (unless field
                (rust-error node "no field `~A` on type `~A`~:[~; (it is a method: call it with `()`)~]"
                            name (type-string base-type) (and adt (gethash name (adt-methods adt)))))
+             (when (field-private-p adt name)
+               (coded-error (name-loc node) "E0616" "field `~A` of struct `~A` is private"
+                            name (adt-name adt)))
              (setf (info node :field) field)
              (field-type field))))))
 

@@ -118,48 +118,66 @@ else the last."
 (defun function-at (source position)
   "The Rust name of the function whose definition POSITION is inside: \"add\",
 \"Point::norm1\" in an impl block, \"<Circle as Shape>::area\" in the impl of a
-trait, \"<Tin<T> as Shape>::area\" in `impl<T> Shape for Tin<T>`. NIL if there
-is none."
+trait, \"<Tin<T> as Shape>::area\" in `impl<T> Shape for Tin<T>`. One in a
+module comes after the modules it is in, written as it is in them:
+\"ferry::hold::stow\", \"ferry::<Deck as Shape>::area\". NIL if there is none."
   (let ((form (form-at source position)))
     (when form
-      (let* ((text (subseq source (first form) (second form)))
-             (toks (tokenize text))
-             (offset (- position (first form)))
-             (head (form-head toks 0))
-             (head-tok (aref toks head)))
-        (flet ((name-after (k)
-                 (let ((tok (and (< (1+ k) (length toks)) (aref toks (1+ k)))))
-                   (and tok (eq (tok-kind tok) :ident) (tok-val tok))))
-               (span (from to)          ; the text of the tokens FROM up to TO
-                 (subseq text (tok-pos (aref toks from)) (tok-end (aref toks (1- to))))))
-          (cond ((kw-p head-tok "fn") (name-after head))
-                ((kw-p head-tok "impl")
-                 (let* ((brace (position-if (lambda (tok) (punct-p tok "{")) toks :start head))
-                        ;; impl<T: Clone> ...: the header proper starts after that
-                        (start (if (and (< (1+ head) (length toks)) (punct-p (aref toks (1+ head)) "<"))
-                                   (skip-angles toks (1+ head))
-                                   (1+ head)))
-                        (stop (and brace
-                                   (or (position-if (lambda (tok) (kw-p tok "where")) toks
-                                                    :start head :end brace)
-                                       brace)))
-                        (for (and stop (<= start stop)
-                                  (position-if (lambda (tok) (kw-p tok "for")) toks
-                                               :start start :end stop)))
-                        (owner (cond ((null stop) nil)
-                                     ((and for (< start for) (< (1+ for) stop))
-                                      ;; impl Shape for Circle
-                                      (format nil "<~A as ~A>" (span (1+ for) stop) (span start for)))
-                                     (t (name-after (1- start)))))
-                        (best nil) (depth 0))
-                   (loop for k from head below (length toks)
-                         for tok = (aref toks k)
-                         do (cond ((open-p tok) (incf depth))
-                                  ((close-p tok) (decf depth))
-                                  ((and (= depth 1) (kw-p tok "fn") (name-after k)
-                                        (or (null best) (<= (tok-pos tok) offset)))
-                                   (setf best (name-after k)))))
-                   (and owner best (format nil "~A::~A" owner best))))))))))
+      (let ((text (subseq source (first form) (second form))))
+        (function-in (tokenize text) 0 text (- position (first form)))))))
+
+(defun function-in (toks i text offset)
+  "FUNCTION-AT, for the form that starts at token I of TOKS, the tokens of
+TEXT: the name of the function in it that the character offset OFFSET into
+TEXT is inside."
+  (let* ((head (form-head toks i))
+         (head-tok (aref toks head))
+         (limit (1+ (form-end toks i))))    ; just past the form's last token
+    (flet ((name-after (k)
+             (let ((tok (and (< (1+ k) limit) (aref toks (1+ k)))))
+               (and tok (eq (tok-kind tok) :ident) (tok-val tok))))
+           (span (from to)              ; the text of the tokens FROM up to TO
+             (subseq text (tok-pos (aref toks from)) (tok-end (aref toks (1- to))))))
+      (cond ((kw-p head-tok "fn") (name-after head))
+            ((kw-p head-tok "mod")
+             ;; mod name { items }: the function of the item that OFFSET is in
+             (let ((name (name-after head))
+                   (brace (+ head 2)))
+               (when (and name (< brace limit) (punct-p (aref toks brace) "{"))
+                 (let ((k (1+ brace)))
+                   (loop while (< k (1- limit))
+                         do (let ((last (form-end toks k)))
+                              (when (<= (tok-pos (aref toks k)) offset (tok-end (aref toks last)))
+                                (let ((inner (function-in toks k text offset)))
+                                  (return (and inner (format nil "~A::~A" name inner)))))
+                              (setf k (1+ last))))))))
+            ((kw-p head-tok "impl")
+             (let* ((brace (position-if (lambda (tok) (punct-p tok "{")) toks :start head :end limit))
+                    ;; impl<T: Clone> ...: the header proper starts after that
+                    (start (if (and (< (1+ head) limit) (punct-p (aref toks (1+ head)) "<"))
+                               (skip-angles toks (1+ head))
+                               (1+ head)))
+                    (stop (and brace
+                               (or (position-if (lambda (tok) (kw-p tok "where")) toks
+                                                :start head :end brace)
+                                   brace)))
+                    (for (and stop (<= start stop)
+                              (position-if (lambda (tok) (kw-p tok "for")) toks
+                                           :start start :end stop)))
+                    (owner (cond ((null stop) nil)
+                                 ((and for (< start for) (< (1+ for) stop))
+                                  ;; impl Shape for Circle
+                                  (format nil "<~A as ~A>" (span (1+ for) stop) (span start for)))
+                                 (t (name-after (1- start)))))
+                    (best nil) (depth 0))
+               (loop for k from head below limit
+                     for tok = (aref toks k)
+                     do (cond ((open-p tok) (incf depth))
+                              ((close-p tok) (decf depth))
+                              ((and (= depth 1) (kw-p tok "fn") (name-after k)
+                                    (or (null best) (<= (tok-pos tok) offset)))
+                               (setf best (name-after k)))))
+               (and owner best (format nil "~A::~A" owner best))))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Requests
@@ -184,10 +202,14 @@ them in VAR, as text that is empty or ends in a newline."
        (symbol-macrolet ((,var (get-output-stream-string ,stream)))
          ,@body))))
 
-(defun evaluate-for-emacs (source name line)
-  "Compile and run SOURCE; the text to show for it."
+(defun evaluate-for-emacs (source name line &optional file)
+  "Compile and run SOURCE; the text to show for it. A piece of a program that
+is compiled by itself is compiled with its tests: someone asked for it. FILE
+is the file of the buffer that it is a piece of, if that has one: see PROCESS."
   (with-warnings-collected (warnings)
-    (multiple-value-bind (value compilation) (process source :repl t :name name :line line)
+    (multiple-value-bind (value compilation)
+        (let ((*cfg* (adjoin "test" *cfg* :test #'equal)))
+          (process source :repl t :name name :line line :file file))
       (describe-outcome value compilation warnings))))
 
 (defun describe-outcome (value compilation warnings)
@@ -207,8 +229,10 @@ them in VAR, as text that is empty or ends in a newline."
   (for-emacs (:package package)
     (list :ok (evaluate-for-emacs source name line))))
 
-(defun emacs-eval-at (source position &key package name)
-  "Compile and run the top-level form of SOURCE around POSITION."
+(defun emacs-eval-at (source position &key package name file)
+  "Compile and run the top-level form of SOURCE around POSITION. FILE is the
+file of the buffer, if it has one: `mod name;` is the module in a file beside
+that."
   (for-emacs (:package package)
     (let ((form (form-at source position)))
       (if (null form)
@@ -222,18 +246,36 @@ them in VAR, as text that is empty or ends in a newline."
                    (text (concatenate 'string
                                       (make-string (- start line-start) :initial-element #\Space)
                                       (subseq source start end))))
-              (list :ok (evaluate-for-emacs text name line) start end)))))))
+              (list :ok (evaluate-for-emacs text name line file) start end)))))))
 
-(defun emacs-load (source &key package name)
-  "Compile and load a whole buffer."
+(defun emacs-load (source &key package name file)
+  "Compile and load a whole buffer. FILE is its file, if it has one: the
+modules that it says are in files of their own are looked for beside that."
   (for-emacs (:package package)
     (with-warnings-collected (warnings)
-      (multiple-value-bind (value compilation) (process source :repl t :name name)
+      (multiple-value-bind (value compilation) (process source :repl t :name name :file file)
         (declare (ignore value))
         (list :ok
               (format nil "~A~@[~A: ~]~D definition~:P compiled into ~A"
                       warnings name (length (c-groups compilation)) (package-name *crate-package*))
               (and (gethash "main" (crate-fns (crate-for *crate-package*))) t))))))
+
+(defun emacs-test (source &key package name file)
+  "Compile a whole buffer as it is built for testing, with its #[test]
+functions, and run those. => (:ok SUMMARY REPORT): a line to say how it went,
+and what Rust's own test runner would have printed. FILE is as for EMACS-LOAD."
+  (for-emacs (:package package)
+    (with-warnings-collected (warnings)
+      (let ((compilation (let ((*cfg* (adjoin "test" *cfg* :test #'equal)))
+                           (nth-value 1 (process source :repl t :name name :file file))))
+            (report (make-string-output-stream)))
+        (multiple-value-bind (ok passed failed ignored)
+            (run-tests :package *crate-package* :names (c-tests compilation) :stream report)
+          (declare (ignore ok))
+          (list :ok
+                (format nil "~A~@[~A: ~]~D passed; ~D failed; ~D ignored"
+                        warnings name passed failed ignored)
+                (get-output-stream-string report)))))))
 
 (defun emacs-expand (source &key package)
   "The Lisp that SOURCE compiles to, as text."

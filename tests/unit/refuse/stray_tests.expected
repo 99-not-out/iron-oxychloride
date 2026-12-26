@@ -1,0 +1,14 @@
+E---- 9:5 the `test` attribute may only be used on a free function
+E---- 20:1 functions used as tests can not have any arguments
+E0277 25:26 the trait bound `u8: Termination` is not satisfied
+E---- 31:1 functions using `#[should_panic]` must return `()`
+E---- 35:1 the `test` attribute may only be used on a free function
+E---- 39:1 functions used as tests can not have any non-lifetime generic parameters
+E---- 41:1 the `test` attribute may only be used on a free function
+E---- 44:1 the `test` attribute may only be used on a free function
+E---- 48:5 the `test` attribute may only be used on a free function
+E---- 55:5 the `test` attribute may only be used on a free function
+E---- 59:5 functions used as tests can not have any arguments
+E0277 62:36 the trait bound `Option<()>: Termination` is not satisfied
+E0277 69:36 the trait bound `u8: Termination` is not satisfied
+E0277 74:31 the trait bound `Option<()>: Termination` is not satisfied

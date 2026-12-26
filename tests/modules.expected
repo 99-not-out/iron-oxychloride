@@ -1,0 +1,51 @@
+weighed at the gate
+weighed under the trees
+weighed at the press
+weighed in the shop window
+1 2 3 4
+weighed at the gate
+weighed under the trees
+1 2
+weighed at the gate
+weighed under the trees
+weighed at the press
+a tree of 30 in the north row: 62 kg
+a tree of 90 in the south row: 162 kg
+a tree of 1 in the north row: 13 kg
+a tree of 2 in the middle row: 2 kg
+[("north", 2), ("middle", 1), ("south", 1)]
+Some(90)
+(12, 3) ["frame 1", "frame 2", "frame 3"]
+80 80 6
+["north", "middle", "south"]
+south 90
+1.675 0.5
+[Graded(1), Graded(2)]
+an apple
+a pear
+a good one
+a bruised windfall
+Label { shelf: 3, year: 1987 } Label { text: "dry" } sweet
+timber from the north row (tree, shelf 1)
+shelf 3 of 1987 (label, shelf 3)
+13
+shelf 3 of 1987 tree
+label
+a cask of [1.5, 2.5] false
+Some(2.5) a cask of [1.5], tapped 1
+a cask of ["must"] (7, 7)
+("lees", "lees") 5
+4
+weighed at the press
+3
+weighed under the trees
+weighed in the shop window
+2 4
+Graded(9) Apple 3
+40
+weighed at the gate
+1
+Entry("scrumpy", 12.5) Entry("perry", 7.25) 2
+20 2
+mead 3
+exit: 0

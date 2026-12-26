@@ -15,6 +15,8 @@
    #:parse                              ; (rust:parse "fn ...")  => the s-expression AST
    #:repl                               ; (rust:repl)            => rust> prompt
    #:build                              ; (rust:build "demo.rs" "demo") => executable
+   #:test                               ; (rust:test "tides.rs") => compile with its #[test]s, run them
+   #:run-tests                          ; (rust:run-tests)       => run the #[test]s compiled so far
    #:define-rust-macro                  ; defmacro as a proc-macro system
    #:*crate-package*
    #:*overflow-checks*

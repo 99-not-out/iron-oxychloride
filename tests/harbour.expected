@@ -1,0 +1,6 @@
+the quay is 120 metres long
+the yard is idle: true
+Mooring { ship: "Halcyon", lines: 6 }
+Halcyon lies at 6 of 6 bollards
+lift 1: 12 tonnes over a quay of 120 metres
+exit: 0

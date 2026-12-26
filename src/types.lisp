@@ -633,12 +633,12 @@ out of a place has to duplicate it to keep Rust's value semantics."
 
 (defstruct crate
   package
+  root                                       ; the MODULE that the crate itself is: see modules.lisp
   (types (make-hash-table :test 'equal))     ; "Point" -> ADT
   (fns (make-hash-table :test 'equal))       ; "add" -> FSIG, or GFN for a generic function
   (globals (make-hash-table :test 'equal))   ; "MAX" -> GVAR
   (aliases (make-hash-table :test 'equal))   ; "Meters" -> type
   (traits (make-hash-table :test 'equal))    ; "Shape" -> TRAIT
-  (imports (make-hash-table :test 'equal))   ; variants brought in by `use`: see IMPORTED-VARIANT
   (repl-vars (make-hash-table :test 'equal)) ; "x" -> VAR
   repl-moves                                 ; which of them have nothing in them: see moves.lisp
   (owners (make-hash-table :test 'equal))    ; (symbol . namespace) -> Rust path
@@ -720,10 +720,13 @@ modules each have one of the name."
     (or (and module (gethash (format nil "~A::~A" module name) *builtin-types*))
         (gethash name *builtin-types*))))
 
+;;; What a name means where it is written is the business of modules.lisp:
+;;; NAME here is as it is written, or a key that FOLD-PATH made of a path.
+
 (defun find-type-def (name)
-  (or (gethash name (crate-types *crate*)) (gethash name *builtin-types*)))
-(defun find-fn (name) (gethash name (crate-fns *crate*)))
-(defun find-global (name) (gethash name (crate-globals *crate*)))
+  (or (own-type name) (values (gethash name *builtin-types*))))
+(defun find-fn (name) (own-fn name))
+(defun find-global (name) (own-global name))
 
 ;;; ------------------------------------------------------------------
 ;;; Names.  snake_case and CamelCase both become LISP-CASE.
@@ -745,11 +748,13 @@ modules each have one of the name."
                  (write-char c out))
                 (t (write-char (char-upcase c) out))))))))
 
-(defun global-symbol (name)
-  "The crate's own symbol called NAME, for defining things on. A name merely
-inherited from another package (LIST, say, from CL) is shadowed first: Rust's
-`fn list()` must not redefine CL:LIST."
-  (let ((package (crate-package *crate*)))
+(defun global-symbol (name &optional (package (here-package)))
+  "The symbol called NAME for defining things on: the crate's own, or its
+module's, where what is being compiled is in a module (or in PACKAGE, where
+it belongs to something of another module). A name merely inherited from
+another package (LIST, say, from CL) is shadowed first: Rust's `fn list()`
+must not redefine CL:LIST."
+  (progn
     (multiple-value-bind (sym status) (find-symbol name package)
       (cond ((member status '(:internal :external)) sym)
             (status (shadow (list name) package) (find-symbol name package))
@@ -758,7 +763,7 @@ inherited from another package (LIST, say, from CL) is shadowed first: Rust's
 (defun inherited-function (name)
   "The symbol called NAME that the crate's package inherits from another, if
 Lisp has a function, macro or special form by that name."
-  (multiple-value-bind (sym status) (find-symbol name (crate-package *crate*))
+  (multiple-value-bind (sym status) (find-symbol name (here-package))
     (and (eq status :inherited)
          (or (fboundp sym) (special-operator-p sym))
          sym)))

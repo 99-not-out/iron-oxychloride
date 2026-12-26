@@ -292,13 +292,66 @@
                                         'cl:list))
                           '("tea" "tin")))
 
+;; the tests of a buffer: compiled with it, run, and reported as `cargo test` reports them
+(with-current-buffer (find-file-noselect (expand-file-name "tests/unit/tides.rs" clrust-home))
+  (setq-local clrust-package "TIDE-TABLE")
+  (clrust-test-command "C-c M-t runs the tests in the buffer" "tides.rs: 8 passed; 8 failed; 3 ignored"
+    (clrust-test-buffer))
+  (let ((report (with-current-buffer "*clrust tests*" (buffer-string))))
+    (clrust-test-check "and shows what each of them came to, in the words of Rust's test runner"
+                       (and (string-match-p "^test tests::and_says_why - should panic \\.\\.\\. ok$" report)
+                            (string-match-p "^test tests::slack_water_is_the_first_hour \\.\\.\\. FAILED$"
+                                            report)
+                            (string-match-p "^  left: Some(3)$" report)
+                            (string-match-p "^test result: FAILED\\. 8 passed; 8 failed; 3 ignored" report)
+                            t)))
+  (clrust-test-check "a test is a Lisp function like any other, in the package of its module"
+                     (equal (slime-eval '(cl:list (cl:and (cl:fboundp 'tide-table.tests::in-fathoms) cl:t)
+                                                  (tide-table::range 5.5d0 1.25d0)))
+                            '(t 4.25)))
+  ;; the commands that ask for a function know the one in a module of a module
+  (clrust-test-goto "let knots = 7")
+  (clrust-test-command "C-c C-t traces the function around the cursor, in a module of a module"
+      "a-message-of-its-own is traced"
+    (clrust-toggle-trace))
+  (clrust-test-check "which is the function of that module"
+                     (equal (slime-eval '(cl:mapcar 'cl:prin1-to-string (cl:eval '(cl:trace))) "CL-USER")
+                            '("TIDE-TABLE.TESTS.AT-NIGHT::A-MESSAGE-OF-ITS-OWN")))
+  (clrust-test-command "and untraces it" "a-message-of-its-own is no longer traced"
+    (clrust-toggle-trace))
+  ;; a piece that is compiled by itself is compiled with its tests
+  (clrust-test-goto "assert_ne!(range(3.0, 1.0), 0.0)")
+  (clrust-test-command "C-c C-c on a #[test] compiles it, as it does any function"
+      "fn outside_any_module()  =>  #'TIDE-TABLE::OUTSIDE-ANY-MODULE"
+    (clrust-compile-defun)))
+
+;; a program in several files: the modules of a buffer are found beside its file
+(with-current-buffer (find-file-noselect (expand-file-name "tests/files/harbour.rs" clrust-home))
+  (setq-local clrust-package "HARBOUR")
+  (clrust-test-command "C-c C-k compiles a buffer whose modules are in files of their own"
+      "harbour.rs: [0-9]+ definitions compiled into HARBOUR"
+    (clrust-compile-buffer))
+  (clrust-test-check "each of them a package, as a module that is written out is"
+                     (equal (slime-eval '(cl:list (cl:funcall (cl:find-symbol "LENGTH" "HARBOUR.QUAY"))
+                                                  (cl:funcall (cl:find-symbol "COUNT"
+                                                                              "HARBOUR.QUAY.BERTH.BOLLARD"))))
+                            '(120 6)))
+  (clrust-test-goto "mod quay;")
+  (clrust-test-command "C-c C-c on `mod quay;` compiles the file of that module"
+      "fn quay::length() -> u32  =>  #'HARBOUR.QUAY:LENGTH"
+    (clrust-compile-defun))
+  (clrust-test-command "C-c M-t compiles it with the modules that are only for its tests"
+      "harbour.rs: 2 passed; 0 failed; 0 ignored"
+    (clrust-test-buffer)))
+
 ;; a compile error: reported, and the cursor put on it
 (with-temp-buffer
   (insert "fn fine() -> i32 { 1 }\n\nfn broken(a: i32) -> i32 {\n    a + nothing\n}\n")
   (rust-mode)
   (clrust-mode 1)
   (goto-char (point-max))
-  (clrust-test-command "a compile error is reported" "error: cannot find value `nothing` in this scope"
+  (clrust-test-command "a compile error is reported, with rustc's code for it"
+      "error\\[E0425\\]: cannot find value `nothing` in this scope"
     (clrust-compile-defun))
   (clrust-test-check "and the cursor is on it"
                      (looking-at-p "nothing")))

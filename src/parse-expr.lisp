@@ -137,17 +137,21 @@ place from its variable, from left to right."
       (cond
         ((accept-punct "?") (setf e (mark tok (list :try e))))
         ((accept-punct ".")
+         ;; (where the name is, is noted on the cons that holds it: see NAME-LOC)
          (cond ((tok-is (cur) :int)
-                (setf e (mark tok (list :field e (princ-to-string (car (tok-val (next))))))))
+                (let ((ntok (cur)))
+                  (setf e (mark tok (list :field e (princ-to-string (car (tok-val (next)))))))
+                  (mark ntok (cddr e))))
                (t
-                (let ((name (expect-ident)) (targs nil))
+                (let* ((ntok (cur)) (name (expect-ident)) (targs nil))
                   (when (and (at-punct "::") (tok-is (la) :punct "<"))
                     (next) (next)
                     (setf targs (loop collect (parse-type) while (accept-punct ",")))
                     (expect-close-angle))
                   (if (accept-punct "(")
                       (setf e (mark tok (list :method-call e name targs (parse-args))))
-                      (setf e (mark tok (list :field e name))))))))
+                      (setf e (mark tok (list :field e name))))
+                  (mark ntok (cddr e))))))
         ((accept-punct "(") (setf e (mark tok (list :call e (parse-args)))))
         ((accept-punct "[")
          (let ((idx (let ((*no-struct* nil)) (parse-expr))))
@@ -316,7 +320,7 @@ place from its variable, from left to right."
 (defun parse-path-expr (tok)
   "A path is (:path segments type-arguments [type-arguments-of-the-type]):
 `largest::<i32>` has the first kind, `Pair::<i32>::new` the second."
-  (let ((segs (list (expect-ident))) (targs nil) (type-targs nil))
+  (let ((segs (list (expect-ident))) (toks (list tok)) (targs nil) (type-targs nil))
     (loop while (at-punct "::")
           do (next)
              (cond ((accept-punct "<")
@@ -329,8 +333,9 @@ place from its variable, from left to right."
                     (expect-close-angle))
                    (t (when targs       ; those belonged to the type before this name
                         (setf type-targs targs targs nil))
+                      (push (cur) toks)
                       (push (expect-ident) segs))))
-    (setf segs (nreverse segs))
+    (setf segs (mark-segments (nreverse segs) (nreverse toks)))
     (cond
       ;; macro invocation: name!(...)
       ((and (at-punct "!") (null (cdr segs))
@@ -357,7 +362,7 @@ place from its variable, from left to right."
                                              (parse-expr)
                                              (mark ftok (list :path (list name) nil)))))
                              (unless (cfg-off-p attrs) ; a field that a #[cfg] leaves out
-                               (push (list name value) fields)))))
+                               (push (mark ftok (list name value)) fields)))))
                   (unless (at-punct "}") (expect-punct ",")))
          (list :struct-lit segs (nreverse fields) base targs)))
       (type-targs (list :path segs targs type-targs))
@@ -450,7 +455,7 @@ is a bare trailing expression (the value of the block, or of the REPL input)."
        ;; attributes in front of a statement: all they can say is #[cfg], whether it is there
        (let ((attrs (parse-attributes)))
          (cond ((cfg-off-p attrs) (skip-configured-out) (values nil nil))
-               ((item-start-p) (values (mark tok (list :item (parse-item attrs))) nil))
+               ((item-start-p) (values (mark tok (list :item (parse-item attrs t))) nil))
                (t (parse-statement repl)))))
       ((at-kw "let") (values (mark tok (parse-let repl)) nil))
       ((item-start-p) (values (mark tok (list :item (parse-item))) nil))

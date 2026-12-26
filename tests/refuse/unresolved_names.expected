@@ -1,0 +1,16 @@
+E0425 25:28 cannot find type `Sexton` in this scope
+E0425 28:13 cannot find function `wind` in this scope
+E0425 38:13 cannot find function `chime` in module `belfry`
+E0425 42:5 cannot find function `chime` in this scope
+E0425 46:13 cannot find value `PEAL` in module `belfry`
+E0433 50:5 cannot find module or crate `steeple` in this scope
+E0433 54:13 cannot find `spire` in `belfry`
+E0425 57:31 cannot find type `Gong` in module `belfry`
+E0422 60:21 cannot find struct, variant or union type `Gong` in module `belfry`
+E0433 64:5 too many leading `super` keywords within `crate`
+E0433 68:12 cannot find `spire` in the crate root
+E0433 72:11 cannot find `nave` in `self`
+E0425 77:14 cannot find function `oil` in this scope
+E0432 80:13 unresolved import `belfry::spire`
+E0432 81:5 unresolved import `belfry::Chime`
+E0432 82:5 unresolved import `steeple`

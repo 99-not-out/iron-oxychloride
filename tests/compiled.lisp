@@ -80,6 +80,33 @@ fn garbled() -> io::Error {
 fn absent() -> io::Error { std::fs::read(\"no/such/file/as.this\").unwrap_err() }
 ")
 
+;;; Modules: the packages that they are have to be there, with what they
+;;; export, before the rest of the fasl is.
+(rust:rust "
+mod mill {
+    pub const STONES: u32 = 2;
+
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct Sack { pub kilos: u32, sealed: bool }
+
+    impl Sack {
+        pub fn filled(kilos: u32) -> Sack { Sack { kilos, sealed: true } }
+        pub fn halves(&self) -> (u32, u32) {
+            (self.kilos / STONES, self.kilos - self.kilos / STONES)
+        }
+    }
+
+    pub fn grind(kilos: u32) -> u32 { bran(kilos) * STONES }
+    fn bran(kilos: u32) -> u32 { kilos / 10 }
+
+    pub mod loft {
+        pub fn space(sacks: &[super::Sack]) -> usize { 8 - sacks.len() }
+    }
+}
+
+fn milled() -> u32 { mill::grind(50) + mill::Sack::filled(9).halves().1 }
+")
+
 (defvar *failures* 0)
 (defvar *checks* 0)
 
@@ -134,6 +161,27 @@ fn absent() -> io::Error { std::fs::read(\"no/such/file/as.this\").unwrap_err() 
   (check "and new Rust uses them"
          (rust "{ let mut out: Vec<u8> = Vec::new(); stamp(&mut out, 7).unwrap(); out.len() }")
          9)
+  (check "a module's package is in the fasl, with what it exports"
+         (list (mill:grind 50) (mill:sack-kilos (mill:sack.filled 9)) (mill.loft:space (vector))
+               (milled))
+         '(10 9 8 15))
+  (check "and with what it does not"
+         (mapcar (lambda (name) (nth-value 1 (find-symbol name "CLRUST-COMPILED-TEST.MILL")))
+                 '("GRIND" "BRAN" "MAKE-SACK" "SACK-KILOS" "SACK-SEALED"))
+         '(:external :internal :internal :external :internal))
+  (check "where the fasl is loaded, the crate's package knows the module by its path"
+         (package-name (cdr (assoc "MILL.LOFT"
+                                   (sb-ext:package-local-nicknames (find-package :clrust-compiled-test))
+                                   :test #'string=)))
+         "CLRUST-COMPILED-TEST.MILL.LOFT")
+  (check "new Rust names what a module of the fasl has"
+         (rust "mill::grind(70) + mill::loft::space(&[mill::Sack::filled(1)]) as u32") 21)
+  (check "and may not name what the module keeps to itself"
+         (handler-case (progn (rust "mill::bran(70)") :compiled)
+           (rust:rust-compile-error (e)
+             (let ((text (princ-to-string e)))
+               (subseq text 0 (position #\Newline text)))))
+         "error[E0603]: function `bran` is private")
   (format t "~:[FAIL~;ok  ~] compiled (~D checks~@[, ~D failed~])~%"
           (zerop *failures*) *checks* (and (plusp *failures*) *failures*))
   (sb-ext:exit :code (if (zerop *failures*) 0 1)))

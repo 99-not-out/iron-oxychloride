@@ -11,6 +11,27 @@
 (defvar *line-offset* 0
   "Added to reported line numbers: non-zero when compiling part of a buffer.")
 
+(defvar *source-file* nil
+  "The file that the program being compiled was read from, if it was read
+from one: a module that it says is in a file of its own, `mod name;`, is
+looked for beside it.")
+
+(defvar *module-files* '()
+  "While a program is compiled: the names of the files that its modules were
+read from, in the order they were read. What is wrong in the program's own
+file is said first, and then what is wrong in each of these.")
+
+(defmacro with-source ((source) &body body)
+  "Run BODY where the text being compiled is what SOURCE says it is, a list
+(text name line-offset): the file of a module, say, whose items are checked
+among those of the rest of the program. With NIL, it is what it was."
+  (let ((s (gensym "SOURCE")))
+    `(let* ((,s ,source)
+            (*source-text* (if ,s (first ,s) *source-text*))
+            (*source-name* (if ,s (second ,s) *source-name*))
+            (*line-offset* (if ,s (third ,s) *line-offset*)))
+       ,@body)))
+
 (define-condition rust-compile-error (error)
   ((message :initarg :message :reader compile-error-message)
    (line :initarg :line :initform nil :reader compile-error-line)
@@ -155,6 +176,7 @@ same mistake in two instances of something generic is one mistake, though
 the types that are named are not the same.)"
   (and (eql (compile-error-line a) (compile-error-line b))
        (eql (compile-error-col a) (compile-error-col b))
+       (equal (compile-error-source a) (compile-error-source b))
        (equal (compile-error-code a) (compile-error-code b))
        (string= (headline (compile-error-message a)) (headline (compile-error-message b)))
        (equal (mapcar #'cdr (compile-error-notes a)) (mapcar #'cdr (compile-error-notes b)))))

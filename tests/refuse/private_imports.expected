@@ -1,0 +1,7 @@
+E0425 56:19 cannot find function `fix` in this scope
+E0603 61:26 function import `fix` is private
+E0603 62:19 struct import `Buoy` is private
+E0603 63:26 constant import `SOUNDING` is private
+E0603 64:26 module import `tides` is private
+E0603 65:26 function import `slack` is private
+E0603 66:33 constant import `KEEL` is private

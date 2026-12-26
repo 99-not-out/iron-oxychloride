@@ -9,6 +9,10 @@
                                 yields FILE.rs, then ARGS
   clrust run FILE.rs [ARGS...]  the same
   clrust repl FILE.rs ...       load files, then start the prompt
+  clrust test FILE.rs [NAME...] [--exact] [--ignored] [--include-ignored]
+                                compile FILE.rs with its #[test] functions and
+                                run them, as `cargo test` would: those with NAME
+                                in their names, if any is given
   clrust build FILE.rs [-o OUT] [--compress]
                                 make a standalone executable
   clrust expand FILE.rs         print the Lisp that FILE.rs compiles to
@@ -27,7 +31,7 @@
     (call-with-exit-code (lambda () (run file)))))
 
 (defparameter *cli-flags* '("--release" "--compress"))
-(defparameter *cli-commands* '("repl" "run" "build" "expand" "eval" "help" "-h" "--help"))
+(defparameter *cli-commands* '("repl" "run" "test" "build" "expand" "eval" "help" "-h" "--help"))
 
 (defun split-command-line (args)
   "ARGS as (values clrust's program's). What follows the file in `clrust run
@@ -53,6 +57,29 @@ all; everything else is for clrust."
     (unless file (error "build: which file?"))
     (build-here file (namestring (merge-pathnames (or output (pathname-name file))))
                 :release release :compress compress)))
+
+(defun cli-test (args)
+  "clrust test FILE [NAME...] [--exact] [--ignored] [--include-ignored]: the
+exit code, which is 101 if a test failed, as it is of Rust's own test runner."
+  (let ((file nil) (filters '()) (exact nil) (ignored nil) (include-ignored nil))
+    (dolist (arg args)
+      (cond ((string= arg "--exact") (setf exact t))
+            ((string= arg "--ignored") (setf ignored t))
+            ((string= arg "--include-ignored") (setf include-ignored t))
+            ;; (the tests are run one at a time here, however many are asked for)
+            ((and (> (length arg) 15) (string= "--test-threads=" arg :end2 15)))
+            ;; (Rust's test runner knows more options than these, and leaves
+            ;; with 101 when it is given one that it does not know)
+            ((and (plusp (length arg)) (char= (char arg 0) #\-))
+             (format *error-output* "error: test: there is no option `~A` here~%" arg)
+             (return-from cli-test 101))
+            ((null file) (setf file arg))
+            (t (push arg filters))))
+    (unless file (error "test: which file?"))
+    (if (test file :filters (nreverse filters) :exact exact
+                   :ignored ignored :include-ignored include-ignored)
+        0
+        101)))
 
 (defun cli (&optional (command-line (cli-arguments)))
   "The entry point of the clrust command."
@@ -84,9 +111,10 @@ all; everything else is for clrust."
               (sb-ext:disable-debugger)
               (string-case command
                 ("run" (cli-run (second args) program-args))
+                ("test" (call-with-exit-code (lambda () (cli-test (rest args)))))
                 ("build" (call-with-exit-code (lambda () (cli-build (rest args) release compress))))
                 ("expand" (call-with-exit-code
-                           (lambda () (expand (read-file (second args))) 0)
+                           (lambda () (expand (read-file (second args)) :file (second args)) 0)
                            :quiet-pipe t))
                 ("eval" (call-with-exit-code
                          (lambda () (repl-evaluate (format nil "~{~A~^ ~}" (rest args))) 0)))

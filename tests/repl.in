@@ -187,6 +187,32 @@ latch
 latch.clear_poison();
 latch.lock().unwrap().len()
 let unset: u8;
+mod ferry { pub fn fare(miles: u32) -> u32 { toll() + miles * 3 } fn toll() -> u32 { 2 } pub struct Deck { pub cars: u8, crew: u8 } impl Deck { pub fn full() -> Deck { Deck { cars: 40, crew: 3 } } fn hands(&self) -> u8 { self.crew } } pub fn most<T: PartialOrd>(a: T, b: T) -> T { if a > b { a } else { b } } pub mod hold { pub fn stowed() -> usize { 6 } } }
+ferry::fare(4)
+ferry::toll()
+use ferry::fare;
+fare(1) + ferry::hold::stowed() as u32
+:expand ferry::toll
+:expand crate::ferry::toll
+:expand fare
+:expand ferry::Deck::hands
+:expand ferry::most
+ferry::most(2, 3)
+:expand ferry::most
+:expand ferry::most<i32>
+mod pier { pub struct Bollard<T> { pub ropes: T } }
+:expand pier::Bollard
+:type ferry::Deck::full()
+:lisp (list (ferry:fare 2) (ferry::toll) (ferry.hold:stowed))
+:trace ferry::hold::stowed
+ferry::hold::stowed()
+:untrace ferry::hold::stowed
+#[test] fn a_mile_is_five() { assert_eq!(fare(1), 5); }
+#[test] #[should_panic(expected = "sold out")] fn no_room() { panic!("the last sailing is sold out"); }
+#[test] fn nothing_is_free() { println!("asking at the kiosk"); assert_eq!(fare(0), 0, "not on this ferry"); }
+:test
+:test mile room
 :env
 :nonsense
+:test tests/unit/tides.rs spring
 :quit

@@ -3,8 +3,8 @@
 #
 #   tests/run.sh            run everything
 #   tests/run.sh --rustc    first regenerate the .expected files with rustc
-#   tests/run.sh NAME       run one of the Rust programs (tests/NAME.rs, examples/NAME.rs
-#                           or tests/refuse/NAME.rs)
+#   tests/run.sh NAME       run one of the Rust programs (tests/NAME.rs, tests/files/NAME.rs,
+#                           examples/NAME.rs, tests/refuse/NAME.rs or tests/unit/NAME.rs)
 #
 # 1. Every tests/*.rs, and examples/demo.rs, solids.rs, ring.rs and crew.rs, is run through clrust and
 #    compared with what the same program prints when real Rust compiles it. A .expected
@@ -20,15 +20,24 @@
 #    the program with the same errors, at the same places. Where there is a .said
 #    file as well, it has every word that clrust is to print of them: the notes
 #    under each error are clrust's own, and rustc has no say in them.
-# 3. tests/interop.lisp checks what rustc cannot: calls between Lisp and Rust,
+# 3. Every tests/unit/*.rs is a program with tests in it: functions marked #[test].
+#    `clrust test` has to say of them what the program says that `rustc --test`
+#    makes of it, run with --test-threads=1: which pass and which fail, what the
+#    failed ones printed, and the same exit status. A .args file has a line for
+#    each time the tests are run, with what the test runner is given that time:
+#    names to look for, --ignored and the like. Two things are not compared:
+#    how long it took, and where a panic was, which clrust does not say.
+#    Every tests/unit/refuse/*.rs is one that `rustc --test` will not build:
+#    `clrust test` has to refuse it with the same errors.
+# 4. tests/interop.lisp checks what rustc cannot: calls between Lisp and Rust,
 #    restarts, macros, redefinition.
-# 4. tests/repl.in is fed to the rust> prompt and compared with tests/repl.expected.
-# 5. tests/compiled.lisp, Rust inside a Lisp file, is compiled to a fasl in one
+# 5. tests/repl.in is fed to the rust> prompt and compared with tests/repl.expected.
+# 6. tests/compiled.lisp, Rust inside a Lisp file, is compiled to a fasl in one
 #    Lisp and loaded into another, which runs the checks at the end of the file.
-# 6. examples/crew.rs is built into a standalone executable, which has to print
+# 7. examples/crew.rs is built into a standalone executable, which has to print
 #    what the program prints when it is run from its source: its threads are
 #    then the threads of a Lisp that was saved and started again.
-# 7. conformance/test_run.py checks the scorer of conformance/run.py: how it tells
+# 8. conformance/test_run.py checks the scorer of conformance/run.py: how it tells
 #    that a program prints in no one order, and how it compares what such a
 #    program printed. It needs python3, as the scorer does, and is left out
 #    where there is none.
@@ -94,20 +103,61 @@ verdicts() {
     sort -t: -k1.7,1n -k2,2n -k1,1
 }
 
+# what a test runner printed, as it is compared: without how long it took, without
+# where a panic was (and which of the machine's threads it was in), and without what
+# rustc's says of backtraces after the first panic
+test_report() {
+  sed -e "s/^thread '\(.*\)' ([0-9]*) panicked at .*:\$/thread '\1' panicked:/" \
+      -e 's/finished in [0-9.]*s$/finished in no time/' \
+      -e '/^note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace$/d' "$1"
+}
+
+# unit_runs NAME DIR COMMAND...: run the command in DIR once for each line of
+# tests/unit/NAME.args (once, with nothing, if there is no such file), with that line's
+# words after it. What it printed each time is written out as TEST_REPORT has it, under
+# the line it was given and over its exit status.
+unit_runs() {
+  unit="$1"; dir="$2"; shift 2
+  if [ -f "$here/tests/unit/$unit.args" ]; then
+    cat "$here/tests/unit/$unit.args"
+  else
+    echo
+  fi > "$tmp/$unit.lines"
+  while IFS= read -r line <&3; do
+    echo "\$ test $line"
+    # (the words of the line are the runner's arguments: none has a space in it)
+    (cd "$dir" && limited "$tmp/$unit.late" "$seconds" "$@" $line) > "$tmp/$unit.raw" 2> /dev/null < /dev/null
+    status=$?
+    test_report "$tmp/$unit.raw"
+    echo "exit: $status"
+  done 3< "$tmp/$unit.lines"
+}
+
 regenerate=
 if [ "$1" = "--rustc" ]; then regenerate=1; shift; fi
 
 only="$1"
 refused=
+units=
+unit_refused=
 if [ -n "$only" ]; then
   sources="$here/tests/$only.rs"
+  [ -f "$sources" ] || sources="$here/tests/files/$only.rs"
   [ -f "$sources" ] || sources="$here/examples/$only.rs"
   if [ ! -f "$sources" ] && [ -f "$here/tests/refuse/$only.rs" ]; then
     sources=; refused="$here/tests/refuse/$only.rs"
   fi
+  if [ ! -f "$sources" ] && [ -z "$refused" ] && [ -f "$here/tests/unit/$only.rs" ]; then
+    sources=; units="$here/tests/unit/$only.rs"
+  fi
+  if [ ! -f "$sources" ] && [ -z "$refused$units" ] && [ -f "$here/tests/unit/refuse/$only.rs" ]; then
+    sources=; unit_refused="$here/tests/unit/refuse/$only.rs"
+  fi
 else
-  sources="$(ls "$here"/tests/*.rs) $here/examples/demo.rs $here/examples/solids.rs $here/examples/ring.rs $here/examples/crew.rs"
+  sources="$(ls "$here"/tests/*.rs) $(ls "$here"/tests/files/*.rs) $here/examples/demo.rs $here/examples/solids.rs $here/examples/ring.rs $here/examples/crew.rs"
   refused="$(ls "$here"/tests/refuse/*.rs 2> /dev/null)"
+  units="$(ls "$here"/tests/unit/*.rs 2> /dev/null)"
+  unit_refused="$(ls "$here"/tests/unit/refuse/*.rs 2> /dev/null)"
 fi
 
 # The compiler is built first, where it has to be: that takes as long as it takes, and
@@ -198,6 +248,69 @@ for src in $refused; do
   fi
 done
 
+for src in $units; do
+  name="$(basename "$src" .rs)"
+  # (the program is run where it is called by its name alone: that is how it is named
+  # in what is said of a test that did not panic as it should)
+  mkdir "$tmp/$name.unit"
+  cp "$src" "$tmp/$name.unit/$name.rs"
+  if [ -n "$regenerate" ]; then
+    edition="$(sed -n '1s|^// edition:||p' "$src")"
+    if (cd "$tmp/$name.unit" &&
+        rustc --edition "${edition:-2021}" -A warnings --test -o "$tmp/$name.unit/$name-tests" "$name.rs") 2> "$tmp/$name.rustc"; then
+      unit_runs "$name" "$tmp/$name.unit" "$tmp/$name.unit/$name-tests" --test-threads=1 > "$tmp/$name.out"
+      if [ -f "$tmp/$name.late" ]; then
+        echo "FAIL unit/$name (rustc's tests were not over after $seconds seconds)"; fail=$((fail + 1))
+        continue
+      fi
+      cp "$tmp/$name.out" "$here/tests/unit/$name.expected"
+    else
+      echo "rustc rejects unit/$name.rs:"; cat "$tmp/$name.rustc"; fail=$((fail + 1))
+      continue
+    fi
+  fi
+  [ -f "$here/tests/unit/$name.expected" ] || { echo "SKIP unit/$name (no .expected)"; continue; }
+  unit_runs "$name" "$tmp/$name.unit" "$here/bin/clrust" test "$name.rs" > "$tmp/$name.got"
+  if [ -f "$tmp/$name.late" ]; then
+    echo "FAIL unit/$name (not over after $seconds seconds)"; fail=$((fail + 1))
+  elif ! diff -u "$here/tests/unit/$name.expected" "$tmp/$name.got" > "$tmp/$name.diff"; then
+    echo "FAIL unit/$name"; head -60 "$tmp/$name.diff"; fail=$((fail + 1))
+  else
+    echo "ok   unit/$name"; pass=$((pass + 1))
+  fi
+done
+
+for src in $unit_refused; do
+  name="$(basename "$src" .rs)"
+  mkdir "$tmp/$name.unit"
+  cp "$src" "$tmp/$name.unit/$name.rs"
+  if [ -n "$regenerate" ]; then
+    edition="$(sed -n '1s|^// edition:||p' "$src")"
+    if (cd "$tmp/$name.unit" &&
+        rustc --edition "${edition:-2021}" -A warnings --test -o "$tmp/$name.unit/$name-tests" "$name.rs") 2> "$tmp/$name.rustc"; then
+      echo "rustc --test accepts unit/refuse/$name.rs"; fail=$((fail + 1))
+      continue
+    fi
+    verdicts "$tmp/$name.rustc" > "$here/tests/unit/refuse/$name.expected"
+  fi
+  [ -f "$here/tests/unit/refuse/$name.expected" ] || { echo "SKIP unit/refuse/$name (no .expected)"; continue; }
+  if (cd "$tmp/$name.unit" &&
+      limited "$tmp/$name.late" "$seconds" "$here/bin/clrust" test "$name.rs") > /dev/null 2> "$tmp/$name.err" < /dev/null; then
+    echo "FAIL unit/refuse/$name (clrust accepts it)"; fail=$((fail + 1))
+    continue
+  fi
+  if [ -f "$tmp/$name.late" ]; then
+    echo "FAIL unit/refuse/$name (not over after $seconds seconds)"; fail=$((fail + 1))
+    continue
+  fi
+  verdicts "$tmp/$name.err" > "$tmp/$name.verdicts"
+  if ! diff -u "$here/tests/unit/refuse/$name.expected" "$tmp/$name.verdicts" > "$tmp/$name.diff"; then
+    echo "FAIL unit/refuse/$name"; head -40 "$tmp/$name.diff"; fail=$((fail + 1))
+  else
+    echo "ok   unit/refuse/$name"; pass=$((pass + 1))
+  fi
+done
+
 if [ -z "$only" ]; then
   longer=$((seconds * 5))
   if limited "$tmp/interop.late" "$longer" "${SBCL:-sbcl}" --noinform --non-interactive \
@@ -208,7 +321,10 @@ if [ -z "$only" ]; then
     grep -v "^;" "$tmp/interop.out" | head -40; fail=$((fail + 1))
   fi
 
-  limited "$tmp/repl.late" "$seconds" "$here/bin/clrust" repl < "$here/tests/repl.in" > "$tmp/repl.got" 2>&1
+  # (how long its tests took is no part of the transcript; the file that it names
+  # is named from the top of the project)
+  (cd "$here" && limited "$tmp/repl.late" "$seconds" "$here/bin/clrust" repl) < "$here/tests/repl.in" 2>&1 |
+    sed -e 's/finished in [0-9.]*s$/finished in no time/' > "$tmp/repl.got"
   if [ -f "$tmp/repl.late" ]; then
     echo "FAIL repl (not over after $seconds seconds)"; tail -5 "$tmp/repl.got"; fail=$((fail + 1))
   elif diff -u "$here/tests/repl.expected" "$tmp/repl.got" > "$tmp/repl.diff"; then

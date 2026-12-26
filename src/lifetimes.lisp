@@ -290,6 +290,10 @@ lifetimes which had to be written and were not."
                                                                      contains a borrowed value, ~A"
                                                                 text)))))))))
                         (walk (getf (cdr x) :body)))
+                       ((and (eq (car x) :mod) (eq (second x) :name) (getf (cdr x) :source))
+                        ;; (the module of a file: what is wrong in it is said of that file)
+                        (with-source ((getf (cdr x) :source))
+                          (walk (getf (cdr x) :items))))
                        ((and (eq (car x) :struct) (eq (second x) :name))
                         (fields (getf (cdr x) :fields)))
                        ((and (eq (car x) :enum) (eq (second x) :name))

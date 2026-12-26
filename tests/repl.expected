@@ -24,11 +24,11 @@ attempt to add with overflow
 rust> thread 'main' panicked:
 index out of bounds: the len is 4 but the index is 10
 rust>   ... rust> 6 : i32
-rust> error: cannot find function `foo` in this scope
-  --> 1:4
+rust> error[E0425]: cannot find function `foo` in this scope
+  --> 1:1
    |
  1 | foo(1)
-   |    ^
+   | ^
 rust> error: mismatched types: expected `i32`, found `&str`
   --> 1:14
    |
@@ -252,11 +252,11 @@ rust> rust> error[E0382]: borrow of moved value: `cargo`
    | ^ value borrowed here after move
    = note: value moved by an earlier line
    = note: move occurs because `cargo` has type `String`, which does not implement the `Copy` trait
-rust> error: cannot find function `undeclared_thing` in this scope
-  --> 1:29
+rust> error[E0425]: cannot find function `undeclared_thing` in this scope
+  --> 1:13
    |
  1 | stow(hold); undeclared_thing()
-   |                             ^
+   |             ^
 rust> 3 : usize
 rust> rust> error[E0381]: used binding `late` isn't initialized
   --> 1:1
@@ -316,7 +316,95 @@ the latch slipped
 rust> true : bool
 rust> Mutex { data: [3, 4], poisoned: true, .. } : std::sync::Mutex<Vec<i32>>
 rust> rust> 2 : usize
-rust> rust> struct Both<T>  =>  BOTH<&STR>, BOTH<CHAR>, BOTH<I32>, BOTH<U8>
+rust> rust> ; fn ferry::fare(miles: u32) -> u32  =>  #'RUST-USER.FERRY:FARE
+; fn ferry::toll() -> u32  =>  #'RUST-USER.FERRY::TOLL
+; struct ferry::Deck  =>  RUST-USER.FERRY:DECK
+; fn Deck::full() -> Deck  =>  #'RUST-USER.FERRY:DECK.FULL
+; fn Deck::hands(&self) -> u8  =>  #'RUST-USER.FERRY::DECK.HANDS
+; fn ferry::most<T: PartialOrd>(a: T, b: T) -> T  =>  a Lisp function for each set of types it is used with
+; fn ferry::hold::stowed() -> usize  =>  #'RUST-USER.FERRY.HOLD:STOWED
+rust> 14 : u32
+rust> error[E0603]: function `toll` is private
+  --> 1:8
+   |
+ 1 | ferry::toll()
+   |        ^
+rust> rust> 11 : u32
+rust> (declaim (ftype (function () (unsigned-byte 32)) ferry::toll))
+(defun ferry::toll () "fn ferry::toll() -> u32" 2)
+rust> (declaim (ftype (function () (unsigned-byte 32)) ferry::toll))
+(defun ferry::toll () "fn ferry::toll() -> u32" 2)
+rust> (declaim (ftype (function ((unsigned-byte 32)) (unsigned-byte 32)) ferry:fare))
+(defun ferry:fare (miles)
+  "fn ferry::fare(miles: u32) -> u32"
+  (declare (type (unsigned-byte 32) miles))
+  (u32+ (ferry::toll) (u32* miles 3)))
+rust> (declaim (ftype (function (ferry:deck) (unsigned-byte 8)) ferry::deck.hands))
+(defun ferry::deck.hands (self)
+  "fn Deck::hands(&self) -> u8"
+  (declare (type ferry:deck self))
+  (ferry::deck-crew self))
+rust> `ferry::most` is generic, and nothing has used it yet: there is a Lisp function for each set of types it is used with.
+rust> ; fn ferry::most::<i32>(a: i32, b: i32) -> i32  =>  #'RUST-USER.FERRY:MOST<I32>
+3 : i32
+rust> (declaim
+ (ftype (function ((signed-byte 32) (signed-byte 32)) (signed-byte 32)) ferry:most<i32>))
+(defun ferry:most<i32> (a b)
+  "fn ferry::most::<i32>(a: i32, b: i32) -> i32"
+  (declare (type (signed-byte 32) a b))
+  (if (> a b)
+      a
+      b))
+rust> (declaim
+ (ftype (function ((signed-byte 32) (signed-byte 32)) (signed-byte 32)) ferry:most<i32>))
+(defun ferry:most<i32> (a b)
+  "fn ferry::most::<i32>(a: i32, b: i32) -> i32"
+  (declare (type (signed-byte 32) a b))
+  (if (> a b)
+      a
+      b))
+rust> ; struct pier::Bollard<T>  =>  a Lisp struct for each struct made from it, such as BOLLARD<I32>
+rust> `pier::Bollard` is generic, and nothing has used it yet: there is a Lisp struct for each set of types it is used with.
+rust> Deck
+rust> (8 2 6)
+rust> tracing stowed
+rust> 
+  0: (RUST-USER.FERRY.HOLD:STOWED)
+  0: FERRY.HOLD:STOWED returned 6
+6 : usize
+rust> rust> ; fn a_mile_is_five()  =>  #'RUST-USER::A-MILE-IS-FIVE
+rust> ; fn no_room()  =>  #'RUST-USER::NO-ROOM
+rust> ; fn nothing_is_free()  =>  #'RUST-USER::NOTHING-IS-FREE
+rust> 
+running 3 tests
+test a_mile_is_five ... ok
+test no_room - should panic ... ok
+test nothing_is_free ... FAILED
+
+failures:
+
+---- nothing_is_free stdout ----
+asking at the kiosk
+
+thread 'nothing_is_free' panicked:
+assertion `left == right` failed: not on this ferry
+  left: 2
+ right: 0
+
+
+failures:
+    nothing_is_free
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in no time
+
+rust> 
+running 2 tests
+test a_mile_is_five ... ok
+test no_room - should panic ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in no time
+
+rust> struct Both<T>  =>  BOTH<&STR>, BOTH<CHAR>, BOTH<I32>, BOTH<U8>
     fn Both::show(&self) -> String
         fn Both<i32>::show(&self) -> String  =>  #'BOTH<I32>.SHOW
     fn Both::swap(self) -> Both<T>
@@ -327,6 +415,10 @@ struct Pin  =>  PIN
 struct Point  =>  POINT
     fn Point::norm1(&self) -> i32  =>  #'POINT.NORM1
 struct Rock  =>  ROCK
+struct ferry::Deck  =>  FERRY:DECK
+    fn Deck::full() -> Deck  =>  #'FERRY:DECK.FULL
+    fn Deck::hands(&self) -> u8  =>  #'FERRY::DECK.HANDS
+struct pier::Bollard<T>
 type Checked<T> = Result<T, Box<dyn Error>>
 trait Loud
     fn Loud::say(&self) -> String  =>  #'LOUD.SAY
@@ -353,12 +445,20 @@ impl Weigh for Both<char>
     fn <Both<char> as Weigh>::grams(&self) -> u32  =>  a method of #'WEIGH.GRAMS
 impl Weigh for Both<u8>
     fn <Both<u8> as Weigh>::grams(&self) -> u32  =>  a method of #'WEIGH.GRAMS
+fn a_mile_is_five()  =>  #'A-MILE-IS-FIVE
 fn add(a: u32, b: u32) -> u32  =>  #'ADD
 fn berth() -> u8  =>  #'BERTH
 fn blank<T: Default>() -> T
     fn blank::<String>() -> String  =>  #'BLANK<STRING>
     fn blank::<u8>() -> u8  =>  #'BLANK<U8>
+fn ferry::fare(miles: u32) -> u32  =>  #'FERRY:FARE
+fn ferry::hold::stowed() -> usize  =>  #'FERRY.HOLD:STOWED
+fn ferry::most<T: PartialOrd>(a: T, b: T) -> T
+    fn ferry::most::<i32>(a: i32, b: i32) -> i32  =>  #'FERRY:MOST<I32>
+fn ferry::toll() -> u32  =>  #'FERRY::TOLL
 fn halve(s: &str) -> Result<i32, Box<dyn Error>>  =>  #'HALVE
+fn no_room()  =>  #'NO-ROOM
+fn nothing_is_free()  =>  #'NOTHING-IS-FREE
 fn stow(_: String)  =>  #'STOW
 fn tally<T: PartialEq>(items: &[T], wanted: T) -> usize
     fn tally::<&str>(items: &[&str], wanted: &str) -> usize  =>  #'TALLY<&STR>
@@ -397,4 +497,13 @@ let v: Vec<i32>
 let x: i32
 let y: i32
 rust> unknown command :nonsense -- try :help
+rust> warning: cannot test inner items
+  --> tests/unit/tides.rs:17:5
+
+running 2 tests
+test tests::a_spring_tide_is_a_big_one ... ok
+test tests::at_night::a_neap_is_no_spring ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in no time
+
 rust> 

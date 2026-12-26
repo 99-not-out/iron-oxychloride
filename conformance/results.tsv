@@ -159,7 +159,7 @@ macros/overload#1	fail	error: `macro_rules!` is not supported; a macro here is w
 macros/repeat#1	fail	error: `macro_rules!` is not supported; a macro here is written in Lisp, with rust:define-rust-macro
 macros/variadics#1	fail	error: `macro_rules!` is not supported; a macro here is written in Lisp, with rust:define-rust-macro
 meta/doc#1	pass	
-meta/doc#2	fail	error: modules are not supported yet; keep everything in one crate
+meta/doc#2	pass	
 meta/doc#3	skip	rustc does not compile it
 meta/doc#4	skip	rustc does not compile it
 meta/playground#1	pass	
@@ -167,12 +167,12 @@ mod/split#1	skip	rustc does not compile it
 mod/split#2	skip	rustc does not compile it
 mod/split#3	pass	
 mod/split#4	pass	
-mod/struct_visibility#1	fail	error: modules are not supported yet; keep everything in one crate
-mod/super#1	fail	error: modules are not supported yet; keep everything in one crate
+mod/struct_visibility#1	pass	
+mod/super#1	pass	
 mod/use#1	skip	rustc does not compile it
-mod/use#2	fail	error: modules are not supported yet; keep everything in one crate
-mod/use#3	fail	error: modules are not supported yet; keep everything in one crate
-mod/visibility#1	fail	error: modules are not supported yet; keep everything in one crate
+mod/use#2	pass	
+mod/use#3	pass	
+mod/visibility#1	pass	
 primitives#1	pass	
 primitives/array#1	pass	
 primitives/literals#1	pass	
@@ -210,8 +210,8 @@ std/hash/hashset#1	pass
 std/option#1	pass	
 std/panic#1	pass	
 std/rc#1	pass	
-std/result#1	fail	error: modules are not supported yet; keep everything in one crate
-std/result/question_mark#1	fail	error: modules are not supported yet; keep everything in one crate
+std/result#1	pass	
+std/result/question_mark#1	pass	
 std/str#1	pass	
 std/str#2	pass	
 std/str#3	pass	
@@ -238,7 +238,7 @@ testing/dev_dependencies#1	pass
 testing/doc_testing#1	skip	rustc does not compile it
 testing/doc_testing#2	skip	rustc does not compile it
 testing/integration_testing#1	pass	
-testing/integration_testing#2	fail	error: cannot find function `adder::add` in this scope
+testing/integration_testing#2	pass	
 testing/integration_testing#3	pass	
 testing/integration_testing#4	skip	rustc does not compile it
 testing/unit_testing#1	pass	
