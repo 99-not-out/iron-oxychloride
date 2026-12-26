@@ -2597,7 +2597,7 @@ lent for as long as the caller keeps it. The words are rustc's."
                              (format nil "returning this value requires that ~A stays borrowed" lent))
                          blame)
                 notes))
-        (compile-error (car loc) (cdr loc) message
+        (loc-error loc message
                        :code code :label label
                        :notes (sort-notes (nreverse notes)))))))
 
@@ -2645,7 +2645,7 @@ program may run (see GIVEN-TO-A-THREAD). The words are rustc's."
                                (and end (node-end end)))
                    (and later (car later)
                         (list (later-note "borrow" later))))))
-      (compile-error (car loc) (cdr loc)
+      (loc-error loc
                      (if lost
                          "temporary value dropped while borrowed"
                          (format nil "~A does not live long enough" text))
@@ -2670,7 +2670,7 @@ a value that refers to it otherwise."
                      ((member root *bparams*) (format nil "function parameter `~A`" text))
                      (t (format nil "local variable `~A`" text))))
          (loc (expr-start blame)))
-    (compile-error (car loc) (cdr loc)
+    (loc-error loc
                    (format nil "cannot return ~:[value referencing~;reference to~] ~A" same what)
                    :code "E0515"
                    :label (format nil "returns a ~:[value referencing~;reference to~] data owned by ~
@@ -2719,7 +2719,7 @@ closure that borrowed what was lent: rustc speaks of the closure then."
   "The error that the call BLAME, in the body of CLOSURE, keeps for good a
 reference to what CLOSURE has only while it runs. The words are rustc's."
   (let ((loc (expr-start blame)))
-    (compile-error (car loc) (cdr loc) "lifetime may not live long enough"
+    (loc-error loc "lifetime may not live long enough"
                    :label "argument requires that `'1` must outlive `'static`"
                    :notes (list (note-at "lifetime `'1` represents this closure's body" closure)))))
 
@@ -2834,7 +2834,7 @@ the type that rustc writes as TEXT: it is not `Send`, if WHAT is :SEND, or
 not `Sync`. LOC is where rustc says so, (line . col). The words are rustc's."
   (let ((said (format nil "`~A` cannot be ~:[sent~;shared~] between threads safely"
                       text (eq what :sync))))
-    (compile-error (car loc) (cdr loc) said
+    (loc-error loc said
                    :code "E0277"
                    :label said
                    :notes (cons (list (format nil "help: the trait `~:[Send~;Sync~]` is not ~
@@ -2939,7 +2939,7 @@ are rustc's."
       (if (eq how :kept)
           (gone-error loan event nil)
           (let ((loc (expr-start closure)))
-            (compile-error (car loc) (cdr loc)
+            (loc-error loc
                            (format nil "closure may outlive the current function, but it borrows ~A, ~
                                         which is owned by the current function"
                                    text)

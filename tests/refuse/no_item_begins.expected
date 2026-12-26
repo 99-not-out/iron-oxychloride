@@ -1,0 +1,117 @@
+E---- 16:12 missing `fn` or `struct` for function or struct definition
+E---- 17:12 missing `fn` for function definition
+E---- 18:12 missing `fn` or `struct` for function or struct definition
+E---- 19:12 missing `fn` for function definition
+E---- 20:12 missing `fn` for function definition
+E---- 21:12 missing `fn` for function definition
+E---- 22:12 missing `fn` for function definition
+E---- 23:12 missing `fn` for function definition
+E---- 24:12 missing `fn` for method definition
+E---- 25:12 missing `fn` for method definition
+E---- 26:12 missing `fn` for method definition
+E---- 27:12 missing `fn` for method definition
+E---- 28:12 missing `fn` for function definition
+E---- 29:12 missing `fn` or `struct` for function or struct definition
+E---- 30:12 missing `fn` or `struct` for function or struct definition
+E---- 31:12 missing `fn` for function definition
+E---- 32:18 missing `fn` for function definition
+E---- 35:12 missing `struct` for struct definition
+E---- 36:12 missing `enum` or `struct` for enum or struct definition
+E---- 37:12 missing `enum` or `struct` for enum or struct definition
+E---- 38:12 missing `struct` for struct definition
+E---- 39:12 missing `struct` for struct definition
+E---- 40:12 missing `struct` for struct definition
+E---- 41:12 missing `enum` for enum definition
+E---- 42:12 missing `enum` for enum definition
+E---- 43:12 missing `enum` for enum definition
+E---- 44:12 missing `enum` for enum definition
+E---- 45:12 missing `enum` for enum definition
+E---- 49:12 missing `struct` for struct definition
+E---- 50:12 missing `struct` for struct definition
+E---- 51:12 missing `fn` or `struct` for function or struct definition
+E---- 52:12 missing `struct` for struct definition
+E---- 53:12 missing `enum` or `struct` for enum or struct definition
+E---- 54:23 missing `fn` for function definition
+E---- 57:20 expected identifier, found `<`
+E---- 58:20 expected identifier, found `7`
+E---- 59:20 expected identifier, found `;`
+E---- 60:27 expected one of `!` or `::`, found `marver`
+E---- 61:26 expected one of `!` or `::`, found `(`
+E---- 62:26 expected one of `!` or `::`, found `<`
+E---- 63:27 expected one of `!` or `::`, found `{`
+E---- 64:19 expected one of `!` or `::`, found `pontil`
+E---- 65:19 expected one of `!` or `::`, found `=`
+E---- 66:30 expected one of `!` or `::`, found `pontil`
+E---- 67:21 expected one of `!` or `::`, found `pontil`
+E---- 68:20 expected one of `!` or `::`, found `(`
+E---- 69:26 expected one of `!` or `::`, found `pontil`
+E---- 70:28 expected one of `(`, `[`, or `{`, found `marver`
+E---- 74:12 expected `!` after `macro_rules`
+E---- 79:18 macro expansion ends with an incomplete expression: expected one of `!` or `::`
+E---- 80:18 expected identifier, found `<eof>`
+E---- 81:27 macro expansion ends with an incomplete expression: expected one of `(`, `[`, or `{`
+E---- 82:33 macro expansion ends with an incomplete expression: expected one of `!` or `::`
+E---- 89:15 missing `fn` or `struct` for function or struct definition
+E---- 90:15 missing `fn` for function definition
+E---- 91:15 missing `enum` for enum definition
+E---- 92:23 expected identifier, found `<`
+E---- 93:22 expected one of `!` or `::`, found `pontil`
+E---- 94:15 expected `!` after `macro_rules`
+E---- 95:15 expected one of `!` or `::`, found `<eof>`
+E---- 96:21 expected identifier, found `<eof>`
+E---- 97:29 expected one of `(`, `[`, or `{`, found `<eof>`
+E---- 106:43 macro expansion ends with an incomplete expression: expected expression
+E---- 110:43 expected expression, found `item` metavariable
+E---- 110:43 macro expansion ignores `item` metavariable and any tokens following
+E---- 110:43 macro expansion ignores `item` metavariable and any tokens following
+E---- 118:18 missing `fn` or `struct` for function or struct definition
+E---- 119:18 missing `enum` or `struct` for enum or struct definition
+E---- 120:18 missing `fn` for method definition
+E---- 121:27 expected one of `!` or `::`, found `pontil`
+E---- 122:31 expected one of `!` or `::`, found `marver`
+E---- 123:25 expected one of `!` or `::`, found `pontil`
+E---- 124:15 missing `fn` or `struct` for function or struct definition
+E---- 125:15 macro expansion ignores `7` and any tokens following
+E---- 130:13 visibility `pub` is not followed by an item
+E---- 131:13 visibility `pub(crate)` is not followed by an item
+E---- 135:12 can't qualify macro invocation with `pub`
+E0425 135:43 cannot find value `no_such_kiln` in this scope
+E---- 146:12 missing `fn` for function definition
+E---- 147:12 missing `fn` for method definition
+E---- 148:12 missing `enum` or `struct` for enum or struct definition
+E---- 149:19 expected one of `!` or `::`, found `pontil`
+E---- 150:25 expected one of `!` or `::`, found `7`
+E---- 151:18 missing `fn` for function definition
+E---- 152:18 macro expansion ends with an incomplete expression: expected one of `!` or `::`
+E---- 156:12 macro expansion ignores `7` and any tokens following
+E---- 157:27 macro expansion ignores `7` and any tokens following
+E---- 158:12 macro expansion ignores keyword `let` and any tokens following
+E---- 159:18 missing `fn` or `struct` for function or struct definition
+E---- 160:15 macro expansion ignores `7` and any tokens following
+E---- 163:13 visibility `pub(crate)` is not followed by an item
+E---- 167:12 missing `fn` or `struct` for function or struct definition
+E---- 168:12 missing `fn` or `struct` for function or struct definition
+E---- 169:19 expected one of `!` or `::`, found `7`
+E---- 170:20 expected identifier, found `;`
+E---- 171:18 missing `fn` or `struct` for function or struct definition
+E---- 172:18 macro expansion ends with an incomplete expression: expected one of `!` or `::`
+E---- 173:12 macro expansion ignores `7` and any tokens following
+E---- 174:15 macro expansion ignores `7` and any tokens following
+E---- 176:13 visibility `pub` is not followed by an item
+E---- 182:28 macro expansion ends with an incomplete expression: expected `!`
+E---- 190:47 macro expansion ends with an incomplete expression: expected `!`
+E---- 194:29 expected `!`, found `path` metavariable
+E---- 194:29 expected `!`, found `path` metavariable
+E---- 204:55 expected `!`, found end of macro arguments
+E---- 204:55 expected `!`, found end of macro arguments
+E---- 210:26 macro expansion ends with an incomplete expression: expected `!`
+E---- 219:32 expected `!`, found `7`
+E---- 220:24 expected `!`, found `::`
+E---- 221:24 expected `!`, found `;`
+E---- 230:24 unexpected generic arguments in path
+E---- 230:30 expected `!`, found `7`
+E---- 231:22 unexpected generic arguments in path
+E---- 231:36 expected `!`, found `;`
+E---- 236:32 expected `!`, found `marver`
+E---- 242:24 expected `!`, found `7`
+E---- 250:15 expected expression, found `let` statement

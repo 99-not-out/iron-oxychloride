@@ -212,7 +212,50 @@ ferry::hold::stowed()
 #[test] fn nothing_is_free() { println!("asking at the kiosk"); assert_eq!(fare(0), 0, "not on this ferry"); }
 :test
 :test mile room
+macro_rules! knots { ($miles:expr, $hours:expr) => { $miles / $hours }; }
+knots!(24, 3)
+macro_rules! log_line { ($what:ident) => { fn $what() -> &'static str { stringify!($what) } }; }
+log_line!(sounding);
+sounding()
+macro_rules! twice_knots { ($m:expr, $h:expr) => { knots!($m * 2, $h) }; }
+:macroexpand-1 knots!(24, 3)
+:macroexpand log_line!(heaving);
+:macroexpand-1 twice_knots!(6 + 6, 4)
+:macroexpand twice_knots!(6 + 6, 4)
+:macroexpand fare(1)
+:macroexpand println!("{}", 1)
+:macroexpand-1 ::std::format!("{} knots", 5)
+:macroexpand crate::knots!(24, 3)
+:macroexpand std::mizzen!(1)
+:macroexpand-1 std::thread_local! { static DECK: u8 = 1; }
+:macroexpand core::thread_local! { static DECK: u8 = 1; }
+:macroexpand thread_local! { static DECK: u8 = 1; }
+:macroexpand dbg!(7);
+:macroexpand vec![1, 2].len()
+:macroexpand mizzen!(1)
+:macroexpand knots!(1)
+:macroexpand-1 knots! 24
+knots! 24
+knots!
+(24, 3)
+knots!(1 2)
+let slack = 2;
+macro_rules! drift { ($n:expr) => { $n + slack }; }
+drift!(1)
+let slack = 40;
+drift!(1)
+macro_rules! knots { ($miles:expr) => { $miles }; }
+knots!(7)
+mod chart { macro_rules! fathom { () => { 6 }; } pub fn deep() -> i32 { fathom!() } }
+chart::deep()
+fathom!()
+macro_rules! reefed { ($n:expr) => { $n * $cringle }; }
+reefed!(4)
 :env
 :nonsense
+use std::fmt::Display;
+struct Logged<T: Display> { entry: T }
+Logged { entry: 4 }.entry
+struct Lashed<T: Belayed> { line: T }
 :test tests/unit/tides.rs spring
 :quit

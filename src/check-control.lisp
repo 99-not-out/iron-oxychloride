@@ -103,7 +103,7 @@ sight of its size or of what it is: a `&[T; 3]` as a `&[T]`, a `&String` as a
       ty)))
 
 (defcheck (:rest)                       ; `Name { field, .. }` that is not assigned to
-  (rust-error node "expected an expression, found `}`"))
+  (rust-error node "expected expression, found `}`"))
 
 (defun range-item-type (lo hi)
   "Check LO and HI, the ends of a range that is stepped through; HI may be
@@ -380,7 +380,8 @@ generator, when the arms provably cover everything."
 ;;; Loops
 
 (defmacro with-loop ((node label kind &optional result) &body body)
-  `(let* ((lp (make-lp :label ,label :kind ,kind :result ,result))
+  `(let* ((lp (make-lp :label ,label :kind ,kind :result ,result
+                       :ctx (node-hygiene ,node) :ribs *macro-ribs*))
           (*loops* (cons lp *loops*)))
      (setf (info ,node :lp) lp)
      ,@body))
@@ -462,12 +463,29 @@ generator, when the arms provably cover everything."
           ty
           (progn (coerce-to node ty (lp-result lp)) (lp-result lp))))))
 
+(defun find-labeled-loop (label ctx)
+  "The loop or block that the label LABEL means here, which the macro
+expansions CTX wrote: as LOOKUP-VAR finds a variable, so that a label of a
+macro's own and one of its caller's are two labels."
+  (let ((ribs *macro-ribs*))
+    (dolist (lp *loops*)
+      ;; the macros that are defined inside this loop are passed on the way out to it
+      (loop until (or (null ribs) (eq ribs (lp-ribs lp)))
+            do (let ((macro (car (pop ribs))))
+                 (when (written-by-p ctx macro)
+                   (setf ctx (butlast ctx)))))
+      (when (and (equal (lp-label lp) label) (equal (lp-ctx lp) ctx))
+        (return lp)))))
+
 (defun find-loop (node label)
   (or (if label
-          (find label *loops* :key #'lp-label :test #'equal)
+          (find-labeled-loop label (node-hygiene node))
           (find :block *loops* :key #'lp-kind :test-not #'eq))
       (if label
-          (rust-error node "use of undeclared label `'~A`" label)
+          (let ((loc (or (node-loc (cdr node)) (node-loc node))))
+            (error (loc-error loc
+                                  (format nil "use of undeclared label `'~A`" label)
+                                  :code "E0426")))
           (rust-error node "`break` or `continue` outside of a loop"))))
 
 (defcheck (:break label value)
@@ -634,6 +652,9 @@ is :next, a position, or a name; AT is where in STRING a name is written."
                         ;; nowhere but in the string
                       (let ((path (list :path (list which) nil))
                             (string (node-loc (first args))))
+                        ;; (and it is whoever wrote the string that names it)
+                        (when (node-hygiene (first args))
+                          (setf (gethash path *hygiene*) (node-hygiene (first args))))
                         (setf (gethash path *locs*)
                               (or (and at string (literal-char-loc (car string) (cdr string) at))
                                   (node-loc node)))
@@ -693,6 +714,10 @@ is :next, a position, or a name; AT is where in STRING a name is written."
 
 (defvar *rust-macros* (make-hash-table :test 'equal)
   "User macros: name -> function from argument ASTs to an AST.")
+
+(defun lisp-macro-p (name)
+  "Is NAME! a macro that was defined in Lisp, with RUST:DEFINE-RUST-MACRO?"
+  (and (gethash name *rust-macros*) t))
 
 (defcheck (:macro name args &optional texts)
   (string-case name
@@ -776,7 +801,8 @@ is :next, a position, or a name; AT is where in STRING a name is written."
 
 (defmacro with-inference (&body body)
   `(let ((*tvs* nil) (*deferred* nil) (*int-literals* nil) (*loops* nil)
-         (*scope* nil) (*or-vars* nil) (*repl-level* nil) (*fn-ret* nil) (*self-type* nil)
+         (*scope* nil) (*macro-ribs* nil) (*or-vars* nil) (*repl-level* nil) (*fn-ret* nil)
+         (*self-type* nil)
          (*uses* nil) (*view-infos* nil) (*closure-depth* 0))
      ,@body))
 
@@ -789,7 +815,8 @@ is :next, a position, or a name; AT is where in STRING a name is written."
       (setf *fn-ret* (fsig-ret sig)
             *self-type* (fsig-self-type sig))
       (when (fsig-self-kind sig)
-        (setf (info item :self-var) (bind-var "self" (first (fsig-all-params sig)) t)))
+        (setf (info item :self-var) (bind-var "self" (first (fsig-all-params sig)) t
+                                              (getf plist :self-hygiene))))
       (loop for (pat nil) in (getf plist :params)
             for ty in (fsig-params sig)
             do (check-pattern pat ty))

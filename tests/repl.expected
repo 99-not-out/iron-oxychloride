@@ -404,6 +404,67 @@ test no_room - should panic ... ok
 
 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in no time
 
+rust> ; macro_rules! knots
+rust> 8 : i32
+rust> ; macro_rules! log_line
+rust> ; fn sounding() -> &str  =>  #'RUST-USER::SOUNDING
+rust> "sounding" : &str
+rust> ; macro_rules! twice_knots
+rust> 24 / 3
+rust> fn heaving() -> &'static str {
+    stringify!(heaving)
+}
+rust> knots!((6 + 6) * 2, 4)
+rust> ((6 + 6) * 2) / 4
+rust> that is not a call of a macro
+rust> `println!` is the compiler's own: `:expand` shows the Lisp that a call of it becomes
+rust> `format!` is the compiler's own: `:expand` shows the Lisp that a call of it becomes
+rust> cannot find `knots` in the crate root
+rust> cannot find `mizzen` in `std`
+rust> `thread_local!` is the compiler's own: `:expand` shows the Lisp that a call of it becomes
+rust> cannot find `thread_local` in `core`
+rust> `thread_local!` is the compiler's own: `:expand` shows the Lisp that a call of it becomes
+rust> `dbg!` is the compiler's own: `:expand` shows the Lisp that a call of it becomes
+rust> that is not a call of a macro
+rust> cannot find macro `mizzen` in this scope
+rust> error: unexpected end of macro invocation
+  --> 1:9
+   |
+ 1 | knots!(1)
+   |         ^
+rust> that is not a call of a macro
+rust> error: expected one of `(`, `[`, or `{`, found `24`
+  --> 1:8
+   |
+ 1 | knots! 24
+   |        ^
+rust>   ... 8 : i32
+rust> error: no rules expected `2`
+  --> 1:10
+   |
+ 1 | knots!(1 2)
+   |          ^
+rust> rust> ; macro_rules! drift
+rust> 3 : i32
+rust> rust> 41 : i32
+rust> ; macro_rules! knots
+rust> 7 : i32
+rust> ; fn chart::deep() -> i32  =>  #'RUST-USER.CHART:DEEP
+rust> 6 : i32
+rust> error: cannot find macro `fathom` in this scope
+  --> 1:1
+   |
+ 1 | fathom!()
+   | ^
+rust> ; macro_rules! reefed
+rust> error: cannot find macro parameter `$cringle` in this scope
+  --> 1:43
+   |
+ 1 | macro_rules! reefed { ($n:expr) => { $n * $cringle }; }
+   |                                           ^
+   |
+ 1 | reefed!(4)
+   | - in this macro invocation
 rust> struct Both<T>  =>  BOTH<&STR>, BOTH<CHAR>, BOTH<I32>, BOTH<U8>
     fn Both::show(&self) -> String
         fn Both<i32>::show(&self) -> String  =>  #'BOTH<I32>.SHOW
@@ -451,6 +512,7 @@ fn berth() -> u8  =>  #'BERTH
 fn blank<T: Default>() -> T
     fn blank::<String>() -> String  =>  #'BLANK<STRING>
     fn blank::<u8>() -> u8  =>  #'BLANK<U8>
+fn chart::deep() -> i32  =>  #'CHART:DEEP
 fn ferry::fare(miles: u32) -> u32  =>  #'FERRY:FARE
 fn ferry::hold::stowed() -> usize  =>  #'FERRY.HOLD:STOWED
 fn ferry::most<T: PartialOrd>(a: T, b: T) -> T
@@ -459,11 +521,17 @@ fn ferry::toll() -> u32  =>  #'FERRY::TOLL
 fn halve(s: &str) -> Result<i32, Box<dyn Error>>  =>  #'HALVE
 fn no_room()  =>  #'NO-ROOM
 fn nothing_is_free()  =>  #'NOTHING-IS-FREE
+fn sounding() -> &str  =>  #'SOUNDING
 fn stow(_: String)  =>  #'STOW
 fn tally<T: PartialEq>(items: &[T], wanted: T) -> usize
     fn tally::<&str>(items: &[&str], wanted: &str) -> usize  =>  #'TALLY<&STR>
     fn tally::<bool>(items: &[bool], wanted: bool) -> usize  =>  #'TALLY<BOOL>
     fn tally::<i32>(items: &[i32], wanted: i32) -> usize  =>  #'TALLY<I32>
+macro_rules! drift
+macro_rules! knots
+macro_rules! log_line
+macro_rules! reefed
+macro_rules! twice_knots
 let aft: String
 let b: Both<i32>
 let burn: fn() -> u8
@@ -489,6 +557,7 @@ let pin: Pin
 let s: String
 let seen: Vec<String>
 let shout: fn()  (moved)
+let slack: i32
 let spare: Flare  (moved)
 let things: Vec<Box<dyn Loud>>
 let twice: usize
@@ -497,6 +566,14 @@ let v: Vec<i32>
 let x: i32
 let y: i32
 rust> unknown command :nonsense -- try :help
+rust> rust> ; struct Logged<T>  =>  a Lisp struct for each struct made from it, such as LOGGED<I32>
+rust> ; struct Logged<i32>  =>  RUST-USER::LOGGED<I32>
+4 : i32
+rust> error[E0405]: cannot find trait `Belayed` in this scope
+  --> 1:18
+   |
+ 1 | struct Lashed<T: Belayed> { line: T }
+   |                  ^
 rust> warning: cannot test inner items
   --> tests/unit/tides.rs:17:5
 

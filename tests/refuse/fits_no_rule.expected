@@ -1,0 +1,6 @@
+E---- 50:9 unexpected end of macro invocation
+E---- 55:5 unexpected end of macro invocation
+E---- 59:15 no rules expected `blue`
+E---- 63:28 no rules expected `oops`
+E---- 67:27 unexpected end of macro invocation
+E---- 71:27 ambiguity: multiple successful parses

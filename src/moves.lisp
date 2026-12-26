@@ -580,7 +580,7 @@ no telling of."
   (let ((loc (expr-start (finding-site finding)))
         (message (finding-message finding)))
     (multiple-value-bind (message label notes) (if (functionp message) (funcall message) message)
-      (compile-error (car loc) (cdr loc) message
+      (loc-error loc message
                      :code (finding-code finding) :label label :notes (placed-notes notes)))))
 
 (defun keep-move-errors (errors)
@@ -595,6 +595,9 @@ were kept apart: they are errors of the program."
   "Signal the errors that going over the program's moves found, if any did:
 as one error, the first where the program is first wrong."
   (let ((errors (and (consp *move-errors*) (car *move-errors*))))
+    ;; of a name that nothing was found for where compile_error! left what a
+    ;; name means in doubt, rustc says nothing: there is that to say instead
+    (setf errors (remove-if #'compile-error-unsaid-p errors))
     ;; who may name the fields of a struct that is made or taken apart is the
     ;; last thing rustc asks, and only of a program with nothing else wrong
     (when (cl:some (lambda (e) (not (equal (compile-error-code e) "E0451"))) errors)

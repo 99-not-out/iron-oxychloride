@@ -1,0 +1,19 @@
+E---- 14:13 expected pattern, found `$`
+E---- 27:18 expected expression, found `$`
+E---- 40:24 expected expression, found `$`
+E---- 50:28 expected pattern, found `$`
+E---- 61:47 expected expression, found `$`
+E---- 71:17 expected expression, found `$`
+E---- 82:26 expected type, found `$`
+E---- 92:24 expected type, found `$`
+E---- 105:19 expected type, found `$`
+E---- 115:13 expected identifier, found `$`
+E---- 125:16 expected identifier, found `$`
+E---- 135:16 expected identifier, found `$`
+E---- 146:19 cannot find macro parameter `$sheet` in this scope
+E---- 156:19 cannot find macro parameter `$signature` in this scope
+E---- 166:14 cannot find macro parameter `$head` in this scope
+E---- 176:27 cannot find macro parameter `$foil` in this scope
+E---- 185:16 cannot find macro parameter `$press` in this scope
+E---- 194:21 cannot find macro parameter `$leaf` in this scope
+E---- 207:30 cannot find macro parameter `$quad` in this scope

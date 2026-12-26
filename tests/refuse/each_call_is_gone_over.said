@@ -1,0 +1,55 @@
+error[E0382]: borrow of moved value: `slag`
+  --> 9:9
+    |
+  9 |         slag.len() + poured.len()
+    |         ^ value borrowed here after move
+    |
+  8 |         let poured = slag;
+    |                      - value moved here
+    = note: move occurs because `slag` has type `String`, which does not implement the `Copy` trait
+    |
+ 14 |     smelted!("iron")
+    |     - in this macro invocation
+
+error[E0382]: borrow of moved value: `slag`
+  --> 9:9
+    |
+  9 |         slag.len() + poured.len()
+    |         ^ value borrowed here after move
+    |
+  8 |         let poured = slag;
+    |                      - value moved here
+    = note: move occurs because `slag` has type `String`, which does not implement the `Copy` trait
+    |
+ 18 |     smelted!("lead")
+    |     - in this macro invocation
+
+error[E0502]: cannot borrow `bath` as mutable because it is also borrowed as immutable
+  --> 25:9
+    |
+ 25 |         bath.push(1);
+    |         ^ mutable borrow occurs here
+    |
+ 24 |         let first = &bath[0];
+    |                      - immutable borrow occurs here
+    |
+ 26 |         *first
+    |         - immutable borrow later used here
+    |
+ 31 |     quenched!(7)
+    |     - in this macro invocation
+
+error[E0502]: cannot borrow `bath` as mutable because it is also borrowed as immutable
+  --> 25:9
+    |
+ 25 |         bath.push(1);
+    |         ^ mutable borrow occurs here
+    |
+ 24 |         let first = &bath[0];
+    |                      - immutable borrow occurs here
+    |
+ 26 |         *first
+    |         - immutable borrow later used here
+    |
+ 35 |     quenched!(9)
+    |     - in this macro invocation

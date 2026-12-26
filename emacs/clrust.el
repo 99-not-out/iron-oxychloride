@@ -216,6 +216,10 @@ compile error, which is shown with the cursor on it."
   (setq-local slime-buffer-package "CLRUST"))
 (define-key clrust-lisp-view-mode-map (kbd "q") #'quit-window)
 
+(define-derived-mode clrust-rust-view-mode rust-mode "Macro->Rust"
+  "For reading the Rust that a macro wrote.  \\`q' puts it away.")
+(define-key clrust-rust-view-mode-map (kbd "q") #'quit-window)
+
 (define-derived-mode clrust-text-view-mode special-mode "clrust"
   "For reading what the Lisp had to say.")
 
@@ -291,6 +295,23 @@ With an active region, show what that compiles to."
       (clrust--call `(clrust::emacs-expand-at ,(clrust--source) ,(clrust--offset)
                                               :package ,clrust-package)
                     show))))
+
+(defun clrust-macroexpand (&optional all)
+  "Show what the macro call around the cursor writes, as Rust.
+That is one step.  With a prefix argument, go on for as long as what was
+written is one macro call itself.  Nothing has to be compiled first: the
+buffer is read, and the macros that are known where the call stands are the
+ones that count."
+  (interactive "P")
+  (clrust--call `(clrust::emacs-macroexpand-at ,(clrust--source) ,(clrust--offset)
+                                               :package ,clrust-package
+                                               :name ,(clrust--name) :file ,(clrust--file)
+                                               :all ,(and all t))
+                (lambda (text &optional start end)
+                  (cond (start
+                         (clrust--flash start end)
+                         (clrust--popup "*clrust macroexpansion*" text #'clrust-rust-view-mode))
+                        (t (message "%s" text))))))
 
 (defun clrust--with-function (action)
   "Call ACTION with the Rust name of the function around the cursor, the
@@ -371,6 +392,7 @@ with: if there are several, this asks which."
     (define-key map (kbd "C-c M-t") #'clrust-test-buffer)
     (define-key map (kbd "C-c C-e") #'clrust-eval)
     (define-key map (kbd "C-c C-m") #'clrust-expand)
+    (define-key map (kbd "C-c M-m") #'clrust-macroexpand)
     (define-key map (kbd "C-c M-d") #'clrust-disassemble)
     (define-key map (kbd "C-c C-t") #'clrust-toggle-trace)
     (define-key map (kbd "C-c C-y") #'clrust-call-defun)

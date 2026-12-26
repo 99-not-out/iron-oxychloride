@@ -24,7 +24,10 @@ parameters and associated types. Inside `impl Mul<f64> for V2`, with
 (defvar *undo-log* nil "Thunks that roll the crate back if compilation fails.")
 (defvar *warnings* nil)
 
-(defstruct lp label kind result (breaks 0))
+(defstruct lp
+  label kind result (breaks 0)
+  ctx                                   ; the macro expansions that wrote the label: see FIND-LOOP
+  ribs)                                 ; what *MACRO-RIBS* was where the loop begins
 
 (defun ty-of (node) (gethash node *node-types*))
 (defun (setf ty-of) (ty node) (setf (gethash node *node-types*) ty))
@@ -183,6 +186,12 @@ type parameters of its own that is found for it is used there.")
   "Infer the type of the expression NODE. With EXPECTED, NODE is also required
 to fit that type (after coercion). HINT merely guides inference: the types of
 literals, closures and so on. Returns NODE's own type."
+  (when (gethash node *poisoned*)
+    ;; a macro call that wrote nothing, of which enough has been said: what
+    ;; type it was to have is anybody's guess, and so is what is wrong with
+    ;; the rest because of it
+    (setf *tainted* t)
+    (return-from check-expr (setf (ty-of node) (or expected (fresh)))))
   (let* ((checker (or (and (consp node) (keywordp (car node)) (get (car node) 'checker))
                       (rust-error node "this is not an expression I understand: ~S" node)))
          (ty (let ((*repl-level* (and *repl-level* t))
@@ -199,21 +208,71 @@ literals, closures and so on. Returns NODE's own type."
 ;;; ------------------------------------------------------------------
 ;;; Variables
 
-(defun lookup-var (name)
-  (or (find name *scope* :key #'var-name :test #'string=)
-      (and *repl-level* (gethash name (crate-repl-vars *crate*)))))
+(defvar *macro-ribs* '()
+  "The macros that are defined among the statements of the blocks being
+checked, the latest first: each (macro . scope), with SCOPE what *SCOPE* was
+where the macro is defined.")
 
-(defun bind-var (name type mut)
-  (let ((existing (and *or-vars* (find name *or-vars* :key #'var-name :test #'string=))))
+(defun written-by-p (ctx macro)
+  "Is the last of the expansions CTX one of MACRO?"
+  (and ctx (eq (expansion-macro (car (last ctx))) macro)))
+
+(defun lookup-var (name &optional ctx)
+  "The variable that NAME means here, if it means one. CTX is the macro
+expansions that wrote the name, the latest last: none, for a name of the
+program's own text. A name means a variable only if the same expansions
+wrote both: so what a macro declares for itself and what its caller declares
+are two variables, though they be spelled alike.
+
+But a macro that is defined among the statements of a block may name the
+variables that are there where it is defined. So, going outwards from here
+through the variables in scope, where the definition of the macro that wrote
+NAME is passed, NAME is from there on the name that the definition has in it:
+one that the last of those expansions did not write."
+  (flet ((pass-definitions (scope)
+           (loop for (macro . defined) in *macro-ribs*
+                 do (when (and (eq defined scope) (written-by-p ctx macro))
+                      (setf ctx (butlast ctx))))))
+    (or (loop for scope on *scope*
+              do (pass-definitions scope)
+                 (let ((var (car scope)))
+                   (when (and (string= (var-name var) name) (equal (var-ctx var) ctx))
+                     (return var))))
+        (and *repl-level*
+             (progn
+               (pass-definitions nil)
+               ;; a macro that was defined at the prompt may name the
+               ;; variables of the prompt, whenever they were declared
+               (loop while (and ctx (rmacro-prompt (expansion-macro (car (last ctx)))))
+                     do (setf ctx (butlast ctx)))
+               (null ctx))
+             (gethash name (crate-repl-vars *crate*))))))
+
+(defun bind-var (name type mut &optional ctx)
+  "Declare the variable NAME, whose name the macro expansions CTX wrote."
+  (let ((existing (and *or-vars*
+                       (find-if (lambda (v) (and (string= (var-name v) name) (equal (var-ctx v) ctx)))
+                                *or-vars*))))
     (cond (existing
            (unless (unify (var-type existing) type)
              (rust-error nil "variable `~A` is bound with different types in the alternatives of an or-pattern" name))
            existing)
           (t
            (let* ((sym (local-symbol name))
-                  ;; two Rust names must never share one Lisp variable
-                  (sym (if (find-if (lambda (v) (and (eq (var-sym v) sym) (string/= (var-name v) name)))
-                                    *scope*)
+                  ;; two Rust names must never share one Lisp variable: and a
+                  ;; name of a macro's own is another name than its caller's.
+                  ;; Nor may this variable have the Lisp name of one that it
+                  ;; hides, if a macro was defined in between: for what that
+                  ;; macro writes still means the hidden one.
+                  (sym (if (or (and ctx *repl-level*)
+                               (find-if (lambda (v)
+                                          (and (eq (var-sym v) sym)
+                                               (or (string/= (var-name v) name)
+                                                   (not (equal (var-ctx v) ctx))
+                                                   (and (not (eq *repl-level* :top))
+                                                        (loop for (nil . defined) in *macro-ribs*
+                                                              thereis (member v defined))))))
+                                        *scope*))
                            (make-symbol (symbol-name sym))
                            sym))
                   ;; a variable of the prompt lives in its symbol's value cell,
@@ -222,8 +281,10 @@ literals, closures and so on. Returns NODE's own type."
                                 (not (eq (symbol-package sym) (crate-package *crate*))))
                            (make-symbol (symbol-name sym))
                            sym))
-                  (var (make-var :name name :sym sym :type type :mut mut
-                                 :kind (if (eq *repl-level* :top) :repl :local)
+                  ;; (what a macro declares for itself at the prompt is
+                  ;; gone with the line that called it)
+                  (var (make-var :name name :sym sym :type type :mut mut :ctx ctx
+                                 :kind (if (and (eq *repl-level* :top) (null ctx)) :repl :local)
                                  :depth *closure-depth*)))
              (when (eq (var-kind var) :repl) (push var *new-repl-vars*))
              (push var *scope*)
@@ -461,10 +522,37 @@ that starts with one, it is not for this to say that Rust would refuse it."
                (not (type-name-known-p first)))
       (let ((loc (segment-loc written 0)))
         (when loc
-          (error (compile-error (car loc) (cdr loc)
+          (error (loc-error loc
                                 (format nil "cannot find ~:[module or crate~;type~] `~A` in this scope"
                                         (upper-case-p (char first 0)) first)
                                 :code "E0433")))))))
+
+(defun rust-has-no-trait-p (segs)
+  "Is the path SEGS, which names no trait that is known here, one name that
+Rust knows no trait by either? A trait of the standard library may be known
+to Rust and not here: one of its prelude, or one that a `use` brought in."
+  (let ((name (first segs)))
+    (not (or (cdr segs)
+             (member name *prelude-traits* :test #'string=)
+             (library-import name)
+             (library-globs)))))
+
+(defun no-such-trait (where segs &optional go-on)
+  "The path SEGS, where a trait is named at WHERE, names no trait that is
+known here: an error. If it is one name that Rust knows no trait by either,
+that is said as rustc says it; and with GO-ON it is no more than said, for the
+compiler to go on with nothing in the trait's place: => NIL. Of a trait that
+Rust may know (see RUST-HAS-NO-TRAIT-P) it is not for this to say that Rust
+would refuse it, and nothing can be made of what names it."
+  (let ((name (car (last segs))))
+    (cond ((not (rust-has-no-trait-p segs))
+           (rust-error where "cannot find trait `~A` in this scope" name))
+          (go-on
+           (coded-error (or (segment-loc segs 0) (node-loc where)) "E0405"
+                        "cannot find trait `~A` in this scope" name)
+           (setf *tainted* t)
+           nil)
+          (t (unresolved-name where segs :trait)))))
 
 (defun resolve-path-type (syn)
   "The type that the path SYN names: `Tree`, `orchard::Tree`, `Vec<Tree>`,
@@ -624,7 +712,9 @@ often as you like, for calling a copy of it uses up the copy."
                      (list :iter (if item (resolve-type (third item)) (fresh))))))
                 (t
                  (let ((trait (or (std-trait (if (string= name "ToString") "Display" name))
-                                  (rust-error bound "cannot find trait `~A` in this scope" name))))
+                                  (no-such-trait bound (second bound) t)
+                                  ;; (which has been said: anything will do in its place)
+                                  (return-from resolve-dyn-type (fresh)))))
                    (when args
                      (rust-error bound "`~:[dyn~;impl~] ~A<..>` is not supported: a trait object ~
                                         cannot say what a trait's type parameters are~
@@ -1044,8 +1134,19 @@ functions (see FLATTEN-MODULES)."
       (do-items (item items)
         (when (eq (car item) :trait) (declare-trait-members item)))
       (do-items (item items)
-        (when (and (eq (car item) :impl) (getf (cdr item) :trait))
-          (declare-trait-impl-shell item)))
+        (when (member (car item) '(:struct :enum)) (check-bound-names item)))
+      ;; (an impl of a trait that there is not: that is said, and the rest of
+      ;; the program is gone over without the impl)
+      (let ((without '()))
+        (do-items (item items)
+          (when (and (eq (car item) :impl) (getf (cdr item) :trait))
+            (handler-case (declare-trait-impl-shell item)
+              (rust-compile-error (e)
+                (unless (equal (compile-error-code e) "E0405") (error e))
+                (keep-move-errors (list e))
+                (setf *tainted* t)
+                (push item without)))))
+        (setf items (remove-if (lambda (item) (member item without :test #'eq)) items)))
       (do-items (item items) (declare-signatures item))
       (finish-traits items)
       (finish-generics)
@@ -1176,7 +1277,7 @@ the fields of what is returned have the types that go with them."
      (destructuring-bind (name mut by-ref sub) (cdr pat)
        (cond
          ;; a bare identifier that names a unit variant, unit struct or const
-         ((and (not mut) (not by-ref) (not sub) (not (lookup-var name))
+         ((and (not mut) (not by-ref) (not sub) (not (lookup-var name (node-hygiene pat)))
                (or (eq (builtin-variant (list name)) :none)
                    (let ((adt (find-type-def name)))
                      (and adt (eq (adt-kind adt) :struct) (eq (adt-style adt) :unit)))
@@ -1193,7 +1294,7 @@ the fields of what is returned have the types that go with them."
                              (:ref (list :ref nil ty))
                              (:ref-mut (list :ref t ty)))))
             (when sub (check-pattern sub ty mode))
-            (setf (info pat :var) (bind-var name var-type mut)
+            (setf (info pat :var) (bind-var name var-type mut (node-hygiene pat))
                   (info pat :mode) mode))))))
     (:p-lit
      (multiple-value-bind (inner) (peel-for-pattern ty mode)
@@ -1256,7 +1357,8 @@ the fields of what is returned have the types that go with them."
                                                 (list :ref nil (list :slice elt)))))
                              (setf (ty-of p) rest-type
                                    (info p :mode) mode
-                                   (info p :var) (bind-var (second p) rest-type (third p)))))))))))
+                                   (info p :var) (bind-var (second p) rest-type (third p)
+                                                           (node-hygiene p)))))))))))
     (:p-path
      (multiple-value-bind (inner) (peel-for-pattern ty mode)
        (let* ((segs (fold-value-path (second pat) :unit-pattern)) (builtin (builtin-variant segs)))
@@ -1384,9 +1486,18 @@ the fields of what is returned have the types that go with them."
   "Returns the type of a block's contents."
   (let ((diverges nil)
         ;; (a `use` in a block holds for all of the block)
-        (*block-uses* (block-uses stmts)))
-    (dolist (stmt stmts)
-      (when (check-statement stmt) (setf diverges t)))
+        (*block-uses* (block-uses stmts))
+        (*macro-ribs* *macro-ribs*))
+    (flet ((pass-definitions (node)
+             ;; the macros that are defined before NODE know the variables
+             ;; that there are so far: see LOOKUP-VAR
+             (dolist (macro (gethash node *defs-before*))
+               (push (cons macro *scope*) *macro-ribs*))))
+      (dolist (stmt stmts)
+        (pass-definitions stmt)
+        (when (eq (car stmt) :expr) (pass-definitions (second stmt)))
+        (when (check-statement stmt) (setf diverges t)))
+      (when tail (pass-definitions tail)))
     (cond (tail (let ((ty (check-expr tail expected)))
                   (if diverges :never ty)))
           (diverges :never)

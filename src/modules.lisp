@@ -99,6 +99,19 @@ library, that is the other crate itself.)"
       *module*
       (root-module)))
 
+(defvar *checking* nil
+  "True once what is being compiled has been read, while it is checked.")
+
+(defun names-in-doubt-p ()
+  "Is what is being checked written in a module where compile_error! stands
+among the items? Of a name that nothing is found for there, nothing is said
+(see *MODULES-IN-DOUBT*): in the modules inside that one, and outside it,
+what a name means is known."
+  (and *checking*
+       *modules-in-doubt*
+       (member (module-path (here)) *modules-in-doubt* :test #'equal)
+       t))
+
 (defun frames ()
   "The `use`s of the blocks that what is being compiled is written in."
   (and *module* (eq (module-crate *module*) *crate*) *block-uses*))
@@ -429,7 +442,8 @@ all of it has to name something, so the variant of an enum is gone on to."
   "Is the error E about what a name means, or who may write it? The others
 are about what the program does with what its names mean."
   (member (compile-error-code e)
-          '("E0405" "E0425" "E0422" "E0432" "E0433" "E0531" "E0603" "E0616" "E0624" "E0451")
+          '("E0405" "E0424" "E0425" "E0426" "E0422" "E0432" "E0433" "E0531" "E0603" "E0616" "E0624"
+            "E0451")
           :test #'equal))
 
 (defun consequence-p (e)
@@ -462,7 +476,7 @@ rustc, too, says what is wrong with each function of a program."
 (defun coded-error (loc code fmt &rest args)
   "A mistake that the compiler can go on after, to be reported with the
 others when it has gone over the whole program: see REPORT-MOVE-ERRORS."
-  (keep-move-errors (list (compile-error (car loc) (cdr loc) (apply #'format nil fmt args) :code code))))
+  (keep-move-errors (list (loc-error loc (apply #'format nil fmt args) :code code))))
 
 (defun report-private (segs n binding use ns)
   (coded-error (segment-loc segs n) "E0603" "~A `~A` is private"
@@ -484,7 +498,9 @@ pattern.")
 and the message."
   (ecase *path-use*
     (:function (values "E0425" (format nil "cannot find function `~A` ~A" name where)))
-    (:value (values "E0425" (format nil "cannot find value `~A` ~A" name where)))
+    ;; (`self`, where there is none, has a code of its own)
+    (:value (values (if (string= name "self") "E0424" "E0425")
+                    (format nil "cannot find value `~A` ~A" name where)))
     (:type (values "E0425" (format nil "cannot find type `~A` ~A" name where)))
     (:trait (values "E0405" (format nil "cannot find trait `~A` ~A" name where)))
     (:struct (values "E0422" (format nil "cannot find struct, variant or union type `~A` ~A" name where)))
@@ -581,7 +597,7 @@ that there is: an error, as rustc words it for a path used as USE."
         (*path-use* use))
     (multiple-value-bind (code message)
         (unresolved-words (car (last segs)) "in this scope")
-      (error (compile-error (car loc) (cdr loc) message :code code)))))
+      (error (loc-error loc message :code code)))))
 
 (defun own-trait-at (segs)
   "The trait of this crate that the path SEGS names here: NIL for a path
@@ -591,7 +607,7 @@ that names nothing of the crate's, which may be the standard library's."
     (and (folded-p (first folded))
          (or (and (null (cdr folded)) (own-trait (first folded)))
              (let ((loc (segment-loc segs (1- (length segs)))))
-               (error (compile-error (car loc) (cdr loc)
+               (error (loc-error loc
                                      (format nil "expected a trait, found `~{~A~^::~}`" segs))))))))
 
 ;;; ------------------------------------------------------------------
@@ -892,11 +908,28 @@ not be named from where it is."
                 (walk-path segs home :type :frames frames :seen (list use) :whole t)
               (declare (ignore binding rest))
               (let ((n (if (eq (first trouble) :unresolved) (second trouble) (1- (length segs)))))
-                (if (= n (1- (length segs)))
-                    (coded-error (segment-loc segs 0) "E0432"
-                                 "unresolved import `~{~A~^::~}`" segs)
-                    (coded-error (segment-loc segs n) "E0432"
-                                 "unresolved import `~{~A~^::~}`" (subseq segs 0 (1+ n))))))))))))
+                (cond
+                  ;; a macro, which a `use` makes an item of in Rust: and here
+                  ;; a macro is no item
+                  ((and (= n (1- (length segs))) (macro-named-p (car (last segs))))
+                   (coded-error (segment-loc segs n) nil
+                                "`use` of the macro `~A` is not supported: a macro is called ~
+                                 by its name, below the line that defines it"
+                                (car (last segs))))
+                  ((= n (1- (length segs)))
+                   (coded-error (segment-loc segs 0) "E0432"
+                                "unresolved import `~{~A~^::~}`" segs))
+                  (t (coded-error (segment-loc segs n) "E0432"
+                                  "unresolved import `~{~A~^::~}`" (subseq segs 0 (1+ n)))))))))))))
+
+(defun macro-named-p (name)
+  "Is NAME that of a macro_rules! macro, defined anywhere in what is being
+compiled or left to the crate by what was compiled before?"
+  (flet ((named (macros) (find name macros :key #'rmacro-name :test #'string=)))
+    (and (or (member name *macros-defined* :test #'string=)
+             (named (crate-macros *crate*))
+             (named (crate-macro-exports *crate*)))
+         t)))
 
 ;;; ------------------------------------------------------------------
 ;;; Who may name a field, a method, a constant of a type

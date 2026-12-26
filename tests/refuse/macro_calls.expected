@@ -1,0 +1,15 @@
+E---- 59:9 recursion limit reached while expanding `drift!`
+E---- 76:21 no rules expected `,`
+E---- 80:17 no rules expected `on`
+E---- 84:19 unexpected end of macro invocation
+E---- 88:5 unexpected end of macro invocation
+E---- 110:10 local ambiguity when calling macro `tow`: multiple parsing options: built-in NTs ident ('tug') or ident ('barge').
+E---- 114:18 local ambiguity when calling macro `convoy`: multiple parsing options: built-in NTs ident ('tug') or ident ('pilot').
+E---- 118:14 local ambiguity when calling macro `berthed`: multiple parsing options: built-in NTs ident ('lighter') or tt ('ferry').
+E---- 122:13 local ambiguity when calling macro `warped`: multiple parsing options: built-in NTs tt ('hawser') or 1 other option.
+E---- 126:13 local ambiguity when calling macro `buoyed`: multiple parsing options: built-in NTs tt ('buoy').
+E---- 147:17 expected expression, found end of macro arguments
+E---- 151:15 unexpected end of macro invocation
+E---- 155:16 expected expression, found `,`
+E---- 161:9 no sailing in the harbour
+E---- 172:1 the tide is out

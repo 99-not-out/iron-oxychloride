@@ -17,7 +17,8 @@
 # 2. Every tests/refuse/*.rs is a program that Rust will not compile. Its .expected
 #    file has a line for each error rustc reports: the error's code, the line and
 #    column of the program it points at, and what it says. clrust has to refuse
-#    the program with the same errors, at the same places. Where there is a .said
+#    the program with the same errors, at the same places: when it is asked to
+#    expand it, and again when it is asked to run it. Where there is a .said
 #    file as well, it has every word that clrust is to print of them: the notes
 #    under each error are clrust's own, and rustc has no say in them.
 # 3. Every tests/unit/*.rs is a program with tests in it: functions marked #[test].
@@ -241,8 +242,17 @@ for src in $refused; do
     echo "FAIL refuse/$name"; head -40 "$tmp/$name.diff"; fail=$((fail + 1))
   elif [ -f "$here/tests/refuse/$name.said" ] &&
        ! grep -v "^clrust: building the compiler image" "$tmp/$name.err" |
+         sed "s|$here/||g" |
          diff -u "$here/tests/refuse/$name.said" - > "$tmp/$name.diff"; then
     echo "FAIL refuse/$name (what is said of the errors)"; head -40 "$tmp/$name.diff"; fail=$((fail + 1))
+  # and again as `clrust run` reads a program: its items as items, where
+  # `clrust expand` reads them as the prompt reads its lines
+  elif limited "$tmp/$name.late" "$seconds" "$here/bin/clrust" run "$src" > /dev/null 2> "$tmp/$name.err" < /dev/null; then
+    echo "FAIL refuse/$name (clrust runs it)"; fail=$((fail + 1))
+  elif [ -f "$tmp/$name.late" ]; then
+    echo "FAIL refuse/$name (not over after $seconds seconds, when it is run)"; fail=$((fail + 1))
+  elif ! verdicts "$tmp/$name.err" | diff -u "$here/tests/refuse/$name.expected" - > "$tmp/$name.diff"; then
+    echo "FAIL refuse/$name (when it is run)"; head -40 "$tmp/$name.diff"; fail=$((fail + 1))
   else
     echo "ok   refuse/$name"; pass=$((pass + 1))
   fi

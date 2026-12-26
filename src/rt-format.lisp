@@ -325,7 +325,7 @@ With MORE, a `..` follows the items: there is more that is not shown."
   (cons label (lambda (stream indent) (write-debug value type stream indent))))
 
 (defun write-fields (stream indent name style fields value)
-  (ecase style
+  (ecase (if fields style :unit)        ; (`struct Lean {}` is `Lean`, as #[derive(Debug)] has it)
     (:unit (write-string name stream))
     (:tuple
      (write-items stream indent (format nil "~A(" name) ")"

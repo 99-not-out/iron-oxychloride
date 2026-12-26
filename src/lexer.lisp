@@ -48,6 +48,9 @@ among those of the rest of the program. With NIL, it is what it was."
    ;; what else there is to say, in the order to say it: each (text), or
    ;; (text line col excerpt) where it is about another place in the text
    (notes :initarg :notes :initform nil :reader compile-error-notes)
+   ;; true of a name that nothing was found for, where what a name means is
+   ;; not known for sure: nothing is said of it (see NAMES-IN-DOUBT-P)
+   (unsaid :initarg :unsaid :initform nil :reader compile-error-unsaid-p)
    ;; the other errors found in the same program, to be reported after this one
    (more :initarg :more :initform nil :accessor compile-error-more))
   (:report (lambda (c s)
@@ -62,11 +65,13 @@ among those of the rest of the program. With NIL, it is what it was."
                     (margin (make-string width :initial-element #\Space))
                     (last nil))
                (flet ((excerpt (number text at mark said)
-                        ;; (what is about the line just shown goes under it)
-                        (unless (eql number last)
+                        ;; (what is about the line just shown goes under it:
+                        ;; and a line of another text is another line, though
+                        ;; it has the same number)
+                        (unless (and (eql number (car last)) (equal text (cdr last)))
                           (format s "~% ~A |~% ~vD | ~A"
                                   margin width number (substitute #\Space #\Tab text)))
-                        (setf last number)
+                        (setf last (cons number text))
                         (format s "~% ~A | ~A~A~@[ ~A~]"
                                 margin (make-string (max 0 (1- at)) :initial-element #\Space)
                                 mark said)))
@@ -150,17 +155,24 @@ found: there is no text, or what is there is not a string literal."
   "The error that MESSAGE is, at LINE and COL of the text being compiled.
 LABEL is said beside the mark under that line. NOTES is what else there is to
 say: each (text), or (text line col) where it is about another place in the
-text."
+text; or (text line col excerpt) where it is about a place in another text,
+of which EXCERPT is the line, or NIL."
   (make-condition 'rust-compile-error
                   :message message
                   :line (and line (+ line *line-offset*)) :col col
                   :source *source-name* :excerpt (source-line line)
                   :incomplete incomplete :code code :label label
-                  :notes (loop for (text at-line at-col) in notes
-                               collect (if at-line
-                                           (list text (+ at-line *line-offset*) at-col
-                                                 (source-line at-line))
-                                           (list text)))))
+                  :unsaid (and (member code '("E0405" "E0422" "E0424" "E0425" "E0433" "E0531")
+                                       :test #'equal)
+                               (names-in-doubt-p))
+                  :notes (loop for note in notes
+                               collect (destructuring-bind (text &optional at-line at-col
+                                                            &rest elsewhere)
+                                           note
+                                         (cond (elsewhere note)
+                                               (at-line (list text (+ at-line *line-offset*) at-col
+                                                              (source-line at-line)))
+                                               (t (list text)))))))
 
 (defun signal-compile-error (line col incomplete message)
   (error (compile-error line col message :incomplete incomplete)))
@@ -181,8 +193,81 @@ the types that are named are not the same.)"
        (string= (headline (compile-error-message a)) (headline (compile-error-message b)))
        (equal (mapcar #'cdr (compile-error-notes a)) (mapcar #'cdr (compile-error-notes b)))))
 
-(defstruct (tok (:constructor make-tok (kind val line col &optional pos end)))
-  kind val line col pos end)
+(defstruct (tok (:constructor make-tok (kind val line col &optional pos end src)))
+  kind val line col
+  ;; where in SRC, the text that it was read from, it starts and ends
+  pos end src
+  ;; true unless the token that comes next stands right against it: `a` in
+  ;; `a + b`, and neither of `a+`. What a macro writes is printed by this
+  ;; (see TOKENS-STRING in macros.lisp).
+  alone
+  ;; the macro expansions that wrote it, the latest last: see macros.lisp
+  ctx
+  ;; for what a macro matched and wrote again: the `$name` that it wrote it
+  ;; for, where rustc says what is wrong with its being there
+  site
+  ;; for what a macro matched as a token tree and wrote, when a macro had
+  ;; written it as one before: the `$name` that it was written for this time,
+  ;; which is where the token is from then on, for all that is said of it (see
+  ;; WRITTEN-AS-TREE in macros.lisp)
+  at)
+
+(defvar *text-sources* (make-hash-table :test 'eq :weakness :key :synchronized t)
+  "A text that was read as Rust -> (text name line-offset), which is what
+WITH-SOURCE takes: the file of a token is found by the text it was read from.")
+
+(defun note-text-source (text)
+  "TEXT is about to be read, as the file that *SOURCE-NAME* names. => TEXT."
+  (setf (gethash text *text-sources*) (list text *source-name* *line-offset*))
+  text)
+
+(defun foreign-source (tok)
+  "If the token TOK is not of the text that is being read -- a macro that is
+defined in one file wrote it where another file calls it -- the text that it
+is of, as WITH-SOURCE takes it. Else NIL."
+  (let ((src (tok-src tok)))
+    (and src
+         (not (eq src *source-text*))
+         (values (gethash src *text-sources*)))))
+
+(defun token-error (tok message &rest keys)
+  "The error that MESSAGE is, at the token TOK: in the file that TOK is in,
+whichever is being read. KEYS are COMPILE-ERROR's, but for its notes, which
+are these: if a macro wrote TOK, the error says which call of the macro it
+was for (see CALL-NOTES)."
+  (with-source ((foreign-source tok))
+    (apply #'compile-error (tok-line tok) (tok-col tok) message
+           :notes (call-notes tok)
+           keys)))
+
+(defun tok-itself (tok)
+  "TOK, to point at where it was written, whatever it is there for (see TOK-PLACE)."
+  (if (tok-site tok)
+      (let ((own (copy-tok tok)))
+        (setf (tok-site own) nil)
+        own)
+      tok))
+
+(defun tok-place (tok)
+  "The token to point at, when something is wrong with TOK being where it
+is: TOK itself, but for what a macro wrote for one of its variables, which is
+there because the variable is."
+  (or (tok-site tok) (tok-at tok) tok))
+
+(defun tok-text (tok)
+  "TOK as it was written."
+  (let ((src (tok-src tok)) (pos (tok-pos tok)) (end (tok-end tok)))
+    (if (and src pos end (<= pos end (length src)))
+        (subseq src pos end)
+        (princ-to-string (tok-val tok)))))
+
+(defun raw-word-p (tok)
+  "Is TOK a name written `r#name`?"
+  (and (eq (tok-kind tok) :ident)
+       (let ((src (tok-src tok)) (pos (tok-pos tok)) (end (tok-end tok)))
+         (and src pos end (<= (+ pos 2) end (length src))
+              (char= (char src pos) #\r)
+              (char= (char src (1+ pos)) #\#)))))
 
 (defun lex-error (line col incomplete fmt &rest args)
   (signal-compile-error line col incomplete (apply #'format nil fmt args)))
@@ -197,7 +282,7 @@ the types that are named are not the same.)"
     "while" "dyn"))
 
 (defparameter *puncts*                  ; longest first
-  '("<<=" ">>=" "..." "..=" "::" "->" "=>" "==" "!=" "<=" ">=" "&&" "||" "+="
+  '("<<=" ">>=" "..." "..=" "::" "->" "<-" "=>" "==" "!=" "<=" ">=" "&&" "||" "+="
     "-=" "*=" "/=" "%=" "^=" "&=" "|=" "<<" ">>" ".." "+" "-" "*" "/" "%" "^"
     "!" "&" "|" "=" "<" ">" "@" "." "," ";" ":" "#" "$" "?" "~" "(" ")" "["
     "]" "{" "}"))
@@ -222,7 +307,14 @@ the types that are named are not the same.)"
              (incf pos)
              (if (char= c #\Newline) (setf line (1+ line) col 1) (incf col))
              c))
-         (emit (kind val l c p) (push (make-tok kind val l c p pos) toks))
+         (emit (kind val l c p)
+           ;; the token before this one is alone if anything stood between the two
+           (let ((before (first toks)))
+             (when before
+               (setf (tok-alone before) (or (eq kind :eof) (/= (tok-end before) p)))))
+           (let ((tok (make-tok kind val l c p pos src)))
+             (when (eq kind :eof) (setf (tok-alone tok) t))
+             (push tok toks)))
          (looking-at (s)
            (let ((end (+ pos (length s))))
              (and (<= end n) (string= s src :start2 pos :end2 end))))
@@ -393,6 +485,16 @@ the types that are named are not the same.)"
              (lex-number l c p (let ((prev (first toks)))
                                  (and prev (eq (tok-kind prev) :punct)
                                       (string= (tok-val prev) ".")))))
+            ;; a raw identifier: `r#type` is the name `type`, though the word
+            ;; alone is one that Rust keeps for itself
+            ((and (char= ch #\r) (eql (peek 1) #\#) (ident-start-p (peek 2)))
+             (adv) (adv)
+             (let ((start pos))
+               (loop while (ident-char-p (peek)) do (adv))
+               (let ((word (subseq src start pos)))
+                 (when (member word '("crate" "self" "super" "Self" "_") :test #'string=)
+                   (lex-error l c nil "`~A` cannot be a raw identifier" word))
+                 (emit :ident word l c p))))
             ((ident-start-p ch)
              (loop while (ident-char-p (peek)) do (adv))
              (let ((word (subseq src p pos)))

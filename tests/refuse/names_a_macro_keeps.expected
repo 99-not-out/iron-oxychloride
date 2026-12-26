@@ -1,0 +1,8 @@
+E0425 6:9 cannot find value `gauge` in this scope
+E0426 20:15 use of undeclared label `'lock`
+E0424 37:9 cannot find value `self` in this scope
+E0425 75:5 cannot find value `sluice` in this scope
+E0425 83:13 cannot find value `queue` in this scope
+E0426 102:19 use of undeclared label `'chamber`
+E0425 109:26 cannot find value `barge` in this scope
+E0425 114:18 cannot find value `toll` in this scope

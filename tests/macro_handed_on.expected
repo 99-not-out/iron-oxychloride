@@ -1,0 +1,119 @@
+expr     7                      expr .  .     tt literal .        pat param .   stmt
+expr     -7                     expr .  .     tt literal .        pat param .   stmt
+expr     "lit"                  expr .  .     tt literal .        pat param .   stmt
+expr     false                  expr .  .     tt literal .        pat param .   stmt
+expr     keeper                 expr .  .     tt .       .        pat param .   stmt
+expr     tower::keeper          expr .  .     tt .       .        pat param .   stmt
+expr     beam + 2               expr .  .     tt .       .        pat param .   stmt
+expr     { beam }               expr .  .     tt .       .        pat param .   stmt
+expr     (beam)                 expr .  .     tt .       .        pat param .   stmt
+expr     trim(wick)             expr .  .     tt .       .        pat param .   stmt
+expr     [oil, wick]            expr .  .     tt .       .        pat param .   stmt
+expr     Lens { rings: 4 }      expr .  .     tt .       .        pat param .   stmt
+expr     if dark { 1 } else { 0 } expr .  .     tt .       .        pat param .   stmt
+expr     || lit                 expr .  .     tt .       .        pat param .   stmt
+expr     sweep!()               expr .  .     tt .       .        pat param .   stmt
+ty       u16                    .    ty .     tt .       .        .     .  
+ty       tower::Lens            .    ty .     tt .       .        .     .  
+ty       Vec<u16>               .    ty .     tt .       .        .     .  
+ty       &str                   .    ty .     tt .       .        .     .  
+ty       (u16, u16)             .    ty .     tt .       .        .     .  
+ty       [u16; 4]               .    ty .     tt .       .        .     .  
+ty       _                      .    ty .     tt .       .        .     .  
+ty       fn(u16) -> bool        .    ty .     tt .       .        .     .  
+ty       dyn Shine              .    ty .     tt .       .        .     .  
+ty       u16                    ty path
+ty       Lens                   ty path
+ty       tower::Lens            ty path
+ty       ::tower::Lens          ty path
+ty       Vec<u16>               ty path
+ty       Self                   ty path
+literal  7                      expr .  .     tt literal .        pat param .   stmt
+literal  -7                     expr .  .     tt literal .        pat param .   stmt
+literal  2.5                    expr .  .     tt literal .        pat param .   stmt
+literal  "lit"                  expr .  .     tt literal .        pat param .   stmt
+literal  'l'                    expr .  .     tt literal .        pat param .   stmt
+literal  b'l'                   expr .  .     tt literal .        pat param .   stmt
+literal  true                   expr .  .     tt literal .        pat param .   stmt
+lifetime 'dusk                  .     tt .       lifetime .   .     .    .   .   
+lifetime 'static                .     tt .       lifetime .   .     .    .   .   
+lifetime '_                     .     tt .       lifetime .   .     .    .   .   
+pat      Some(beam)             .    .  .     tt .       .        pat param .     .  
+pat      _                      .    .  .     tt .       .        pat param .     .  
+pat      1..=4                  .    .  .     tt .       .        pat param .     .  
+pat      oil | wick             .    .  .     tt .       .        pat param .     .  
+pat      (oil, _)               .    .  .     tt .       .        pat param .     .  
+pat      beam                   .    .  .     tt .       .        pat param .     .  
+pat      Lamp::Lit              .    .  .     tt .       .        pat param .     .  
+pat      -7                     .    .  .     tt .       .        pat param .     .  
+pat      true                   .    .  .     tt .       .        pat param .     .  
+pat      &beam                  .    .  .     tt .       .        pat param .     .  
+pat      Lens { rings }         .    .  .     tt .       .        pat param .     .  
+pat      ref mut beam           .    .  .     tt .       .        pat param .     .  
+pat      beam @ 1..=4           .    .  .     tt .       .        pat param .     .  
+pat      [oil, wick]            .    .  .     tt .       .        pat param .     .  
+path     beam                   expr ty .     tt .       .        pat param path .     .   stmt
+path     tower::beam            expr ty .     tt .       .        pat param path .     .   stmt
+path     ::tower::lamp::beam    expr ty .     tt .       .        pat param path .     .   stmt
+path     Vec::<u16>             expr ty .     tt .       .        pat param path .     .   stmt
+path     Vec<u16>               expr ty .     tt .       .        pat param path .     .   stmt
+path     Self::Beam             expr ty .     tt .       .        pat param path .     .   stmt
+path     crate::tower           expr ty .     tt .       .        pat param path .     .   stmt
+path     self                   expr ty .     tt .       .        pat param path .     .   stmt
+block    {}                     expr .  .     tt .       .        .   .     .    block .   stmt .   
+block    { beam }               expr .  .     tt .       .        .   .     .    block .   stmt .   
+block    { let oil = 1; oil }   expr .  .     tt .       .        .   .     .    block .   stmt .   
+vis      pub                    .    .  .     tt .       .        .   .     .    .     vis .   
+vis      pub(crate)             .    .  .     tt .       .        .   .     .    .     vis .   
+vis      pub(in crate::tower)   .    .  .     tt .       .        .   .     .    .     vis .   
+stmt     let oil = 1            .    .  .     tt .       .        .   .     .   stmt
+stmt     oil += 1               .    .  .     tt .       .        .   .     .   stmt
+stmt     trim()                 .    .  .     tt .       .        .   .     .   stmt
+stmt     beam                   .    .  .     tt .       .        .   .     .   stmt
+stmt     7                      .    .  .     tt .       .        .   .     .   stmt
+stmt     { beam }               .    .  .     tt .       .        .   .     .   stmt
+stmt     struct Wick;           .    .  .     tt .       .        .   .     .   stmt
+stmt     fn trim() {}           .    .  .     tt .       .        .   .     .   stmt
+stmt     ;                      .    .  .     tt .       .        .   .     .   stmt
+item     fn trim() {}           .    .  .     tt .       .        .   .     .    .     .   stmt item .   
+item     struct Wick;           .    .  .     tt .       .        .   .     .    .     .   stmt item .   
+item     pub struct Lens { rings: u16 } .    .  .     tt .       .        .   .     .    .     .   stmt item .   
+item     const OIL: u16 = 1;    .    .  .     tt .       .        .   .     .    .     .   stmt item .   
+item     mod tower {}           .    .  .     tt .       .        .   .     .    .     .   stmt item .   
+item     use tower::Lens;       .    .  .     tt .       .        .   .     .    .     .   stmt item .   
+meta     inline                 .    .  .     tt .       .        .     .   meta
+meta     derive(Debug)          .    .  .     tt .       .        .     .   meta
+meta     doc = "the lamp room"  .    .  .     tt .       .        .     .   meta
+meta     tower::lamp            .    .  .     tt .       .        .     .   meta
+ident    beam                   expr ty ident tt .       .        pat param path .     .   stmt meta
+ident    Lens                   expr ty ident tt .       .        pat param path .     .   stmt meta
+ident    u16                    expr ty ident tt .       .        pat param path .     .   stmt meta
+ident    self                   expr ty ident tt .       .        pat param path .     .   stmt meta
+ident    Self                   expr ty ident tt .       .        pat param path .     .   stmt meta
+ident    crate                  expr ty ident tt .       .        pat param path .     .   stmt meta
+ident    r#loop                 expr ty ident tt .       .        pat param path .     .   stmt meta
+tt       beam                   expr ty ident tt .       .        pat param path .     .   stmt meta
+tt       7                      expr .  .     tt literal .        pat param .    .     .   stmt .   
+tt       2.5                    expr .  .     tt literal .        pat param .    .     .   stmt .   
+tt       "lit"                  expr .  .     tt literal .        pat param .    .     .   stmt .   
+tt       (oil)                  expr ty .     tt .       .        pat param .    .     .   stmt .   
+tt       { oil; wick }          expr .  .     tt .       .        .   .     .    block .   stmt .   
+tt       {}                     expr .  .     tt .       .        .   .     .    block .   stmt .   
+none that is known
+none that is known
+the number four
+none that is known
+the fog lamp
+the fog lamp
+the dusk light
+the dusk light
+none that is known
+6
+12
+40 42
+12 40 4
+the fog lamp
+none that is known
+42
+42 7 8
+exit: 0

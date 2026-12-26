@@ -11,6 +11,129 @@
 (defvar *pos*)
 (defvar *no-struct* nil "True while parsing an `if`/`while`/`match` head, where `x {` is not a struct literal.")
 
+;;; What macros ask of the parser: see macros.lisp.
+
+(defvar *macro-scope* '()
+  "The macro_rules! macros that can be called by their names where the parser
+is: each an RMACRO, the one that was defined last first.")
+
+(defvar *macro-exports* '()
+  "Those that #[macro_export] stands on, wherever they were defined: they are
+called as `crate::name!`, and by their names in the crate's own module.")
+
+(defvar *module-depth* 0 "How many modules the parser is inside.")
+
+(defvar *macros-defined* '()
+  "The names of the macro_rules! macros that have been defined since the
+compiler began on what it is compiling, wherever in it they are.")
+
+(defparameter *recursion-limit* 128
+  "How many macro calls deep the parser goes before it gives up, as rustc
+does: the crate says another number with #![recursion_limit = \"...\"].")
+
+(defvar *module-names* '()
+  "The names of those modules, the innermost first.")
+
+(defvar *in-block* nil
+  "True while the parser reads the statements of a block: a module that is
+declared in one has no file that it could be in.")
+
+(defvar *modules-in-doubt* '()
+  "The modules of what is being compiled in which compile_error! stands among
+the items, each as the names that lead to it from the crate. An item that
+would have stood in its place might have been what a name means: so what a
+name means there is not known for sure, and of a name that nothing is found
+for there rustc says nothing. See NAMES-IN-DOUBT-P.")
+
+(defvar *statement-head* nil
+  "Where a statement is read that is in no block, a file's own when the file
+is read as the prompt's lines are: the token that it begins with. A
+compile_error! that is all of such a statement is among the crate's own
+items, as rustc sees it (see COMPILE-ERROR-CALL).")
+
+(defvar *statement-start* nil
+  "While the expression that a statement begins with is read: (tokens .
+position), the tokens that are being read and where in them the statement
+begins. A path that a macro matched is the name of a macro there, as it is
+for rustc, and nowhere else in an expression (see PARSE-MATCHED-EXPR).")
+
+(defvar *at-prompt* nil
+  "True while the parser reads what the prompt was given, outside any block:
+a macro that is defined there may name the prompt's variables.")
+
+(defvar *call-sites* (make-hash-table :test 'eq :weakness :key :synchronized t)
+  "A node that a macro wrote, which says where it is when the program runs,
+as dbg! does -> (line . column) of the call in the program's own text.")
+
+(defvar *expanded* nil
+  "The last expression that a macro wrote: where it is, is where the macro's
+tokens say, and not where the call is.")
+
+(defmacro with-crate-macros (&body body)
+  "Run BODY with the macros of the crate of *CRATE-PACKAGE* there to be
+called. Those that BODY defines are gone after it."
+  `(call-with-crate-macros (lambda () ,@body)))
+
+(defvar *skim* nil
+  "True while the parser reads only to find where something ends: what a
+macro is to match as an expression, say. No macro is called then, none is
+defined, and nothing is kept of what is read.")
+
+(defvar *angle-journal* nil
+  "While *SKIM*: each token that EXPECT-CLOSE-ANGLE split, with what it was.")
+
+(defvar *expansion* nil
+  "True while the tokens that the parser reads are those that a macro wrote.")
+
+(defvar *expansion-depth* 0 "How many macro calls the parser is inside.")
+
+(defvar *said-there* nil
+  "True while something is read that rustc has a way of its own with when it
+is wrong: it says what is wrong there and then, and reads on from where the
+thing ends. Such are the statements of a block, what stands in the round
+brackets of an expression or of a call of a function, the arms of a `match`,
+the fields of a struct, the parameters of a function and what an `impl`
+holds. It matters for one thing: see LOST-VARIABLE.")
+
+(defvar *pending-defs* '()
+  "The macros defined, among the statements being read, since the last of
+those statements: the latest first. See PLACE-PENDING-DEFS.")
+
+(defvar *hygiene* (make-hash-table :test 'eq :weakness :key :synchronized t)
+  "An AST node that names a variable or a label -> the expansions that wrote
+the name, if a macro did: the latest last. Two names are one only if these
+are the same for both. The nodes are those of a pattern that binds a name, of
+a path of one name, of a loop with a label, of a `break` or `continue` to one,
+and of a string (for the names in the braces of a format string).")
+
+(defun node-hygiene (node) (and (consp node) (values (gethash node *hygiene*))))
+
+(defun note-hygiene (tok node)
+  "NODE names what the token TOK says. => NODE."
+  (when (and (consp node) (tok-ctx tok))
+    (setf (gethash node *hygiene*) (tok-ctx tok)))
+  node)
+
+(defvar *defs-before* (make-hash-table :test 'eq :weakness :key :synchronized t)
+  "A statement, or the expression that a block ends with -> the macros that
+were defined among the statements of its block since the statement before
+it, the first first. What such a macro wrote may name the variables that
+there were where it was defined: see LOOKUP-VAR.")
+
+(defun place-pending-defs (node)
+  "NODE is the next statement after the macros of *PENDING-DEFS*. => NODE."
+  (when (and *pending-defs* (consp node))
+    (setf (gethash node *defs-before*) (reverse *pending-defs*)
+          *pending-defs* '()))
+  node)
+
+(defvar *poisoned* (make-hash-table :test 'eq :weakness :key :synchronized t)
+  "The expressions that stand where a macro call was that could not be
+expanded. What was wrong has been said: nothing more is said of them.")
+
+(defvar *warnings*)
+(defvar *move-errors*)
+
 (defvar *locs* (make-hash-table :test 'eq :weakness :key :synchronized t)
   "AST node -> (line . col)")
 
@@ -27,10 +150,44 @@ it is ever said where they end: the `}` of a block, the `;` of a statement.")
 
 (defun node-end (node) (and (consp node) (gethash node *ends*)))
 
+(defvar *written-locs* (make-hash-table :test 'eq :weakness :key :synchronized t)
+  "A place that TOK-LOC made -> the token that it is the place of, where a
+macro of this text wrote that token: what is wrong at the place is wrong for
+one call of the macro, and is said to be (see LOC-NOTES).")
+
+(defun tok-loc (tok)
+  "Where the token TOK is, (line . col), in the text that is being read. A
+token that a macro of another file wrote is where the call of that macro is:
+what is said of a node is said of the file that the node's item is in. (So a
+token that is where a `$name` of another file is, see TOK-AT, is where it was
+written, to this.)"
+  (let* ((there (tok-at tok))
+         (tok (if (and there (not (foreign-source there))) there tok))
+         (foreign (foreign-source tok))
+         (at (if foreign (call-site tok) tok))
+         (loc (cons (tok-line at) (tok-col at))))
+    (when (and (tok-ctx tok) (not foreign))
+      (setf (gethash loc *written-locs*) tok))
+    loc))
+
+(defun loc-notes (loc)
+  "What there is to say of the place LOC besides what is wrong there: which
+call of a macro it was that wrote what is there, if one did."
+  (let ((tok (and loc (gethash loc *written-locs*))))
+    (and tok (call-notes tok))))
+
+(defun loc-error (loc message &rest keys)
+  "The error that MESSAGE is, at the place LOC of the text being compiled,
+(line . col) as TOK-LOC made it. KEYS are COMPILE-ERROR's. If a macro wrote
+what is there, the error says which call of the macro it was for."
+  (apply #'compile-error (car loc) (cdr loc) message
+         :notes (append (getf keys :notes) (loc-notes loc))
+         keys))
+
 (defun mark-end (tok node)
   "Record where the token TOK is as where NODE ends. => NODE."
   (when (and tok (consp node))
-    (setf (gethash node *ends*) (cons (tok-line tok) (tok-col tok))))
+    (setf (gethash node *ends*) (tok-loc tok)))
   node)
 
 (defvar *lifetimes* (make-hash-table :test 'eq :weakness :key :synchronized t)
@@ -78,11 +235,15 @@ Fn() + 'a>` is ((\"F\" \"a\")).")
 (defvar *self-lifetime* nil
   "The lifetime of the last `&'a self` that PARSE-PARAMS read, if it had one.")
 
+(defvar *self-hygiene* nil
+  "The expansions that wrote the last `self` that PARSE-PARAMS read as what a
+method is called on, if a macro wrote it: see *HYGIENE*.")
+
 (defun mark (tok node)
   "Record the location of TOK (a token, or another node) for NODE."
   (when (consp node)
     (let ((loc (etypecase tok
-                 (tok (cons (tok-line tok) (tok-col tok)))
+                 (tok (tok-loc tok))
                  (cons (node-loc tok))
                  (null nil))))
       (when loc (setf (gethash node *locs*) loc))))
@@ -90,13 +251,16 @@ Fn() + 'a>` is ((\"F\" \"a\")).")
 
 (defun rust-error (where fmt &rest args)
   "Signal a compile error at WHERE: a token, an AST node, or NIL."
-  (let ((loc (etypecase where
-               (tok (cons (tok-line where) (tok-col where)))
-               (cons (node-loc where))
-               (null nil))))
-    (signal-compile-error (car loc) (cdr loc)
-                          (and (typep where 'tok) (eq (tok-kind where) :eof))
-                          (apply #'format nil fmt args))))
+  (let ((message (apply #'format nil fmt args)))
+    (etypecase where
+      ;; (the text stops too soon, if that is where: but what a macro was
+      ;; given, or wrote, is all there)
+      (tok (error (token-error (tok-place where) message
+                               :incomplete (and (eq (tok-kind where) :eof)
+                                                (null (tok-val where))))))
+      (cons (let ((loc (node-loc where)))
+              (error (loc-error loc message))))
+      (null (signal-compile-error nil nil nil message)))))
 
 ;;; ------------------------------------------------------------------
 ;;; Token helpers
@@ -115,26 +279,40 @@ Fn() + 'a>` is ((\"F\" \"a\")).")
 
 (defun describe-tok (tok)
   (case (tok-kind tok)
-    (:eof "end of input")
+    (:eof (case (tok-val tok)
+            (:arguments "end of macro arguments")
+            (:expansion "end of macro expansion")
+            (t "end of input")))
+    (:group-open (format nil "`~A` metavariable" (tok-val tok)))
+    (:group-close "the end of what a macro matched")
     (:str (format nil "string ~S" (tok-val tok)))
     (:bytes "a byte string")
     (:int (format nil "`~D`" (car (tok-val tok))))
     (:float "a float literal")
     (:char (format nil "character `~A`" (tok-val tok)))
-    (:lifetime (format nil "`'~A`" (tok-val tok)))
-    (t (format nil "`~A`" (tok-val tok)))))
+    ;; (a word, a lifetime, a mark: as rustc names them)
+    (t (token-descr tok))))
 
 (defun expect-punct (p)
   (if (at-punct p) (next) (rust-error (cur) "expected `~A`, found ~A" p (describe-tok (cur)))))
 (defun expect-kw (k)
   (if (at-kw k) (next) (rust-error (cur) "expected `~A`, found ~A" k (describe-tok (cur)))))
 (defun expect-ident ()
-  (if (at-ident) (tok-val (next))
-      (rust-error (cur) "expected an identifier, found ~A" (describe-tok (cur)))))
+  (if (at-ident) (tok-val (next)) (identifier-expected (cur))))
+
+(defun identifier-expected (tok)
+  "Signal that a name was to stand at TOK, and none does: in rustc's words."
+  (rust-error tok "expected identifier, found ~A"
+              (if (eq (tok-kind tok) :group-open)
+                  "metavariable"        ; (which is all that rustc says of what a macro matched)
+                  (token-descr tok))))
 
 (defun expect-close-angle ()
   "Consume one `>`, splitting `>>`, `>=` and `>>=` when generics close back to back."
   (let ((tok (cur)))
+    ;; (what is only skimmed is read again: it is put back as it was)
+    (when (and *skim* (not (at-punct ">")))
+      (push (cons tok (tok-val tok)) *angle-journal*))
     (cond ((at-punct ">") (next))
           ((at-punct ">>") (setf (tok-val tok) ">"))
           ((at-punct ">=") (setf (tok-val tok) "="))
@@ -148,6 +326,119 @@ Fn() + 'a>` is ((\"F\" \"a\")).")
                    (unless (at-punct ,close) (expect-punct ",")))))
 
 ;;; ------------------------------------------------------------------
+;;; What a macro matched, and calls of macros
+
+(defun at-group (&rest kinds)
+  "Does something come next that a macro matched as one of KINDS, \"expr\",
+\"ty\" and so on? It stands in its expansion between two tokens of its own."
+  (let ((tok (cur)))
+    (and (eq (tok-kind tok) :group-open)
+         (member (tok-val tok) kinds :test #'string=)
+         t)))
+
+(defun end-group ()
+  (if (eq (tok-kind (cur)) :group-close)
+      (next)
+      (rust-error (cur) "expected the end of what the macro matched here, found ~A"
+                  (describe-tok (cur)))))
+
+(defmacro in-group (&body body)
+  "Read with BODY what the macro matched, all of it. It is as if it stood in
+parentheses: whatever is around it has no say in how it is read."
+  `(progn (next)
+          (let ((*no-struct* nil))
+            (prog1 (progn ,@body) (end-group)))))
+
+(defun library-path-ahead ()
+  "If the path of the standard library comes next, `std::` or `core::`, with
+`::` before it or without => how many tokens that is, and the library's name."
+  (let* ((k (if (at-punct "::") 1 0))
+         (name (la k)))
+    (when (and (eq (tok-kind name) :ident)
+               (member (tok-val name) '("std" "core") :test #'string=)
+               (tok-is (la (1+ k)) :punct "::"))
+      (values (+ k 2) (tok-val name)))))
+
+(defun wanted-next (what)
+  "Signal that WHAT was to come next, \"one of `!` or `::`\" say, and that
+something else does: at that. Where what a macro wrote ends there, rustc has
+it that the expansion is incomplete, and says so just after the last of it."
+  (let ((tok (cur)))
+    (if (and (eq (tok-kind tok) :eof) (eq (tok-val tok) :expansion))
+        (rust-error (just-after tok)
+                    "macro expansion ends with an incomplete expression: expected ~A" what)
+        (rust-error tok "expected ~A, found ~A" what (token-descr tok)))))
+
+(defun no-macro-brackets ()
+  "Signal that the brackets of a macro's call were to stand here, after its
+name and `!`: at what stands here."
+  (wanted-next "one of `(`, `[`, or `{`"))
+
+(defun macro-call-ahead (&optional reading)
+  "If a call of a macro comes next, `name!(...)` with brackets of any kind,
+or `crate::name!(...)`, or `std::name!(...)` => (values k name-token from):
+how many tokens there are before its `!`, the token that is the macro's
+name, and where the macro is said to be from: T if it is named as one that
+the crate exports, the name of the standard library if as one of its own,
+and otherwise NIL. NIL if no call comes next. The name may be a path that a
+macro matched, if the path is one name: where a statement, an item, a type
+or a pattern begins that names a macro as well as the name itself does.
+READING is true where the parser is to read what comes next: then the name of
+a macro and its `!` with no brackets after them are a call all the same, one
+that is cut short, and that is signalled (see NO-MACRO-BRACKETS)."
+  (flet ((bang-at (k)
+           (when (tok-is (la k) :punct "!")
+             (cond ((plain-bracket-p (la (1+ k))) k)
+                   (reading
+                    (dotimes (i (1+ k)) (next))
+                    (no-macro-brackets))))))
+    (multiple-value-bind (n library) (library-path-ahead)
+      (cond (n (and (tok-is (la n) :ident)
+                    (let ((k (bang-at (1+ n))))
+                      (and k (values k (la n) library)))))
+            ((and (at-group "path") (tok-is (la) :ident) (eq (tok-kind (la 2)) :group-close))
+             (let ((k (bang-at 3)))
+               (and k (values k (la) nil))))
+            ((not (at-ident)) nil)
+            ((bang-at 1) (values 1 (cur) nil))
+            ((and (at-ident "crate") (tok-is (la) :punct "::") (tok-is (la 2) :ident))
+             (let ((k (bang-at 3)))
+               (and k (values k (la 2) t))))))))
+
+(defun macro-definition-ahead-p ()
+  "Does `macro_rules!` come next?"
+  (and (at-ident "macro_rules") (tok-is (la) :punct "!")))
+
+(defun no-macro-rules-bang ()
+  "Signal what rustc says of `macro_rules` with a word after it, where an
+item or a statement was to begin, if that comes next: it takes them for the
+definition of a macro, which lacks its `!`. (After anything else,
+`macro_rules` is a name like any other.)"
+  (when (and (at-ident "macro_rules") (word-tok-p (la)))
+    (rust-error (cur) "expected `!` after `macro_rules`")))
+
+(defun no-macro-definition (tok)
+  "Signal, at the token TOK, that a macro is defined there, among what an
+`impl` or a trait holds."
+  (rust-error tok "macro definition is not supported in `trait`s or `impl`s"))
+
+(defun library-thread-local-ahead ()
+  "If `std::thread_local!` comes next => how many tokens there are before
+that name."
+  (multiple-value-bind (n library) (library-path-ahead)
+    (and n (string= library "std")
+         (tok-is (la n) :ident "thread_local")
+         (tok-is (la (1+ n)) :punct "!")
+         n)))
+
+(defmacro with-expansion ((toks) &body body)
+  "Run BODY with the parser reading TOKS, the tokens that a macro wrote."
+  `(let ((*toks* ,toks) (*pos* 0) (*no-struct* nil) (*expansion* t) (*said-there* nil)
+         (*generic-lifetimes* nil) (*where-lifetimes* nil) (*type-outlives* nil)
+         (*self-lifetime* nil) (*self-hygiene* nil))
+     ,@body))
+
+;;; ------------------------------------------------------------------
 ;;; Types
 
 (defparameter *primitive-type-names*
@@ -155,9 +446,12 @@ Fn() + 'a>` is ((\"F\" \"a\")).")
     "f32" "f64" "bool" "char" "str" "String"))
 
 (defun parse-type ()
+  (when (macro-call-ahead t)            ; (what it writes is where its tokens say)
+    (return-from parse-type (parse-macro-elsewhere :type)))
   (let ((tok (cur)))
     (mark tok
           (cond
+            ((at-group "ty" "path") (in-group (parse-type)))
             ((accept-punct "&")
              (let* ((lifetime (take-lifetime))
                     (mut (and (accept-kw "mut") t)))
@@ -186,11 +480,36 @@ Fn() + 'a>` is ((\"F\" \"a\")).")
                      (t (expect-punct "]") (list :t-slice elt)))))
             ((accept-punct "!") (list :t-never))
             ((at-ident "_") (next) (list :t-infer))
+            ;; Where a macro only matches a type, to say it again or to leave
+            ;; it out, it may be one that cannot be used here; and one that
+            ;; could be used nowhere, which rustc takes as it takes the rest.
+            ((and *skim* (at-punct "*")
+                  (or (tok-is (la) :kw "const") (tok-is (la) :kw "mut")))
+             (next) (next)
+             (parse-type)
+             (list :t-infer))
+            ((and *skim* (or (at-kw "unsafe") (at-kw "extern"))) ; unsafe extern "C" fn(u8)
+             (accept-kw "unsafe")
+             (when (accept-kw "extern")
+               (when (tok-is (cur) :str) (next)))
+             (expect-kw "fn")
+             (parse-fn-type-tail))
+            ((and *skim* (or (at-punct "?") (tok-is (cur) :lifetime)
+                             (and (at-kw "for") (tok-is (la) :punct "<"))))
+             ;; bounds with no `dyn` before them: 'a + Shape, ?Sized, for<'a> fn(&'a u8)
+             (multiple-value-bind (bounds lifetimes) (parse-bounds)
+               (when (and (null bounds) lifetimes (tok-is tok :lifetime)
+                          (not (tok-is (la -1) :punct "+")))
+                 (rust-error tok "lifetime in trait object type must be followed by `+`")))
+             (list :t-infer))
             ((accept-punct "*") (rust-error tok "raw pointers are not supported; this is a garbage-collected Rust"))
             ((or (at-kw "dyn") (at-kw "impl"))
              ;; dyn Shape + Send, impl Fn(i32) -> i32, impl Iterator<Item = u32>
              (let ((impl (string= (tok-val (next)) "impl")))
-               (multiple-value-bind (bounds lifetimes) (parse-bounds)
+               (multiple-value-bind (bounds lifetimes)
+                   (if (and *skim* (not (bound-start-p)))
+                       (values '() '())
+                       (parse-bounds))
                  (with-lifetimes (list :t-dyn bounds impl) lifetimes))))
             ((accept-punct "<")
              ;; <Type as Trait>::Name
@@ -200,14 +519,21 @@ Fn() + 'a>` is ((\"F\" \"a\")).")
                (expect-punct "::")
                (list :t-qpath ty trait (expect-ident))))
             ((at-kw "fn") (next) (parse-fn-type-tail))
-            ((at-ident)
-             (let ((segs (list (expect-ident))) (toks (list tok)) (args nil) (lifetimes '()))
+            ((or (at-ident) (at-punct "::"))
+             (accept-punct "::")        ; ::std::string::String: there is only std out there
+             (let ((segs (list (expect-ident))) (toks (list (la -1))) (args nil) (lifetimes '()))
                (loop while (and (at-punct "::") (tok-is (la) :ident))
                      do (next) (push (cur) toks) (push (expect-ident) segs))
                (setf segs (mark-segments (nreverse segs) (nreverse toks)))
                (cond ((and (member (car (last segs)) '("Fn" "FnMut" "FnOnce") :test #'string=)
                            (at-punct "("))
                       (parse-fn-type-tail (car (last segs))))
+                     ;; (a macro takes `name(u8) -> u8` for a type whatever the
+                     ;; name: only its use as one is refused)
+                     ((and *skim* (at-punct "("))
+                      (skip-balanced)
+                      (when (accept-punct "->") (parse-type))
+                      (list :t-infer))
                      (t
                       (when (at-punct "::") (next)) ; Vec::<T> in type position
                       (when (and (not (member (car (last segs)) *primitive-type-names* :test #'string=))
@@ -222,8 +548,10 @@ Fn() + 'a>` is ((\"F\" \"a\")).")
                                 (t (push (parse-type) args)))
                           (unless (accept-punct ",") (return)))
                         (expect-close-angle))
+                      (when (and *skim* (accept-punct "+")) ; Shape + Send, with no `dyn`
+                        (when (bound-start-p) (parse-bounds)))
                       (with-lifetimes (list :t-path segs (nreverse args)) (nreverse lifetimes))))))
-            (t (rust-error tok "expected a type, found ~A" (describe-tok tok)))))))
+            (t (rust-error tok "expected type, found ~A" (token-descr tok)))))))
 
 (defun take-lifetime ()
   "The lifetime that comes next, if one does: (name line . col)."
@@ -248,13 +576,27 @@ checker. Neither does `?Sized`."
       (cond ((tok-is (cur) :lifetime) (push (take-lifetime) lifetimes))
             ((accept-punct "?") (parse-type))
             (t (push (parse-type) bounds)))
-      (unless (accept-punct "+") (return)))
+      ;; (a `+` may trail: `dyn Shape +`)
+      (unless (and (accept-punct "+") (bound-start-p)) (return)))
     (values (nreverse bounds) (nreverse lifetimes))))
+
+(defun bound-start-p ()
+  "May a bound begin here: a trait, a lifetime, `?Sized`, `for<'a> ...`?"
+  (let ((tok (cur)))
+    (or (tok-is tok :lifetime)
+        (tok-is tok :punct "?") (tok-is tok :punct "(") (tok-is tok :punct "::")
+        (tok-is tok :kw "for")
+        (at-group "ty" "path")
+        (path-word-p tok))))
 
 (defun parse-fn-type-tail (&optional trait)
   "TRAIT: \"Fn\", \"FnMut\" or \"FnOnce\", for a closure type; NIL for `fn(..)`."
+  (unless (at-punct "(")
+    ;; (which rustc says just after the `fn`)
+    (rust-error (after-token (la -1)) "missing parameters for function definition"))
   (expect-punct "(")
-  (let ((params (comma-list (")") (parse-type)))
+  (let ((params (let ((*said-there* (or *said-there* (null trait))))
+                  (comma-list (")") (parse-type))))
         (ret (if (accept-punct "->") (parse-type) (list :t-tuple nil))))
     (list :t-fn params ret trait)))
 
@@ -275,7 +617,11 @@ checker. Neither does `?Sized`."
   "A literal usable in a pattern, as an expression node."
   (let ((tok (cur)))
     (mark tok
-          (cond ((accept-punct "-")
+          (cond ((and *skim* (at-group "expr")) ; (any will do, until it is used as a pattern)
+                 (setf *pos* (tree-end *toks* *pos*))
+                 (list :lit-bool t))
+                ((at-group "literal" "expr") (in-group (parse-pattern-literal)))
+                ((accept-punct "-")
                  (list :unary :neg (parse-pattern-literal)))
                 ((tok-is tok :int) (next) (list :lit-int (car (tok-val tok)) (cdr (tok-val tok))))
                 ((tok-is tok :float) (next) (list :lit-float (car (tok-val tok)) (cdr (tok-val tok))))
@@ -287,7 +633,8 @@ checker. Neither does `?Sized`."
 
 (defun pattern-literal-start-p ()
   (let ((tok (cur)))
-    (or (member (tok-kind tok) '(:int :float :char :str))
+    (or (at-group "literal" "expr")
+        (member (tok-kind tok) '(:int :float :char :str))
         (at-kw "true") (at-kw "false")
         (and (at-punct "-") (member (tok-kind (la)) '(:int :float))))))
 
@@ -310,12 +657,44 @@ lo..=hi, lo..hi or lo.. ; NIL otherwise. LO is NIL for ..=hi."
                     (parse-range-bound))
                nil))))
 
+(defun pattern-path ()
+  "The path that a pattern begins with, as its names: written out, or what a
+macro matched as a path. A second value is true of the latter."
+  (flet ((names (&optional matched)
+           (accept-punct "::")          ; ::std::option::Option: there is only std out there
+           (let ((toks (list (cur))) (segs (list (expect-ident))))
+             ;; (a path that a macro matched may be written as a type is: Vec<u8>)
+             (loop while (or (at-punct "::") (and matched (at-punct "<")))
+                   do (unless (at-punct "<") (next))
+                      (cond ((accept-punct "<")
+                             ;; Option::<u8>::Some(n): the types say nothing
+                             ;; that the value's type does not
+                             (loop until (at-punct ">")
+                                   do (if (tok-is (cur) :lifetime) (next) (parse-type))
+                                      (unless (accept-punct ",") (return)))
+                             (expect-close-angle))
+                            (t (push (cur) toks) (push (expect-ident) segs))))
+             (mark-segments (nreverse segs) (nreverse toks)))))
+    (if (at-group "path")
+        (values (in-group (names t)) t)
+        (values (names) nil))))
+
 (defun parse-pattern-1 ()
+  (when (macro-call-ahead t)            ; (what it writes is where its tokens say)
+    (return-from parse-pattern-1 (parse-macro-elsewhere :pattern)))
   (let ((tok (cur)))
     (mark tok
           (cond
+            ((at-group "pat" "pat_param") (in-group (parse-pattern)))
+            ((at-group "ty") (misplaced-type tok "pattern"))
             ((at-ident "_") (next) (list :p-wild))
-            ((accept-punct "..") (list :p-rest))
+            ((at-punct "..")
+             ;; `..` alone is the rest of what is being taken apart; with
+             ;; something after it, a range that has no low end: ..10
+             (if (let ((*pos* (1+ *pos*)))
+                   (or (pattern-literal-start-p) (and (at-ident) (not (at-ident "_")))))
+                 (parse-range-rest nil)
+                 (progn (next) (list :p-rest))))
             ((at-punct "..=") (parse-range-rest nil))
             ((pattern-literal-start-p)
              (let ((lo (parse-pattern-literal)))
@@ -343,26 +722,44 @@ lo..=hi, lo..hi or lo.. ; NIL otherwise. LO is NIL for ..=hi."
             ((or (at-kw "ref") (at-kw "mut"))
              (let* ((by-ref (and (accept-kw "ref") t))
                     (mut (and (accept-kw "mut") t))
+                    (name-tok (cur))
                     (name (expect-ident))
                     (sub (and (accept-punct "@") (parse-pattern-1))))
-               (list :p-bind name (and mut (not by-ref)) (cond ((and by-ref mut) :ref-mut) (by-ref :ref)) sub)))
-            ((at-ident)
-             (let ((segs (list (expect-ident))) (toks (list tok)))
-               (loop while (accept-punct "::") do (push (cur) toks) (push (expect-ident) segs))
-               (setf segs (mark-segments (nreverse segs) (nreverse toks)))
+               (note-hygiene name-tok
+                             (list :p-bind name (and mut (not by-ref))
+                                   (cond ((and by-ref mut) :ref-mut) (by-ref :ref)) sub))))
+            ((at-punct "<")
+             ;; <Type as Trait>::NAME, a constant by the impl that has it
+             (next)
+             (parse-type)
+             (when (accept-kw "as") (parse-type))
+             (unless (at-punct ">")
+               (rust-error (cur) "expected one of `>` or `as`, found ~A" (token-descr (cur))))
+             (expect-close-angle)
+             (expect-punct "::")
+             (expect-ident)
+             (loop while (accept-punct "::") do (expect-ident))
+             (when (or (at-punct "(") (at-punct "{")) (skip-balanced))
+             ;; (a macro may match one, to say it again or to leave it out)
+             (unless *skim*
+               (rust-error tok "a path with `<...>` before it is not supported in a pattern"))
+             (list :p-wild))
+            ((or (at-ident) (at-group "path") (at-punct "::"))
+             (multiple-value-bind (segs matched) (pattern-path)
                (cond ((or (at-punct "..=") (at-punct "...") (at-punct ".."))
                       ;; a constant as the low end of a range: i32::MIN..=-1
                       (parse-range-rest (mark tok (list :path segs nil))))
                      ((accept-punct "(")
                       (list :p-tuple-struct segs (comma-list (")") (parse-pattern))))
-                     ((and (at-punct "{") (not (and (null (cdr segs)) (lower-case-p (char (car segs) 0)))))
+                     ((at-punct "{")
                       (next)
-                      (let ((fields '()) (rest nil))
+                      (let ((fields '()) (rest nil) (*said-there* t))
                         (loop until (accept-punct "}")
                               do (cond ((accept-punct "..") (setf rest t))
                                        (t (let* ((ftok (cur))
                                                  (by-ref (and (accept-kw "ref") t))
                                                  (mut (and (accept-kw "mut") t))
+                                                 (name-tok (cur))
                                                  (name (if (tok-is (cur) :int)
                                                            (princ-to-string (car (tok-val (next))))
                                                            (expect-ident))))
@@ -370,17 +767,24 @@ lo..=hi, lo..hi or lo.. ; NIL otherwise. LO is NIL for ..=hi."
                                                         (list name
                                                               (if (and (not by-ref) (not mut) (accept-punct ":"))
                                                                   (parse-pattern)
-                                                                  (mark ftok
-                                                                        (list :p-bind name (and mut (not by-ref))
-                                                                              (cond ((and by-ref mut) :ref-mut) (by-ref :ref))
-                                                                              nil)))))
+                                                                  (note-hygiene
+                                                                   name-tok
+                                                                   (mark ftok
+                                                                         (list :p-bind name (and mut (not by-ref))
+                                                                               (cond ((and by-ref mut) :ref-mut) (by-ref :ref))
+                                                                               nil))))))
                                                   fields))))
                                  (unless (at-punct "}") (expect-punct ",")))
                         (list :p-struct segs (nreverse fields) rest)))
-                     ((cdr segs) (list :p-path segs))
-                     ((accept-punct "@") (list :p-bind (car segs) nil nil (parse-pattern-1)))
-                     (t (list :p-bind (car segs) nil nil nil)))))
-            (t (rust-error tok "expected a pattern, found ~A" (describe-tok tok)))))))
+                     ((or matched (cdr segs)) (list :p-path segs))
+                     ((accept-punct "@")
+                      (note-hygiene tok (list :p-bind (car segs) nil nil (parse-pattern-1))))
+                     (t (note-hygiene tok (list :p-bind (car segs) nil nil nil))))))
+            ;; (a keyword is a word: so it is as a name that rustc refuses it)
+            ((eq (tok-kind tok) :kw) (identifier-expected tok))
+            (t (when (accept-punct "-")   ; (the start of a number that is not there)
+                 (setf tok (cur)))
+               (rust-error tok "expected pattern, found ~A" (token-descr tok)))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Items
@@ -442,7 +846,15 @@ leaves the attributes it stands for when the condition holds."
           do (let ((hash (next))
                    (inner (accept-punct "!")))
                (expect-punct "[")
-               (cond ((and (at-ident "cfg") (tok-is (la) :punct "("))
+               (when (at-group "meta") (next)) ; what a macro matched as one: read as if written here
+               (cond ((and inner (at-ident "recursion_limit") (tok-is (la) :punct "=")
+                           (tok-is (la 2) :str))
+                      ;; how deep the crate's macros may call, from here on
+                      (let ((limit (ignore-errors (parse-integer (tok-val (la 2))))))
+                        (when (and limit (>= limit 0))
+                          (setf *recursion-limit* limit)))
+                      (dotimes (i 3) (next)))
+                     ((and (at-ident "cfg") (tok-is (la) :punct "("))
                       (next)
                       (next)
                       (let ((holds (cfg-holds-p (parse-cfg-condition))))
@@ -460,6 +872,7 @@ leaves the attributes it stands for when the condition holds."
                         (expect-punct ")")))
                      ;; (where it stands is kept: see STRAY-TEST)
                      (t (push (mark hash (attribute-words "]")) attrs)))
+               (when (eq (tok-kind (cur)) :group-close) (next))
                (expect-punct "]")))
     (nreverse attrs)))
 
@@ -510,6 +923,10 @@ first `{ ... }`, unless a `;` comes sooner) or :IF (braces, then any `else`)."
             ((at :ident "union" "macro_rules")
              (incf i)
              (if (or (at :ident) (at :punct "!")) :braces :semicolon))
+            ((and (at :ident)             ; name! { ... }
+                  (progn (incf i) (at :punct "!"))
+                  (progn (incf i) (at :punct "{")))
+             :braces)
             (t :semicolon)))))
 
 (defun skip-configured-out ()
@@ -610,7 +1027,7 @@ segments is marked with where its names are (see MARK-SEGMENTS)."
                      segs (append segs (list (tok-val (next)))))
                (cond ((accept-punct "::"))
                      ((accept-kw "as")
-                      (return (list (list (placed) (tok-val (next)) nil))))
+                      (return (list (list (placed) (expect-ident) nil))))
                      (t (return (list (list (placed) nil nil))))))
               (t (rust-error (cur) "expected a path in this `use`, found ~A" (describe-tok (cur)))))))))
 
@@ -633,6 +1050,8 @@ for a path that no parser made."
 it: NIL for nothing, which is private; :PUB; or (:IN . path) for `pub(crate)`,
 `pub(super)`, `pub(self)` and `pub(in some::path)`, where the path is the
 module that it is public in, as it was written."
+  (when (at-group "vis")                ; what a macro matched as one: it may be nothing
+    (return-from parse-visibility (in-group (parse-visibility))))
   (when (accept-kw "pub")
     (cond ((and (at-punct "(")
                 (or (tok-is (la) :kw "in")
@@ -646,12 +1065,26 @@ module that it is public in, as it was written."
              (cons :in (mark-segments (nreverse segs) (nreverse toks)))))
           (t :pub))))
 
+(defun union-ahead-p ()
+  "Does a union come next, `union Name`? (Anywhere else `union` is a name
+like any other, as it is for rustc.)"
+  (and (at-ident "union") (eq (tok-kind (la)) :ident)))
+
+(defun item-word-ahead-p ()
+  "Is the cursor at a word that an item begins with, once it is said who may
+name the item?"
+  (or (some-kw '("fn" "struct" "enum" "impl" "const" "static" "extern" "use" "mod" "trait" "type"))
+      (and (at-kw "unsafe") (or (tok-is (la) :kw "fn") (tok-is (la) :kw "impl") (tok-is (la) :kw "extern")))
+      (union-ahead-p)))
+
 (defun item-start-p ()
   "Is the cursor at an item, attributes aside? (ATTRIBUTE-START-P asks about those.)"
-  (or (some-kw '("fn" "struct" "enum" "impl" "const" "static" "extern" "use" "mod" "trait" "type" "pub"))
+  (or (item-word-ahead-p)
+      (at-kw "pub")
+      (at-group "item" "vis")
       (and (at-ident "macro_rules") (tok-is (la) :punct "!"))
       (and (at-ident "thread_local") (tok-is (la) :punct "!"))
-      (and (at-kw "unsafe") (or (tok-is (la) :kw "fn") (tok-is (la) :kw "impl") (tok-is (la) :kw "extern")))))
+      (library-thread-local-ahead)))
 
 (defun some-kw (kws) (cl:some #'at-kw kws))
 
@@ -660,6 +1093,16 @@ module that it is public in, as it was written."
 are when `test` is set in *CFG*, as `clrust test` sets it."
   (and (attr-named attrs "test")
        (not (member "test" *cfg* :test #'equal))))
+
+(defun accept-fn-qualifiers ()
+  "Go past the `const` and the `unsafe` that a function may have in front of
+its `fn`: a `const fn` is a function like any other here, which may also be
+called where a constant is worked out."
+  (when (and (at-kw "const")
+             (or (tok-is (la) :kw "fn")
+                 (and (tok-is (la) :kw "unsafe") (tok-is (la 2) :kw "fn"))))
+    (next))
+  (accept-kw "unsafe"))
 
 (defun function-next-p ()
   "Is the item that comes next a function: `fn`, after whatever may stand in
@@ -716,16 +1159,273 @@ anyone's reach: that is warned of, and it is no test."
                           (setf (getf (cdr item) :attrs) (remove test attrs)))
                         item)))))))
 
+(defun generics-in-matched-path ()
+  "The `<` of the first types that the path a macro matched is written with,
+if it has any: the path is next (see MATCHED-PATH-P)."
+  (loop for i from (1+ *pos*) below (1- (tree-end *toks* *pos*))
+        for tok = (svref *toks* i)
+        when (tok-is tok :punct "<") return tok))
+
+;;; A name where an item was to begin. No item begins with a name of the
+;;; program's own: but rustc looks at what comes after it before it says so,
+;;; and what it says is what is said here, wherever items are read: in a
+;;; file or a module, in an `impl` or a trait, and where a macro matches an
+;;; item or writes some.
+
+(defun stray-path-ahead-p ()
+  "Does a name come next, or the `::` that a path may begin with? Where an
+item is to begin, that is none: see NO-ITEM-BEGINS."
+  (or (at-punct "::")
+      (and (at-ident) (path-word-p (cur)))))
+
+(defun skip-empty-vis ()
+  "Go past a `vis` that a macro matched nothing as, if one comes next: =>
+true if one did. It says nothing: where an item may begin, it is as if it
+were not there, but for what AFTER-EMPTY-VIS-P is asked about."
+  (loop with skipped = nil
+        while (and (at-group "vis") (eq (tok-kind (la)) :group-close))
+        do (next) (next) (setf skipped t)
+        finally (return skipped)))
+
+(defun after-empty-vis-p ()
+  "Is the cursor just past a `vis` that a macro matched nothing as? What a
+macro matched as an item is none there: rustc has read who may name an item,
+which is nobody in particular, and wants the item written out after that."
+  (and (>= *pos* 2)
+       (eq (tok-kind (svref *toks* (1- *pos*))) :group-close)
+       (tok-is (svref *toks* (- *pos* 2)) :group-open "vis")))
+
+(defun item-begins-p ()
+  "Does something come next that is read as an item, or is said to be wrong
+as one? Where a macro wrote items, what is not so much as that is left
+unread: and rustc says that it is ignored."
+  (and (or (attribute-start-p) (item-start-p) (stray-path-ahead-p) (at-group "path"))
+       (not (and (at-group "item") (after-empty-vis-p)))))
+
+(defun nameless-item-ahead-p (&optional (k 0))
+  "Is the token that is K ahead a name with `<`, `(` or `{` after it? That
+is how an item looks whose first word was left out."
+  (let ((after (la (1+ k))))
+    (and (eq (tok-kind (la k)) :ident)
+         (or (tok-is after :punct "<") (tok-is after :punct "(") (tok-is after :punct "{")))))
+
+(defun nameless-const-fn-ahead-p ()
+  "Does `const name(` come next: a function that may be called where a
+constant is worked out, with its `fn` left out?"
+  (and (at-kw "const") (nameless-item-ahead-p 1) (tok-is (la 2) :punct "(")))
+
+(defun self-parameter-ahead-p ()
+  "The cursor is at a `(`. Is `self` the first thing in it, as the first
+parameter of a method is written: `self`, `mut self`, `&self` or `&mut self`,
+with a lifetime after the `&` or without?"
+  (let ((k 1))
+    (when (tok-is (la k) :punct "&")
+      (incf k)
+      (when (tok-is (la k) :lifetime) (incf k)))
+    (when (tok-is (la k) :kw "mut") (incf k))
+    (tok-is (la k) :ident "self")))
+
+(defun nameless-item (&optional pub)
+  "The cursor is at a name where an item was to begin, with `<`, `(` or `{`
+after it (see NAMELESS-ITEM-AHEAD-P). rustc takes that for an item whose
+first word was left out, and goes by what follows the name to say which
+word: signal that, as rustc does. It is said of the name: or of PUB if that
+is given, the token of a `pub` that stands right before the name."
+  (let* ((name (next))
+         (at (or pub name)))
+    (flet ((past-tree ()
+             ;; (a bracket that nothing closes is what rustc says first of all)
+             (setf *pos* (or (tree-end *toks* *pos*)
+                             (rust-error (la (length *toks*))
+                                         "this file contains an unclosed delimiter")))))
+      (when (reserved-word-p name)      ; (`self`, `crate` and the like name no item)
+        (identifier-expected name))
+      (when (at-punct "<")
+        ;; the types that the item has, up to a `>` that is in no brackets:
+        ;; and `>>` or `->` close nothing here
+        (loop do (past-tree)
+              until (or (at-eof) (at-punct ">") (close-bracket-p (cur))))
+        (accept-punct ">"))
+      (rust-error
+       at "missing ~A"
+       (cond ((at-punct "{")
+              (cond ((tok-is (la) :punct "}")
+                     "`enum` or `struct` for enum or struct definition")
+                    ;; (a field has a colon after its name: with one word
+                    ;; before the name, or with none)
+                    ((or (tok-is (la 2) :punct ":") (tok-is (la 3) :punct ":"))
+                     "`struct` for struct definition")
+                    (t "`enum` for enum definition")))
+             ((at-punct "(")
+              (let ((method (self-parameter-ahead-p)))
+                (past-tree)
+                (cond ((or (at-punct "->") (at-punct "{"))
+                       (if method
+                           "`fn` for method definition"
+                           "`fn` for function definition"))
+                      ((and pub (at-punct ";")) "`struct` for struct definition")
+                      (t "`fn` or `struct` for function or struct definition"))))
+             (t "`fn` or `struct` for function or struct definition"))))))
+
+(defun macro-path-item (start reach)
+  "The cursor is at a path where an item was to begin: at a name, or at the
+`::` before one. Only the call of a macro begins so, `path::name!(...)`. Go
+along the path, and signal what rustc says where it is not that: a name is
+to follow each `::`, then `!`, then brackets. A call that is all there is
+one that cannot be made here (see PATHED-MACRO): that is kept to be said with
+the rest, after what there is to say of the tokens from START to REACH in
+front of it (see UNQUALIFIED); the call is gone past, and => NIL."
+  (accept-punct "::")
+  (let ((segs '()) name-tok)
+    (loop (unless (path-word-p (cur)) (identifier-expected (cur)))
+          (setf name-tok (next))
+          (push (tok-val name-tok) segs)
+          (unless (accept-punct "::") (return)))
+    (unless (at-punct "!") (wanted-next "one of `!` or `::`"))
+    (next)
+    (unless (plain-bracket-p (cur)) (no-macro-brackets))
+    (let ((braces (at-punct "{")))
+      (skip-balanced)
+      (unless braces (accept-punct ";")))
+    (unqualified start reach)
+    (pathed-macro name-tok (nreverse segs))
+    nil))
+
+(defun first-written (start reach)
+  "The first of the tokens from START to REACH that was written as one: not
+a mark of where what a macro matched begins or ends. NIL if there is none."
+  (find-if-not (lambda (tok) (member (tok-kind tok) '(:group-open :group-close)))
+               *toks* :start start :end reach))
+
+(defun visibility-without-item (start reach)
+  "Signal that the tokens from START to REACH say who may name an item, and
+that no item follows them: of the first of them, where it was written."
+  (rust-error (first-written start reach)
+              "visibility `~A` is not followed by an item"
+              (tokens-string *toks* start reach)))
+
+(defun said-reading (tok fmt &rest args)
+  "Keep an error at the token TOK that rustc's parser says and reads on
+after. It is said with the rest that is wrong with the program: and with
+what the reading stops at, if it does stop later, as what is wrong with a
+macro is (see KEEP-EXPANSION-ERROR). (What is kept while a fragment is only
+being measured is forgotten, and the fragment is read again where the macro
+writes it: see SKIM.)"
+  (keep-expansion-error (token-error (tok-place tok) (apply #'format nil fmt args))))
+
+(defun unqualified (start reach &optional definition)
+  "The tokens from START to REACH say who may name what follows them, and
+that is the call of a macro, or the definition of one if DEFINITION is true.
+Neither takes any of it: keep what rustc says of that, and go on as rustc
+does, as if nothing stood there. (A call is told that it takes no `pub`,
+whatever was written, and a definition what was written.)"
+  (let ((vis (first-written start reach)))
+    (when vis
+      (if definition
+          (said-reading vis "can't qualify macro_rules invocation with `~A`"
+                        (tokens-string *toks* start reach))
+          (said-reading vis "can't qualify macro invocation with `pub`")))))
+
+(defun visibility-not-permitted (start reach)
+  "The tokens from START to REACH say who may name what a trait holds, or
+what the impl of one holds: which is as public as the trait. Keep what rustc
+says of that, and go on. (rustc finds it once the whole program is read: so
+it is not said if the reading stops, as what SAID-READING keeps is.)"
+  (let ((vis (first-written start reach)))
+    (when vis
+      (keep-move-errors
+       (list (token-error (tok-place vis) "visibility qualifiers are not permitted here"
+                          :code "E0449"))))))
+
+(defun visibility-before-no-item ()
+  "Where statements are: does what says who may name an item come next, and
+no item after it? => true then, with what rustc says of it kept, and the
+cursor past it: at what rustc reads on from there, which is an expression.
+Else NIL, with the cursor where it was. An item is what begins with an
+item's word; or, after a bare `pub`, a name that is taken for an item whose
+first word was left out (see NO-ITEM-BEGINS, which says so). The call of a
+macro is none here, where it is a statement or an expression: and of the
+definition of one, which takes no visibility, rustc has other words (see
+UNQUALIFIED, and NO-MACRO-RULES-BANG for one that lacks its `!`). (A `vis`
+that matched nothing is not asked about: see SKIP-EMPTY-VIS.)"
+  (when (or (at-kw "pub") (at-group "vis"))
+    (let* ((start *pos*)
+           (pub (parse-visibility))
+           (reach *pos*))
+      (cond ((macro-definition-ahead-p)
+             (unqualified start reach t)
+             t)
+            ((no-macro-rules-bang))
+            ((or (item-word-ahead-p)
+                 (and (eq pub :pub) (nameless-item-ahead-p)))
+             (setf *pos* start)
+             nil)
+            (t (said-reading (first-written start reach)
+                             "visibility `~A` is not followed by an item"
+                             (tokens-string *toks* start reach))
+               t)))))
+
+(defun word-pub-before ()
+  "The token before the cursor, if it is the word `pub`: written there, and
+not what a macro matched as a `vis`."
+  (and (plusp *pos*)
+       (let ((before (svref *toks* (1- *pos*))))
+         (and (tok-is before :kw "pub") before))))
+
+(defun no-item-begins (start reach pub)
+  "The cursor is at a name where an item was to begin, or at the `::` before
+one (see STRAY-PATH-AHEAD-P), with nothing before it but what says who may
+name the item: the tokens from START to REACH, which were read as PUB. Signal
+what rustc says of that. With `<`, `(` or `{` after the name, it is an item
+whose first word was left out. `macro_rules` and a word are a definition
+that lacks its `!`. Otherwise a bare `pub` and one name are no item at all:
+and anything else can only begin the path of a macro that is called. => NIL,
+for such a call that was refused."
+  (cond ((nameless-item-ahead-p) (nameless-item (word-pub-before)))
+        ((no-macro-rules-bang))
+        ((and (eq pub :pub) (at-ident) (not (tok-is (la) :punct "::")))
+         (visibility-without-item start reach))
+        (t (macro-path-item start reach))))
+
+(defun matched-path-item ()
+  "The cursor is at a path that a macro matched, where an item was to begin.
+As a name that is written there (see NO-ITEM-BEGINS), it can only begin the
+call of a macro: and it is the whole path, so that only `!` can come next.
+Signal what rustc says where something else does, after what it says of the
+types that the path is written with, and goes on from: the name of a macro
+has none. (A call by a path of one name was made before this is asked: see
+MACRO-CALL-AHEAD. One by any other path cannot be made here.)"
+  (let ((tok (cur))
+        (generics (generics-in-matched-path)))
+    (when generics
+      (said-reading generics "unexpected generic arguments in path"))
+    (setf *pos* (tree-end *toks* *pos*))
+    (cond ((at-punct "!"))
+          ;; (where the path is the last of what a macro is given as an item,
+          ;; that is said just after it: for each call of the macro that
+          ;; wrote it there)
+          ((tok-is (cur) :eof :arguments)
+           (rust-error (after-token (la -1)) "expected `!`, found end of macro arguments"))
+          (t (wanted-next "`!`")))
+    (rust-error tok "a macro is called by its name here, and not by a longer path")))
+
 (defun parse-item-1 (attrs)
+  (skip-empty-vis)
+  (when (at-group "item")               ; what a macro matched as one
+    (return-from parse-item-1
+      (in-group (parse-item (append attrs (parse-attributes))))))
   (let* ((tok (cur))
-         (pub (parse-visibility)))
-    (accept-kw "unsafe")
+         (start *pos*)
+         (pub (parse-visibility))
+         (reach *pos*))
+    (accept-fn-qualifiers)
     (mark tok
           (cond
             ((at-kw "fn") (parse-fn attrs pub))
             ((at-kw "struct") (parse-struct attrs pub))
             ((at-kw "enum") (parse-enum attrs pub))
-            ((at-kw "impl") (parse-impl))
+            ((at-kw "impl") (prog1 (parse-impl) (visibility-not-permitted start reach)))
+            ((nameless-const-fn-ahead-p) (next) (nameless-item))
             ((at-kw "const") (next) (parse-const-tail :const attrs pub nil))
             ((at-kw "static")
              (next)
@@ -745,31 +1445,49 @@ anyone's reach: that is warned of, and it is no test."
                (let ((ty (parse-type)))
                  (expect-punct ";")
                  (list :type-alias :name name :params params :type ty :pub pub))))
-            ((at-kw "mod") (parse-module attrs pub))
+            ((at-kw "mod") (parse-module attrs pub tok))
             ((at-kw "trait") (parse-trait attrs pub))
-            ((at-ident "thread_local") (parse-thread-locals))
-            ((at-ident "macro_rules")
-             (rust-error tok "`macro_rules!` is not supported; a macro here is written in Lisp, with rust:define-rust-macro"))
+            ((union-ahead-p)
+             (rust-error (cur) "unions are not supported: a value here is of the type that it was made with"))
+            ((and (at-ident "macro_rules") (tok-is (la) :punct "!"))
+             (unqualified start reach t)
+             (parse-macro-rules attrs)
+             nil)
+            ((and (at-ident "thread_local") (not (find-macro "thread_local")))
+             (parse-thread-locals))
+            ((library-thread-local-ahead) ; the library's own, whatever the program has
+             (dotimes (i (library-thread-local-ahead)) (next))
+             (parse-thread-locals))
+            ((macro-call-ahead t)
+             (unqualified start reach)
+             (parse-macro-elsewhere :items))
+            ((and (= *pos* reach) (at-group "path")) (matched-path-item))
+            ((and (= *pos* reach) (stray-path-ahead-p))
+             (no-item-begins start reach pub))
+            ((> reach start) (visibility-without-item start reach))
+            (*skim* (rust-error tok "expected an item keyword")) ; (as rustc has it, of what a macro is given)
             (t (rust-error tok "expected an item (fn, struct, enum, impl, ...), found ~A"
                            (describe-tok tok)))))))
 
 (defun parse-params ()
   "Parse a parenthesised parameter list. Returns (values params self-kind)."
   (expect-punct "(")
-  (setf *self-lifetime* nil)
-  (let ((self-kind nil) (params '()))
+  (setf *self-lifetime* nil
+        *self-hygiene* nil)
+  (let ((self-kind nil) (params '()) (*said-there* t))
     ;; self forms: self, mut self, &self, &mut self, &'a self
     (let ((save *pos*))
-      (cond ((and (at-ident "self") (not (tok-is (la) :punct ":"))) (next) (setf self-kind :value))
-            ((and (at-kw "mut") (tok-is (la) :ident "self")) (next) (next) (setf self-kind :value))
-            ((at-punct "&")
-             (next)
-             (when (tok-is (cur) :lifetime) (setf *self-lifetime* (tok-val (next))))
-             (let ((mut (accept-kw "mut")))
-               (if (at-ident "self")
-                   (progn (next) (setf self-kind (if mut :mut :ref)))
-                   (setf *pos* save
-                         *self-lifetime* nil)))))
+      (flet ((self () (setf *self-hygiene* (tok-ctx (next)))))
+        (cond ((and (at-ident "self") (not (tok-is (la) :punct ":"))) (self) (setf self-kind :value))
+              ((and (at-kw "mut") (tok-is (la) :ident "self")) (next) (self) (setf self-kind :value))
+              ((at-punct "&")
+               (next)
+               (when (tok-is (cur) :lifetime) (setf *self-lifetime* (tok-val (next))))
+               (let ((mut (accept-kw "mut")))
+                 (if (at-ident "self")
+                     (progn (self) (setf self-kind (if mut :mut :ref)))
+                     (setf *pos* save
+                           *self-lifetime* nil))))))
       (when self-kind
         (when (accept-punct ":") (parse-type))
         (unless (at-punct ")") (expect-punct ","))))
@@ -819,6 +1537,7 @@ a trait, where the body is optional."
          (lifetimes *generic-lifetimes*))
     (multiple-value-bind (params self-kind) (parse-params)
       (let* ((self-lifetime *self-lifetime*)
+             (self-hygiene *self-hygiene*)
              (ret (and (accept-punct "->") (parse-type)))
              (where (parse-where))
              (lifetimes (append lifetimes *where-lifetimes*))
@@ -826,26 +1545,29 @@ a trait, where the body is optional."
              (body (cond ((and (eq signature-only :maybe) (not (at-punct ";"))) (parse-block))
                          (signature-only (expect-punct ";") nil)
                          (t (parse-block)))))
-        (list :fn :name name :params params :ret ret :body body
-                  :self self-kind :pub pub :attrs attrs
-                  ;; (where the name is: a test is said to be there)
-                  :at (cons (tok-line name-tok) (tok-col name-tok))
-                  :generics generics :where where
-                  ;; (what the borrow checker asks of: see *LIFETIMES*)
-                  :lifetimes lifetimes :self-lifetime self-lifetime
-                  :outlives outlives)))))
+        (list* :fn :name name :params params :ret ret :body body
+                   :self self-kind :pub pub :attrs attrs
+                   ;; (where the name is: a test is said to be there)
+                   :at (cons (tok-line name-tok) (tok-col name-tok))
+                   :generics generics :where where
+                   ;; (what the borrow checker asks of: see *LIFETIMES*)
+                   :lifetimes lifetimes :self-lifetime self-lifetime
+                   :outlives outlives
+                   ;; (a `self` that a macro wrote is the macro's: see *HYGIENE*)
+                   (and self-hygiene (list :self-hygiene self-hygiene)))))))
 
 (defun parse-field-list ()
   "After `{`: name: Type, ...  => ((name type pub) ...), less any field that
 a #[cfg] leaves out."
-  (remove nil
-          (comma-list ("}")
-            (let* ((attrs (parse-attributes))
-                   (pub (parse-visibility))
-                   (name (expect-ident)))
-              (expect-punct ":")
-              (let ((ty (parse-type)))
-                (and (not (cfg-off-p attrs)) (list name ty pub)))))))
+  (let ((*said-there* t))
+    (remove nil
+            (comma-list ("}")
+              (let* ((attrs (parse-attributes))
+                     (pub (parse-visibility))
+                     (name (expect-ident)))
+                (expect-punct ":")
+                (let ((ty (parse-type)))
+                  (and (not (cfg-off-p attrs)) (list name ty pub))))))))
 
 (defun parse-tuple-fields ()
   "After `(`: Type, ... => ((\"0\" type pub) ...), numbered as they are left
@@ -887,7 +1609,9 @@ once a #[cfg] has had its say."
     (expect-punct "{")
     (let ((variants
             (remove nil
-                    (comma-list ("}")
+                    ;; (rustc reads on to the `}` when a variant is wrong,
+                    ;; before it says so: which comes to the same)
+                    (let ((*said-there* t)) (comma-list ("}")
                       (let* ((vattrs (parse-attributes))
                              (vname (expect-ident))
                              (variant
@@ -901,7 +1625,7 @@ once a #[cfg] has had its say."
                                       (t (list :name vname :style :unit :fields nil)))
                                 ;; #[default] marks the variant that #[derive(Default)] makes
                                 (list :attrs vattrs))))
-                        (and (not (cfg-off-p vattrs)) variant))))))
+                        (and (not (cfg-off-p vattrs)) variant)))))))
       (list :enum :name name :variants variants :pub pub :attrs attrs
                   :generics generics :where where))))
 
@@ -926,28 +1650,66 @@ once a #[cfg] has had its say."
       (rust-error tok "expected the name of a trait before `for`"))
     (setf where (parse-where))
     (expect-punct "{")
-    (let ((items '()))
-      (loop until (accept-punct "}")
-            do (let* ((attrs (parse-attributes))
-                      (itok (cur))
-                      (off (or (cfg-off-p attrs) (test-off-p attrs)))
-                      (pub (and (not off) (parse-visibility))))
-                 ;; (a function of a type is no test)
-                 (unless (cfg-off-p attrs) (stray-test attrs))
-                 (cond (off (skip-configured-out))
-                       (t (accept-kw "unsafe")
-                          (push (mark itok
-                                      (cond ((at-kw "fn") (parse-fn attrs pub))
-                                            ((accept-kw "const") (parse-const-tail :const attrs pub nil))
-                                            ((and trait (accept-kw "type")) (parse-associated-type))
-                                            (t (rust-error itok "expected `fn`~:[ or `const`~;, `const` or `type`~] in impl block, found ~A"
-                                                           trait (describe-tok itok)))))
-                                items)))))
-      (let ((impl (list :impl :type ty :trait trait :items (nreverse items)
+    (let ((items (let ((*said-there* t))
+                   (parse-impl-members trait (lambda () (at-punct "}"))))))
+      (next)
+      (let ((impl (list :impl :type ty :trait trait :items items
                               :generics generics :where where)))
         (dolist (item (getf (cdr impl) :items))
           (when (eq (car item) :fn) (setf (gethash item *item-home*) impl)))
         impl))))
+
+(defun at-eof () (tok-is (cur) :eof))
+(defun nothing-begins-p ()
+  "Is the cursor where the members end that a macro wrote: at the end of what
+it wrote, or at something that begins none (see ITEM-BEGINS-P)?"
+  (or (at-eof) (not (item-begins-p))))
+(defun at-group-end () (eq (tok-kind (cur)) :group-close))
+
+(defun parse-impl-members (trait end-p)
+  "What an `impl` holds, up to where END-P says it ends: its functions,
+constants and types, in order. TRAIT is true in the impl of a trait. A macro
+may write some of them, and may have matched some as items."
+  (let ((items '()))
+    (loop until (progn (skip-empty-vis) (funcall end-p))
+          do (if (at-group "item")
+                 (in-group
+                   (setf items (revappend (parse-impl-members trait #'at-group-end) items)))
+                 (let* ((attrs (parse-attributes))
+                        (itok (cur))
+                        (off (or (cfg-off-p attrs) (test-off-p attrs))))
+                   ;; (a function of a type is no test)
+                   (unless (cfg-off-p attrs) (stray-test attrs))
+                   (if off
+                       (skip-configured-out)
+                       (let* ((start *pos*)
+                              (pub (parse-visibility))
+                              (reach *pos*))
+                         (cond ((macro-definition-ahead-p)
+                                (unqualified start reach t)
+                                (no-macro-definition itok))
+                               ((macro-call-ahead t)
+                                (unqualified start reach)
+                                (setf items (revappend (parse-macro-elsewhere
+                                                        :members
+                                                        (lambda () (parse-impl-members trait #'nothing-begins-p)))
+                                                       items)))
+                               ((at-group "path") (matched-path-item))
+                               ((stray-path-ahead-p) (no-item-begins start reach pub))
+                               (t (accept-fn-qualifiers)
+                                  (push (mark itok
+                                              (cond ((at-kw "fn") (parse-fn attrs pub))
+                                                    ((nameless-const-fn-ahead-p) (next) (nameless-item))
+                                                    ((accept-kw "const") (parse-const-tail :const attrs pub nil))
+                                                    ((and trait (accept-kw "type")) (parse-associated-type))
+                                                    ((first-written start reach)
+                                                     (visibility-without-item start reach))
+                                                    (t (rust-error itok "expected `fn`~:[ or `const`~;, `const` or `type`~] in impl block, found ~A"
+                                                                   trait (describe-tok itok)))))
+                                        items)
+                                  ;; (said of a member that was read)
+                                  (when trait (visibility-not-permitted start reach)))))))))
+    (nreverse items)))
 
 (defun parse-trait-params ()
   "<T, Rhs = Self>  =>  ((name default-type) ...)"
@@ -971,36 +1733,94 @@ once a #[cfg] has had its say."
          (items '()))
     (parse-where)                       ; `where Self: Sized` and the like change nothing here
     (expect-punct "{")
-    (loop until (accept-punct "}")
-          do (let ((member-attrs (parse-attributes)) (itok (cur)))
-               (unless (cfg-off-p member-attrs) (stray-test member-attrs))
-               (cond ((or (cfg-off-p member-attrs) (test-off-p member-attrs)) (skip-configured-out))
-                     (t (accept-kw "unsafe")
-                        (push (mark itok
-                                    (cond ((at-kw "fn") (parse-fn member-attrs nil :signature-only :maybe))
-                                          ((accept-kw "const")
-                                           (parse-const-tail :const member-attrs nil nil :value-optional t))
-                                          ((accept-kw "type") (parse-associated-type))
-                                          (t (rust-error itok "expected `fn`, `const` or `type` in a trait, found ~A"
-                                                         (describe-tok itok)))))
-                              items)))))
-    (let ((trait (list :trait :name name :params params :supers supers :items (nreverse items)
+    (setf items (let ((*said-there* t))
+                  (parse-trait-members (lambda () (at-punct "}")))))
+    (next)
+    (let ((trait (list :trait :name name :params params :supers supers :items items
                               :pub pub :attrs attrs)))
       (dolist (item (getf (cdr trait) :items))
         (when (eq (car item) :fn) (setf (gethash item *item-home*) trait)))
       trait)))
 
-(defun parse-module (attrs pub)
+(defun parse-trait-members (end-p)
+  "What a trait holds, up to where END-P says it ends: see PARSE-IMPL-MEMBERS."
+  (let ((items '()))
+    (loop until (progn (skip-empty-vis) (funcall end-p))
+          do (if (at-group "item")
+                 (in-group
+                   (setf items (revappend (parse-trait-members #'at-group-end) items)))
+                 (let ((member-attrs (parse-attributes)) (itok (cur)))
+                   (unless (cfg-off-p member-attrs) (stray-test member-attrs))
+                   (if (or (cfg-off-p member-attrs) (test-off-p member-attrs))
+                       (skip-configured-out)
+                       ;; (what says who may name a member is read, to be refused)
+                       (let* ((start *pos*)
+                              (pub (parse-visibility))
+                              (reach *pos*))
+                         (cond ((macro-definition-ahead-p)
+                                (unqualified start reach t)
+                                (no-macro-definition itok))
+                               ((macro-call-ahead t)
+                                (unqualified start reach)
+                                (setf items (revappend (parse-macro-elsewhere
+                                                        :members
+                                                        (lambda () (parse-trait-members #'nothing-begins-p)))
+                                                       items)))
+                               ((at-group "path") (matched-path-item))
+                               ((stray-path-ahead-p) (no-item-begins start reach pub))
+                               (t (accept-fn-qualifiers)
+                                  (push (mark itok
+                                              (cond ((at-kw "fn") (parse-fn member-attrs nil :signature-only :maybe))
+                                                    ((nameless-const-fn-ahead-p) (next) (nameless-item))
+                                                    ((accept-kw "const")
+                                                     (parse-const-tail :const member-attrs nil nil :value-optional t))
+                                                    ((accept-kw "type") (parse-associated-type))
+                                                    ((first-written start reach)
+                                                     (visibility-without-item start reach))
+                                                    (t (rust-error itok "expected `fn`, `const` or `type` in a trait, found ~A"
+                                                                   (describe-tok itok)))))
+                                        items)
+                                  (visibility-not-permitted start reach))))))))
+    (nreverse items)))
+
+(defun parse-module (attrs pub tok)
   "mod name { ... }  => (:mod :name name :items items :pub pub :attrs attrs).
-`mod name;` says that the module is in a file of its own: it has :FILE for
-its items, until the file is read (see driver.lisp)."
+`mod name;` says that the module is in a file of its own, which is read here
+and now (see READ-MODULE-FILE-HERE in driver.lisp): the macros that are known
+on this line are known in that file, and those of the file are known after
+this line if the module is marked #[macro_use]. A module whose file cannot be
+read here keeps :FILE, for it to be said later that it cannot. TOK is where
+the item begins."
   (expect-kw "mod")
   (let ((name (expect-ident)))
     (cond ((accept-punct ";")
-           (list :mod :name name :file t :items '() :pub pub :attrs attrs))
+           (let ((item (mark tok (list :mod :name name :file t :items '() :pub pub :attrs attrs)))
+                 (after *macro-scope*))
+             ;; (not of a module that a macro is only being shown: see SKIM;
+             ;; nor of one in a block, of which FLATTEN-MODULES has more to say)
+             (unless (or *skim* *in-block*)
+               (let ((*macro-scope* *macro-scope*)
+                     (*module-depth* (1+ *module-depth*))
+                     (*module-names* (cons name *module-names*))
+                     (*at-prompt* nil))
+                 (read-module-file-here item)
+                 (when (attr-named attrs "macro_use")
+                   (setf after *macro-scope*)))
+               (setf *macro-scope* after))
+             item))
           (t (expect-punct "{")
-             (let ((items (loop until (accept-punct "}")
-                                append (spliced-items (parse-item)))))
+             (let* ((after *macro-scope*)
+                    (items (let ((*macro-scope* *macro-scope*)
+                                 (*module-depth* (1+ *module-depth*))
+                                 (*module-names* (cons name *module-names*))
+                                 (*at-prompt* nil))
+                             (prog1 (loop until (accept-punct "}")
+                                          append (spliced-items (parse-item)))
+                               ;; the macros of a module are gone where it ends,
+                               ;; unless #[macro_use] says that they stay
+                               (when (attr-named attrs "macro_use")
+                                 (setf after *macro-scope*))))))
+               (setf *macro-scope* after)
                (list :mod :name name :items items :pub pub :attrs attrs))))))
 
 (defun parse-const-tail (kind attrs pub mut &key value-optional)
@@ -1051,7 +1871,7 @@ whose value is what makes a thread's own. See SPLICED-ITEMS."
   "The items that ITEM, which was parsed as one, stands for: the statics of a
 `thread_local!`, and otherwise ITEM itself. None for no item."
   (cond ((null item) nil)
-        ((eq (car item) :thread-locals) (getf (cdr item) :items))
+        ((member (car item) '(:thread-locals :spliced)) (getf (cdr item) :items))
         (t (list item))))
 
 (defun parse-extern ()
@@ -1072,14 +1892,38 @@ whose value is what makes a thread's own. See SPLICED-ITEMS."
 ;;; ------------------------------------------------------------------
 ;;; Entry points
 
+(defvar *files-ahead* :none
+  "While a program is compiled, a list: the files of modules that were looked
+through before they were read, for the macros of theirs that are the crate's
+(see NOTE-EXPORTED-MACROS). Each is (truename text tokens . errors): the file
+is read later as the same text and the same tokens, and what was found wrong
+with those macros is said then, if it is read at all.")
+
+(defun file-ahead (text)
+  "What *FILES-AHEAD* has of the file that the string TEXT is the text of."
+  (and (listp *files-ahead*) (find text *files-ahead* :key #'second :test #'eq)))
+
+(defvar *tt-sites* nil
+  "While a text is read: the text of a program -> a table: (where in it a
+token begins that a macro matched as a token tree and wrote . the expansions
+that wrote the token) -> (the `$name` that it was first written for so . the
+expansion that this was in). (See WRITTEN-AS-TREE. It is of one reading: a
+text that is read again is read as it was the first time.)")
+
 (defun call-with-tokens (src thunk)
-  (let* ((*source-text* src) (*toks* (tokenize src)) (*pos* 0) (*no-struct* nil))
+  (let* ((*source-text* (note-text-source src))
+         (*toks* (let ((ahead (file-ahead src))) (if ahead (third ahead) (tokenize src))))
+         (*pos* 0) (*no-struct* nil)
+         (*expansion* nil) (*skim* nil) (*expansion-depth* 0) (*pending-defs* '())
+         (*tt-sites* (make-hash-table :test 'eq)))
     (funcall thunk)))
 
 (defun parse-program (src)
   "Parse SRC as a sequence of items. Returns a list of item nodes."
   (call-with-tokens src
     (lambda ()
+      ;; (the file of a module that was looked through ahead has been)
+      (unless (file-ahead src) (note-exported-macros (reverse *module-names*)))
       (loop until (tok-is (cur) :eof)
             append (spliced-items (parse-item))))))
 
@@ -1088,11 +1932,23 @@ whose value is what makes a thread's own. See SPLICED-ITEMS."
 trailing expression. Returns (values items statements tail-expression)."
   (call-with-tokens src
     (lambda ()
-      (let ((items '()) (stmts '()) (tail nil))
+      (note-exported-macros)
+      (let ((items '()) (stmts '()) (tail nil) (*at-prompt* t))
         (flet ((statement ()
+                 ;; (what a macro ended with was not the last thing, after all)
+                 (when tail
+                   (push (mark tail (list :expr tail)) stmts)
+                   (setf tail nil))
                  (multiple-value-bind (stmt is-tail) (parse-statement t)
-                   (cond (is-tail (setf tail stmt))
-                         (stmt (push stmt stmts))))))
+                   (cond ((and (consp stmt) (eq (car stmt) :spliced))
+                          ;; what a macro wrote: its items are items of the prompt's
+                          (dolist (s (second stmt))
+                            (if (eq (car s) :item)
+                                (setf items (revappend (spliced-items (second s)) items))
+                                (push s stmts)))
+                          (setf tail (third stmt)))
+                         (is-tail (setf tail (place-pending-defs stmt)))
+                         (stmt (push (place-pending-defs stmt) stmts))))))
           (loop until (tok-is (cur) :eof)
                 do (cond ((attribute-start-p)
                           ;; in front of an item or of a statement: a #[cfg] may leave either out

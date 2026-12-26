@@ -1,0 +1,13 @@
+E---- 16:5 cannot find macro `haul_in` in this scope
+E---- 21:5 cannot find macro `weigh_anchor` in this scope
+E---- 32:5 cannot find macro `careen` in this scope
+E0433 37:12 cannot find `weigh_anchor` in the crate root
+E---- 42:11 cannot find macro `stowed` in this scope
+E---- 47:9 cannot find macro `shoal` in this scope
+E---- 53:5 cannot find macro `ballast` in this scope
+E---- 57:5 cannot find macro `soundings` in this scope
+E---- 60:1 cannot find macro `lading` in this scope
+E---- 63:5 cannot find macro `belay` in this scope
+E---- 75:5 cannot find macro `lead_line` in this scope
+E---- 89:5 cannot find macro `kedge` in this scope
+E0425 94:5 cannot find value `mooring` in this scope

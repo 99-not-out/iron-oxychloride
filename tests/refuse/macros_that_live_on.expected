@@ -1,0 +1,21 @@
+E---- 7:6 invalid fragment specifier `canvas`
+E---- 13:15 no rules expected `+`
+E---- 17:5 unexpected end of macro invocation
+E---- 22:6 missing fragment specifier
+E---- 28:30 no rules expected `4`
+E---- 34:6 missing fragment specifier
+E---- 44:6 missing fragment specifier
+E---- 56:7 expected one of: `*`, `+`, or `?`
+E---- 57:12 expected one of: `*`, `+`, or `?`
+E---- 66:15 no rules expected `,`
+E---- 72:23 expected one of: `*`, `+`, or `?`
+E---- 82:16 no rules expected `(`
+E---- 88:22 the `?` macro repetition operator does not take a separator
+E---- 94:53 no rules expected `,`
+E---- 99:7 unexpected token: $
+E---- 109:15 no rules expected `9`
+E---- 115:17 attempted to repeat an expression containing no syntax variables matched as repeating at this depth
+E---- 115:17 expected one of: `*`, `+`, or `?`
+E---- 125:19 cannot find macro parameter `$<!dummy!>` in this scope
+E---- 125:19 expected identifier, found `7`
+E---- 143:19 expected identifier, found `7`

@@ -166,7 +166,8 @@ where the argument forms alone would not do that, BINDINGS does."
 ;;; Macros
 
 (defun location-string (node)
-  (let ((loc (node-loc node)))
+  ;; (what a macro wrote is, to the program that runs, where the macro was called)
+  (let ((loc (or (gethash node *call-sites*) (node-loc node))))
     (format nil "~@[~A:~]~:[?~;~:*~{~D:~D~}~]" *source-name*
             (and loc (list (+ (car loc) *line-offset*) (cdr loc))))))
 

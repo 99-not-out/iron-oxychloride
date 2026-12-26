@@ -1,0 +1,16 @@
+E---- 9:7 expected one of: `*`, `+`, or `?`
+E---- 16:21 expected one of: `*`, `+`, or `?`
+E---- 25:26 expected one of: `*`, `+`, or `?`
+E---- 25:30 duplicate matcher binding
+E---- 25:42 duplicate matcher binding
+E---- 33:21 expected one of: `*`, `+`, or `?`
+E---- 33:37 duplicate matcher binding
+E---- 41:7 repetition matches empty token tree
+E---- 41:9 expected one of: `*`, `+`, or `?`
+E---- 50:20 expected one of: `*`, `+`, or `?`
+E---- 53:22 expected one of: `*`, `+`, or `?`
+E---- 53:28 `$flag:expr` is followed by `$mast:expr`, which is not allowed for `expr` fragments
+E---- 61:11 expected one of: `*`, `+`, or `?`
+E---- 64:19 expected one of: `*`, `+`, or `?`
+E---- 67:21 expected one of: `*`, `+`, or `?`
+E---- 70:19 expected one of: `*`, `+`, or `?`

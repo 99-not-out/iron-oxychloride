@@ -1,0 +1,10 @@
+E---- 5:17 `$main:expr` is followed by `$jib:expr`, which is not allowed for `expr` fragments
+E---- 12:6 invalid fragment specifier `canvas`
+E---- 19:6 missing fragment specifier
+E---- 26:19 duplicate matcher binding
+E---- 33:7 repetition matches empty token tree
+E---- 40:11 macro rhs must be delimited
+E---- 45:8 expected `=>`, found `->`
+E---- 49:1 macros must contain at least one rule
+E---- 53:15 `$mast:ty` is followed by `+`, which is not allowed for `ty` fragments
+E---- 60:18 the `?` macro repetition operator does not take a separator

@@ -181,6 +181,7 @@ mistake may be in the template, or in what it was used with."
                   :line (compile-error-line e) :col (compile-error-col e)
                   :source (compile-error-source e) :excerpt (compile-error-excerpt e)
                   :code (compile-error-code e)
+                  :unsaid (compile-error-unsaid-p e)
                   :label (compile-error-label e) :notes (compile-error-notes e)))
 
 (defun check-instance (entry)
@@ -481,29 +482,62 @@ was read from."
   "Something is wrong with the file of the module that ITEM, `mod name;`,
 declares: an error that the compiler goes on after."
   (let ((loc (node-loc item)))
-    (keep-move-errors (list (compile-error (car loc) (cdr loc) (apply #'format nil fmt args)
+    (keep-move-errors (list (loc-error loc (apply #'format nil fmt args)
                                            :code code :notes (mapcar #'list notes))))))
 
-(defun read-module-files (items &optional path
-                                  (stack (and *source-file*
-                                              (list (cons (ignore-errors (truename *source-file*))
-                                                          (sb-ext:native-namestring *source-file*))))))
-  "ITEMS are items as they were read, written in the module that PATH names
-(the names of the modules that it is in and its own, the outermost first:
-none, for the crate itself). Each `mod name;` among them, and in the modules
-that are written out among them, is given the items of its file, which are
-read in turn; and it is given the text of that file as its :SOURCE, for what
-is said of those items. STACK is the files being read, the innermost first:
-each (truename . the name it is shown by)."
-  (dolist (item items)
-    (when (eq (car item) :mod)
-      (let ((names (append path (list (getf (cdr item) :name)))))
-        (if (getf (cdr item) :file)
-            (read-module-file item names stack)
-            (read-module-files (getf (cdr item) :items) names stack))))))
+(defun look-ahead-in-module-file (names)
+  "NAMES name a module, the outermost first, that is declared further on to be
+in a file of its own. Before anything is read as a program, find the macros in
+that file that are the crate's, and in the files of the modules that it
+declares in turn: see NOTE-EXPORTED-MACROS. Nothing is said here of a file
+that is not there, or cannot be read: that is said when the module is read,
+and so is what is wrong with the macros that are found (see *FILES-AHEAD*)."
+  (when (and *source-file* (listp *files-ahead*))
+    (multiple-value-bind (beside inside) (module-file-paths names)
+      (let ((beside-p (file-there-p beside))
+            (inside-p (file-there-p inside)))
+        (when (if beside-p (not inside-p) inside-p)
+          (let* ((file (if beside-p beside inside))
+                 (shown (sb-ext:native-namestring file))
+                 (true (ignore-errors (truename file)))
+                 (text (and true
+                            (not (assoc true *files-ahead* :test #'equal))
+                            (not (equal true (ignore-errors (truename *source-file*))))
+                            (ignore-errors (read-file file)))))
+            (when text
+              (with-source ((list text shown 0))
+                (let ((entry (list true text nil))
+                      (*move-errors* (list nil)))
+                  (handler-case
+                      (call-with-tokens text
+                        (lambda ()
+                          (setf (third entry) *toks*)
+                          (push entry *files-ahead*)
+                          (note-exported-macros names)
+                          (setf (cdddr entry) (car *move-errors*))))
+                    ;; (then it is read as if nobody had looked)
+                    (rust-compile-error ()
+                      (setf *files-ahead* (remove entry *files-ahead*)))))))))))))
+
+(defvar *module-file-stack* nil
+  "The files of modules that are being read, the innermost first, and after
+them the file of the program: each (truename . the name it is shown by).")
+
+(defun read-module-file-here (item)
+  "ITEM is `mod name;`, which the parser has just read, in the modules that
+*MODULE-NAMES* names (its own name the first of them). Give it the items of
+its file, read now as part of what is being read, in turn with what is around
+the declaration; and the text of that file as its :SOURCE, for what is said
+of those items."
+  (read-module-file item (reverse *module-names*)
+                    (or *module-file-stack*
+                        (and *source-file*
+                             (list (cons (ignore-errors (truename *source-file*))
+                                         (sb-ext:native-namestring *source-file*)))))))
 
 (defun read-module-file (item names stack)
-  "READ-MODULE-FILES, for ITEM: `mod name;`, the module that NAMES name."
+  "READ-MODULE-FILE-HERE, for ITEM: the module that NAMES name, the outermost
+first. STACK is the files being read."
   (let ((name (getf (cdr item) :name)))
     (cond ((attr-named (getf (cdr item) :attrs) "path")
            (setf (getf (cdr item) :file) nil)
@@ -543,15 +577,20 @@ each (truename . the name it is shown by)."
                              item nil '() "circular modules: ~{~A~^ -> ~}"
                              (append (reverse (mapcar #'cdr (ldiff stack (cdr around))))
                                      (list shown)))
-                            (let ((text (read-file file)))
+                            (let* ((ahead (and (listp *files-ahead*)
+                                               (assoc true *files-ahead* :test #'equal)))
+                                   (text (if ahead (second ahead) (read-file file))))
+                              ;; what was found wrong with its macros, looking ahead
+                              (when (cdddr ahead)
+                                (keep-move-errors (shiftf (cdddr ahead) nil)))
                               (setf *module-files* (append *module-files* (list shown)))
                               (with-source ((list text shown 0))
-                                (let ((items (parse-program text)))
+                                ;; (the modules that this one declares are read as it is)
+                                (let* ((*module-file-stack* (cons (cons true shown) stack))
+                                       (items (parse-program text)))
                                   (setf (getf (cdr item) :items) items)
                                   ;; (after the rest: an item starts with its name)
-                                  (nconc item (list :source (list text shown 0)))
-                                  (read-module-files items names
-                                                     (cons (cons true shown) stack)))))))))))))))
+                                  (nconc item (list :source (list text shown 0))))))))))))))))
 
 (defun compile-source (source &key repl (keep t) declare-only)
   "Parse, check and generate code for SOURCE in the crate of *CRATE-PACKAGE*.
@@ -575,14 +614,35 @@ crate knows the items' names, types and signatures; returns NIL then."
          (*compiled-tests* '())
          (*module-files* '())
          (*scheduled* (and *emit-registration* (scheduled-table)))
+         ;; the macros that were defined for the crate before now; and after
+         ;; this, if it is kept, those that are defined in here too
+         (*macro-scope* (crate-macros *crate*))
+         (*macro-exports* (crate-macro-exports *crate*))
+         (*recursion-limit* (crate-recursion-limit *crate*))
+         (*macros-defined* '())
+         (*modules-in-doubt* '())
+         (*files-ahead* '())
          (loose (loop for var being the hash-values of (crate-repl-vars *crate*)
                       append (type-vars-in (var-type var))))
          (kept nil))
     (unwind-protect
          (multiple-value-bind (items stmts tail)
-             (if repl (parse-repl-input source) (parse-program source))
-           ;; (a module in a file of its own is read with the rest)
-           (read-module-files items)
+             (handler-case (if repl (parse-repl-input source) (parse-program source))
+               (rust-compile-error (e)
+                 ;; what the program could not be read past is said with
+                 ;; what was found wrong with its macros before that
+                 (let ((found (remove-if-not #'found-reading (car *move-errors*))))
+                   (when (or (null found) (compile-error-incomplete-p e))
+                     (error e))
+                   (setf (car *move-errors*) found)
+                   (keep-move-errors (list e))
+                   (report-move-errors))))
+           ;; (a call that matched no rule of its macro: rustc stops here,
+           ;; and says only what is wrong with the macros and their calls)
+           (let ((found (car *move-errors*)))
+             (when (find :stop found :key #'found-reading)
+               (setf (car *move-errors*) (remove-if-not #'found-reading found))
+               (report-move-errors)))
            ;; (a lifetime that had to be written and was not: rustc says so
            ;; before it looks at anything else. What reading the program found
            ;; wrong with a #[test] is said with that, or else with what is
@@ -592,7 +652,8 @@ crate knows the items' names, types and signatures; returns NIL then."
                (keep-move-errors unwritten)
                (report-move-errors)))
            (handler-case
-               (compile-parsed items stmts tail declare-only)
+               (let ((*checking* t))
+                 (compile-parsed items stmts tail declare-only))
              (rust-compile-error (e)
                ;; what stopped the compiler is said with what was found wrong
                ;; before it (unless it is only wrong because of that)
@@ -603,7 +664,17 @@ crate knows the items' names, types and signatures; returns NIL then."
                           (report-move-errors)))))
              (:no-error (result)
                (setf kept keep)
-               (when keep (sync-module-exports *crate*))
+               ;; the macros that it defined for all that comes after it
+               (when result
+                 (setf (c-summaries result)
+                       (append (loop for macro in (reverse (ldiff *macro-scope* (crate-macros *crate*)))
+                                     collect (format nil "macro_rules! ~A" (rmacro-name macro)))
+                               (c-summaries result))))
+               (when keep
+                 (sync-module-exports *crate*)
+                 (setf (crate-macros *crate*) (latest-macros *macro-scope*)
+                       (crate-macro-exports *crate*) (latest-macros *macro-exports*)
+                       (crate-recursion-limit *crate*) *recursion-limit*))
                result)))
       (unless kept
         (mapc #'funcall *undo-log*)
@@ -851,7 +922,8 @@ worked out in here: once this returns, what the checker made is gone again."
          (*scheduled* nil))
     (unwind-protect
          (handler-case
-             (multiple-value-bind (items stmts tail) (parse-repl-input source)
+             (multiple-value-bind (items stmts tail)
+                 (with-crate-macros (parse-repl-input source))
                (when (and tail (null items) (null stmts) (member (car tail) '(:path :qpath)))
                  (check-repl nil tail)
                  (case (info tail :kind)

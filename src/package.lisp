@@ -3,8 +3,9 @@
 (defpackage :clrust
   (:nicknames :rust)
   (:use :cl)
-  ;; We define our own SOME (Option::Some), and a Rust-flavoured LOAD and EVAL.
-  (:shadow #:some #:load #:eval)
+  ;; We define our own SOME (Option::Some), a Rust-flavoured LOAD and EVAL,
+  ;; and MACROEXPAND and MACROEXPAND-1 for the macros of Rust.
+  (:shadow #:some #:load #:eval #:macroexpand #:macroexpand-1)
   (:export
    ;; --- driver API
    #:rust                               ; macro: (rust "fn add(a: u32, b: u32) -> u32 { a + b }")
@@ -18,6 +19,8 @@
    #:test                               ; (rust:test "tides.rs") => compile with its #[test]s, run them
    #:run-tests                          ; (rust:run-tests)       => run the #[test]s compiled so far
    #:define-rust-macro                  ; defmacro as a proc-macro system
+   #:macroexpand-1                      ; (rust:macroexpand-1 "twice!(a + 1)") => what the macro writes
+   #:macroexpand                        ; ... and again, while that is a macro call itself
    #:*crate-package*
    #:*overflow-checks*
    #:*cfg*                              ; what #[cfg(...)] is asked of: this machine, to begin with

@@ -1,0 +1,8 @@
+E---- 10:6 invalid fragment specifier `canvas`
+E---- 25:17 `$main:expr` is followed by `$jib:expr`, which is not allowed for `expr` fragments
+E0425 35:5 cannot find function `sheets` in this scope
+E---- 40:17 duplicate matcher binding
+E---- 54:5 invalid macro matcher; matchers must be contained in balanced delimiters
+E---- 65:25 macro rhs must be delimited
+E---- 74:22 expected `=>`, found `=`
+E0425 84:31 cannot find value `no_such_halyard` in this scope

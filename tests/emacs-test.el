@@ -344,6 +344,38 @@
       "harbour.rs: 2 passed; 0 failed; 0 ignored"
     (clrust-test-buffer)))
 
+;; what a macro writes for the call at the cursor: of a buffer that nobody
+;; has compiled, and of a macro that only its module knows
+(with-temp-buffer
+  (insert "macro_rules! ply { ($n:expr) => { $n * 2 }; }\n"
+          "mod loft {\n"
+          "    macro_rules! strand { ($n:expr) => { ply!($n + 1) }; }\n"
+          "    pub fn rope() -> i32 { strand!(3) }\n"
+          "    pub fn frayed() -> i32 { strand!() }\n"
+          "}\n")
+  (rust-mode)
+  (clrust-mode 1)
+  (cl-flet ((shown (text)
+              (lambda ()
+                (let ((buffer (get-buffer "*clrust macroexpansion*")))
+                  (and buffer
+                       (with-current-buffer buffer
+                         (and (derived-mode-p 'rust-mode)
+                              (string= (string-trim (buffer-string)) text))))))))
+    (clrust-test-goto "strand!(3")
+    (clrust-macroexpand)
+    (clrust-test-wait "C-c M-m to show what the macro wrote" (shown "ply!(3 + 1)"))
+    (princ "ok   C-c M-m shows what the macro call at the cursor writes, as Rust\n")
+    (clrust-macroexpand t)
+    (clrust-test-wait "C-u C-c M-m to go all the way" (shown "(3 + 1) * 2"))
+    (princ "ok   C-u C-c M-m goes on while that is a macro call itself\n"))
+  (clrust-test-goto "strand!(")
+  (search-forward "strand!(")
+  (clrust-test-command "a call that no rule matches is reported"
+      "error: unexpected end of macro invocation"
+    (clrust-macroexpand))
+  (clrust-test-check "and the cursor is on the call" (looking-at-p "strand!() }")))
+
 ;; a compile error: reported, and the cursor put on it
 (with-temp-buffer
   (insert "fn fine() -> i32 { 1 }\n\nfn broken(a: i32) -> i32 {\n    a + nothing\n}\n")

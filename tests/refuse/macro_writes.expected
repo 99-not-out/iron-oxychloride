@@ -1,0 +1,10 @@
+E---- 6:11 meta-variable `spar` repeats 2 times, but `knot` repeats 1 time
+E---- 14:11 meta-variable `line` repeats 3 times, but `block` repeats 2 times
+E---- 21:9 variable `turn` is still repeating at this depth
+E---- 28:11 attempted to repeat an expression containing no syntax variables matched as repeating at this depth
+E---- 35:11 macro expansion ignores `2` and any tokens following
+E---- 42:16 macro expansion ends with an incomplete expression: expected expression
+E---- 55:17 trailing semicolon in macro used in expression position
+E---- 63:12 this must repeat at least once
+E---- 71:9 expected expression, found keyword `fn`
+E---- 102:17 expected expression, found end of macro arguments

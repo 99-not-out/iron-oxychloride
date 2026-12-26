@@ -151,13 +151,13 @@ hello/print/print_display#2	pass
 hello/print/print_display/testcase_list#1	pass	
 hello/print/print_display/testcase_list#2	pass	
 hello/print/print_display/testcase_list#3	skip	rustc does not compile it
-macros#1	fail	error: `macro_rules!` is not supported; a macro here is written in Lisp, with rust:define-rust-macro
-macros/designators#1	fail	error: `macro_rules!` is not supported; a macro here is written in Lisp, with rust:define-rust-macro
-macros/dry#1	fail	error: `macro_rules!` is not supported; a macro here is written in Lisp, with rust:define-rust-macro
-macros/dsl#1	fail	error: `macro_rules!` is not supported; a macro here is written in Lisp, with rust:define-rust-macro
-macros/overload#1	fail	error: `macro_rules!` is not supported; a macro here is written in Lisp, with rust:define-rust-macro
-macros/repeat#1	fail	error: `macro_rules!` is not supported; a macro here is written in Lisp, with rust:define-rust-macro
-macros/variadics#1	fail	error: `macro_rules!` is not supported; a macro here is written in Lisp, with rust:define-rust-macro
+macros#1	pass	
+macros/designators#1	pass	
+macros/dry#1	pass	
+macros/dsl#1	pass	
+macros/overload#1	pass	
+macros/repeat#1	pass	
+macros/variadics#1	pass	
 meta/doc#1	pass	
 meta/doc#2	pass	
 meta/doc#3	skip	rustc does not compile it
@@ -266,7 +266,7 @@ types/inference#1	pass
 types/literals#1	pass	
 unsafe#1	fail	error: raw pointers are not supported; this is a garbage-collected Rust
 unsafe#2	fail	error: no method named `as_ptr` found for type `Vec<{integer}>`
-unsafe#3	fail	error: expected an item (fn, struct, enum, impl, ...), found `union`
+unsafe#3	fail	error: unions are not supported: a value here is of the type that it was made with
 unsafe/asm#1	pass	
 unsafe/asm#10	pass	
 unsafe/asm#11	pass	

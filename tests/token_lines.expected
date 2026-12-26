@@ -1,0 +1,46 @@
+[escapement mainspring barrel arbor pallet fork jewel pivot bridge cock plate
+train wheel pinion ratchet click crown stem dial hands]
+[escapement, mainspring, barrel, arbor, pallet, fork, jewel, pivot, bridge,
+cock, plate, train, wheel, pinion]
+[assemble(escapement, mainspring, barrel, arbor, pallet, fork, jewel, pivot,
+bridge, cock, plate, train, wheel)]
+[first second third
+assemble(escapement, mainspring, barrel, arbor, pallet, fork, jewel, pivot,
+bridge, cock) fourth fifth sixth seventh eighth]
+[fn regulate(rate: i32) -> i32
+{
+    let drift = rate - 18000; let gain = drift * 86400 / 18000; if gain > 0
+    { gain } else { -gain }
+}]
+[short { one two } then
+{
+    escapement mainspring barrel arbor pallet fork jewel pivot bridge cock
+    plate train wheel pinion ratchet
+} after]
+[tight
+{escapement mainspring barrel arbor pallet fork jewel pivot bridge cock plate
+    train wheel pinion ratchet click} after]
+[nested
+{
+    outer
+    {
+        inner
+        {
+            escapement mainspring barrel arbor pallet fork jewel pivot bridge
+            cock plate train wheel
+        }
+    }
+} after that]
+[[escapement, mainspring, barrel], [arbor, pallet, fork, jewel],
+[pivot, bridge, cock, plate, train], [wheel, pinion]]
+[match beat { 0 => "stopped", 1 => "slow", 2 => "true", _ => "fast" }, match
+strike { 0 => "silent", _ => "loud" }]
+[a
+"the going train carries the power of the mainspring to the escapement, wheel by wheel"
+b c]
+[exactly_seventy_eight_columns_of_tokens_and_not_one_column_more_than_that aa b]
+[exactly_seventy_eight_columns_of_tokens_and_not_one_column_more_than_that aa
+bb]
+["señal de las once y media" "señal de las doce menos cuarto"
+"señal de las doce" fin]
+exit: 0

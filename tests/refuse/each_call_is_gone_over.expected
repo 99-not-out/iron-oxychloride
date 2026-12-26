@@ -1,0 +1,4 @@
+E0382 9:9 borrow of moved value: `slag`
+E0382 9:9 borrow of moved value: `slag`
+E0502 25:9 cannot borrow `bath` as mutable because it is also borrowed as immutable
+E0502 25:9 cannot borrow `bath` as mutable because it is also borrowed as immutable

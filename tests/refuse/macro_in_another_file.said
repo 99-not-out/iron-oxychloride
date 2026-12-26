@@ -1,0 +1,26 @@
+error: no rules expected `5`
+  --> 13:21
+    |
+ 13 |     short_splice!(4 5)
+    |                     ^
+
+error: meta-variable `over` repeats 2 times, but `under` repeats 1 time
+  --> tests/refuse/splices/mod.rs:7:12
+   |
+ 7 |         0 $(+ $over * $under)*
+   |            ^
+
+error: no rules expected `7`
+  --> tests/refuse/splices/mod.rs:24:15
+    |
+ 24 |     served!(6 7)
+    |               ^
+
+error: unexpected end of macro invocation
+  --> tests/refuse/splices/mod.rs:37:9
+    |
+ 37 |         parcelled!()
+    |         ^
+    |
+ 22 |     wormed!()
+    |     - in this macro invocation

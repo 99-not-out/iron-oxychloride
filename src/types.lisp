@@ -604,6 +604,7 @@ out of a place has to duplicate it to keep Rust's value semantics."
   local)                                ; one of a `thread_local!`: VALUE makes a thread's own
 (defstruct var
   name sym type mut
+  ctx                                   ; the macro expansions that wrote its name: see LOOKUP-VAR
   kind                                  ; :local or :repl
   (depth 0)                             ; how many closures it was declared inside
   once)                                 ; holds a closure that calling uses up
@@ -642,7 +643,11 @@ out of a place has to duplicate it to keep Rust's value semantics."
   (repl-vars (make-hash-table :test 'equal)) ; "x" -> VAR
   repl-moves                                 ; which of them have nothing in them: see moves.lisp
   (owners (make-hash-table :test 'equal))    ; (symbol . namespace) -> Rust path
-  drops)                                     ; has it an Rc or an `impl Drop`? See drops.lisp
+  drops                                      ; has it an Rc or an `impl Drop`? See drops.lisp
+  macros                                     ; the macro_rules! macros that what is compiled next
+                                             ; may call by name, the latest first: see macros.lisp
+  macro-exports                              ; and those that it may call as `crate::name!`
+  (recursion-limit 128))                     ; and how deep, one from another: #![recursion_limit]
 
 (defvar *crate-package* (find-package :rust-user)
   "The package Rust definitions are compiled into by default.")
@@ -653,6 +658,17 @@ out of a place has to duplicate it to keep Rust's value semantics."
   (let ((package (or (find-package package) (make-package package :use '(:cl)))))
     (or (gethash package *crates*)
         (setf (gethash package *crates*) (make-crate :package package)))))
+
+(defun call-with-crate-macros (thunk)
+  "Call THUNK with the macros of the crate of *CRATE-PACKAGE* there for the
+parser to call. Those that are defined meanwhile are gone afterwards."
+  (let* ((crate (crate-for *crate-package*))
+         (*macro-scope* (crate-macros crate))
+         (*macro-exports* (crate-macro-exports crate))
+         (*recursion-limit* (crate-recursion-limit crate))
+         (*macros-defined* '())
+         (*modules-in-doubt* '()))
+    (funcall thunk)))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (unless (find-package :clrust-std)

@@ -1,0 +1,255 @@
+expr       tide
+expr       r#fn
+expr       -4
+expr       !ebb
+expr       *ebb
+expr       &&ebb
+expr       ..
+expr       ..=ebb
+expr       ebb..
+expr       || ebb
+expr       |flow| flow + 1
+expr       'spring: loop {}
+expr       if ebb { 1 } else { 2 }
+expr       neap = 3
+expr       return
+expr       break 'spring
+expr       <u8>::MAX
+expr       ::std::mem::drop
+expr       #[allow(unused)] ebb
+expr       tide { height: 2 }
+expr       [ebb, flow]
+expr       (ebb)
+expr       { ebb }
+not expr   
+not expr   _
+not expr   let
+not expr   const
+not expr   struct Tide;
+not expr   <-
+not expr   ,
+not expr   ;
+not expr   = 3
+not expr   + 3
+not expr   ? ebb
+not expr   @ ebb
+not expr   => ebb
+not expr   -> ebb
+not expr   > ebb
+not expr   .ebb
+not expr   : ebb
+not expr   / 2
+not expr   % 2
+not expr   ^ 2
+not expr   ebb flow
+not expr   ebb, flow
+type       Tide
+type       _
+type       !
+type       &Tide
+type       &&Tide
+type       &'static str
+type       [u8; 4]
+type       (u8, u8)
+type       fn(u8) -> u8
+type       dyn Fn() + Send
+type       impl Copy
+type       Vec<Vec<u8>>
+type       <Tide as Rise>::Height
+type       ::std::string::String
+type       gauge(u8)
+not type   4
+not type   -4
+not type   "spring"
+not type   if
+not type   <-
+not type   + Tide
+not type   { Tide }
+not type   #[allow(unused)] Tide
+not type   Tide, Tide
+pat        ebb
+pat        _
+pat        4
+pat        -4
+pat        "spring"
+pat        's'
+pat        true
+pat        1..=4
+pat        4..
+pat        ..
+pat        ..ebb
+pat        Some(ebb)
+pat        Tide { height, .. }
+pat        tide { height }
+pat        (ebb, _)
+pat        [ebb, .., flow]
+pat        &ebb
+pat        &&ebb
+pat        &mut ebb
+pat        ref ebb
+pat        ref mut ebb
+pat        mut ebb
+pat        ebb @ 1..=4
+pat        ebb | flow
+pat        | ebb
+pat        Tide::High
+pat        ::tides::Tide::High
+not pat    !
+not pat    !ebb
+not pat    ..=
+not pat    ..=ebb
+not pat    <-
+not pat    'spring
+not pat    *ebb
+not pat    # ebb
+not pat    ? ebb
+not pat    { ebb }
+not pat    = ebb
+not pat    ebb, flow
+param      ebb
+param      Some(ebb | flow)
+not param  ebb | flow
+not param  | ebb
+not param  ..=ebb
+not param  !
+path       tide
+path       tides::Tide
+path       ::tides::Tide
+path       crate::tides
+path       self::tides
+path       super::tides
+path       Self::High
+path       Vec<u8>
+path       Vec::<u8>
+path       Vec::<u8>::new
+path       Fn(u8) -> u8
+path       r#fn::r#if
+not path   4
+not path   <Tide>::High
+not path   &tide
+not path   (tide)
+not path   'spring
+not path   -tide
+not path   tide.height
+not path   tide, tide
+block      {}
+block      { ebb }
+block      { let ebb = 1; ebb }
+not block  ebb
+not block  unsafe { ebb }
+not block  'spring: { ebb }
+not block  (ebb)
+not block  { ebb } flow
+vis        [pub]
+vis        [pub(crate)]
+vis        [pub(super)]
+vis        [pub(self)]
+vis        [pub(in crate::tides)]
+not vis    
+not vis    ebb
+not vis    pub ebb
+not vis    pub(ebb)
+not vis    crate
+not vis    ,
+not vis    4
+stmt       let ebb = 1
+stmt       let (ebb, flow): (u8, u8)
+stmt       ebb += 1
+stmt       ebb()
+stmt       ;
+stmt       struct Tide;
+stmt       fn rise() {}
+stmt       #[inline] fn fall() {}
+stmt       return 4
+stmt       if ebb {}
+stmt       tide { height: 2 }
+not stmt   let ebb = 1;
+not stmt   ebb;
+not stmt   ebb; flow
+item       fn rise() {}
+item       pub fn fall() {}
+item       struct Tide;
+item       pub(crate) struct Gauge { height: u8 }
+item       enum Turn { Ebb, Flow }
+item       const HIGH: u8 = 4;
+item       static LOW: u8 = 1;
+item       type Height = u8;
+item       mod tides {}
+item       use tides::Tide;
+item       trait Rise {}
+item       impl Tide {}
+item       #[derive(Debug)] struct Slack;
+item       macro_rules! turn { () => {} }
+item       turn! {}
+not item   
+meta       inline
+meta       derive(Debug, Clone)
+meta       doc = "high water"
+meta       cfg(not(test))
+meta       tides::gauge(metres)
+meta       ::tides::gauge
+not meta   4
+not meta   "high water"
+not meta   #[inline]
+not meta   &inline
+not meta   inline, cold
+literal    4
+literal    -4
+literal    - 4
+literal    4.5
+literal    -4.5e3
+literal    "spring"
+literal    's'
+literal    b's'
+literal    b"spring"
+literal    r"spring"
+literal    0xff_u8
+literal    true
+literal    false
+not lit    ebb
+not lit    +4
+not lit    !true
+not lit    (4)
+not lit    4 + 4
+lifetime   'spring
+lifetime   'static
+lifetime   '_
+not life   spring
+not life   's'
+not life   'spring 'neap
+ident      ebb
+ident      fn
+ident      true
+ident      self
+ident      Self
+ident      crate
+ident      r#fn
+ident      _ebb
+not ident  _
+not ident  4
+not ident  'spring
+not ident  ebb flow
+tt         ebb
+tt         4
+tt         "spring"
+tt         'spring
+tt         <-
+tt         ->
+tt         =>
+tt         ::
+tt         ..=
+tt         ...
+tt         >>=
+tt         &&
+tt         ||
+tt         #
+tt         $
+tt         ()
+tt         [ebb flow]
+tt         { ebb; flow }
+not one    -4
+not one    ebb flow
+not one    > >
+tt         >>
+not one    
+exit: 0

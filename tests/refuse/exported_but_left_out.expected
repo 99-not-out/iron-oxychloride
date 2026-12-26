@@ -1,0 +1,3 @@
+E0433 4:12 cannot find `lead_line` in the crate root
+E0433 33:42 cannot find `soundings` in the crate root
+E0433 33:63 cannot find `fathoms` in the crate root

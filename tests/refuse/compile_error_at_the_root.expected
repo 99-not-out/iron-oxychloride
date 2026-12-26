@@ -1,0 +1,6 @@
+E---- 12:9 and so is the lock
+E---- 16:1 the harbour is closed
+E0425 26:20 cannot find value `on_watch` in this scope
+E0603 35:13 function `roster` is private
+E---- 73:17 cannot find macro `no_such_pilot` in this scope
+E0433 74:21 cannot find `no_such_mate` in `std`

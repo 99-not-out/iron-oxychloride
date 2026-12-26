@@ -487,7 +487,7 @@ BLOCKERS = [
     (r"`Drop` is not supported", "`Drop`: nothing here knows when a value goes out of scope", None),
     (r"modules are not supported|`adder::add`", "Modules and other crates", None),
     (r"`macro_rules!`", "`macro_rules!`", None),
-    (r"raw pointers|found `union`|extern \"Lisp\"|`as_ptr`", "Unsafe Rust: raw pointers, unions, C functions", None),
+    (r"raw pointers|unions are not supported|extern \"Lisp\"|`as_ptr`", "Unsafe Rust: raw pointers, unions, C functions", None),
     (r"expected an item .*found `\{`|found keyword `in`",
      "An attribute on a block, `#[cfg(...)] { ... }` (the book guards its inline assembly this way)", None),
     (r"cannot find (?:function |type |macro |trait )?(`[^`]+`)|no method named (`[^`]+`)",

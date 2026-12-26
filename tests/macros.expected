@@ -1,0 +1,19 @@
+tick
+tick
+10
+9
+wound to the stop / wound 5 turns / wound from 3 to 7
+[64, 60, 15]
+[15] []
+8 4 5
+centre() / escape() is 4
+wind!(by 2) is "wound 2 turns"
+"a\tliteral" is "a\tliteral"
+0 1 6
+[("top", [1, 2]), ("bottom", [3]), ("bridge", [])]
+[]
+1600 14 1
+7:42
+18 0
+17
+exit: 0

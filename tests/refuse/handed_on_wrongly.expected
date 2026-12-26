@@ -1,0 +1,28 @@
+E---- 16:49 no rules expected `ty` metavariable
+E---- 17:51 no rules expected `stmt` metavariable
+E---- 18:50 no rules expected `expr` metavariable
+E---- 21:41 expected expression, found `ty` metavariable
+E---- 22:43 missing angle brackets in associated item path
+E---- 23:54 expected pattern, found `ty` metavariable
+E---- 26:50 expected identifier, found metavariable
+E---- 27:59 expected `!`, found end of macro arguments
+E---- 28:55 block label not supported here
+E---- 36:68 expected expression, found end of macro arguments
+E---- 51:59 no rules expected `7`
+E---- 55:51 expected expression, found keyword `fn`
+E---- 61:52 expected expression, found keyword `fn`
+E---- 68:56 expected expression, found keyword `fn`
+E---- 73:45 no rules expected `7`
+E---- 73:45 no rules expected `7`
+E---- 79:46 no rules expected `expr` metavariable
+E---- 84:54 no rules expected identifier `knocker`
+E---- 97:29 visibility `pub(crate)` is not followed by an item
+E---- 98:30 unexpected generic arguments in path
+E---- 100:26 no rules expected `7`
+E---- 101:29 expected expression, found `)`
+E---- 103:32 expected expression, found keyword `fn`
+E---- 104:25 expected expression, found keyword `fn`
+E---- 105:23 expected expression, found keyword `fn`
+E---- 113:25 expected `while`, `for`, `loop` or `{` after a label
+E---- 114:20 labels cannot use keyword names
+E---- 115:21 visibility `pub` is not followed by an item

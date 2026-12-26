@@ -1,0 +1,20 @@
+E---- 7:43 macro expansion ends with an incomplete expression: expected expression
+E---- 11:42 expected expression, found `item` metavariable
+E---- 19:5 visibility `pub(crate)` is not followed by an item
+E---- 20:5 visibility `pub(super)` is not followed by an item
+E---- 21:5 visibility `pub` is not followed by an item
+E---- 22:5 visibility `pub` is not followed by an item
+E---- 23:5 visibility `pub` is not followed by an item
+E---- 24:5 visibility `pub` is not followed by an item
+E---- 25:5 visibility `pub` is not followed by an item
+E---- 26:5 visibility `pub` is not followed by an item
+E---- 30:5 visibility `pub(crate)` is not followed by an item
+E---- 34:5 visibility `pub(in crate)` is not followed by an item
+E---- 40:5 visibility `pub` is not followed by an item
+E---- 40:9 expected expression, found `let` statement
+E---- 45:12 visibility `pub` is not followed by an item
+E---- 45:17 expected expression, found `let` statement
+E---- 53:17 missing `fn` or `struct` for function or struct definition
+E---- 54:12 visibility `pub(crate)` is not followed by an item
+E---- 60:12 visibility `pub` is not followed by an item
+E---- 64:13 visibility `pub` is not followed by an item

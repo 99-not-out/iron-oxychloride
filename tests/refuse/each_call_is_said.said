@@ -1,0 +1,204 @@
+error: cannot find macro parameter `$dross` in this scope
+  --> 8:18
+    |
+  8 |         $metal + $dross
+    |                  ^
+    |
+ 13 |     poured!(3)
+    |     - in this macro invocation
+
+error: cannot find macro parameter `$dross` in this scope
+  --> 8:18
+    |
+  8 |         $metal + $dross
+    |                  ^
+    |
+ 17 |     poured!(5)
+    |     - in this macro invocation
+
+error: cannot find macro parameter `$dross` in this scope
+  --> 8:18
+    |
+  8 |         $metal + $dross
+    |                  ^
+    |
+ 22 |     poured!(1) + poured!(2)
+    |     - in this macro invocation
+
+error: cannot find macro parameter `$dross` in this scope
+  --> 8:18
+    |
+  8 |         $metal + $dross
+    |                  ^
+    |
+ 22 |     poured!(1) + poured!(2)
+    |                  - in this macro invocation
+
+error[E0425]: cannot find value `anvil_weight` in this scope
+  --> 28:16
+    |
+ 28 |         $bar * anvil_weight
+    |                ^
+    |
+ 33 |     drawn!(2)
+    |     - in this macro invocation
+
+error[E0425]: cannot find value `anvil_weight` in this scope
+  --> 28:16
+    |
+ 28 |         $bar * anvil_weight
+    |                ^
+    |
+ 37 |     drawn!(3)
+    |     - in this macro invocation
+
+error[E0425]: cannot find function `quench` in this scope
+  --> 43:9
+    |
+ 43 |         quench($blade)
+    |         ^
+    |
+ 48 |     tempered!(9)
+    |     - in this macro invocation
+
+error[E0425]: cannot find function `quench` in this scope
+  --> 43:9
+    |
+ 43 |         quench($blade)
+    |         ^
+    |
+ 52 |     tempered!(7)
+    |     - in this macro invocation
+
+error[E0425]: cannot find function `quench` in this scope
+  --> 43:9
+    |
+ 43 |         quench($blade)
+    |         ^
+    |
+ 58 |         tempered!($bar)
+    |         - in this macro invocation
+    |
+ 63 |     forged!(4)
+    |     - in this macro invocation
+
+error[E0425]: cannot find function `quench` in this scope
+  --> 43:9
+     |
+  43 |         quench($blade)
+     |         ^
+     |
+  58 |         tempered!($bar)
+     |         - in this macro invocation
+     |
+ 151 |         forged!($sheet)
+     |         - in this macro invocation
+     |
+ 156 |     planished!(5)
+     |     - in this macro invocation
+
+error[E0425]: cannot find function `quench` in this scope
+  --> 43:9
+     |
+  43 |         quench($blade)
+     |         ^
+     |
+  58 |         tempered!($bar)
+     |         - in this macro invocation
+     = note: 2 more macro invocations are between that one and this:
+     |
+ 167 |     burnished!(6)
+     |     - in this macro invocation
+
+error: expected identifier, found keyword `fn`
+  --> 69:16
+    |
+ 69 |         struct $mark;
+    |                ^
+    |
+ 74 |     stamped!(fn);
+    |     - in this macro invocation
+
+error: expected identifier, found keyword `fn`
+  --> 69:16
+    |
+ 69 |         struct $mark;
+    |                ^
+    |
+ 78 |     stamped!(fn);
+    |     - in this macro invocation
+
+error: variable `plate` is still repeating at this depth
+  --> 85:13
+    |
+ 85 |         0 + $plate
+    |             ^
+
+error: attempted to repeat an expression containing no syntax variables matched as repeating at this depth
+  --> 99:12
+    |
+ 99 |         0 $(+ 1)*
+    |            ^
+
+error: this must repeat at least once
+  --> 113:12
+     |
+ 113 |         0 $(+ $joint)+
+     |            ^
+
+error: cannot find macro parameter `$anvil` in this scope
+  --> 128:9
+     |
+ 128 |         $anvil
+     |         ^
+     |
+ 131 |         hammered!($($more)*)
+     |         - in this macro invocation
+     = note: 3 more macro invocations are between that one and this:
+     |
+ 136 |     hammered!(one two three four)
+     |     - in this macro invocation
+
+error: cannot find macro parameter `$anvil` in this scope
+  --> 128:9
+     |
+ 128 |         $anvil
+     |         ^
+     |
+ 131 |         hammered!($($more)*)
+     |         - in this macro invocation
+     = note: 1 more macro invocation is between that one and this:
+     |
+ 141 |     hammered!(one two)
+     |     - in this macro invocation
+
+error: cannot find macro parameter `$anvil` in this scope
+  --> 128:9
+     |
+ 128 |         $anvil
+     |         ^
+     |
+ 131 |         hammered!($($more)*)
+     |         - in this macro invocation
+     = note: 2 more macro invocations are between that one and this:
+     |
+ 145 |     hammered!(one two three)
+     |     - in this macro invocation
+
+error[E0603]: function `locked` is private
+  --> 179:17
+     |
+ 179 |         stores::locked()
+     |                 ^
+     |
+ 184 |     drawn_from_stores!()
+     |     - in this macro invocation
+
+error[E0603]: function `locked` is private
+  --> 179:17
+     |
+ 179 |         stores::locked()
+     |                 ^
+     |
+ 188 |     drawn_from_stores!()
+     |     - in this macro invocation

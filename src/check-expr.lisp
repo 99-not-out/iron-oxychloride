@@ -219,7 +219,7 @@ type arguments of a generic struct or enum are otherwise left to inference."
                                (list :fn (bm-params bm) (bm-ret bm))))))))))))))))
 
 (defcheck (:path segs targs &optional type-targs)
-  (let ((var (and (null (cdr segs)) (lookup-var (first segs)))))
+  (let ((var (and (null (cdr segs)) (lookup-var (first segs) (node-hygiene node)))))
     (cond (var (setf (info node :var) var) (var-type var))
           ;; what the path means where it is written: see modules.lisp
           (t (resolve-value-path node (fold-value-path segs :value))))))
@@ -355,7 +355,8 @@ which `impl IntoIterator`."
   (let* ((written (second callee))
          ;; what the path means where it is written (see modules.lisp), unless
          ;; it is a variable
-         (segs (if (and (null (cdr written)) (lookup-var (first written)))
+         (hygiene (node-hygiene callee))
+         (segs (if (and (null (cdr written)) (lookup-var (first written) hygiene))
                    written
                    (fold-value-path written :function)))
          (n (length segs))
@@ -369,7 +370,7 @@ which `impl IntoIterator`."
              (setf (info node :call) kind)
              (loop for (k v) on more by #'cddr do (setf (info node k) v))))
       (cond
-        ((and (= n 1) (lookup-var name)) (check-indirect-call node callee args))
+        ((and (= n 1) (lookup-var name hygiene)) (check-indirect-call node callee args))
         ((eq builtin :some)
          (let ((a (cond (targs (first targs))
                         ((eq (type-head x) :option) (second x))
@@ -497,6 +498,15 @@ which `impl IntoIterator`."
                    (let ((ret (bm-result bfn node)))
                      ;; Vec::new() for a T that is Vec<u8>: a Vec<u8>
                      (unless (eq builtin-segs segs) (unify ret owner-type))
+                     ;; Vec::<u8>::new(): the type is written out, and what
+                     ;; makes one of it makes that
+                     (when (and (fourth callee)
+                                (member name '("new" "with_capacity" "default" "from" "from_iter")
+                                        :test #'string=))
+                       (let ((named (handler-case
+                                        (resolve-type (list :t-path (butlast written) (fourth callee)))
+                                      (rust-compile-error () nil))))
+                         (when named (unify ret named))))
                      ret))
                   ((and owner-type args (not owner))
                    ;; i32::pow(2, 3), f64::sqrt(x): a method call in disguise
@@ -509,7 +519,7 @@ which `impl IntoIterator`."
                        ty)))
                   ((and (= n 1) (not (folded-p name)))
                    (unresolved-name callee written :function))
-                  ((and (= n 1) (not (lookup-var name)))
+                  ((and (= n 1) (not (lookup-var name hygiene)))
                    ;; a struct with named fields, a constant, a trait
                    (rust-error node "expected a function, found `~A`" (car (last written))))
                   (t (unresolved-path written)

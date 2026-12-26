@@ -1,0 +1,24 @@
+E---- 6:6 invalid fragment specifier `vessel`
+E---- 9:6 missing fragment specifier
+E---- 12:17 `$ship:expr` is followed by `$quay:expr`, which is not allowed for `expr` fragments
+E---- 21:6 invalid fragment specifier `hawser`
+E---- 21:19 invalid fragment specifier `warp`
+E---- 24:16 `$bow:expr` is followed by `$stern:tt`, which is not allowed for `expr` fragments
+E---- 24:16 missing fragment specifier
+E---- 27:14 `$bow:ty` is followed by `$stern:tt`, which is not allowed for `ty` fragments
+E---- 27:14 invalid fragment specifier `spring`
+E---- 34:6 missing fragment specifier
+E---- 34:13 duplicate matcher binding
+E---- 42:11 macro rhs must be delimited
+E---- 43:17 macro rhs must be delimited
+E---- 44:16 `$tug:expr` is followed by `$line:expr`, which is not allowed for `expr` fragments
+E---- 52:11 expected one of: `*`, `+`, or `?`
+E---- 54:6 invalid fragment specifier `cable`
+E---- 62:16 `$bow:expr` is followed by `$stern:expr`, which is not allowed for `expr` fragments
+E---- 63:19 expected one of: `*`, `+`, or `?`
+E---- 70:6 missing fragment specifier
+E---- 70:22 `$bow:expr` is followed by `$stern:expr`, which is not allowed for `expr` fragments
+E---- 78:19 the `?` macro repetition operator does not take a separator
+E---- 78:22 `$line:expr` is followed by `ashore`, which is not allowed for `expr` fragments
+E---- 85:6 invalid fragment specifier `rope`
+E---- 85:20 macro definition ended unexpectedly

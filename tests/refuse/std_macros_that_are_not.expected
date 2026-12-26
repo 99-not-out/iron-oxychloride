@@ -1,0 +1,12 @@
+E---- 14:9 the hands are mustered by number
+E0433 21:8 cannot find `compile_error` in the crate root
+E0433 24:7 cannot find `thread_local` in `core`
+E---- 33:9 a sounding is a number of fathoms
+E0433 38:11 cannot find `println` in `core`
+E0433 39:25 cannot find `semaphore` in `std`
+E0433 40:22 cannot find `vec` in `core`
+E0433 41:21 cannot find `hail` in `std`
+E0433 42:23 cannot find `format` in `core`
+E0433 43:25 cannot find `dbg` in `core`
+E0433 44:23 cannot find `muster` in `std`
+E0433 45:24 cannot find `stringify` in the crate root

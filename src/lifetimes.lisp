@@ -250,11 +250,11 @@ reference could have been lent by."
                      (mapcar #'one (butlast lenders)) (one (car (last lenders))))))))
 
 (defun missing-lifetime-error (locs &optional help)
-  (compile-error (car (first locs)) (cdr (first locs))
-                 (format nil "missing lifetime specifier~P" (length locs))
-                 :code "E0106"
-                 :label "expected named lifetime parameter"
-                 :notes (and help (list (list (format nil "help: ~A" help))))))
+  (loc-error (first locs)
+             (format nil "missing lifetime specifier~P" (length locs))
+             :code "E0106"
+             :label "expected named lifetime parameter"
+             :notes (and help (list (list (format nil "help: ~A" help))))))
 
 (defun field-lifetime-errors (syn)
   "The errors that the type SYN of a field is, which has to name every

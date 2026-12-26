@@ -117,8 +117,20 @@ for a bound that says nothing here."
                                            collect (cons (second arg)
                                                          (resolve (resolve-type (third arg))))))))
              ((member name *unmodelled-bounds* :test #'string=) nil)
-             (t (rust-error syn "cannot find trait `~A` in this scope" name)))))
+             ;; (which is said: and then the bound says nothing here)
+             (t (no-such-trait syn segs t)))))
     (t (rust-error syn "expected the name of a trait here"))))
+
+(defun check-bound-names (item)
+  "ITEM is a struct or an enum. What its type parameters are asked to
+implement says nothing here: but a bound that neither Rust nor the program
+has a trait by the name of is said to be that."
+  (dolist (syn (append (loop for (nil bounds) in (getf (cdr item) :generics) append bounds)
+                       (loop for (nil bounds) in (getf (cdr item) :where) append bounds)))
+    (when (eq (car syn) :t-path)
+      (let ((segs (second syn)))
+        (when (and (rust-has-no-trait-p segs) (not (own-trait-at segs)))
+          (no-such-trait syn segs t))))))
 
 (defun generic-scope (item)
   "ITEM may have type parameters, as in <T: Display, F: Fn(T) -> T>, and a
@@ -1116,7 +1128,9 @@ struct PhantomData<T>;
         (*warnings* '())
         (*source-text* *std-types-source*)
         (*source-name* nil)
-        (*line-offset* 0))
+        (*line-offset* 0)
+        (*macro-scope* '())
+        (*macro-exports* '()))
     (let ((items (parse-program *std-types-source*)))
       (dolist (item items) (declare-adt-shell item))
       (dolist (item items)

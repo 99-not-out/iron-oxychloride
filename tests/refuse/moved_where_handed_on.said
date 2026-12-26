@@ -1,0 +1,9 @@
+error[E0382]: use of moved value: `bell`
+  --> 9:21
+   |
+ 9 |         let dross = $scrap;
+   |                     ^ value used here after move
+   |
+ 8 |         let ingot = $scrap;
+   |                     - value moved here
+   = note: move occurs because `bell` has type `String`, which does not implement the `Copy` trait

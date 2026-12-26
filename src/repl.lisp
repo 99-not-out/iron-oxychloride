@@ -309,6 +309,9 @@ printed with its type. Everything you define is an ordinary Lisp function.
   :type <expr>        the type of an expression, without running it
   :dis <name>         disassemble a function (it is native code already)
   :ast <rust>         the syntax tree, as the s-expression macros work on
+  :macroexpand-1 <call>
+                      what a macro writes for a call of it, as Rust
+  :macroexpand <call> the same, and again while that is one macro call itself
   :time <expr>        run an expression and report time and allocation
   :trace <name>       trace calls to a function;  :untrace [<name>]  stops
   :load <file>        compile and load a .rs file
@@ -323,7 +326,7 @@ printed with its type. Everything you define is an ordinary Lisp function.
 ")
 
 (defun print-ast (source)
-  (multiple-value-bind (items stmts tail) (parse-repl-input source)
+  (multiple-value-bind (items stmts tail) (with-crate-macros (parse-repl-input source))
     (let ((*print-pretty* t) (*print-case* :downcase) (*print-right-margin* 90))
       (dolist (node (append items stmts (and tail (list tail))))
         (format t "~S~%" node)))))
@@ -438,6 +441,12 @@ impls of every crate.)"
       (dolist (name (sorted (crate-globals crate)))
         (let ((g (gethash name (crate-globals crate))))
           (format t "~(~A~) ~A: ~A  =>  ~S~%" (gvar-kind g) name (type-string (gvar-type g)) (gvar-sym g))))
+      ;; the macros that are known here, and those of the crate that are not
+      (let ((here (crate-macros crate)))
+        (flet ((names (macros) (sort (mapcar #'rmacro-name macros) #'string<)))
+          (format t "~{macro_rules! ~A~%~}" (names here))
+          (format t "~{#[macro_export] macro_rules! ~A~%~}"
+                  (names (set-difference (crate-macro-exports crate) here)))))
       (dolist (name (sorted (crate-repl-vars crate)))
         (let ((var (gethash name (crate-repl-vars crate))))
           (format t "let ~A: ~A~@[  (~A)~]~%" name (type-string (var-type var))
@@ -499,6 +508,7 @@ impls of every crate.)"
              do (disassemble-item sym class))
        nil)
       ("ast" (print-ast arg) nil)
+      (("macroexpand" "macroexpand-1") (show-expansion arg (string= name "macroexpand")) nil)
       ("time" (repl-evaluate arg :runner (lambda (f) (time (funcall f)))) nil)
       ("trace"
        (let ((syms (function-names (require-items arg))))

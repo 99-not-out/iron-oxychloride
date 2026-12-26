@@ -1,0 +1,14 @@
+46
+48 32
+(49, 22)
+(50, 22)
+(52, 39)
+53 54
+true
+place_macros
+place_macros::chart_room
+place_macros::chart_room::drawer
+place_macros::chart_room::drawer
+true
+line 65, column 59 of the log
+exit: 0

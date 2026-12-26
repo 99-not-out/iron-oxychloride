@@ -1,0 +1,11 @@
+E---- 8:51 no rules expected identifier `escapement`
+E---- 8:51 no rules expected identifier `r#loop`
+E---- 8:51 no rules expected keyword `loop`
+E---- 9:53 no rules expected lifetime `'tick`
+E---- 10:48 no rules expected `'tick`
+E---- 10:48 no rules expected `escapement`
+E---- 14:46 macro expansion ignores identifier `pendulum` and any tokens following
+E---- 15:48 macro expansion ignores lifetime `'tock` and any tokens following
+E---- 18:54 expected `{`, found identifier `pallet`
+E---- 25:22 no rules expected `escapement`
+E---- 26:22 no rules expected `'tick`

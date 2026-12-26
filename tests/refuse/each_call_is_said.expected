@@ -1,0 +1,21 @@
+E---- 8:18 cannot find macro parameter `$dross` in this scope
+E---- 8:18 cannot find macro parameter `$dross` in this scope
+E---- 8:18 cannot find macro parameter `$dross` in this scope
+E---- 8:18 cannot find macro parameter `$dross` in this scope
+E0425 28:16 cannot find value `anvil_weight` in this scope
+E0425 28:16 cannot find value `anvil_weight` in this scope
+E0425 43:9 cannot find function `quench` in this scope
+E0425 43:9 cannot find function `quench` in this scope
+E0425 43:9 cannot find function `quench` in this scope
+E0425 43:9 cannot find function `quench` in this scope
+E0425 43:9 cannot find function `quench` in this scope
+E---- 69:16 expected identifier, found keyword `fn`
+E---- 69:16 expected identifier, found keyword `fn`
+E---- 85:13 variable `plate` is still repeating at this depth
+E---- 99:12 attempted to repeat an expression containing no syntax variables matched as repeating at this depth
+E---- 113:12 this must repeat at least once
+E---- 128:9 cannot find macro parameter `$anvil` in this scope
+E---- 128:9 cannot find macro parameter `$anvil` in this scope
+E---- 128:9 cannot find macro parameter `$anvil` in this scope
+E0603 179:17 function `locked` is private
+E0603 179:17 function `locked` is private

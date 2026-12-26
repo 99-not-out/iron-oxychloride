@@ -1,0 +1,12 @@
+E---- 20:15 expected one of `(`, `[`, or `{`, found `12`
+E---- 31:15 expected one of `(`, `[`, or `{`, found `3`
+E---- 42:15 expected one of `(`, `[`, or `{`, found `u32`
+E---- 53:15 expected one of `(`, `[`, or `{`, found `selvedge`
+E---- 64:22 expected one of `(`, `[`, or `{`, found `6`
+E---- 75:15 expected one of `(`, `[`, or `{`, found `)`
+E---- 86:15 expected one of `(`, `[`, or `{`, found `7`
+E---- 95:15 expected one of `(`, `[`, or `{`, found `8`
+E---- 109:15 cannot find macro parameter `$nap` in this scope
+E---- 125:15 expected one of `(`, `[`, or `{`, found `9`
+E---- 132:15 generic arguments in macro path
+E---- 142:23 expected one of `(`, `[`, or `{`, found `12`

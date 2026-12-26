@@ -1,0 +1,11 @@
+E---- 9:27 expected expression, found `)`
+E---- 9:27 expected expression, found keyword `fn`
+E---- 9:27 expected expression, found keyword `fn`
+E---- 9:27 expected expression, found keyword `struct`
+E0425 9:27 cannot find value `no_such_scales` in this scope
+E0425 9:27 cannot find value `no_such_stamp` in this scope
+E0425 9:27 cannot find value `no_such_stamp` in this scope
+E---- 81:17 expected `{`, found identifier `harbour`
+E---- 106:17 expected `{`, found identifier `mailbag`
+E0425 135:17 cannot find value `no_such_sack` in this scope
+E0425 158:17 cannot find value `no_such_town` in this scope

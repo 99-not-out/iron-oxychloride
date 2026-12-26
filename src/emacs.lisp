@@ -292,6 +292,16 @@ and what Rust's own test runner would have printed. FILE is as for EMACS-LOAD."
             (list :ok (with-output-to-string (out) (expand (subseq source start end) :stream out))
                   start end))))))
 
+(defun emacs-macroexpand-at (source position &key package name file all)
+  "What the macro call around POSITION writes, in SOURCE, the text of a whole
+buffer: see EXPANSION-AT. => (:ok RUST START END), with where the call is; or
+\(:ok MESSAGE) if there is nothing to show."
+  (for-emacs (:package package)
+    (multiple-value-bind (shown start end) (expansion-at source position :name name :file file :all all)
+      (if shown
+          (list :ok shown start end)
+          (list :ok start)))))
+
 (defun emacs-function-at (source position &key package)
   "Which function is the cursor in? => (:ok RUST-NAME LISP-NAMES NOTE), or
 \(:ok nil) if it is in none. LISP-NAMES are the Lisp functions it is: one, or

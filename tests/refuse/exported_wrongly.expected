@@ -1,0 +1,1 @@
+E---- 6:19 `$points:expr` is followed by `$bands:expr`, which is not allowed for `expr` fragments

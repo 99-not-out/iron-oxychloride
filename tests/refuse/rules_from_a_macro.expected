@@ -1,0 +1,12 @@
+E---- 9:14 invalid fragment specifier `spar`
+E---- 12:25 `$fore:expr` is followed by `$aft:expr`, which is not allowed for `expr` fragments
+E---- 30:25 `$port:expr` is followed by `$starboard:expr`, which is not allowed for `expr` fragments
+E---- 30:68 macro rhs must be delimited
+E---- 30:71 invalid macro matcher; matchers must be contained in balanced delimiters
+E---- 41:27 `$rope:expr` is followed by `$yarn:expr`, which is not allowed for `expr` fragments
+E---- 44:14 missing fragment specifier
+E---- 47:28 duplicate matcher binding
+E---- 61:13 invalid macro matcher; matchers must be contained in balanced delimiters
+E---- 68:12 macro rhs must be delimited
+E---- 76:25 expected `{`, found identifier `jib`
+E---- 86:32 expected expression, found keyword `fn`

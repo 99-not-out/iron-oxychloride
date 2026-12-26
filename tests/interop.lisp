@@ -35,6 +35,18 @@
        (let ((text (princ-to-string e)))
          (subseq text 0 (position #\Newline text))))))
 
+(defun headlines (said)
+  "The first line of each error in SAID, which is all that an error said."
+  (and (stringp said)
+       (loop for line in (uiop:split-string said :separator '(#\Newline))
+             when (uiop:string-prefix-p "error" line)
+               collect line)))
+
+(defmacro compile-errors (source)
+  "The first line of every error that compiling SOURCE gives."
+  `(headlines (handler-case (progn (rust:eval ,source :package :clrust-interop-test) :compiled)
+                (rust:rust-compile-error (e) (princ-to-string e)))))
+
 ;;; ------------------------------------------------------------------
 ;;; Lisp calls Rust
 
@@ -179,6 +191,293 @@ fn banner() -> &'static str { shout_lit!(\"quiet\") }
 (check "a Lisp macro that generates Rust functions" (list (add-1 1) (add-10 1) (add-100 1)) '(2 11 101))
 (check "RUST:PARSE shows the tree macros work on"
        (rust:parse "a + 1") '((:binary :add (:path ("a") nil) (:lit-int 1 nil))))
+
+;;; ------------------------------------------------------------------
+;;; Macros: Rust's own, looked at from Lisp
+
+(rust:rust "
+macro_rules! ration { ($n:expr) => { $n * 2 }; }
+macro_rules! double_ration { ($n:expr) => { ration!($n + 1) }; }
+macro_rules! issue {
+    ($name:ident, $each:expr) => {
+        fn $name(crew: u32) -> u32 { let whole = crew * $each; whole + 1 }
+    };
+}
+macro_rules! echo { ($($tree:tt)*) => { $($tree)* }; }
+issue!(grog, 2);
+")
+
+(rust:rust "fn biscuit(crew: u32) -> u32 { double_ration!(crew) }")
+
+(defun writes (source)
+  "What RUST:MACROEXPAND-1 makes of SOURCE, in this file's crate."
+  (handler-case (rust:macroexpand-1 source :package :clrust-interop-test)
+    (rust:rust-compile-error (e)
+      (let ((text (princ-to-string e)))
+        (list :refused (subseq text 0 (position #\Newline text)))))))
+
+(defun lines (&rest lines)
+  (format nil "~{~A~^~%~}" lines))
+
+(check "a macro_rules! macro writes an item, which is a Lisp function" (grog 10) 21)
+(check "a macro stays defined for what is compiled after it" (biscuit 4) 10)
+(check "and for RUST:EVAL" (rust:eval "ration!(20) + 2" :package :clrust-interop-test) 42)
+(check "RUST:MACROEXPAND-1 shows what a call writes, as Rust"
+       (multiple-value-list (rust:macroexpand-1 "ration!(3)" :package :clrust-interop-test))
+       '("3 * 2" t))
+(check "what was matched as an expression is one operand of what it is written into"
+       (writes "ration!(3 + 4)") "(3 + 4) * 2")
+(check "and is left bare where it stands alone"
+       (writes "echo!(let wet = ration!(1 + 1); f(wet, ration!(2 - 1)))")
+       (lines "let wet = ration!(1 + 1);" "f(wet, ration!(2 - 1))"))
+(check "RUST:MACROEXPAND-1 goes one step" (writes "double_ration!(5)") "ration!(5 + 1)")
+(check "RUST:MACROEXPAND goes on for as long as what is written is one call"
+       (multiple-value-list (rust:macroexpand "double_ration!(5)" :package :clrust-interop-test))
+       '("(5 + 1) * 2" t))
+(check "an item is shown as it would be written"
+       (writes "issue!(rum, 3);")
+       (lines "fn rum(crew: u32) -> u32 {" "    let whole = crew * 3;" "    whole + 1" "}"))
+(check "what is not a call of a macro is given back"
+       (multiple-value-list (rust:macroexpand-1 "3 + 4" :package :clrust-interop-test))
+       '("3 + 4" nil))
+(check "so is a call with something after it"
+       (multiple-value-list (rust:macroexpand-1 "ration!(3) + 4" :package :clrust-interop-test))
+       '("ration!(3) + 4" nil))
+(check "and a call of a macro that the compiler has of its own"
+       (multiple-value-list (rust:macroexpand "println!(\"{}\", 1)" :package :clrust-interop-test))
+       '("println!(\"{}\", 1)" nil))
+(check "a macro that Lisp defined gives the tree that it returned"
+       (multiple-value-list (rust:macroexpand-1 "square!(7)" :package :clrust-interop-test))
+       '((:binary :mul (:lit-int 7 nil) (:lit-int 7 nil)) t))
+(check "a call that no rule matches is refused, as the compiler refuses it"
+       (writes "ration!()") '(:refused "error: unexpected end of macro invocation"))
+
+;; what a macro wrote is shown as Rust is written, however it was spaced
+(check "shown: a declaration" (writes "echo!(let v:Vec<u8>=vec![1,2];)") "let v: Vec<u8> = vec![1, 2];")
+(check "shown: operators that stand before one thing, and between two"
+       (writes "echo!(if a<b&&!done{-x}else{*p+&y})")
+       (lines "if a < b && !done {" "    -x" "} else {" "    *p + &y" "}"))
+(check "shown: a chain of calls, a closure and a turbofish"
+       (writes "echo!(xs.iter().map(|x|x*2).collect::<Vec<_>>())")
+       "xs.iter().map(|x| x * 2).collect::<Vec<_>>()")
+(check "shown: the arms of a match"
+       (writes "echo!(match n{0=>\"none\",1..=9=>\"few\",_=>\"many\"})")
+       (lines "match n {" "    0 => \"none\"," "    1..=9 => \"few\"," "    _ => \"many\"" "}"))
+(check "shown: a struct and its impl"
+       (writes "echo!(struct P{x:i32,y:i32} impl P{fn new()->P{P{x:0,y:0}}})")
+       (lines "struct P {" "    x: i32," "    y: i32" "}"
+              "impl P {" "    fn new() -> P {" "        P { x: 0, y: 0 }" "    }" "}"))
+(check "shown: lifetimes and bounds"
+       (writes "echo!(fn f<'a,T:Clone+'a>(x:&'a mut T)->Option<&'a T>{None})")
+       (lines "fn f<'a, T: Clone + 'a>(x: &'a mut T) -> Option<&'a T> {" "    None" "}"))
+(check "shown: statements, one to a line"
+       (writes "echo!(let s=&v[1..];let(a,b)=(-1,!c);x+=1;)")
+       (lines "let s = &v[1..];" "let (a, b) = (-1, !c);" "x += 1;"))
+(check "shown: closures"
+       (writes "echo!(let f=move|a:i32,b|a+b;let g=||1;)")
+       (lines "let f = move |a: i32, b| a + b;" "let g = || 1;"))
+(check "shown: comparisons are not taken for type arguments"
+       (writes "echo!(LIMIT<n||n>FLOOR)") "LIMIT < n || n > FLOOR")
+(check "shown: an attribute and what it stands on"
+       (writes "echo!(#[derive(Debug)]pub struct W(pub u8);)")
+       (lines "#[derive(Debug)]" "pub struct W(pub u8);"))
+(check "shown: a block among what a call is given"
+       (writes "echo!(let crew=spawn(move||{haul(&rope);rope.len()});crew.join().unwrap();)")
+       (lines "let crew = spawn(move || {" "    haul(&rope);" "    rope.len()" "});" "crew.join().unwrap();"))
+
+(check "shown: a loop over a range"
+       (writes "echo!(for n in 1..=9{tally+=n;})") (lines "for n in 1..=9 {" "    tally += n;" "}"))
+(check "shown: ranges with an end missing"
+       (writes "echo!(let s=&v[1..];let t=&v[..n];let w=..=9;)")
+       (lines "let s = &v[1..];" "let t = &v[..n];" "let w = ..=9;"))
+(check "shown: one branch or the other"
+       (writes "echo!(if a>b{a}else{b})") (lines "if a > b {" "    a" "} else {" "    b" "}"))
+(check "shown: what is in braces stays on its line if it is short"
+       (writes "echo!(let l=Light{name:\"skerry\",flashes:3};)")
+       "let l = Light { name: \"skerry\", flashes: 3 };")
+(check "shown: and has a line for each part if it is long"
+       (writes "echo!(let l=Light{name:\"skerry\",flashes:3,period:15,sector:\"white over red\"};)")
+       (lines "let l = Light {" "    name: \"skerry\"," "    flashes: 3," "    period: 15,"
+              "    sector: \"white over red\"" "};"))
+(check "shown: the arms of a match that a statement ends with"
+       (writes "echo!(let grade=match n{0=>\"none\",_=>\"many\"};)")
+       (lines "let grade = match n {" "    0 => \"none\"," "    _ => \"many\"" "};"))
+
+(rust:rust "macro_rules! served { ($first:expr, $rest:expr) => { mess($first, $rest * 2) }; }
+            macro_rules! sounded { ($depth:literal) => { $depth.abs() }; }")
+(check "shown: what was matched as an expression is bare where it is all there is between two commas"
+       (writes "served!(1 + 2, 3 + 4)") "mess(1 + 2, (3 + 4) * 2)")
+(check "shown: a number with its sign was matched as one thing, and is written as one"
+       (writes "sounded!(-4)") "(-4).abs()")
+
+;; whatever the printer is given, what it writes reads back as the tokens
+;; that it was given: every Rust file of the tests is tried, and that is most
+;; of the Rust that there is to write here
+(defun reread ()
+  "Write out the tokens of each Rust file under tests/ and examples/, and read
+what was written. => (how many files . those that did not read back as the
+tokens they were)."
+  (let* ((tests (directory-namestring (or *load-truename* *default-pathname-defaults*)))
+         (files (remove-duplicates
+                 (append (directory (merge-pathnames "**/*.rs" tests))
+                         (directory (merge-pathnames "../examples/*.rs" tests)))
+                 :test #'equal))
+         (tried 0)
+         (wrong '()))
+    (dolist (file files (cons tried (nreverse wrong)))
+      (let* ((toks (ignore-errors (clrust::tokenize (clrust::read-file file))))
+             (again (and toks (ignore-errors (clrust::tokenize (clrust::tokens-code toks))))))
+        (when toks
+          (incf tried)
+          (unless (and again
+                       (= (length toks) (length again))
+                       (every (lambda (a b)
+                                (and (eq (clrust::tok-kind a) (clrust::tok-kind b))
+                                     (equalp (clrust::tok-val a) (clrust::tok-val b))))
+                              toks again))
+            (push (file-namestring file) wrong)))))))
+
+(defparameter *reread* (reread))
+(check "shown: every Rust file of the tests is written out" (> (car *reread*) 200))
+(check "shown: and each of them reads back as the tokens that it was" (cdr *reread*) '())
+
+;; how deep a macro may call itself is the crate's to say, and it stays said
+(rust:eval "#![recursion_limit = \"8\"]
+            macro_rules! fakes { () => { 0 }; ($coil:tt $($more:tt)*) => { 1 + fakes!($($more)*) }; }"
+           :package "SHALLOW")
+(check "a crate's #![recursion_limit] holds for what is compiled for it later: as deep as it says"
+       (rust:eval "fakes!(o o o o o o o)" :package "SHALLOW") 7)
+(check "and no deeper"
+       (handler-case (rust:eval "fakes!(o o o o o o o o)" :package "SHALLOW")
+         (rust:rust-compile-error (e)
+           (let ((text (princ-to-string e)))
+             (subseq text 0 (position #\Newline text)))))
+       "error: recursion limit reached while expanding `fakes!`")
+
+;; a trait that nothing is known of by its name: Rust knows none by it either,
+;; if it is one name that no `use` could have brought in and that is not in
+;; Rust's prelude, and then it is refused as rustc refuses it
+(check "a trait that Rust has none by the name of is said to be that, as rustc says it"
+       (compile-error "struct Lamp; fn carried(lamp: &dyn Portable) {}")
+       "error[E0405]: cannot find trait `Portable` in this scope")
+(check "one of Rust's prelude that is not known here is refused, but not as unknown to Rust"
+       (compile-error "struct Lamp; impl Unpin for Lamp {}")
+       "error: cannot find trait `Unpin` in this scope")
+(check "nor is one that a `use` brought in"
+       (compile-error "use std::hash::BuildHasher; fn trimmed<T: BuildHasher>(lamp: T) -> T { lamp }")
+       "error: cannot find trait `BuildHasher` in this scope")
+(check "nor one that a `use` of all that a module has may have brought in"
+       (compile-error "use std::ops::*; fn trimmed<T: RangeBounds<u8>>(lamp: T) -> T { lamp }")
+       "error: cannot find trait `RangeBounds` in this scope")
+(check "nor one that is named by its path"
+       (compile-error "fn carried(lamp: &dyn std::fmt::Binary) {}")
+       "error: cannot find trait `Binary` in this scope")
+(check "an impl that is refused for a reason of this compiler's own is all that is said"
+       (compile-errors "struct Lamp; impl Unpin for Lamp {} fn trimmed() -> u32 { no_such_wick }")
+       '("error: cannot find trait `Unpin` in this scope"))
+(check "and so is a trait that asks for one that is not known here"
+       (compile-errors "use std::hash::BuildHasher; trait Keyed: BuildHasher {}
+                        fn trimmed() -> u32 { no_such_wick }")
+       '("error: cannot find trait `BuildHasher` in this scope"))
+
+;; compile_error! in a statement of the prompt's: it is at the head of one
+;; that it leaves the prompt's names in doubt, as where an item stands
+(check "compile_error! at the head of a statement of the prompt's leaves the names there in doubt"
+       (compile-errors "compile_error!(\"the lights are out\"); fn watch() -> u32 { no_such_lamp }")
+       '("error: the lights are out"))
+(check "and further into a statement it leaves none in doubt"
+       (compile-errors "let lights: u32 = compile_error!(\"the lights are out\");
+                        fn watch() -> u32 { no_such_lamp }")
+       '("error: the lights are out" "error[E0425]: cannot find value `no_such_lamp` in this scope"))
+
+(check "the things in an array have commas between them"
+       (compile-error "fn pair() -> [u8; 2] { [1 2] }") "error: expected `,`, found `2`")
+
+;; the standard library's macros: those that there are not are said to be
+;; that, and not to be unknown, which to Rust they are not
+(check "a macro of the standard library that is not known here, said to be that"
+       (compile-error "fn berth() -> &'static str { env!(\"HOME\") }")
+       "error: the standard library's `env!` is not supported")
+(check "by the library's path too"
+       (compile-error "fn manifest() -> &'static str { ::core::include_str!(\"manifest.txt\") }")
+       "error: the standard library's `include_str!` is not supported")
+(check "and where no expression is read"
+       (compile-error "include!(\"stores.rs\");")
+       "error: the standard library's `include!` is not supported")
+(check "one that is known, where it is not read: in a pattern"
+       (compile-error "fn hailed(call: &str) -> bool { match call { concat!(\"a\", \"hoy\") => true, _ => false } }")
+       "error: `concat!` is not supported here: only where an expression is read")
+(check "or where an item is, by the library's path"
+       (compile-error "mod quay { std::println!(\"cast off\"); }")
+       "error: `println!` is not supported here: only where an expression is read")
+(check "the library's own are not the program's: `std::lisp!` is nobody's"
+       (compile-error "fn sum() -> i32 { std::lisp!(\"(+ 1 2)\") }")
+       "error[E0433]: cannot find `lisp` in `std`")
+
+;; a macro is called by its name: it is no item here, to be named by a path
+;; or brought in by a `use`, and that is said where Rust would have it be one
+(check "a macro that is called by a path through a module, which it has not"
+       (compile-error "mod locker { macro_rules! spare { () => { 1 }; } }
+fn drawn() -> i32 { locker::spare!() }")
+       "error: `locker::spare!` is not supported: a macro is called by its name, or as `crate::spare!` if it is exported")
+(check "and one of the standard library's, by a path through one of its modules"
+       (compile-error "fn berth(n: &u8) -> bool { std::ptr::addr_of!(*n).is_null() }")
+       "error: the standard library's `std::ptr::addr_of!` is not supported")
+(check "a `use` of a macro, which Rust would make an item of"
+       (compile-error "mod locker { macro_rules! spare { () => { 1 }; } pub(crate) use spare; }")
+       "error: `use` of the macro `spare` is not supported: a macro is called by its name, below the line that defines it")
+(check "a `use` of what is no macro is an import that names nothing, as it was"
+       (compile-error "mod locker { macro_rules! spare { () => { 1 }; } pub(crate) use spar; }")
+       "error[E0432]: unresolved import `spar`")
+
+;; the call around a place in a program, as the editor asks for it: nothing
+;; of the program has to be compiled first, and the macros that are known at
+;; that place are the ones that count
+(defparameter *loft* "macro_rules! ply { ($n:expr) => { $n * 2 }; }
+mod loft {
+    macro_rules! strand { ($n:expr) => { ply!($n + 1) }; }
+    pub fn rope() -> i32 { strand!(3) + ply!(strand!(4)) }
+    pub fn frayed() -> i32 { strand!() }
+    pub fn said() { println!(\"{}\", unknown_knot!(1)); }
+    pub fn spliced() -> i32 { crate::whipping!(9) }
+}
+#[macro_export]
+macro_rules! whipping { ($n:expr) => { $n - 1 }; }
+")
+
+(defun written-at (text &key all (within 0))
+  "What the editor is told of the macro call at TEXT in *LOFT*, or WITHIN
+characters into it: what the macro wrote and the text of the call, or what
+there is to say instead."
+  (let* ((place (search text *loft*))
+         (answer (clrust::emacs-macroexpand-at *loft* (+ place within) :all all
+                                               :package :clrust-interop-test)))
+    (if (and (eq (first answer) :ok) (third answer))
+        (list (second answer) (subseq *loft* (third answer) (fourth answer)))
+        (list (first answer)
+              (subseq (second answer) 0 (position #\Newline (second answer)))))))
+
+(check "the call at the cursor, in a module whose macros nobody has compiled"
+       (written-at "strand!(3)") '("ply!(3 + 1)" "strand!(3)"))
+(check "and all the way" (written-at "strand!(3)" :all t) '("(3 + 1) * 2" "strand!(3)"))
+(check "the cursor may be anywhere in the call" (written-at "strand!(3)" :within 9)
+       '("ply!(3 + 1)" "strand!(3)"))
+(check "of two calls it is the inner one that the cursor is in"
+       (written-at "strand!(4)") '("ply!(4 + 1)" "strand!(4)"))
+(check "or the outer one, on its name"
+       (written-at "ply!(strand!(4))") '("strand!(4) * 2" "ply!(strand!(4))"))
+(check "a call in a macro's definition is shown as it is first written"
+       (written-at "ply!($n + 1)") '("(3 + 1) * 2" "ply!($n + 1)"))
+(check "a call by the crate's path is all of it, from `crate` on"
+       (written-at "crate::whipping!(9)") '("9 - 1" "crate::whipping!(9)"))
+(check "a call that its macro has no rule for" (written-at "strand!()")
+       '(:error "error: unexpected end of macro invocation"))
+(check "a call of a macro that there is not" (written-at "unknown_knot!(1)")
+       '(:error "error: cannot find macro `unknown_knot` in this scope"))
+(check "a call of a macro that the compiler has of its own" (written-at "println!")
+       '(:ok "`println!` is the compiler's own macro: it writes no Rust to show"))
+(check "and a place where no macro is called" (written-at "pub fn rope")
+       '(:ok "no macro is called here"))
 
 ;;; ------------------------------------------------------------------
 ;;; Redefinition
@@ -2482,6 +2781,472 @@ mod south { pub struct Gate; impl crate::Swing for Gate { fn creak(&self) -> u32
               (rust:load (scratch "tarn.rs") :package "TARN")
               (funcall (find-symbol "SOUNDED" "TARN")))
        10)
+
+;; compile_error! among the items of a program that is in a file: of a name
+;; that nothing is found for beside it nothing is said, and in a module of its
+;; own what a name means is known
+(check "in a file, compile_error! among the items leaves the names beside it in doubt, and no others"
+       (let ((said (load-error (write-text "lee.rs"
+                                           "compile_error!(\"no charts aboard\");"
+                                           "pub fn course() -> u32 { bearing + 5 }"
+                                           "pub mod plot { pub fn fix() -> u32 { sextant } }")
+                               "LEE")))
+         (loop for line in (uiop:split-string said :separator '(#\Newline))
+               when (uiop:string-prefix-p "error" line)
+                 collect line))
+       '("error: no charts aboard"
+         "error[E0425]: cannot find value `sextant` in this scope"))
+(check "and what was left in doubt then is in no doubt the next time that something is compiled"
+       (headlines (load-error (write-text "weather.rs"
+                                          "pub fn course() -> u32 { bearing + no_such_log!() }")
+                              "WEATHER"))
+       '("error[E0425]: cannot find value `bearing` in this scope"
+         "error: cannot find macro `no_such_log` in this scope"))
+
+;; what a macro of another file wrote has its place in that file, and what is
+;; wrong with what was made of it is said of the file that it was written into
+(write-text "chandlery.rs"
+            "macro_rules! shackled {" "    () => {" "        no_such_shackle + 1" "    };" "}")
+(check "what is wrong with what a macro of another file wrote is said where the macro is called"
+       (let ((said (load-error (write-text "berth.rs"
+                                           "#[macro_use]" "mod chandlery;" ""
+                                           "pub fn fitted() -> u32 {" "    let spare = 2;"
+                                           "    spare + shackled!()" "}")
+                               "BERTH")))
+         (list (headlines said)
+               (and (search (format nil "--> ~A:6:13~%" (namestring (scratch "berth.rs"))) said) t)
+               (and (search (format nil " 6 |     spare + shackled!()~%") said) t)
+               ;; (which is the call: there is no more to say of that)
+               (search "in this macro invocation" said)))
+       '(("error[E0425]: cannot find value `no_such_shackle` in this scope") t t nil))
+
+;; what is wrong with what such a macro wrote as it stands is said of the
+;; macro's own file: and the call that it was written for is shown, with the
+;; file that the call is in
+(write-text "ropewalk.rs"
+            "macro_rules! whipped {" "    () => {" "        4 + $twine" "    };" "}")
+(check "the call of a macro of another file is shown, with the file that the call is in"
+       (let ((said (load-error (write-text "splicing.rs"
+                                           "#[macro_use]" "mod ropewalk;" ""
+                                           "pub fn served() -> u32 {" "    whipped!()" "}")
+                               "SPLICING")))
+         (list (headlines said)
+               (and (search (format nil "--> ~A:3:13~%" (namestring (scratch "ropewalk.rs"))) said) t)
+               (and (search (format nil " 5 |     whipped!()~%   |     - in this macro invocation, in ~A"
+                                    (namestring (scratch "splicing.rs")))
+                            said)
+                    t)))
+       '(("error: cannot find macro parameter `$twine` in this scope") t t))
+
+;; types that do not fit, in what a macro wrote: clrust says that in words of
+;; its own, and says it for each call of the macro, as it says the rest
+(check "what is wrong with the types of what a macro wrote is said for each call of the macro"
+       (compile-errors "macro_rules! misrated { () => { { let rate: u32 = \"able\"; rate } }; }
+                        fn fore() -> u32 { misrated!() }
+                        fn aft() -> u32 { misrated!() }")
+       '("error: mismatched types: expected `u32`, found `&str`"
+         "error: mismatched types: expected `u32`, found `&str`"))
+
+;; the name of a macro and its `!` with no brackets after them, in the
+;; program's own text: of which clrust says the first, wherever it stands
+(check "a macro's name and `!` are to be followed by brackets, wherever a call can stand"
+       (flet ((said (text)
+                (compile-error (format nil "macro_rules! hove { ($n:expr) => { $n }; } ~A" text))))
+         (list (said "fn short() { hove! 3; }")
+               (said "fn stay() { let cable: hove! u8 = 4; }")
+               (said "fn peak() { let hove! anchor = 5; }")
+               (said "fn apeak() -> u8 { crate::hove! 6 }")
+               (said "fn aweigh() -> u8 { (hove!) }")
+               (said "hove! 7;")
+               (said "struct Capstan; impl Capstan { hove! 8; }")
+               (said "trait Windlass { hove! 9; }")))
+       '("error: expected one of `(`, `[`, or `{`, found `3`"
+         "error: expected one of `(`, `[`, or `{`, found `u8`"
+         "error: expected one of `(`, `[`, or `{`, found `anchor`"
+         "error: expected one of `(`, `[`, or `{`, found `6`"
+         "error: expected one of `(`, `[`, or `{`, found `)`"
+         "error: expected one of `(`, `[`, or `{`, found `7`"
+         "error: expected one of `(`, `[`, or `{`, found `8`"
+         "error: expected one of `(`, `[`, or `{`, found `9`"))
+;; (the same among the items of a file, which the prompt would read as a
+;; statement: at the root of it, by a path, and in a module)
+(check "and where an item can stand in a file"
+       (flet ((said (name &rest lines)
+                (let ((said (load-error (apply #'write-text name
+                                               "macro_rules! hove { () => { fn hove_short() {} }; }"
+                                               lines)
+                                        "HOVE-IN-A-FILE")))
+                  (and (stringp said)
+                       (list (first (headlines said))
+                             (let ((arrow (search ".rs:" said)))
+                               (subseq said (+ arrow 4) (position #\Newline said :start arrow))))))))
+         (list (said "hove-root.rs" "hove! 7" "fn kedge() {}")
+               (said "hove-path.rs" "crate::hove! 7" "fn kedge() {}")
+               (said "hove-module.rs" "mod deck {" "    hove! 7" "}")))
+       '(("error: expected one of `(`, `[`, or `{`, found `7`" "2:7")
+         ("error: expected one of `(`, `[`, or `{`, found `7`" "2:14")
+         ("error: expected one of `(`, `[`, or `{`, found `7`" "3:11")))
+(check "nor are types to follow a macro's name: of two lots of them, the first is pointed at"
+       (let ((said (handler-case
+                       (progn (rust:eval "macro_rules! hove { ($n:expr) => { $n }; } fn two() -> u8 { fleet::<u8>::hove::<u16>!(5) }"
+                                         :package :clrust-interop-test)
+                              :compiled)
+                     (rust:rust-compile-error (e) (princ-to-string e)))))
+         (list (headlines said) (and (search (format nil "--> 1:68~%") said) t)))
+       '(("error: generic arguments in macro path") t))
+;; a keyword where a pattern is to stand: a word, so rustc says that it is
+;; not one that will do for a name; of anything else, that it is no pattern
+(check "a keyword where a pattern is to stand is no name, and a mark there is no pattern"
+       (list (compile-error "fn capstan() { let fn = 1; }")
+             (compile-error "fn capstan(match: u8) {}")
+             (compile-error "fn capstan() -> u8 { match 1 { as => 0, _ => 1 } }")
+             (compile-error "fn capstan() { let (pawl, while) = (1, 2); }")
+             (compile-error "fn capstan() { if let Some(fn) = Some(1) {} }")
+             (compile-error "fn capstan() { for fn in 0..2 {} }")
+             (compile-error "fn capstan() { let bar = |fn| 1; }")
+             (compile-error "macro_rules! shipped { () => { let fn = 1; }; } fn capstan() { shipped!(); }")
+             (compile-error "fn capstan() { let + = 1; }")
+             ;; (nor is what follows a `-` that is no number)
+             (compile-error "fn capstan() { let -fn = 1; }"))
+       '("error: expected identifier, found keyword `fn`"
+         "error: expected identifier, found keyword `match`"
+         "error: expected identifier, found keyword `as`"
+         "error: expected identifier, found keyword `while`"
+         "error: expected identifier, found keyword `fn`"
+         "error: expected identifier, found keyword `fn`"
+         "error: expected identifier, found keyword `fn`"
+         "error: expected identifier, found keyword `fn`"
+         "error: expected pattern, found `+`"
+         "error: expected pattern, found keyword `fn`"))
+
+;; what one macro matched as a token tree and wrote for another is pointed at
+;; where it came from, the first time that it is written (see
+;; tests/refuse/handed_on_wrongly.rs): and a text that is compiled again is
+;; read as it was the first time, though it be the same string
+(check "a token that a macro handed on is found where it was, however often its text is compiled"
+       (let ((text (format nil "macro_rules! landed { ($fare:ident) => { 0 }; }~@
+                                macro_rules! ferried { ($load:tt) => { landed!($load) }; }~@
+                                fn crossing() -> u8 { ferried!(7) }")))
+         (flet ((place ()
+                  (handler-case (progn (rust:eval text :package :clrust-interop-test) :compiled)
+                    (rust:rust-compile-error (e)
+                      (let* ((said (princ-to-string e))
+                             (arrow (search "--> " said)))
+                        (list (first (headlines said))
+                              (subseq said arrow (position #\Newline said :start arrow))))))))
+           (list (place) (place) (place))))
+       '(("error: no rules expected `7`" "--> 3:32")
+         ("error: no rules expected `7`" "--> 3:32")
+         ("error: no rules expected `7`" "--> 3:32")))
+;; (and the second time that it is written, it is where the `$name` is that
+;; it is written for: see tests/refuse/handed_on_twice.rs. That is where its
+;; type is wrong, too, which clrust says in words of its own.)
+(check "a token that a macro handed on is where the second macro wrote it, for its type as well"
+       (let ((said (handler-case
+                       (progn (rust:eval (format nil "macro_rules! tared { ($pan:tt) => { { let grains: u8 = $pan; grains } }; }~@
+                                                      macro_rules! trimmed_off { ($pan:tt) => { tared!($pan) }; }~@
+                                                      fn assay() -> u8 { trimmed_off!(\"brass\") }")
+                                         :package :clrust-interop-test)
+                              :compiled)
+                     (rust:rust-compile-error (e) (princ-to-string e)))))
+         (list (headlines said)
+               (and (search (format nil "--> 1:56~%") said) t)
+               ;; (it is the program's token, and no macro's: no call is said)
+               (search "in this macro invocation" said)))
+       '(("error: mismatched types: expected `u8`, found `&str`") t nil))
+;; (`macro_rules` is a word like another where no `!` follows it: a name,
+;; which where an item was to begin can only be the path of a macro)
+(check "the word `macro_rules` alone defines nothing"
+       (list (compile-error "struct Capstan; impl Capstan { macro_rules }")
+             (compile-error "trait Windlass { macro_rules; }"))
+       '("error: expected one of `!` or `::`, found `}`"
+         "error: expected one of `!` or `::`, found `;`"))
+;; A repetition with no separator, of what may be nothing, can be gone round
+;; without end and no token taken. rustc refuses the plainest of those where
+;; the macro is defined, and never comes back from a call of the rest: here
+;; such a call is refused, whatever other rules the macro has.
+(check "a call that would go round a repetition of nothing without end is refused"
+       (list (compile-error "macro_rules! sifted { ($($() ; +)* $grain:tt) => { 1 }; } fn riddle() -> u8 { sifted!(chaff) }")
+             (compile-error "macro_rules! sifted { ($($() ; +)+ $grain:tt) => { 1 }; ($grain:tt) => { 2 }; } fn riddle() -> u8 { sifted!(chaff) }")
+             ;; (one that takes a token each time round is no such thing)
+             (handler-case
+                 (progn (rust:eval "macro_rules! sieved { ($($($grain:ident)? ;)* $last:literal) => { 3 }; } fn screen() -> u8 { sieved!(; husk ; ; 7) }"
+                                   :package :clrust-interop-test)
+                        (funcall (intern "SCREEN" :clrust-interop-test)))
+               (rust:rust-compile-error (e) (princ-to-string e))))
+       '("error: a repetition in the pattern of `sifted` matches nothing, without end"
+         "error: a repetition in the pattern of `sifted` matches nothing, without end"
+         3))
+;; A name where an item was to begin, in a file's own text: rustc's words for
+;; it and rustc's place, as in tests/refuse/no_item_begins.rs, where macros
+;; write the like. With `<`, `(` or `{` after the name it is an item whose
+;; first word was left out; otherwise the path of a macro, to be called.
+(check "a name that begins no item, in a file: the word that was left out, or what a macro's path wants"
+       (let ((files 0))
+         (flet ((said (&rest lines)
+                  (let ((said (load-error (apply #'write-text (format nil "binnacle-~D.rs" (incf files))
+                                                 "fn lubber() {}" lines)
+                                          "BINNACLE")))
+                    (and (stringp said)
+                         (list (headlines said)
+                               (let ((arrow (search ".rs:" said)))
+                                 (subseq said (+ arrow 4) (position #\Newline said :start arrow))))))))
+           (list (said "gauge<u8> needle;")
+                 (said "gauge::<u8> needle;")
+                 (said "pub gauge();")
+                 (said "pub(crate) gauge() {}")
+                 (said "const gauge(&self) {}")
+                 (said "gauge { dial: u8 }")
+                 (said "gauge { Dial, Needle }")
+                 (said "macro_rules pawl { () => {}; }")
+                 (said "self() {}")
+                 (said "struct Deck; impl Deck { pub gauge(&self) {} }")
+                 (said "trait Deck { gauge(&self) -> u8; }")
+                 (said "struct Deck; impl Deck { ::gauge needle; }")
+                 ;; (a keyword is a word, after `macro_rules`: and no name, in a path)
+                 (said "macro_rules fn { () => {}; }")
+                 (said "gauge::fn needle;")
+                 ;; (after a bare `pub`, a name that is not such an item is none:
+                 ;; nor is anything else, in an `impl` or in a trait as well)
+                 (said "pub gauge needle;")
+                 (said "struct Deck; impl Deck { pub gauge needle; }")
+                 (said "trait Deck { pub gauge needle; }")
+                 (said "struct Deck; impl Deck { pub 7 }")
+                 (said "trait Deck { pub 7 }")
+                 (said "trait Deck { pub gauge(&self); }")
+                 ;; (`macro_rules` and a word lack a `!`, whatever stands before
+                 ;; them: but the word `macro_rules` alone is a name like any other)
+                 (said "pub macro_rules pawl { () => {}; }")
+                 (said "struct Deck; impl Deck { pub macro_rules pawl { () => {}; } }")
+                 (said "pub macro_rules;")
+                 ;; (where statements are, a `pub` is in front of an item or
+                 ;; of none: and then rustc reads on, for an expression)
+                 (said "fn work() { pub let lehr = 1; }")
+                 (said "fn work() { pub }")
+                 (said "fn work() { pub gauge needle; }")
+                 ;; (and there too `macro_rules` and a word lack a `!`)
+                 (said "fn work() { macro_rules pawl { () => {}; } }")
+                 (said "fn work() { pub macro_rules pawl { () => {}; } }")
+                 ;; (what a macro matched as more than a token is the last
+                 ;; thing it wrote where its `$name` stands, if it wrote no more)
+                 (said "macro_rules! unless { ($c:expr) => { if $c }; } fn firing() { unless!(true) }")
+                 ;; (the `>` that ends the types is looked for no further
+                 ;; than the bracket that all this is in)
+                 (said "mod deck { gauge<u8 } fn after<T>() {}"))))
+       '((("error: missing `fn` or `struct` for function or struct definition") "2:1")
+         (("error: expected identifier, found `<`") "2:8")
+         (("error: missing `struct` for struct definition") "2:1")
+         (("error: missing `fn` for function definition") "2:12")
+         (("error: missing `fn` for method definition") "2:7")
+         (("error: missing `struct` for struct definition") "2:1")
+         (("error: missing `enum` for enum definition") "2:1")
+         (("error: expected `!` after `macro_rules`") "2:1")
+         (("error: expected identifier, found keyword `self`") "2:1")
+         (("error: missing `fn` for method definition") "2:26")
+         (("error: missing `fn` for method definition") "2:14")
+         (("error: expected one of `!` or `::`, found `needle`") "2:34")
+         (("error: expected `!` after `macro_rules`") "2:1")
+         (("error: expected identifier, found keyword `fn`") "2:8")
+         (("error: visibility `pub` is not followed by an item") "2:1")
+         (("error: visibility `pub` is not followed by an item") "2:26")
+         (("error: visibility `pub` is not followed by an item") "2:14")
+         (("error: visibility `pub` is not followed by an item") "2:26")
+         (("error: visibility `pub` is not followed by an item") "2:14")
+         (("error: missing `struct` for struct definition") "2:14")
+         (("error: expected `!` after `macro_rules`") "2:5")
+         (("error: expected `!` after `macro_rules`") "2:30")
+         (("error: visibility `pub` is not followed by an item") "2:1")
+         (("error: visibility `pub` is not followed by an item"
+           "error: expected expression, found `let` statement")
+          "2:13")
+         (("error: visibility `pub` is not followed by an item"
+           "error: expected expression, found `}`")
+          "2:13")
+         ;; (of what comes after the name rustc lists all that could have)
+         (("error: visibility `pub` is not followed by an item"
+           "error: expected `;`, found `needle`")
+          "2:13")
+         (("error: expected `!` after `macro_rules`") "2:13")
+         (("error: expected `!` after `macro_rules`") "2:17")
+         (("error: expected `{`, found end of macro expansion") "2:41")
+         (("error: missing `fn` or `struct` for function or struct definition") "2:12")))
+;; (A word that Rust keeps for itself is no such name, even where `(` follows
+;; it: it is refused as a name. What stands after `unsafe` or before `fn` is
+;; not looked at in this way, and only a function is taken for one that is
+;; `const`: of those clrust says what it says of anything that begins no
+;; item. And a bracket among the types that nothing closes is said first.)
+;; (`union` and a name are a union, which there is none of here: that is
+;; said in clrust's own words, and not of the name. Anywhere else `union` is
+;; a name like any other.)
+(check "a union is refused as one, and `union` is a name where it is not followed by one"
+       (list (compile-error "mod deck { union Tally { whole: u32, parts: [u8; 4] } }")
+             (compile-error "mod deck { pub(crate) union Tally { whole: u32 } }")
+             (compile-error "fn work() { union Tally { whole: u32 } }")
+             (rust:eval "fn union(port: u8, starboard: u8) -> u8 { port | starboard }
+                         fn joined() -> u8 { let union = union(5, 2); union + 1 }
+                         joined()"
+                        :package :clrust-interop-test))
+       '("error: unions are not supported: a value here is of the type that it was made with"
+         "error: unions are not supported: a value here is of the type that it was made with"
+         "error: unions are not supported: a value here is of the type that it was made with"
+         8))
+(check "what is not a name of the program's own is not taken for an item whose first word was left out"
+       (list (compile-error "mod deck { const abstract() {} }")
+             (compile-error "mod deck { unsafe gauge() {} }")
+             (compile-error "mod deck { async fn drift() {} }")
+             (compile-error "mod deck { const gauge {} }")
+             (compile-error "mod deck { gauge<("))
+       '("error: expected identifier, found reserved keyword `abstract`"
+         "error: expected an item (fn, struct, enum, impl, ...), found keyword `unsafe`"
+         "error: expected an item (fn, struct, enum, impl, ...), found keyword `async`"
+         "error: expected `:`, found `{`"
+         "error: this file contains an unclosed delimiter"))
+;; (A call that is all there, by a path that leads to no macro here, is
+;; refused in clrust's own words, as it is in an expression: and what
+;; follows it is read. What a macro is given as an item is read twice, and
+;; it is said once.)
+(check "a macro called by a longer path where an item was to begin is refused, and the reading goes on"
+       (list (compile-errors "mod hold { deck::heave!(); fn kedge() {} fleet::deck::heave! { 7 } fn warp() -> u8 { no_such_warp } }")
+             (compile-errors "struct Deck; impl Deck { deck::heave!(); fn kedge(&self) -> u8 { no_such_kedge } }")
+             (compile-errors "trait Deck { std::ptr::addr_of![7]; fn kedge(&self); deck::heave!(); }")
+             (compile-errors "macro_rules! stowed { ($i:item) => { $i }; } mod hold { stowed!(deck::heave!();); }")
+             ;; (and not at all, if the rule that tried it as an item is not
+             ;; the one that the call matches)
+             (handler-case
+                 (progn (rust:eval "macro_rules! lashed { ($i:item nope) => { 1 }; ($($t:tt)*) => { 2 }; } fn hold() -> u8 { lashed!(deck::heave!(); other) }"
+                                   :package :clrust-interop-test)
+                        (funcall (intern "HOLD" :clrust-interop-test)))
+               (rust:rust-compile-error (e) (princ-to-string e))))
+       '(("error: `deck::heave!` is not supported: a macro is called by its name, or as `crate::heave!` if it is exported"
+          "error: `fleet::deck::heave!` is not supported: a macro is called by its name, or as `crate::heave!` if it is exported"
+          "error[E0425]: cannot find value `no_such_warp` in this scope")
+         ("error: `deck::heave!` is not supported: a macro is called by its name, or as `crate::heave!` if it is exported"
+          "error[E0425]: cannot find value `no_such_kedge` in this scope")
+         ("error: the standard library's `std::ptr::addr_of!` is not supported"
+          "error: `deck::heave!` is not supported: a macro is called by its name, or as `crate::heave!` if it is exported")
+         ("error: `deck::heave!` is not supported: a macro is called by its name, or as `crate::heave!` if it is exported")
+         2))
+;; (What rustc says of a `pub` in front of a macro it says as it reads, and
+;; goes on: so that is said with whatever the reading stops at after it. A
+;; `pub` on what a trait holds is found later, by a reader that got to the
+;; end: what the reading stops at is said without it, and so is a call that
+;; fits no rule of its macro.)
+(check "what is said of a `pub` on a macro is said with what stops the reading after it"
+       (list (compile-errors "fn work() { pub gauge! needle; }")
+             (compile-errors "struct Deck; impl Deck { pub macro_rules! heave { () => {}; } }")
+             (compile-errors "trait Deck { pub(crate) macro_rules! heave { () => {}; } }")
+             (compile-errors "macro_rules! paid { () => {}; } mod hold { pub paid!(); gauge needle; }")
+             (compile-errors "struct Deck; impl Deck { pub deck::heave!(); }")
+             (compile-errors "trait Deck { pub fn heave(&self); } mod hold { gauge needle; }")
+             (compile-errors "macro_rules! paid { () => {}; } trait Deck { pub fn heave(&self); } fn kedge() { paid!(7) }"))
+       '(("error: visibility `pub` is not followed by an item"
+          "error: expected one of `(`, `[`, or `{`, found `needle`")
+         ("error: can't qualify macro_rules invocation with `pub`"
+          "error: macro definition is not supported in `trait`s or `impl`s")
+         ("error: can't qualify macro_rules invocation with `pub(crate)`"
+          "error: macro definition is not supported in `trait`s or `impl`s")
+         ("error: can't qualify macro invocation with `pub`"
+          "error: expected one of `!` or `::`, found `needle`")
+         ("error: can't qualify macro invocation with `pub`"
+          "error: `deck::heave!` is not supported: a macro is called by its name, or as `crate::heave!` if it is exported")
+         ("error: expected one of `!` or `::`, found `needle`")
+         ("error: no rules expected `7`")))
+;; (Attributes in front of a `vis` that matched nothing are an item's, as
+;; they are in front of any `vis`: what comes after is said to be no item.)
+(check "attributes and a `vis` that matched nothing are in front of an item, where statements are"
+       (list (rust:eval "macro_rules! noted { ($(#[$note:meta])* $reach:vis, $($pane:tt)*) => { $(#[$note])* $reach $($pane)* }; }
+                         fn tallied() -> u8 { noted!(#[derive(Clone, Copy)], struct Notch(u8);); let cut = Notch(3); let again = cut; cut.0 + again.0 }
+                         tallied()"
+                        :package :clrust-interop-test)
+             (compile-error "macro_rules! noted { ($(#[$note:meta])* $reach:vis, $($pane:tt)*) => { $(#[$note])* $reach $($pane)* }; }
+                             fn tallied() { noted!(#[allow(unused)], 7;); }"))
+       '(6 "error: expected an item (fn, struct, enum, impl, ...), found `7`"))
+;; rustc reads the path that a statement begins with as it reads a name
+;; there, so a `!` after it calls a macro: and one that has no brackets
+;; after it is a call cut short. Anywhere else in an expression such a path
+;; is whole and calls nothing: after a `=` or an operator, in what another
+;; macro wrote as an expression, and after what says who may name an item,
+;; though it be nothing, for there rustc reads on for an expression. (Of the
+;; `!` rustc then lists what could have come next, and clrust names one of
+;; them.) A name is the name of a macro there all the same.
+(check "a path that a macro matched names a macro where a statement begins, and nowhere else"
+       (let ((files 0))
+         (flet ((said (&rest lines)
+                  (let ((said (load-error (apply #'write-text (format nil "halyard-~D.rs" (incf files))
+                                                 "fn lubber() {}" lines)
+                                          "HALYARD")))
+                    (and (stringp said)
+                         (list (headlines said)
+                               (let ((arrow (search ".rs:" said)))
+                                 (subseq said (+ arrow 4) (position #\Newline said :start arrow))))))))
+           (list
+            (said "macro_rules! bent { ($n:expr) => { $n * 2 }; } macro_rules! rove { ($by:path, $n:expr) => { { let got = $by!($n); got } }; } fn work() -> u8 { rove!(bent, 4) }")
+            (said "macro_rules! bent { ($n:expr) => { $n * 2 }; } macro_rules! rove { ($by:path, $n:expr) => { { - $by!($n) } }; } fn work() -> i8 { rove!(bent, 4) }")
+            (said "macro_rules! bent { ($n:expr) => { $n * 2 }; } macro_rules! rove { ($by:path, $n:expr) => { { $by!($n) + $by!($n) } }; } fn work() -> u8 { rove!(bent, 4) }")
+            (said "macro_rules! bent { ($n:expr) => { $n * 2 }; } macro_rules! rove { ($by:path, $n:expr) => { 1 + $by!($n) }; } fn work() -> u8 { rove!(bent, 4) }")
+            (said "macro_rules! bent { ($n:expr) => { $n * 2 }; } macro_rules! inner { ($by:path, $n:expr) => { $by!($n) }; } macro_rules! rove { ($by:path, $n:expr) => { inner!($by, $n) + 1; }; } fn work() { rove!(bent, 4); }")
+            (said "macro_rules! bent { ($n:expr) => { $n * 2 }; } macro_rules! rove { ($reach:vis, $by:path, $n:expr) => { { $reach $by!($n) + 1 } }; } fn work() -> u8 { rove!(, bent, 4) }")
+            (said "macro_rules! bent { ($n:expr) => { $n * 2 }; } macro_rules! rove { ($reach:vis, $by:path, $n:expr) => { { $reach $by!($n); 1 } }; } fn work() -> u8 { rove!(, bent, 4) }")
+            (said "macro_rules! bent { ($($t:tt)*) => { $($t)* }; } macro_rules! rove { ($by:path) => { pub $by!(let lee = 1;); }; } fn work() { rove!(bent); }")
+            (said "macro_rules! bent { ($n:expr) => { $n * 2 }; } macro_rules! rove { ($by:path, $n:expr) => { { $by! $n } }; } fn work() -> u8 { rove!(bent, 4) }")
+            (said "macro_rules! bent { ($n:expr) => { $n * 2 }; } macro_rules! rove { ($by:path, $n:expr) => { { $by! } }; } fn work() -> u8 { rove!(bent, 4) }")
+            (rust:eval "macro_rules! bent { ($n:expr) => { $n * 2 }; } macro_rules! rove { ($reach:vis, $by:ident, $n:expr) => { { $reach $by!($n) + 1 } }; } fn work() -> u8 { rove!(, bent, 4) } work()"
+                       :package :clrust-interop-test))))
+       '((("error: expected `;`, found `!`") "2:108")
+         (("error: expected `;`, found `!`") "2:100")
+         (("error: expected `;`, found `!`") "2:109")
+         (("error: macro expansion ignores `!` and any tokens following") "2:100")
+         (("error: macro expansion ignores `!` and any tokens following") "2:97")
+         (("error: expected `;`, found `!`") "2:117")
+         (("error: expected `;`, found `!`") "2:117")
+         (("error: visibility `pub` is not followed by an item" "error: expected `;`, found `!`") "2:86")
+         (("error: expected one of `(`, `[`, or `{`, found `expr` metavariable") "2:100")
+         (("error: expected one of `(`, `[`, or `{`, found `}`") "2:100")
+         9))
+;; A token that a macro of another file wrote a second time is where that
+;; macro's `$name` is, in the other file: what cannot be read there is said of
+;; that file. But what is found later, of a name or of a type, is said of the
+;; file that the function is in (rustc says that of the other file too), and
+;; so it is said where the token was written.
+(write-text "slipway.rs"
+            "macro_rules! tolled { ($fare:tt) => { { let toll: u8 = $fare; toll } }; }"
+            "macro_rules! carried_over { ($fare:tt) => { tolled!($fare) }; }")
+(check "a token handed on twice by the macros of another file: what cannot be read is said of that file"
+       (let ((said (load-error (write-text "ferry.rs"
+                                           "#[macro_use]" "mod slipway;" ""
+                                           "pub fn crossing() -> u8 {" "    carried_over!(fn)" "}")
+                               "FERRY")))
+         (list (headlines said)
+               (and (search (format nil "--> ~A:1:56~%" (namestring (scratch "slipway.rs"))) said) t)))
+       '(("error: expected expression, found keyword `fn`") t))
+(check "... and a name that nothing is known by is said where it was written"
+       (let ((said (load-error (write-text "ferry.rs"
+                                           "#[macro_use]" "mod slipway;" ""
+                                           "pub fn crossing() -> u8 {" "    carried_over!(no_such_fare)" "}")
+                               "FERRY")))
+         (list (headlines said)
+               (and (search (format nil "--> ~A:5:19~%" (namestring (scratch "ferry.rs"))) said) t)))
+       '(("error[E0425]: cannot find value `no_such_fare` in this scope") t))
+(check "and a macro is defined where an item or a statement can stand, and nowhere else"
+       (list (compile-error "struct Capstan; impl Capstan { macro_rules! pawl { () => { 1 }; } }")
+             (compile-error "trait Windlass { macro_rules! pawl { () => { 1 }; } }")
+             (compile-error "fn bitts() { let turns: macro_rules! pawl { () => { u8 }; } = 1; }")
+             (compile-error "fn bitts() { let macro_rules! pawl { () => { _ }; } = 1; }")
+             (compile-error "fn bitts() { let turns = macro_rules! pawl { () => { 1 }; }; }"))
+       '("error: macro definition is not supported in `trait`s or `impl`s"
+         "error: macro definition is not supported in `trait`s or `impl`s"
+         "error: expected one of `(`, `[`, or `{`, found `pawl`"
+         "error: expected one of `(`, `[`, or `{`, found `pawl`"
+         "error: expected one of `(`, `[`, or `{`, found `pawl`"))
+
+;; a `$name` that no pattern has, after a statement that is not ended: here
+;; rustc says what could have come there, and so does clrust, in fewer words
+(check "after a statement that a macro wrote, a `$name` that no pattern has is said not to end it"
+       (list (compile-error "macro_rules! tallied { () => { let knots = 4; knots $fathoms }; }
+                             fn logged() { tallied!(); }")
+             (compile-error "macro_rules! sounded_out { () => { 4 $fathoms }; }
+                             fn cast() { sounded_out!(); }"))
+       '("error: expected `;`, found `$`" "error: expected `;`, found `$`"))
 
 (check "what is not read from a file has no files beside it"
        (compile-error "mod adrift; fn afloat() -> bool { true }")

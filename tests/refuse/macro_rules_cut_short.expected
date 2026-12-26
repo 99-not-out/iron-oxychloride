@@ -1,0 +1,21 @@
+E---- 8:5 invalid macro matcher; matchers must be contained in balanced delimiters
+E---- 8:16 macro rhs must be delimited
+E---- 16:6 invalid fragment specifier `lead`
+E---- 19:5 invalid macro matcher; matchers must be contained in balanced delimiters
+E---- 29:5 invalid macro matcher; matchers must be contained in balanced delimiters
+E---- 39:6 invalid fragment specifier `can`
+E---- 39:17 expected `=>`, found `[`
+E---- 49:17 `$mark:expr` is followed by `$lamp:expr`, which is not allowed for `expr` fragments
+E---- 49:29 expected `=>`, found `lit`
+E---- 58:15 duplicate matcher binding
+E---- 61:27 expected `=>`, found `->`
+E---- 67:26 expected `=>`, found end of macro arguments
+E---- 71:29 macro definition ended unexpectedly
+E---- 77:16 duplicate matcher binding
+E---- 77:30 macro rhs must be delimited
+E---- 82:6 invalid fragment specifier `wick`
+E---- 85:5 expected `;`, found `(`
+E---- 95:30 expected `=>`, found end of macro arguments
+E---- 100:20 macro definition ended unexpectedly
+E---- 107:7 invalid macro matcher; matchers must be contained in balanced delimiters
+E---- 107:8 expected `=>`, found end of macro arguments

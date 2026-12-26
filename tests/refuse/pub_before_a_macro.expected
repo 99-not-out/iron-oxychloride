@@ -1,0 +1,66 @@
+E---- 15:34 can't qualify macro invocation with `pub`
+E---- 15:34 can't qualify macro_rules invocation with `pub`
+E---- 15:34 visibility `pub` is not followed by an item
+E0425 24:29 cannot find value `no_such_slip` in this scope
+E---- 31:5 can't qualify macro invocation with `pub`
+E0425 31:33 cannot find value `no_such_quoin` in this scope
+E---- 32:5 can't qualify macro invocation with `pub`
+E0425 32:40 cannot find value `no_such_chase` in this scope
+E---- 33:5 can't qualify macro invocation with `pub`
+E0425 33:54 cannot find value `no_such_furniture` in this scope
+E---- 34:5 can't qualify macro invocation with `pub`
+E0425 34:39 cannot find value `no_such_sidestick` in this scope
+E---- 35:13 can't qualify macro invocation with `pub`
+E0425 35:46 cannot find value `no_such_footstick` in this scope
+E---- 36:13 can't qualify macro invocation with `pub`
+E0425 36:50 cannot find value `no_such_reglet` in this scope
+E---- 38:5 can't qualify macro_rules invocation with `pub`
+E0425 38:38 cannot find value `no_such_ink` in this scope
+E---- 39:5 can't qualify macro_rules invocation with `pub(crate)`
+E0425 39:46 cannot find value `no_such_damp` in this scope
+E---- 40:13 can't qualify macro_rules invocation with `pub(super)`
+E0425 40:54 cannot find value `no_such_rack` in this scope
+E0425 47:52 cannot find value `no_such_mallet` in this scope
+E0425 48:49 cannot find value `no_such_planer` in this scope
+E---- 56:5 can't qualify macro invocation with `pub`
+E0425 56:39 cannot find value `no_such_tympan` in this scope
+E---- 57:5 can't qualify macro invocation with `pub`
+E0425 57:47 cannot find value `no_such_frisket` in this scope
+E---- 58:5 can't qualify macro invocation with `pub`
+E0425 58:38 cannot find value `no_such_bar` in this scope
+E---- 59:13 can't qualify macro invocation with `pub`
+E0425 59:48 cannot find value `no_such_coffin` in this scope
+E---- 64:5 can't qualify macro invocation with `pub`
+E0425 64:37 cannot find value `no_such_ball` in this scope
+E---- 68:5 can't qualify macro invocation with `pub`
+E0425 68:44 cannot find value `no_such_line` in this scope
+E---- 73:5 can't qualify macro invocation with `pub`
+E0449 81:5 visibility qualifiers are not permitted here
+E0449 82:5 visibility qualifiers are not permitted here
+E0449 83:5 visibility qualifiers are not permitted here
+E0449 84:5 visibility qualifiers are not permitted here
+E0449 85:13 visibility qualifiers are not permitted here
+E0449 89:5 visibility qualifiers are not permitted here
+E0449 90:5 visibility qualifiers are not permitted here
+E0449 91:5 visibility qualifiers are not permitted here
+E0449 92:13 visibility qualifiers are not permitted here
+E0449 96:1 visibility qualifiers are not permitted here
+E0449 103:1 visibility qualifiers are not permitted here
+E---- 104:13 visibility `pub` is not followed by an item
+E---- 110:5 visibility `pub` is not followed by an item
+E0425 110:26 cannot find value `no_such_sheet` in this scope
+E---- 114:5 visibility `pub(crate)` is not followed by an item
+E0425 114:44 cannot find value `no_such_register` in this scope
+E---- 119:5 visibility `pub` is not followed by an item
+E---- 123:13 visibility `pub(crate)` is not followed by an item
+E0425 123:42 cannot find value `no_such_quire` in this scope
+E---- 127:5 can't qualify macro_rules invocation with `pub`
+E0425 127:38 cannot find value `no_such_glue` in this scope
+E0425 132:37 cannot find value `no_such_backing` in this scope
+E---- 138:5 visibility `pub` is not followed by an item
+E---- 142:5 visibility `pub(crate)` is not followed by an item
+E0425 142:36 cannot find value `no_such_signature` in this scope
+E---- 147:10 can't qualify macro_rules invocation with `pub`
+E---- 147:10 macro definition is not supported in `trait`s or `impl`s
+E---- 151:10 can't qualify macro_rules invocation with `pub(crate)`
+E---- 151:10 macro definition is not supported in `trait`s or `impl`s

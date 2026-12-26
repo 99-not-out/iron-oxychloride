@@ -1,0 +1,28 @@
+E---- 7:7 expected identifier, found `7`
+E---- 7:7 missing fragment specifier
+E---- 10:7 expected identifier, found `"cask"`
+E---- 10:7 missing fragment specifier
+E---- 10:16 duplicate matcher binding
+E---- 10:16 expected identifier, found `'hold`
+E---- 10:16 missing fragment specifier
+E---- 17:7 unexpected token: $
+E---- 17:21 duplicate matcher binding
+E---- 24:7 unexpected token: [
+E---- 24:22 `$cask:expr` is followed by `$cask:expr`, which is not allowed for `expr` fragments
+E---- 24:22 duplicate matcher binding
+E---- 27:7 expected one of: `*`, `+`, or `?`
+E---- 27:7 unexpected token: {
+E---- 37:12 missing fragment specifier
+E---- 37:14 duplicate matcher binding
+E---- 40:6 missing fragment specifier
+E---- 43:6 missing fragment specifier
+E---- 46:13 missing fragment specifier
+E---- 49:21 `$tier:ty` is followed by `$cask:tt`, which is not allowed for `ty` fragments
+E---- 49:21 missing fragment specifier
+E---- 56:6 invalid fragment specifier `r#fn`
+E---- 59:6 invalid fragment specifier `r#true`
+E---- 62:6 invalid fragment specifier `crate`
+E---- 65:6 invalid fragment specifier `barrel`
+E---- 73:18 expected identifier, found `3`
+E---- 73:23 expected identifier, found `,`
+E---- 73:28 expected identifier, found `"bung"`

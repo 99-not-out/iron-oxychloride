@@ -1,0 +1,11 @@
+the bare word, the raw word
+3 6
+letter 41 Parcel { type: "letter", ref: 41 }
+50
+true false
+8
+r#type plain
+250
+r#while r#plain plain
+1 2 3 
+exit: 0

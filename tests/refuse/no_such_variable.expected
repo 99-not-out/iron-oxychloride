@@ -1,0 +1,29 @@
+E---- 11:9 cannot find macro parameter `$hul` in this scope
+E---- 21:17 cannot find macro parameter `$draft` in this scope
+E---- 32:18 cannot find macro parameter `$tonnage` in this scope
+E---- 42:12 cannot find macro parameter `$sinking` in this scope
+E---- 52:14 cannot find macro parameter `$rating` in this scope
+E---- 63:17 cannot find macro parameter `$garboard` in this scope
+E---- 73:15 cannot find macro parameter `$oak` in this scope
+E---- 85:18 expected expression, found `$`
+E---- 95:20 expected type, found `$`
+E---- 106:25 expected expression, found `$`
+E---- 117:15 macro expansion ignores `$` and any tokens following
+E---- 129:9 cannot find macro parameter `$fn` in this scope
+E---- 139:9 cannot find macro parameter `$keel` in this scope
+E---- 150:23 cannot find macro parameter `$depth` in this scope
+E---- 160:13 cannot find macro parameter `$prop` in this scope
+E---- 170:12 cannot find macro parameter `$harbour` in this scope
+E---- 180:24 cannot find macro parameter `$measure` in this scope
+E---- 189:9 cannot find macro parameter `$ensign` in this scope
+E---- 208:16 cannot find macro parameter `$owner` in this scope
+E---- 214:18 cannot find macro parameter `$<!dummy!>` in this scope
+E---- 214:18 expected identifier, found `9`
+E---- 224:16 expected identifier, found `"moored"`
+E---- 224:16 macro expansion ignores `$` and any tokens following
+E---- 236:15 macro expansion ignores `$` and any tokens following
+E---- 236:15 unexpected token: `$`
+E---- 247:16 macro expansion ignores `$` and any tokens following
+E---- 260:17 expected expression, found `$`
+E---- 275:12 expected expression, found `$`
+E---- 279:12 expected expression, found `$`

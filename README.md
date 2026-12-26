@@ -22,7 +22,8 @@ compiles to
 ```
 
 This is a first version. It covers functions, closures, integers, floats,
-strings, structs, enums, traits, generics, modules, `match`, `Vec`/`Option`/`Result`,
+strings, structs, enums, traits, generics, modules, `macro_rules!`, `match`,
+`Vec`/`Option`/`Result`,
 `HashMap`/`HashSet`, `Rc`/`RefCell` and `Drop`, iterators, `println!`,
 panics, files, paths, readers and writers, other programs run with `Command`,
 and threads with what they share: `Arc`, `Mutex`, channels, atomics, and
@@ -46,7 +47,9 @@ let a thread have, it is not given here either. Another program is
 [started by `run-program`](#a-command-is-started-by-run-program), and the
 ends of its pipes are Lisp streams. A `mod` is
 [a package](#a-module-is-a-package), which exports what is `pub`, in this
-file or in one of its own. A `#[test]` is
+file or in one of its own. A `macro_rules!` macro
+[writes Rust as the program is read](#a-macro-writes-rust-as-the-program-is-read),
+and Lisp can ask what it wrote. A `#[test]` is
 [a function that is run when it is asked for](#a-test-is-a-function-run-when-it-is-asked-for),
 and reported as `cargo test` reports it.
 
@@ -162,6 +165,7 @@ REPL, in the package `RUST-USER`, on the right.
 | `C-c M-t` | compile the buffer with its tests, and run them |
 | `C-c C-e` | evaluate Rust: the region, or an expression you type |
 | `C-c RET` | show the Lisp that the item compiles to |
+| `C-c M-m` | show the Rust that the macro call around the cursor writes; with `C-u`, all the way |
 | `C-c M-d` | disassemble the function around the cursor |
 | `C-c C-t` | trace or untrace it |
 | `C-c C-y` | start a call to it in the Lisp REPL |
@@ -208,9 +212,9 @@ Enter a Lisp form to evaluate and use: 80
 8080 : u16
 ```
 
-`:help` lists the commands: `:expand`, `:type`, `:dis`, `:ast`, `:time`,
-`:trace`, `:load`, `:test`, `:env`, `:checks on|off`, and `:lisp <form>` (or
-`,<form>`) to evaluate Lisp. The ones that take a name take a path as well:
+`:help` lists the commands: `:expand`, `:macroexpand-1`, `:macroexpand`,
+`:type`, `:dis`, `:ast`, `:time`, `:trace`, `:load`, `:test`, `:env`,
+`:checks on|off`, and `:lisp <form>` (or `,<form>`) to evaluate Lisp. The ones that take a name take a path as well:
 `:expand Solid::volume` is the generic function, and
 `:expand <Sphere as Solid>::volume` is one method of it. The name of
 something with type parameters means every function made from it:
@@ -241,7 +245,8 @@ file's name. A program that panics exits with status 101, as in Rust.
 (rust:load "examples/demo.rs")     ; rust:run also calls main
 (rust:test "tests/unit/tides.rs")  ; compile it with its #[test] functions, and run those
 (rust:expand "fn id(x: u8) -> u8 { x }")
-(rust:parse "fn id(x: u8) -> u8 { x }")   ; the syntax tree macros work on
+(rust:macroexpand-1 "knots!(24, 3)")      ; the Rust that a macro_rules! macro writes
+(rust:parse "fn id(x: u8) -> u8 { x }")   ; the syntax tree that Lisp's macros work on
 (rust:repl)
 (rust:build "examples/demo.rs" "demo")     ; in a fresh SBCL; this one carries on
 ```
@@ -258,7 +263,9 @@ A panic signals `rust:rust-panic` (read its text with `rust:panic-message`):
   (+ 8000 (parse-port "http")))    ; => 8080
 ```
 
-A macro receives its arguments as syntax trees and returns one:
+A macro that is written in Lisp receives its arguments as syntax trees and
+returns one. (Rust's own, `macro_rules!`, are
+[expanded as the program is read](#a-macro-writes-rust-as-the-program-is-read).)
 
 ```lisp
 (rust:define-rust-macro square (x) `(:binary :mul ,x ,x))
@@ -560,6 +567,10 @@ taken apart), a private method or associated constant (E0624), a `use` that
 names nothing in the crate (E0432), and a path that leads nowhere (E0433,
 E0425 and their kin).
 
+What a trait holds is as public as the trait is, and so is what the `impl`
+of one holds: and an `impl` is nobody's to name. A `pub` on any of those is
+refused (E0449), and the rest is read.
+
 `mod rigging;` is a module in a file of its own: `rigging.rs` or
 `rigging/mod.rs`, beside the file that says so. The modules that one of those
 declares, and the ones declared in a `mod rigging { ... }` that is written
@@ -629,6 +640,295 @@ go, so a file can carry a module, a `union`, or inline assembly for another
 machine, as long as the condition on it does not hold here. A field, a
 variant or a match arm that is left out is parsed before it is dropped, so it
 has to be Rust that clrust knows: a field of type `*mut u8` is still an error.
+
+### A macro writes Rust as the program is read
+
+```rust
+struct Light {
+    name: &'static str,
+    flashes: u32,
+    period: u32,
+}
+
+macro_rules! lights {
+    ($($name:ident: $flashes:literal every $period:literal s),+ $(,)?) => {
+        [$(Light { name: stringify!($name), flashes: $flashes, period: $period }),+]
+    };
+}
+
+macro_rules! longest {
+    ($only:expr) => { $only };
+    ($first:expr, $($rest:expr),+) => {{
+        let rest = longest!($($rest),+);
+        if $first > rest { $first } else { rest }
+    }};
+}
+
+fn main() {
+    let chart = lights![skerry: 3 every 15 s, bar: 1 every 5 s, mole: 2 every 10 s];
+    for light in &chart {
+        println!("{}: Fl({}) {}s", light.name, light.flashes, light.period);
+    }
+    let rest = 4;
+    println!("{} {}", longest!(chart[0].period, chart[1].period, chart[2].period), rest);
+}
+```
+
+A `macro_rules!` macro is expanded by the parser. A call is matched against
+the rules of its macro, the first rule that fits writes tokens, and those are
+read where the call stood: as an expression, as statements, as items, as a
+type, as a pattern, or as what an `impl` or a trait holds, whichever was
+being read there. Nothing of a macro is left in the Lisp that comes out.
+
+The rules are rustc's. A rule can ask for every kind of fragment (`block`,
+`expr`, `ident`, `item`, `lifetime`, `literal`, `meta`, `pat`, `pat_param`,
+`path`, `stmt`, `tt`, `ty`, `vis`), repeated with `*`, `+` or `?`, one
+repetition inside another, with a separator or without. What may follow a
+fragment is checked when the macro is defined. An expression that was matched
+stays one expression wherever it is written, so `$n * 6` given `4 + 1` is
+five times six. A macro can call itself, 128 deep unless the crate says
+otherwise with `#![recursion_limit = "..."]`; it can define another macro;
+and it can hand what it matched to a third, which then gets one whole
+expression or type and not the tokens it was written with. Names are kept
+apart as rustc keeps them: a variable or a label that a macro writes is the
+macro's own, so the `rest` of `longest!` is not the `rest` of `main`, and the
+program above prints `15 4` on its last line.
+
+A call that fits no rule, or fits in two ways, a repetition whose variables
+do not line up, a macro that never stops calling itself: each is refused in
+rustc's words, at the place rustc points at. Of a call that fits in two ways
+rustc names the fragments it could not choose between, each of them once,
+and counts what else there was to choose: clrust names and counts the same.
+
+```
+rust> longest!(15; 5)
+error: no rules expected `;`
+  --> 1:12
+   |
+ 1 | longest!(15; 5)
+   |            ^
+```
+
+A macro whose own rules are wrong is refused where it is defined, and all
+that is wrong with it is said at once, as rustc says it: a fragment with no
+kind, or with a kind that there is none of; a repetition with no `*`, `+` or
+`?` after it; a fragment that cannot be told from what follows it; one name
+for two fragments; a repetition that can match nothing. After some of these
+rustc still makes what it can of the macro, and goes on to look at its
+calls. After the rest it makes nothing of the macro, and a call of it says
+no more. clrust does the same with each.
+
+A `$name` in what a rule writes that its pattern has no fragment by is
+written as it stands, a `$` and a word, and what is said of that is said when
+the macro is called. So what is wrong in what a macro wrote is one mistake
+for each call of the macro, as it is for rustc, and each says which call it
+was:
+
+```
+rust> macro_rules! tripled { ($n:expr) => { $n * $thre }; }
+; macro_rules! tripled
+rust> tripled!(4)
+error: cannot find macro parameter `$thre` in this scope
+  --> 1:44
+   |
+ 1 | macro_rules! tripled { ($n:expr) => { $n * $thre }; }
+   |                                            ^
+   |
+ 1 | tripled!(4)
+   | - in this macro invocation
+```
+
+Where the call was itself written by a macro, the call of that one is shown
+after it, and so on out to the program's own text: each of them if there are
+no more than three, and otherwise the first and the last, with how many are
+between. A macro that calls itself does so at one place, and that is shown
+once. The same goes for what is found later in what a macro wrote: a name
+that nothing is known by, types that do not fit, a value that was moved, a
+borrow that is in the way. Only what goes wrong as the macro writes, a
+repetition whose variables do not line up, is said of the macro itself, and
+once.
+
+What a macro matched and wrote is the caller's still, and what is wrong with
+it is said where the caller wrote it: but not always. A word matched as
+`$name:ident`, or a lifetime, is there because the `$name` is, so what cannot
+be read of it is said of the `$name`, which calls it `identifier` or
+`lifetime` as rustc does; the name that nothing is known by is still the
+caller's. A token tree (`tt`) is left where it is the first time that a
+`$name` writes it. The second time, written by a macro that the first macro
+handed it to, or by a macro that calls itself, rustc has it stand where
+that `$name` is from then on, for everything: there the parser says what it
+cannot read, and there a name that nothing is known by, types that do not
+fit and a move are found. It is the caller's token for all that and no
+macro's, so no call is shown, and what cannot be read there in two calls, or
+a name there that nothing is known by, is one mistake. Only `$($name)*` and
+`$($name)+`, with nothing else in the brackets, hand a run of tokens on
+untouched. clrust keeps the same books.
+
+The name of a macro and its `!` are to be followed by brackets, wherever a
+call can stand, and where they are not rustc's words for it are said of what
+stands there: `expected one of` the three brackets. A macro is given no
+types, as a function can be (`generic arguments in macro path`), and none is
+defined among what an `impl` or a trait holds. `macro_rules` and a word,
+where an item or a statement was to begin, are a definition that lacks its
+`!`, and are told so.
+
+Where an item was to begin and a name stands there, with no `fn`, `struct`
+or `enum` before it, rustc looks at what follows the name to see what was
+meant, and so does clrust. A name with `(`, `{` or `<` after it is an item
+whose first word was left out. Parentheses and a body are a function, or a
+method if `self` comes first in them; braces with a `name:` in them are a
+struct, with anything else an enum, and with nothing it could be either.
+Any other name can only begin the path of a macro that is called, and what
+is said of it is that a `!` or a `::` was expected. A `pub` and one bare name
+are no item at all: `visibility` that `is not followed by an item`.
+
+```
+rust> mod yard { crane() {} }
+error: missing `fn` for function definition
+  --> 1:12
+   |
+ 1 | mod yard { crane() {} }
+   |            ^
+rust> mod yard { pub derrick { reach: u32 } }
+error: missing `struct` for struct definition
+  --> 1:12
+   |
+ 1 | mod yard { pub derrick { reach: u32 } }
+   |            ^
+```
+
+It is the same in a module, in an `impl` and in a trait, in what a macro
+matched as an `item`, and in what a macro wrote. There two things more can
+be said. What a macro wrote may stop where more was to come, and rustc's
+word for that is an expansion that `ends with an incomplete expression`. And
+what a macro wrote after its items that begins no item is left unread, with
+the first token of it named:
+
+```
+rust> macro_rules! laid { ($($keel:tt)*) => { $($keel)* }; }
+; macro_rules! laid
+rust> mod slip { laid!(crane); }
+error: macro expansion ends with an incomplete expression: expected one of `!` or `::`
+  --> 1:23
+   |
+ 1 | mod slip { laid!(crane); }
+   |                       ^
+rust> mod slip { laid!(fn launch() {} 7); }
+error: macro expansion ignores `7` and any tokens following
+  --> 1:33
+   |
+ 1 | mod slip { laid!(fn launch() {} 7); }
+   |                                 ^
+```
+
+A path that a macro matched as `$way:path` is the path of a macro too, where
+an item was to begin, and it is all of the path: so only the `!` can come
+next, and that is what is said of whatever does. Types in such a path are
+said first (`unexpected generic arguments in path`), and the reading goes
+on.
+
+Where a statement begins, `$way!(...)` calls the macro that such a path
+names, whatever comes after the call: a method, an operator, the end of the
+block. Anywhere else in an expression the path is whole, as an expression
+that was matched is, and a `!` after it calls nothing: rustc has it so, and
+clrust with it. A name that was matched as `$way:ident` is the name of a
+macro wherever a call can stand.
+
+A macro takes no `pub`: not where it is called (`can't qualify macro
+invocation with` it), and not where it is defined (`can't qualify
+macro_rules invocation`). rustc says so and reads on, and so does clrust.
+The call is made and the macro is defined all the same, and what was said of
+the `pub` is said with whatever else is wrong, also where the reading stops
+at something later.
+
+Where statements are, the call of a macro is no item, and nor is anything
+but an item: so a `pub` there with no item after it is a visibility that `is
+not followed by an item`. rustc says that and reads on from there, for an
+expression. So the call of a macro is made, a `let` is told that it is no
+expression and is read all the same, and its variable is there for what
+comes after. Only a bare `pub` in front of a name that has `(`, `{` or `<`
+after it is an item whose first word was left out, as it is among items.
+
+```
+rust> mod slip { pub laid!(fn launch() -> u32 { 7 }); }
+error: can't qualify macro invocation with `pub`
+  --> 1:12
+   |
+ 1 | mod slip { pub laid!(fn launch() -> u32 { 7 }); }
+   |            ^
+rust> fn rigged() -> u32 { pub(crate) let spars = 3; spars }
+error: visibility `pub(crate)` is not followed by an item
+  --> 1:22
+   |
+ 1 | fn rigged() -> u32 { pub(crate) let spars = 3; spars }
+   |                      ^
+
+error: expected expression, found `let` statement
+  --> 1:33
+   |
+ 1 | fn rigged() -> u32 { pub(crate) let spars = 3; spars }
+   |                                 ^
+```
+
+A macro that takes a `$reach:vis` may be given nothing for it, and then
+what it writes as `$reach` is not there: among items an item comes next, or
+the end of what was written, and where statements are an item or an
+expression. But what a macro matched as an `item` is no item after a
+`$reach`, whatever that matched: rustc has read who may name an item by
+then, and wants the item written out. Among items it is left unread, and
+where statements are it is no expression.
+
+A macro is known from the line that defines it to the end of the block or
+the module it is defined in, and so in every module that is declared below
+that line, whichever file the module is in. `#[macro_use]` on a `mod` leaves
+the module's macros to what comes after it. `#[macro_export]` makes a macro
+the crate's: `crate::name!` calls it from anywhere, from above its definition
+and from another file, and `$crate` in what a macro writes is the crate. An
+exported macro that a `#[cfg]` leaves out is not there. One that another
+macro wrote is called by its bare name: rustc will not have it called by the
+crate's path, and says so, and so does clrust.
+
+`println!`, `format!`, `vec!`, `assert!`, `matches!` and the others of the
+standard library's that are known here are not written in Rust: the compiler
+knows what each means. They can be called by the library's path as well,
+`std::println!` or `::core::assert!`, which is how a careful macro calls
+them: that is the library's own, whatever the program has defined by the
+same name. `line!`, `column!`, `file!` and `module_path!` say where the call
+is written, and in what a macro wrote that is where the macro was called.
+`stringify!` and `concat!` make their strings as rustc makes them, and
+`compile_error!` is an error that says what it was given. Where it stands
+among the items of a module it leaves that module's names in doubt, as it
+does for rustc: an item in its place might have been what a name means, so
+nothing is said of a name there that cannot be found.
+
+Lisp can ask what a macro writes, with its own two names for the question:
+
+```lisp
+(rust:rust "macro_rules! fathoms { ($n:expr) => { $n * 6 }; }
+            macro_rules! sounding { ($n:expr) => { fathoms!($n + 1) }; }")
+
+(rust:macroexpand-1 "sounding!(4)")    ; => "fathoms!(4 + 1)", T
+(rust:macroexpand "sounding!(4)")      ; => "(4 + 1) * 6", T
+(rust:macroexpand-1 "4 + 1")           ; => "4 + 1", NIL
+(rust:eval "sounding!(4)")             ; => 30
+```
+
+`rust:macroexpand-1` is one step, and `rust:macroexpand` goes on for as long
+as what was written is itself one call of a macro, as Lisp's do. The second
+value says whether there was a macro to call. What comes back is Rust: the
+macro's tokens, laid out by a printer of clrust's own, with parentheses
+around a matched expression where it would read otherwise without them. For
+a macro that was written in Lisp with `rust:define-rust-macro` it is the
+syntax tree that the macro returned. A `macro_rules!` macro is found before
+one of those by the same name, and before the compiler's own.
+
+At the prompt a `macro_rules!` stays, as any definition does, and `:env`
+lists it. `:macroexpand-1 sounding!(4)` and `:macroexpand sounding!(4)`
+print what the two functions return. In Emacs `C-c M-m` shows what the call
+around the cursor writes, in a buffer of its own, and `C-u C-c M-m` goes all
+the way. Nothing has to be compiled first: the buffer is read as it stands,
+its modules' files with it, and the macros that count are those known where
+the call is written.
 
 ### A test is a function, run when it is asked for
 
@@ -1611,7 +1911,10 @@ Rust's guarantees stop at what this version implements:
   `Solid::volume`. (A method of a built-in type is one under the type's name,
   `Result::is_ok` or `str::trim`, but not under a trait's:
   `ToString::to_string`.) `f.debug_struct()` and the other `Formatter`
-  builders are not there; `write!` is.
+  builders are not there; `write!` is. The body of a method that a trait
+  provides is checked as something generic is: for each type whose `impl`
+  leaves the method as it is, and not at all in a trait that nothing
+  implements.
 - `#[derive]`: `PartialOrd`, `Ord`, `Default` and `Copy` do what they say.
   `{:?}`, `.clone()` and `==` work on every struct and enum, whether or not
   it derives `Debug`, `Clone` and `PartialEq`.
@@ -1642,8 +1945,61 @@ Rust's guarantees stop at what this version implements:
   what was compiled before a crate had its first `Rc`, `impl Drop` or borrow
   of a `RefCell`, at the prompt or by an earlier `rust:rust`, drops nothing
   until it is compiled again. `mem::forget` and `ManuallyDrop` are not there.
-- **No `macro_rules!`, no collections but `Vec`, `HashMap` and
-  `HashSet`**, no `async`. A `use` of the standard library's brings in the
+- **[Macros](#a-macro-writes-rust-as-the-program-is-read) are called by
+  name.** A macro is not an item here: a `use` of one is refused, and so is a
+  path to one through a module, `util::helper!`. The paths that there are
+  are `crate::name!`, for a macro that is exported, and the library's
+  `std::name!`. The standard library's `env!`, `option_env!`, `include!`,
+  `include_str!`, `include_bytes!` and `format_args!` are refused by name,
+  and those that are known are read only where an expression is: `concat!` is
+  no pattern here. There are no procedural macros: `#[derive]` knows the
+  traits said above, and a macro that needs more than `macro_rules!` can be
+  [written in Lisp](#from-lisp). What a macro matches as a fragment has to be
+  Rust that clrust reads, so syntax that is missing here is missing in a
+  call's arguments too, unless it is only passed on as `tt`. Where a call is
+  wrong rustc sometimes reads on and says more, or says it of another token:
+  clrust says the first thing that is wrong, in rustc's words where it has
+  them. Where rustc lists what could have come at a place, `expected one of`
+  and six tokens, clrust names one. Where what a macro wrote stops short,
+  rustc says that the expansion `ends with an incomplete expression`: clrust
+  says so where an expression or the path of a macro was cut short, and
+  elsewhere says what it expected and that the expansion ended. Of a name
+  where an item was to begin clrust has rustc's words. Of some other words
+  there, `unsafe` or `default` before a name, a keyword in the wrong case,
+  rustc has more to say than clrust's `expected an item`, and a macro that
+  is called there by a longer path is refused as such a path is anywhere:
+  so is one whose name a macro matched with types, or as a longer path.
+  Among items, after a visibility that no item follows, rustc goes on to say
+  that what comes next is no item, or is left unread: clrust says the
+  visibility. What rustc says as it reads what a rule might match as an
+  `item`, of a `pub` on a macro in it, is said by clrust only where that
+  rule is the one that fits. Where statements are, a call in braces after a
+  `pub` is an expression to rustc, and here the statement that it would be
+  without the `pub`; and attributes in front of a `$reach:vis` that matched
+  nothing are an item's here, where rustc takes an expression too. A
+  pattern in which a repetition of nothing can be gone round without end
+  keeps rustc matching until it is stopped: clrust refuses the call. `vec!`,
+  `assert_eq!`, `dbg!` and `matches!` are `macro_rules!` macros in rustc's
+  library, which say `no rules expected` of what they cannot take: here they
+  say that an expression was expected. `$$` and `${...}` in what a rule
+  writes, which rustc keeps for later, are tokens like any others here. What
+  is wrong with the types of what a macro wrote is pointed at where rustc
+  points, unless the macro is in another file or an earlier line of the
+  prompt: then it is pointed at the call, or at the caller's token where
+  rustc would point at a `$name` in the other file. Types that do not fit,
+  or a move, at a token that two functions handed on to the same `$name` are
+  one mistake here: rustc says it of each function, where it has anything
+  more to show of each. An exported macro that another macro writes, or that
+  is in the file of a `mod name;` which a macro writes, is known only below
+  the call that writes it. The standard library's own macros count nothing
+  towards the depth that
+  `#![recursion_limit]` limits. A macro that is defined at the prompt sees
+  the prompt's variables as they are when it is called. `rust:macroexpand`
+  leaves the calls inside what it shows as they are, as Lisp's does, and the
+  printer does not break a long line.
+- **No collections but `Vec`, `HashMap` and
+  `HashSet`**, no `async`, and of `unsafe` Rust no raw pointers, no unions
+  and no functions of C's. A `use` of the standard library's brings in the
   functions, constants and types that are known here, under other names if it
   says so (`use std::fmt::Result as Written;`); one that names something
   there that is not known is accepted and ignored, where rustc would say that
@@ -1745,6 +2101,17 @@ Rust's guarantees stop at what this version implements:
   the definition of the instruction, and has not been run.
 - A panic message has neither a `file:line:col` nor the number that rustc
   puts after the thread's name. The message text matches rustc's.
+- **Where a program cannot be read, one mistake is said.** rustc often reads
+  on past a mistake in a program's text and says the next one too. clrust
+  stops at the first that is in the program's own text, and says it with
+  what it had found wrong with macros and their calls before that, and with
+  what it had said of a `pub` that stands where none is taken. Once a
+  function has been read, the first thing that is wrong with its types or its
+  names is said, for each function. What is moved or borrowed wrongly is all
+  said. Where a file ends too soon clrust points at its end, and rustc at
+  its last token. Brackets that do not match are a `mismatched closing
+  delimiter` to rustc, which looks at them before anything else: here the
+  bracket is one more token that was not expected.
 - Redefining a struct with a different shape leaves old instances obsolete
   (the compiler warns), and its trait methods have to be compiled again, as
   its own methods do.
@@ -1761,9 +2128,9 @@ Everything Lisp does to Rust values is unchecked: Lisp can put a string in a
 ## Tests
 
 ```sh
-tests/run.sh           # 204 checks
+tests/run.sh           # 267 checks
 tests/run.sh --rustc   # first regenerate the expected output with rustc
-tests/emacs.sh         # 59 checks through a real SLIME session, in batch
+tests/emacs.sh         # 63 checks through a real SLIME session, in batch
 ```
 
 `tests/*.rs`, `tests/files/*.rs`, `examples/demo.rs`, `examples/solids.rs`,
@@ -1790,7 +2157,9 @@ is timed.)
 refuses, a function to a mistake. Its `.expected` file has what rustc says of
 them, a line for each error: the error's number, the line and column it
 points at, and its first line. clrust has to refuse the program with the same
-list, and `--rustc` asks rustc for the list again. A `.said` file beside it
+list, twice: asked to expand it, when it reads the file as the prompt reads
+its lines, and asked to run it. `--rustc` asks rustc for the list again. A
+`.said` file beside it
 has every word that clrust prints: the lines under each error are clrust's
 own.
 
@@ -1803,7 +2172,8 @@ panic was. `tests/unit/refuse/*.rs` are programs whose tests rustc will not
 build, which `clrust test` has to refuse with the same errors.
 
 `tests/interop.lisp`
-covers what rustc cannot: calls in both directions, restarts, macros,
+covers what rustc cannot: calls in both directions, restarts, macros
+written in Lisp and what Rust's own write, as Lisp and the editor ask for it,
 redefinition, traits as generic functions, generics as Lisp sees them,
 files, streams and hash tables shared between Lisp and Rust, what Lisp owns
 and drops, durations and the environment, threads that Lisp starts and
@@ -1821,7 +2191,7 @@ printed. It is run where there is a python3.
 
 ## Conformance
 
-<!-- conformance -->Rust by Example: 246 of 257 programs run identically (96%)<!-- /conformance -->.
+<!-- conformance -->Rust by Example: 253 of 257 programs run identically (98%)<!-- /conformance -->.
 
 ```sh
 conformance/run.py          # score the whole book, rewrite conformance/README.md
@@ -1860,6 +2230,7 @@ and python3, and fetches the book into `build/` on its first run.
 bin/clrust, bin/clrust-emacs    entry points
 conformance/                    the score against Rust by Example
 src/lexer, parser, parse-expr   Rust source to s-expressions
+src/macros, macroexpand         macro_rules!: matching a call, writing its tokens; and showing them as Rust
 src/cfg                         what #[cfg] asks: rust:*cfg*, from Lisp's *features*
 src/types, typeck, check-*      type inference and checking
 src/modules                     what a path names from where it is written, who may name it, and the package of each module

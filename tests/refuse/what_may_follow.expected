@@ -1,0 +1,21 @@
+E---- 6:34 `$e:expr` may be followed by `$t:ty`, which is not allowed for `expr` fragments
+E---- 8:31 `$e:expr` is followed by `$r:expr`, which is not allowed for `expr` fragments
+E---- 10:27 `$a:ty` is followed by `$b:ident`, which is not allowed for `ty` fragments
+E---- 11:28 `$a:pat` is followed by `|`, which is not allowed for `pat` fragments
+E---- 16:29 `$a:path` is followed by `(`, which is not allowed for `path` fragments
+E---- 19:28 `$v:vis` is followed by `priv`, which is not allowed for `vis` fragments
+E---- 20:28 `$v:vis` is followed by `+`, which is not allowed for `vis` fragments
+E---- 22:28 `$v:vis` is followed by `$e:expr`, which is not allowed for `vis` fragments
+E---- 24:29 `$s:stmt` is followed by `$t:stmt`, which is not allowed for `stmt` fragments
+E---- 28:34 `$e:expr` is followed by `*`, which is not allowed for `expr` fragments
+E---- 29:33 `$e:expr` is followed by `$t:ident`, which is not allowed for `expr` fragments
+E---- 30:31 `$e:expr` is followed by `+`, which is not allowed for `expr` fragments
+E---- 40:35 `$e:expr` may be followed by `$f:expr`, which is not allowed for `expr` fragments
+E---- 41:41 `$e:expr` is followed by `$i:ident`, which is not allowed for `expr` fragments
+E---- 43:28 `$p:pat` is followed by `:`, which is not allowed for `pat` fragments
+E---- 44:22 repetition matches empty token tree
+E---- 45:22 repetition matches empty token tree
+E---- 47:22 repetition matches empty token tree
+E---- 48:34 `$e:expr_2021` is followed by `$f:expr_2021`, which is not allowed for `expr_2021` fragments
+E---- 49:41 `$t:ty` may be followed by `+`, which is not allowed for `ty` fragments
+E---- 49:41 `$u:ty` is followed by `+`, which is not allowed for `ty` fragments

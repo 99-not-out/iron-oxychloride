@@ -1,0 +1,12 @@
+E0405 8:6 cannot find trait `Signalling` in this scope
+E0405 10:15 cannot find trait `Wicked` in this scope
+E0405 16:8 cannot find trait `Burning` in this scope
+E0405 21:23 cannot find trait `Portable` in this scope
+E0405 23:20 cannot find trait `Hooked` in this scope
+E0405 25:13 cannot find trait `Polished` in this scope
+E0405 37:9 cannot find trait `Glazed` in this scope
+E0405 43:16 cannot find trait `Racked` in this scope
+E0405 49:8 cannot find trait `Crated` in this scope
+E0405 56:17 cannot find trait `Display` in this scope
+E0405 60:23 cannot find trait `Lidded` in this scope
+E0405 64:29 cannot find trait `Returned` in this scope
