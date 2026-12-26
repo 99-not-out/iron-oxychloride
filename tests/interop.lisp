@@ -1991,6 +1991,70 @@ and the rest
        '(12 t))
 
 ;;; ------------------------------------------------------------------
+;;; What is made once, what each thread has of its own, and other programs
+
+(rust:rust "
+use std::cell::Cell;
+use std::process::Command;
+use std::sync::{LazyLock, OnceLock};
+
+static CHART: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+    println!(\"(the chart is unrolled)\");
+    vec![\"shoal\", \"reef\"]
+});
+static PILOT: OnceLock<String> = OnceLock::new();
+
+thread_local! {
+    static SOUNDINGS: Cell<u32> = Cell::new(0);
+}
+
+fn hazards() -> usize { CHART.len() }
+fn pilot() -> &'static str { PILOT.get_or_init(|| String::from(\"nobody\")) }
+fn sound() -> u32 {
+    SOUNDINGS.set(SOUNDINGS.get() + 1);
+    SOUNDINGS.get()
+}
+
+fn hail(word: &str) -> bool { Command::new(\"echo\").arg(word).status().unwrap().success() }
+fn overheard(word: &str) -> String {
+    String::from_utf8(Command::new(\"echo\").arg(word).output().unwrap().stdout).unwrap()
+}
+")
+
+(check "a LazyLock makes what it holds once, whether Lisp or Rust is the first to look"
+       (let* ((chart nil) (count nil)
+              (said (with-output-to-string (*standard-output*)
+                      (setf chart (rust:lazy-value *chart*)
+                            count (hazards)))))
+         (list said chart count (eq chart (rust:lazy-value *chart*))))
+       (list (format nil "(the chart is unrolled)~%") (vector "shoal" "reef") 2 t))
+(check "a LazyCell is shown as one, and `{}` has nothing to show of it"
+       (compile-error "let wake = std::cell::LazyCell::new(|| 5); println!(\"{}\", wake);")
+       "error: `LazyCell<i32>` doesn't implement `Display`; try `{:?}` instead")
+(check "a OnceLock is a box that Lisp can fill before Rust asks"
+       (progn (setf (rust:ref-cell-value *pilot*) "a Lisp hand")
+              (pilot))
+       "a Lisp hand")
+(check "each Lisp thread has its own of what `thread_local!` declares"
+       (list (sound) (sound)
+             (in-a-thread (lambda () (list (sound) (sound))))
+             (sound)
+             (rust:ref-cell-value (rust:local-key-value *soundings*)))
+       '(1 2 (1 2) 3 3))
+(check "what a child process prints comes to *standard-output*, wherever that leads"
+       (let* ((went nil)
+              (said (with-output-to-string (*standard-output*)
+                      (setf went (hail "ahoy")))))
+         (list said went))
+       (list (format nil "ahoy~%") t))
+(check "and what it was asked to hand back does not"
+       (let* ((heard nil)
+              (said (with-output-to-string (*standard-output*)
+                      (setf heard (overheard "below")))))
+         (list said heard))
+       (list "" (format nil "below~%")))
+
+;;; ------------------------------------------------------------------
 ;;; (This one is the last: from here on `list` is Rust's, in this package.)
 
 (check "a Rust fn does not clobber the Lisp function of the same name"

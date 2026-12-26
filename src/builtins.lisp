@@ -13,7 +13,8 @@
 ;;; KEEPS, of a function that is given a closure: it keeps the closure, which
 ;;; is then not dropped when the call is over (see WITH-CLOSURES-DROPPED).
 ;;; :STATIC, where it keeps it for as long as the program may run, as
-;;; `thread::spawn` does: see GIVEN-TO-A-THREAD, in borrows.lisp.
+;;; `thread::spawn` does: see GIVEN-TO-A-THREAD, in borrows.lisp. :OWN, where
+;;; it keeps it and no other thread is started with it, as `LazyLock::new` does.
 
 (defmacro builtin (self params ret lambda-list &body body)
   `(make-bm ,self ,params ,ret (lambda ,lambda-list ,@body)))
@@ -339,8 +340,8 @@ dividing by zero gives NaN rather than an error."
       ("eq_ignore_ascii_case" (builtin :value (list (list :ref nil :char)) :bool (a b)
                                 `(char= (char-ascii-upcase ,a) (char-ascii-upcase ,b))))
       ;; one char can become several: 'ß'.to_uppercase() is "SS"
-      ("to_uppercase" (builtin :value nil (list :iter :char) (c) `(list-iter (char-upcase-list ,c))))
-      ("to_lowercase" (builtin :value nil (list :iter :char) (c) `(list-iter (char-downcase-list ,c))))
+      ("to_uppercase" (builtin :value nil (list :iter :char) (c) `(both-ends (char-upcase-list ,c))))
+      ("to_lowercase" (builtin :value nil (list :iter :char) (c) `(both-ends (char-downcase-list ,c))))
       ("len_utf8" (builtin :value nil :usize (c) `(str-len (string ,c)))))))
 
 ;;; ------------------------------------------------------------------
@@ -416,9 +417,9 @@ dividing by zero gives NaN rather than an error."
       ("splitn" (builtin :ref (list :usize pat) (list :iter (str-ref)) (s n p)
                   `(list-iter (str-splitn ,s ,n ,p))))
       ("rsplit" (builtin :ref (list pat) (list :iter (str-ref)) (s p)
-                  `(list-iter (reverse (str-split ,s ,p)))))
+                  `(both-ends (reverse (str-split ,s ,p)))))
       ("matches" (builtin :ref (list pat) (list :iter (str-ref)) (s p)
-                   `(list-iter (str-matches ,s ,p))))
+                   `(both-ends (str-matches ,s ,p))))
       ("is_ascii" (builtin :ref nil :bool (s) `(every (lambda (c) (< (char-code c) 128)) ,s)))
       ("insert" (and owned (rt :mut (list :usize :char) :unit 'str-insert)))
       ("insert_str" (and owned (rt :mut (list :usize (str-ref)) :unit 'str-insert)))
@@ -432,10 +433,10 @@ dividing by zero gives NaN rather than an error."
       ("into_bytes" (and (eq ty :string)
                          (builtin :value nil (list :vec :u8) (s) `(vec-from (str-bytes ,s)))))
       ("char_indices" (rt :ref nil (list :iter (list :tuple :usize :char)) 'str-char-indices))
-      ("split" (builtin :ref (list pat) (list :iter (str-ref)) (s p) `(list-iter (str-split ,s ,p))))
+      ("split" (builtin :ref (list pat) (list :iter (str-ref)) (s p) `(both-ends (str-split ,s ,p))))
       ("split_whitespace" (builtin :ref nil (list :iter (str-ref)) (s)
-                            `(list-iter (str-split-whitespace ,s))))
-      ("lines" (builtin :ref nil (list :iter (str-ref)) (s) `(list-iter (str-lines ,s))))
+                            `(both-ends (str-split-whitespace ,s))))
+      ("lines" (builtin :ref nil (list :iter (str-ref)) (s) `(both-ends (str-lines ,s))))
       ("parse"
        (let ((target (parse-target targs expected))
              (failure (fresh)))
@@ -705,7 +706,7 @@ Vec, what is in it for a Box. NIL for any other type."
             (let ((cloned (list :option (third (prune inner)))))
               (builtin :value nil cloned (o) (clone-form o cloned)))))
       ("iter" (builtin :ref nil (list :iter (list :ref nil inner)) (o)
-                `(let ((o ,o)) (list-iter (if (some-p o) (list (some-value o)) nil))))))))
+                `(let ((o ,o)) (both-ends (if (some-p o) (list (some-value o)) nil))))))))
 
 (defun result-method (ty name)
   (let* ((okt (second ty)) (errt (third ty)) (u (fresh)))
@@ -836,14 +837,18 @@ Vec, what is in it for a Box. NIL for any other type."
                            'iter-max-by))
         ("next" (rt :mut nil (list :option item) 'iter-next-opt))
         ("next_back" (rt :mut nil (list :option item) 'iter-next-back-opt))
+        ("nth_back" (rt :mut (list :usize) (list :option item) 'iter-nth-back))
+        ("len" (rt :ref nil :usize 'iter-exact-len))
         ("count" (rt :value nil :usize 'iter-count))
         ("sum" (numeric-fold 'iter-sum 0))
         ("product" (numeric-fold 'iter-product 1))
         ("fold" (adaptor (list u (list :fn (list u item) u)) u 'iter-fold))
+        ("rfold" (adaptor (list u (list :fn (list u item) u)) u 'iter-rfold))
         ("for_each" (adaptor (list (list :fn (list item) :unit)) :unit 'iter-for-each))
         ("any" (adaptor (list (list :fn (list item) :bool)) :bool 'iter-any))
         ("all" (adaptor (list (list :fn (list item) :bool)) :bool 'iter-all))
         ("find" (adaptor (list (list :fn (list item-ref) :bool)) (list :option item) 'iter-find))
+        ("rfind" (adaptor (list (list :fn (list item-ref) :bool)) (list :option item) 'iter-rfind))
         ("position" (adaptor (list (list :fn (list item) :bool)) (list :option :usize) 'iter-position))
         ("rposition" (adaptor (list (list :fn (list item) :bool)) (list :option :usize) 'iter-rposition))
         ("min" (rt :value nil (list :option item) 'iter-min))
@@ -908,11 +913,12 @@ what they hold, that `{}` prints: each has a SHOWN-AS that says what as.")
 
 (defun displayable-p (ty)
   "Does TY implement Display: can `{}` print it?"
-  (let ((ty (peel ty)))
+  (let ((ty (shown-type ty)))
     (or (numeric-type-p ty)
         (member ty '(:bool :char :str :string :parse-int-error :parse-float-error :fmt-error
                      :path-display :strip-prefix-error :io-error :utf8-error :from-utf8-error
-                     :try-from-int-error :borrow-error :borrow-mut-error :recv-error))
+                     :try-from-int-error :borrow-error :borrow-mut-error :recv-error
+                     :exit-status))
         ;; io::ErrorKind, env::VarError, and why a channel gave nothing
         (member ty '((:adt error-kind) (:adt var-error) (:adt try-recv-error)
                      (:adt recv-timeout-error))
@@ -1033,9 +1039,10 @@ what they hold, that `{}` prints: each has a SHOWN-AS that says what as.")
                (:option (option-method ty name))
                (:result (result-method ty name))
                (:iter (iter-method ty name targs expected))
-               (:adt (if (eq (second ty) 'ordering)
-                         (ordering-method name)
-                         (own-io-method ty name)))
+               (:adt (case (second ty)
+                       (ordering (ordering-method name))
+                       (process-child (child-method name))
+                       (t (own-io-method ty name))))
                (:std (case (second ty)
                        (hash-map (hash-map-method ty name))
                        (hash-set (hash-set-method ty name))
@@ -1052,6 +1059,10 @@ what they hold, that `{}` prints: each has a SHOWN-AS that says what as.")
                        ((poison-error try-lock-error) (lock-error-method ty name))
                        ((sender sync-sender) (sender-method ty name))
                        (receiver (receiver-method ty name))
+                       ((once-lock once-cell) (once-method ty name))
+                       (local-key (local-key-method ty name))
+                       ;; (what it makes answers, the next step along)
+                       ((lazy-lock lazy-cell) nil)
                        (t (std-generic-method ty name))))
                (:ref (or (slice-reader-method ty name) ; `impl Read for &[u8]`
                          (shared-handle-method ty name)))
@@ -1200,7 +1211,8 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
          (not (functionp (bm-ret bm)))
          (notany (lambda (p)
                    (member (type-head p) '(:into-iter :range-bounds :reader :writer :bytes-like
-                                           :error-payload :key)))
+                                           :error-payload :key :stdio-like :path-likes
+                                           :path-like-pairs)))
                  (bm-params bm))
          (if (member '(:path-like) (bm-params bm) :test #'equal)
              (make-bm nil (open-path-likes (bm-params bm)) (bm-ret bm) (bm-emit bm))
@@ -1216,11 +1228,13 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
     (flet ((fn (params ret emit) (make-bm nil params ret emit)))
       (or
        (io-function segs)
+       (process-function segs)
        (hash-function segs targs)
        (rc-function segs targs)
        (time-function segs)
        (thread-function segs targs)
        (sync-function segs targs)
+       (once-function segs targs)
        (atomic-function segs)
        (cond
         ((equal head "String")
@@ -1254,7 +1268,7 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
            (("size_of_val" "size_of" "align_of_val" "align_of") (layout-function last targs))))
         ((equal head "env")
          (string-case last
-           ("args" (fn nil (list :iter :string) (lambda () '(list-iter (program-args)))))))
+           ("args" (fn nil (list :iter :string) (lambda () '(both-ends (program-args)))))))
         ;; std::iter: iterators made from a value or a closure
         ((equal head "iter")
          (string-case last
@@ -1267,9 +1281,6 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
            ("successors" (fn (list (list :option a) (list :fn (list (list :ref nil a)) (list :option a)))
                              (list :iter a)
                              (lambda (first f) `(iter-successors ,first ,f))))))
-        ((equal head "process")
-         (string-case last
-           ("exit" (fn (list :i32) :never (lambda (code) `(sb-ext:exit :code ,code :abort t))))))
         ((and (equal head "cmp") (member last '("max" "min") :test #'string=))
          (fn (list a a) a
              (lambda (x y)

@@ -24,8 +24,10 @@ compiles to
 This is a first version. It covers functions, closures, integers, floats,
 strings, structs, enums, traits, generics, `match`, `Vec`/`Option`/`Result`,
 `HashMap`/`HashSet`, `Rc`/`RefCell` and `Drop`, iterators, `println!`,
-panics, files, paths, readers and writers, and threads with what they share:
-`Arc`, `Mutex`, channels and atomics. A trait
+panics, files, paths, readers and writers, other programs run with `Command`,
+and threads with what they share: `Arc`, `Mutex`, channels, atomics, and
+what is made once (`OnceLock`, `LazyLock`) or once a thread
+(`thread_local!`). A trait
 becomes generic functions, so
 [Lisp classes can implement Rust traits](#traits-are-generic-functions).
 Something with type parameters becomes
@@ -40,7 +42,9 @@ that is changed, moved or dropped
 [while it is lent](#what-is-lent-is-left-alone). A `RefCell`
 [counts its borrows](#a-refcell-counts-its-borrows) as the program runs. A
 thread is [a Lisp thread](#a-thread-is-a-lisp-thread), and what Rust will not
-let a thread have, it is not given here either.
+let a thread have, it is not given here either. Another program is
+[started by `run-program`](#a-command-is-started-by-run-program), and the
+ends of its pipes are Lisp streams.
 
 ## Quick start
 
@@ -272,6 +276,9 @@ A macro receives its arguments as syntax trees and returns one:
 | `Rc<T>` | a cell with the value and the count of its owners: `(rust:make-rc v)`, `rust:rc-value`, `rust:rc-strong-count`. Every clone is that same cell |
 | `RefCell<T>`, `Cell<T>` | a box: `(rust:make-ref-cell v)`, `rust:ref-cell-value`. A `RefCell` also knows who has borrowed it; see [below](#a-refcell-counts-its-borrows) |
 | `Ref<T>`, `RefMut<T>` | a guard: the borrow lasts until Rust drops it, or Lisp does with `(rust:drop-value guard)` |
+| `LazyLock<T>`, `LazyCell<T>` | `(rust:lazy-value x)` is what it holds, which is made first if nothing has looked yet |
+| `OnceLock<T>`, `OnceCell<T>` | a box, as a `RefCell` is: `rust:ref-cell-value` reads it and fills it, and is `clrust::%unset` while it is empty |
+| what `thread_local!` declares | a key: `(rust:local-key-value *hails*)` is the calling thread's own |
 | `impl Drop`, and the end of a scope | `(rust:drop-value x)`, when Lisp is done with what Rust gave it; see [below](#a-value-is-dropped-when-its-owner-is-done-with-it) |
 | closures, `impl Fn`, `Box<dyn Fn>` | functions; pass `#'1+` where Rust wants an `impl Fn(i32) -> i32` |
 | `&mut i32` | a locative: `(bump (rust:locative x))` |
@@ -279,6 +286,7 @@ A macro receives its arguments as syntax trees and returns one:
 | `Duration`, `Instant` | integers, counting nanoseconds: `(lingered 1500000000)` |
 | `File`, `io::stdout()`, `impl Read`, `&mut dyn Write` | Lisp streams; see [below](#files-and-streams-are-lisp-streams) |
 | `&Path`, `PathBuf` | a path object, `#<Path "a/b.txt">`; a Lisp pathname or string is taken as one |
+| `Command`, `Child`, `ChildStdin`, `ChildStdout` | a program to start, one that was started, and the ends of its pipes, which are Lisp streams; see [below](#a-command-is-started-by-run-program) |
 | `#[cfg(unix)]`, `cfg!(...)` | asked of the list `rust:*cfg*` when the Rust is compiled; see [below](#cfg-is-answered-by-lisp) |
 | `std::env::args()` | the strings in `rust:*args*`; while that is `nil`, the command line of the Lisp process |
 | `std::env::var`, `set_var`, `remove_var` | the environment of the Lisp process, which `sb-ext:posix-getenv` reads too |
@@ -1094,6 +1102,21 @@ and a thread that panics.
   `recv`, `try_recv`, `recv_timeout`, `iter` and `try_iter`; and `AtomicBool`
   and the atomic integers, with `load`, `store`, `swap`, `compare_exchange`,
   `fetch_update`, `fetch_add` and the other `fetch_`s.
+- **What is made once**: `OnceLock` and `LazyLock`, which every thread may
+  share; `OnceCell` and `LazyCell` from `std::cell`, which one thread keeps;
+  and `Once`. A `OnceLock` has `get`, `get_mut`, `set`, `get_or_init`, `take`
+  and `into_inner`. A `LazyLock` is looked through, as an `Rc` is:
+  `RIGS.len()`, `*LIMIT + 1`, `&RIGS` where a `&HashMap` is wanted, and
+  `LazyLock::force`. Whichever thread looks first runs the closure, and the
+  others wait for it; a closure that panicked leaves the `LazyLock` poisoned
+  for whoever looks next. `{:?}` shows one without looking: `LazyLock(<uninit>)`.
+- **`thread_local!`**: each thread has its own of what it declares, made the
+  first time the thread asks. There is `with`; for a `Cell`, `get`, `set`,
+  `take` and `replace`; and for a `RefCell`, `set`, `take`, `replace`,
+  `with_borrow` and `with_borrow_mut`. A thread drops its own as it ends,
+  last made first, before whoever joins it goes on. The thread that runs
+  `main` drops them when `main` is over, and at `process::exit`, as rustc's
+  program does on macOS, where this was measured.
 - **A panic ends the thread it is in, and no other.** It is reported where
   the program's errors go, as rustc's program reports it; whoever joins the
   thread gets an `Err`; and a `Mutex` or an `RwLock` that the thread had
@@ -1137,6 +1160,10 @@ From Lisp:
   It runs with the `*standard-output*`, `*error-output*`, `*standard-input*`,
   `*package*` and `rust:*args*` of the thread that started it, where a thread
   that Lisp makes has the global ones.
+- **A Lisp thread has its own of a `thread_local!`** as well, for as long as
+  it lives: `(rust:local-key-value *hails*)` is the calling thread's.
+  Nothing drops those. And a `static` that is a `LazyLock` is made by
+  whoever looks first, which may be Lisp: `(rust:lazy-value *rigs*)`.
 - **An `Arc` is an `Rc`** whose counts are kept in step: `rust:rc-value` and
   `rust:rc-strong-count` work on it. A `Mutex` or an `RwLock` is a `RefCell`
   with a lock: `rust:ref-cell-value` reads what it holds, and asks nobody.
@@ -1224,12 +1251,88 @@ rustc compiles must never be refused, so these are left out:
 - **A reference that the function was handed**, and that it moves into a
   thread which may outlive whoever lent it (E0521).
 
-And these are not there: `thread_local!`, `available_parallelism`,
-`Builder::spawn_scoped`, `Once`, `OnceLock`, `LazyLock`, `AtomicPtr`,
-`Condvar::wait_timeout_while`, and an `Arc<dyn Trait>` or an `Arc<str>`. A
+- **A reference that the closure given to `with` hands back**, as in
+  `LABEL.with(|label| label)`: rustc refuses it, since the reference could
+  outlive the thread whose value it points at.
+
+And these are not there: `available_parallelism`, `Builder::spawn_scoped`,
+`AtomicPtr`, `Condvar::wait_timeout_while`, `LocalKey::try_with`,
+`Once::call_once_force`, and an `Arc<dyn Trait>` or an `Arc<str>`. Where a
+`LazyCell` is shared between threads, the error names `LazyCell<T>`, and
+rustc's a type inside it. A
 `SendError`, a `TrySendError`, a `PoisonError` and a `TryLockError` can be
 shown, unwrapped and matched as `Err(_)`, and a `PoisonError` gives up its
 guard; but a pattern cannot take one apart, as in `Err(SendError(back))`.
+
+### A `Command` is started by `run-program`
+
+```rust
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+fn sorted(names: &[&str]) -> String {
+    let mut sort = Command::new("sort")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("there is no `sort` to run");
+    let mut unsorted = sort.stdin.take().unwrap();
+    for name in names {
+        writeln!(unsorted, "{name}").unwrap();
+    }
+    drop(unsorted); // the end of the pipe is shut: `sort` has it all
+    let out = sort.wait_with_output().unwrap();
+    String::from_utf8(out.stdout).unwrap()
+}
+```
+
+```lisp
+(sorted #("ketch" "brig" "yawl"))
+;; => "brig
+;; ketch
+;; yawl
+;; "
+```
+
+`std::process` has `Command` (`new`, `arg`, `args`, `env`, `envs`,
+`env_remove`, `env_clear`, `current_dir`, `stdin`, `stdout`, `stderr`,
+`spawn`, `output`, `status`, `get_program`); `Stdio` (`piped`, `null`,
+`inherit`, and `from` a `File` or the end of another program's pipe, which is
+how a pipeline is made); `Child` (`wait`, `try_wait`, `kill`, `id`,
+`wait_with_output`, and its `stdin`, `stdout` and `stderr`); `ExitStatus`
+(`success`, `code`); `Output`; `process::id` and `process::exit`.
+
+- **The program is started by `sb-ext:run-program`**, and it is the Lisp
+  that waits for it. One that is not there, or that may not be run, is the
+  `Err` that Rust gives (`NotFound`, `PermissionDenied`), and nothing is
+  started.
+- **The end of a pipe is a Lisp stream**, as [a `File`
+  is](#files-and-streams-are-lisp-streams): `write!` writes to a
+  `ChildStdin`, a `BufReader` reads the lines of a `ChildStdout`, and so does
+  `read-line`. What is written is in the pipe at once. Unlike a `File`, the
+  end of a pipe is shut when its owner is done with it, since that is what
+  tells the program at the other end that there is no more to come.
+- **What the program prints goes where this program's output goes**, unless
+  the `Command` says otherwise. Where `*standard-output*` is on a descriptor,
+  a terminal or a file, the program is given the descriptor. Where it is not,
+  in SLIME or inside `with-output-to-string`, what the program prints is
+  copied there while the program is waited for. Standard input is shared
+  only where it is on a descriptor: otherwise the program has nothing to
+  read.
+- **A program that is started has SIGPIPE as a Rust program's has**: `yes |
+  head -n 3` ends without a word. A Lisp process ignores SIGPIPE, and what a
+  process ignores, the programs it starts ignore too. So from its first
+  `Command` on, the Lisp catches SIGPIPE instead, and does nothing about it:
+  to the Lisp that is what ignoring was, and the programs it starts do not
+  inherit it.
+
+These are left out: `Command::get_args`, `get_envs` and `get_current_dir`;
+`process::abort`, `ExitCode` and `Termination`; and what
+`std::os::unix::process` adds (`exec`, `uid`, `ExitStatus::signal`). The
+program is looked for along the `PATH` of this process, even when the
+`Command` gives it another. `{:#?}` shows a `Command` on one line. And a
+`Child` can be written as a struct literal, which rustc refuses because one
+of its fields is private.
 
 ## From Rust
 
@@ -1306,7 +1409,7 @@ Rust's guarantees stop at what this version implements:
   of a `RefCell`, at the prompt or by an earlier `rust:rust`, drops nothing
   until it is compiled again. `mem::forget` and `ManuallyDrop` are not there.
 - **No modules, no `macro_rules!`, no collections but `Vec`, `HashMap` and
-  `HashSet`**, no `std::process::Command`, no `async`. A `use` brings into scope
+  `HashSet`**, no `async`. A `use` brings into scope
   the variants of an enum (`use Shape::*;`) and the standard library's
   functions, constants and types, under other names if it says so (`use
   std::fmt::Result as Written;`); any other `use` is accepted and ignored,
@@ -1318,15 +1421,25 @@ Rust's guarantees stop at what this version implements:
   `size_of_val` and `align_of` from `std::mem`; `once`, `empty`, `repeat`,
   `repeat_with`, `from_fn` and `successors` from `std::iter`; `std::fs`,
   `std::path` and the readers and writers of `std::io`; `args`, `var`,
-  `set_var`, `remove_var`, `current_dir` and `temp_dir` from `std::env`; and
+  `set_var`, `remove_var`, `current_dir` and `temp_dir` from `std::env`;
   [the threads, locks, channels and atomics](#a-thread-is-a-lisp-thread) of
-  `std::thread` and `std::sync`. A missing one is a compile error naming the
-  method.
+  `std::thread` and `std::sync`; and
+  [`std::process`](#a-command-is-started-by-run-program). A missing one is a
+  compile error naming the method.
 - **A range is an iterator and no more.** `(1..=9).contains(&n)` works where
   the range is written out. A range that is in a variable has no `contains`,
-  `len`, `start` or `end`, and `Range<i32>` is not a type that can be named.
-  `next_back()` or `rev()` on an iterator that cannot be taken from the back
-  is a panic when it runs; rustc refuses to compile it.
+  `start` or `end`, and `Range<i32>` is not a type that can be named.
+- **Whether an iterator has a back, and knows its length, is found out as the
+  program runs.** A range, the iterators of a `Vec`, `chars()`,
+  `char_indices()`, `split()` and its kin, `lines()`, and what `map`,
+  `filter`, `rev`, `enumerate`, `zip`, `chain`, `take`, `skip` and `step_by`
+  make of those can be taken from the back: `rev()`, `next_back()`,
+  `nth_back()`, `rfind()`, `rfold()`, `rposition()`. `len()` is there where
+  the count is certain. Asked of an iterator that has no back (`from_fn`,
+  `take_while`, a `HashMap`'s, one of the program's own) or does not know its
+  length (a `filter`), these are a panic when the program runs, where rustc
+  refuses to compile it. And `text.split(' ').enumerate().rev()`, which rustc
+  refuses because a `Split` does not know its length, runs here.
 - **Time and the environment stop short of** `SystemTime` and `UNIX_EPOCH`,
   `env::vars` and `env::var_os`. The `OsString` in a `VarError::NotUnicode`
   is the text that the bytes decode to, with U+FFFD where they are not UTF-8:
@@ -1389,7 +1502,7 @@ Everything Lisp does to Rust values is unchecked: Lisp can put a string in a
 ## Tests
 
 ```sh
-tests/run.sh           # 183 checks
+tests/run.sh           # 190 checks
 tests/run.sh --rustc   # first regenerate the expected output with rustc
 tests/emacs.sh         # 48 checks through a real SLIME session, in batch
 ```
@@ -1405,6 +1518,13 @@ error numbers, another system's differ. The programs that start threads are
 written so that what they print does not depend on which thread gets there
 first.
 
+Nothing is waited for without end: a program has two minutes, and so has the
+transcript of the prompt; the checks that load a whole Lisp have five times
+that. What is not over by then is stopped, with all that it started, and has
+failed. `CLRUST_TEST_SECONDS=30 tests/run.sh` gives a program half a minute,
+and `0` as long as it takes. (This needs perl. Where there is none, nothing
+is timed.)
+
 `tests/refuse/*.rs` are not valid Rust: each is full of mistakes that rustc
 refuses, a function to a mistake. Its `.expected` file has what rustc says of
 them, a line for each error: the error's number, the line and column it
@@ -1418,7 +1538,9 @@ covers what rustc cannot: calls in both directions, restarts, macros,
 redefinition, traits as generic functions, generics as Lisp sees them,
 files, streams and hash tables shared between Lisp and Rust, what Lisp owns
 and drops, durations and the environment, threads that Lisp starts and
-threads that Rust starts, and what `rust:*cfg*` and `rust:*args*` decide.
+threads that Rust starts, what is made once and what each thread has of its
+own, where a child process's output goes, and what `rust:*cfg*` and
+`rust:*args*` decide.
 `tests/repl.in` is a transcript of the prompt. `tests/compiled.lisp` is Rust
 inside a Lisp file, which is compiled to a fasl in one Lisp and loaded into
 another. `examples/crew.rs` is built into a standalone executable as well,
@@ -1429,7 +1551,7 @@ printed. It is run where there is a python3.
 
 ## Conformance
 
-<!-- conformance -->Rust by Example: 233 of 258 programs run identically (90%)<!-- /conformance -->.
+<!-- conformance -->Rust by Example: 237 of 257 programs run identically (92%)<!-- /conformance -->.
 
 ```sh
 conformance/run.py          # score the whole book, rewrite conformance/README.md
@@ -1441,7 +1563,10 @@ Every Rust code block of [Rust by Example](https://github.com/rust-lang/rust-by-
 that rustc compiles into a repeatable program is run through clrust as well,
 and passes if the output, exit status and panic message are the same.
 
-Repeatable is what rustc shows it to be: each program is run eight times. One
+Repeatable is what rustc shows it to be: each program is run eight times,
+every other time from a copy of it that has another name and is somewhere
+else. So a program that prints an address, a time, or where it is itself, is
+not repeatable, and is left out. One
 that prints the same things in another order each time counts as well, since
 that order is no part of its answer: a program that goes over a `HashMap`
 prints what is in it as it comes, and one that starts threads prints as they
@@ -1469,7 +1594,7 @@ src/cfg                         what #[cfg] asks: rust:*cfg*, from Lisp's *featu
 src/types, typeck, check-*      type inference and checking
 src/traits                      traits, impls, trait objects, conversions
 src/generics                    type parameters: a function, struct or impl for each set of types
-src/builtins, builtins-*        the standard library's methods; files and std::io; HashMap; Rc and RefCell; std::time; threads and std::sync
+src/builtins, builtins-*        the standard library's methods; files and std::io; HashMap; Rc and RefCell; std::time; threads and std::sync; OnceLock and LazyLock; std::process
 src/moves                       a value used after it was moved: what rustc refuses as E0382 and its kin
 src/lifetimes                   what a signature says of lifetimes: what the value handed back can hold
 src/borrows                     what is lent, and until when: what rustc refuses as E0502, E0597 and their kin; and what a thread may be given

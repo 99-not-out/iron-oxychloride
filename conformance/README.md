@@ -1,27 +1,28 @@
 # Conformance
 
-**Rust by Example: 233 of 258 programs run identically (90%).**
+**Rust by Example: 237 of 257 programs run identically (92%).**
 
 A program is a Rust code block of [Rust by Example](https://github.com/rust-lang/rust-by-example) at commit `dcc14f9`; a block with no
 `fn main` gets one, as rustdoc would give it. It counts when rustc (1.100.1) compiles it and it
-then prints the same thing each of 8 times, or the same things in another order. It passes
-when clrust gives the same output and exit status, and the same panic message if Rust
-panicked.
+then prints the same thing each of 8 times, or the same things in another order. Every other
+time it is run from a copy under another name, somewhere else, so a program that prints where
+it is itself does not count. It passes when clrust gives the same output and exit status, and
+the same panic message if Rust panicked.
 
 The book leaves a line that Rust rejects in many examples, for the reader to comment out.
 Where rustc points at a line and the book has FIXME, TODO or Error beside it, the line is
 commented out first; 14 programs count that way.
 
-75 of the 258 print nothing. For those, passing only means that clrust accepts the program
+75 of the 257 print nothing. For those, passing only means that clrust accepts the program
 and it ends quietly; 70 of them do.
 
-5 of the 258 do not print in one order: 4 start threads and 1 printed in another order from one
+5 of the 257 do not print in one order: 4 start threads and 1 printed in another order from one
 of rustc's runs to the next. The order is then no part of the answer: the same lines in any
 order pass. Where rustc's runs differed inside a line as well, or the program starts threads,
 the items of a list, a set or a map that is printed on a line may come in any order too. All of
 them pass.
 
-16 of the 258 are the book's inline assembly, each inside `#[cfg(target_arch = "x86_64")]`.
+16 of the 257 are the book's inline assembly, each inside `#[cfg(target_arch = "x86_64")]`.
 This was measured on `aarch64-apple-darwin`, where rustc leaves that code out, and so does clrust:
 all 16 pass by doing nothing. On x86-64 they would fail, because clrust has no `asm!`.
 
@@ -38,9 +39,6 @@ Each failing program is listed once, under the first thing clrust complains abou
 | 9 | Modules and other crates |
 | 7 | `macro_rules!` |
 | 4 | Unsafe Rust: raw pointers, unions, C functions |
-| 3 | Something missing from the standard library: `Command::new` (3) |
-| 1 | Panics where Rust does not: this iterator cannot be reversed (it is not double-ended) |
-| 1 | prints something different |
 
 ## By chapter
 
@@ -62,8 +60,8 @@ Each failing program is listed once, under the first thing clrust complains abou
 | mod | 2 | 7 | 29% |
 | primitives | 4 | 4 | 100% |
 | scope | 20 | 20 | 100% |
-| std | 12 | 15 | 80% |
-| std_misc | 11 | 16 | 69% |
+| std | 13 | 15 | 87% |
+| std_misc | 14 | 15 | 93% |
 | testing | 7 | 8 | 88% |
 | trait | 15 | 15 | 100% |
 | types | 4 | 4 | 100% |
@@ -86,10 +84,12 @@ changes that were not yet committed.
 | 2026-12-24 | `c4d5f6e+` | 228 | 253 | 90% | env::var, Duration and Instant, the iterators of std::iter, char ranges, try_from between integers, a width or precision from an argument; arguments and assignments worked out in rustc's order |
 | 2026-12-25 | `313adf3` | 229 | 258 | 89% | A program that does not print in one order counts, and is compared in any order: one that goes over a HashMap, and four that start threads, which are not there yet |
 | 2026-12-25 | `313adf3+` | 233 | 258 | 90% | Threads as Lisp threads: spawn, scope and join, Arc, Mutex, RwLock, Condvar, Barrier, channels and atomics; what a thread may not be given is refused as rustc refuses it |
+| 2026-12-25 | `4d6d522+` | 237 | 257 | 92% | std::process: Command, Stdio and Child, with pipes that are Lisp streams; iterators taken from the back; OnceLock, LazyLock and thread_local!. A program that prints where it is itself no longer counts |
 
 ## Left out
 
-31 more code blocks have no one right answer:
+32 more code blocks have no one right answer:
 
 - 30: rustc does not compile it
 - 1: is a library, with nothing to run
+- 1: prints something different each time

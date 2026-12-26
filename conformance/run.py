@@ -12,8 +12,10 @@ at the commit pinned below). A block with no `fn main` gets one, as rustdoc woul
 
 The book decides nothing else. rustc does: a program counts when rustc compiles it and it
 then prints the same thing each of eight times, in eight different directories, within ten
-seconds a time. That leaves out the examples that are meant not to compile, the ones that
-need another file or crate, and the ones that print an address or a time.
+seconds a time. Every other time it is run from a copy that has another name and is
+somewhere else. That leaves out the examples that are meant not to compile, the ones that
+need another file or crate, and the ones that print an address, a time, or where they are
+themselves.
 
 The same thing may be printed in another order. A program that goes over a HashMap prints
 what is in it in whatever order that comes, and one that starts threads prints as they get
@@ -44,6 +46,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -66,7 +69,7 @@ README = os.path.join(ROOT, "README.md")
 RUNS = 8               # times a program rustc compiled is run, to see what is the same each time
 RUN_SECONDS = 10       # each of them gets this long
 CLRUST_SECONDS = 60    # clrust compiles and runs in one go
-CACHE_FORMAT = 3       # raise to throw away what is remembered about rustc
+CACHE_FORMAT = 4       # raise to throw away what is remembered about rustc
 
 # What may differ between two runs of a program that are still the same answer, from nothing
 # to most: nothing; the order of the lines; that, and the order of the items of a list, a set
@@ -339,6 +342,18 @@ def compiled(code, edition, tmp):
     return None
 
 
+def placed(program, elsewhere, n):
+    """The file that the nth run of what rustc made, PROGRAM, is started from: every other
+    time a copy of it in the directory ELSEWHERE, under another name. A program that prints
+    its own name, or where it is, then prints something else from one run to the next, and
+    is seen to."""
+    if n % 2 == 0:
+        return program
+    other = os.path.join(elsewhere, "another-%d" % n)
+    shutil.copy2(program, other)
+    return other
+
+
 def agreed(runs, threads):
     """What the runs of a program that rustc compiled agree on: {"counts": True, "order",
     "stdout", "exit", "panic"}, with one of ORDERS and what the first of them printed, or
@@ -377,8 +392,9 @@ def expected(program, rustc_version):
             runs = []
             try:
                 while len(runs) < RUNS and not (runs and runs[-1].timed_out):
-                    with scratch() as cwd:
-                        runs.append(run([os.path.join(tmp, "program")], cwd, RUN_SECONDS))
+                    with scratch() as cwd, scratch() as elsewhere:
+                        program_file = placed(os.path.join(tmp, "program"), elsewhere, len(runs))
+                        runs.append(run([program_file], cwd, RUN_SECONDS))
             except OSError:  # `#![crate_type = "lib"]` compiles, to something that cannot be run
                 result = {"counts": False, "why": "is a library, with nothing to run"}
                 break
@@ -592,10 +608,11 @@ def write_outputs(rows, quiet, repaired, rustc_version, note, host="", free=()):
            % (BOOK_URL, BOOK_REV[:7]),
            "`fn main` gets one, as rustdoc would give it. It counts when rustc (%s) compiles it and it"
            % rustc_version.split(" (")[0].replace("rustc ", ""),
-           "then prints the same thing each of %d times, or the same things in another order. It passes"
+           "then prints the same thing each of %d times, or the same things in another order. Every other"
            % RUNS,
-           "when clrust gives the same output and exit status, and the same panic message if Rust",
-           "panicked.", "",
+           "time it is run from a copy under another name, somewhere else, so a program that prints where",
+           "it is itself does not count. It passes when clrust gives the same output and exit status, and",
+           "the same panic message if Rust panicked.", "",
            "The book leaves a line that Rust rejects in many examples, for the reader to comment out.",
            "Where rustc points at a line and the book has FIXME, TODO or Error beside it, the line is",
            "commented out first; %d programs count that way." % repaired, "",

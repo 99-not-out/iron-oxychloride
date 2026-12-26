@@ -612,6 +612,7 @@ of (segments alias glob-p). `use a::{b, c as d, e::*};` is three of them."
   "Is the cursor at an item, attributes aside? (ATTRIBUTE-START-P asks about those.)"
   (or (some-kw '("fn" "struct" "enum" "impl" "const" "static" "extern" "use" "mod" "trait" "type" "pub"))
       (and (at-ident "macro_rules") (tok-is (la) :punct "!"))
+      (and (at-ident "thread_local") (tok-is (la) :punct "!"))
       (and (at-kw "unsafe") (or (tok-is (la) :kw "fn") (tok-is (la) :kw "impl") (tok-is (la) :kw "extern")))))
 
 (defun some-kw (kws) (cl:some #'at-kw kws))
@@ -657,6 +658,7 @@ of (segments alias glob-p). `use a::{b, c as d, e::*};` is three of them."
                  (list :type-alias :name name :params params :type ty))))
             ((at-kw "mod") (rust-error tok "modules are not supported yet; keep everything in one crate"))
             ((at-kw "trait") (parse-trait attrs pub))
+            ((at-ident "thread_local") (parse-thread-locals))
             ((at-ident "macro_rules")
              (rust-error tok "`macro_rules!` is not supported; a macro here is written in Lisp, with rust:define-rust-macro"))
             (t (rust-error tok "expected an item (fn, struct, enum, impl, ...), found ~A"
@@ -906,6 +908,50 @@ once a #[cfg] has had its say."
       (expect-punct ";")
       (list kind :name name :type ty :value value :pub pub :mut mut :attrs attrs))))
 
+(defun parse-thread-locals ()
+  "thread_local! { static NAME: T = value; ... }, in brackets of any kind
+=> (:thread-locals :items statics): each a :static item, marked :thread-local,
+whose value is what makes a thread's own. See SPLICED-ITEMS."
+  (next)
+  (expect-punct "!")
+  (let ((close (cond ((accept-punct "{") "}")
+                     ((accept-punct "(") ")")
+                     ((accept-punct "[") "]")
+                     (t (rust-error (cur) "expected `{` or `(` after `thread_local!`, found ~A"
+                                    (describe-tok (cur))))))
+        (statics '()))
+    (loop until (accept-punct close)
+          do (let* ((attrs (parse-attributes))
+                    (tok (cur))
+                    (pub (when (accept-kw "pub")
+                           (when (accept-punct "(") ; pub(crate)
+                             (loop until (accept-punct ")") do (next)))
+                           t)))
+               (expect-kw "static")
+               (let ((name (expect-ident)))
+                 (expect-punct ":")
+                 (let ((ty (parse-type)))
+                   (expect-punct "=")
+                   ;; `const { ... }` says that the value can be made as the program
+                   ;; is: here it is made as any other is
+                   (let ((value (if (and (at-kw "const") (tok-is (la) :punct "{"))
+                                    (progn (next) (parse-block))
+                                    (parse-expr))))
+                     (unless (at-punct close) (expect-punct ";"))
+                     (unless (cfg-off-p attrs)
+                       (push (mark tok (list :static :name name :type ty :value value :pub pub
+                                                     :mut nil :attrs attrs :thread-local t))
+                             statics)))))))
+    (unless (string= close "}") (accept-punct ";"))
+    (list :thread-locals :items (nreverse statics))))
+
+(defun spliced-items (item)
+  "The items that ITEM, which was parsed as one, stands for: the statics of a
+`thread_local!`, and otherwise ITEM itself. None for no item."
+  (cond ((null item) nil)
+        ((eq (car item) :thread-locals) (getf (cdr item) :items))
+        (t (list item))))
+
 (defun parse-extern ()
   (expect-kw "extern")
   (let ((abi-tok (cur)))
@@ -933,8 +979,7 @@ once a #[cfg] has had its say."
   (call-with-tokens src
     (lambda ()
       (loop until (tok-is (cur) :eof)
-            append (let ((item (parse-item)))
-                     (and item (list item)))))))
+            append (spliced-items (parse-item))))))
 
 (defun parse-repl-input (src)
   "Parse SRC as REPL input: any mix of items and statements, with an optional
@@ -951,8 +996,10 @@ trailing expression. Returns (values items statements tail-expression)."
                           ;; in front of an item or of a statement: a #[cfg] may leave either out
                           (let ((attrs (parse-attributes)))
                             (cond ((cfg-off-p attrs) (skip-configured-out))
-                                  ((item-start-p) (push (parse-item attrs) items))
+                                  ((item-start-p)
+                                   (setf items (revappend (spliced-items (parse-item attrs)) items)))
                                   (t (statement)))))
-                         ((item-start-p) (push (parse-item) items))
+                         ((item-start-p)
+                          (setf items (revappend (spliced-items (parse-item)) items)))
                          (t (statement)))))
         (values (nreverse items) (nreverse stmts) tail)))))

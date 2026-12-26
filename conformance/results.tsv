@@ -212,12 +212,12 @@ std/panic#1	pass
 std/rc#1	pass	
 std/result#1	fail	error: modules are not supported yet; keep everything in one crate
 std/result/question_mark#1	fail	error: modules are not supported yet; keep everything in one crate
-std/str#1	fail	panics: this iterator cannot be reversed (it is not double-ended)
+std/str#1	pass	
 std/str#2	pass	
 std/str#3	pass	
 std/str#4	pass	
 std/vec#1	pass	
-std_misc/arg#1	fail	prints something different
+std_misc/arg#1	skip	prints something different each time
 std_misc/arg/matching#1	pass	
 std_misc/channels#1	pass	its lines, and the items of a list on a line, in any order
 std_misc/ffi#1	fail	error: only `extern "Lisp"` blocks are supported (there is no C here, only Lisp)
@@ -229,9 +229,9 @@ std_misc/file/read_lines#3	pass
 std_misc/fs#1	pass	
 std_misc/fs#2	skip	rustc does not compile it
 std_misc/path#1	pass	
-std_misc/process#1	fail	error: cannot find function `Command::new` in this scope
-std_misc/process/pipe#1	fail	error: cannot find function `Command::new` in this scope
-std_misc/process/wait#1	fail	error: cannot find function `Command::new` in this scope
+std_misc/process#1	pass	
+std_misc/process/pipe#1	pass	
+std_misc/process/wait#1	pass	
 std_misc/threads#1	pass	its lines, and the items of a list on a line, in any order
 std_misc/threads/testcase_mapreduce#1	pass	its lines, and the items of a list on a line, in any order
 testing/dev_dependencies#1	pass	

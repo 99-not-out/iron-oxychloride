@@ -36,7 +36,9 @@
    #:make-hash-map                      ; a HashMap: a hash table under Rust's `==`
    #:make-hash-set                      ; a HashSet: one that holds each element under itself
    #:make-rc #:rc-value #:rc-strong-count ; an Rc: (make-rc value) has one owner, the caller
-   #:make-ref-cell #:ref-cell-value     ; a RefCell or a Cell
+   #:make-ref-cell #:ref-cell-value     ; a RefCell or a Cell; a OnceLock, when something is in it
+   #:lazy-value                         ; what a LazyLock holds, which is made if nothing looked before
+   #:local-key-value                    ; the calling thread's own of what `thread_local!` declares
    #:drop-value                         ; what an owner does when it is done with a value
    #:use-value #:wrap))
 

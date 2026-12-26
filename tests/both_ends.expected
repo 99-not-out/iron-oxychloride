@@ -1,0 +1,40 @@
+["argue", "gulls", "the", "and"]
+["and the gulls argue", "", "the tide goes out", "the tide comes in"]
+["dill", "pepper", "", "salt"]
+["three", "", "two", "one"]
+["hull", "deck", "mast"] ["2", "2", "1"]
+["nets", "shed", "quay"]
+"SS" 2
+Some("north") 1 0
+Some("ebb") Some("slack") Some("flood")
+Some("neap") Some("spring") None
+None
+Some("first") Some("third") and between them ["second"]
+[(6, 'z'), (3, '✓'), (1, 'é'), (0, 'a')]
+Some((3, '!')) Some((0, 'n')) Some((1, 'é')) None
+4:2 3:13 2:5 1:8 0:3 
+Some((0, 3)) Some((4, 2)) Some((3, 13))
+Some((3, 13))
+[(5, "sound"), (8, "bar"), (3, "quay")]
+[("sound", 5), ("bar", 8), ("quay", 3)]
+Some((4, 13)) Some((1, 10)) Some((3, 12))
+[22, 21, 20, 2, 13, 5, 8, 3]
+Some(8) Some(1) Some(7) Some(2) None
+[2, 13, 5] [5, 8, 3]
+[] [2, 13, 5, 8, 3]
+Some(13) Some(5) Some(8) None
+[18, 12, 6, 0]
+[2, 5, 3]
+Some(0) Some(6) Some(3) None
+2 5 4
+3 2
+5 Some((4, 4))
+5 1
+2 Some('S') 1
+Some(3)
+Some(1)
+Some(13) Some(13)
+2 13 5 8 3 
+[3, 8, 5, 13, 2]
+[(0, 'n'), (1, 'r'), (2, 'e'), (3, 't')]
+exit: 0

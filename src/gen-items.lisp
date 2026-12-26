@@ -71,7 +71,8 @@ the format spec SPEC. Returns (values directive argument-form)."
 (defun format-argument (expr)
   "(expr form type) for EXPR, an argument of a formatting macro: the form
 for what is printed, and its type."
-  (multiple-value-bind (form ty) (deref-all (gen expr) (ty-of expr))
+  ;; (a LazyLock is shown as one, whether or not it has made anything yet)
+  (multiple-value-bind (form ty) (deref-all (gen expr) (ty-of expr) nil nil nil t)
     (list expr form ty)))
 
 (defun gen-format (node)
@@ -395,6 +396,12 @@ file is loaded into a fresh image."
   "=> (values form referenced-globals calls-functions-p)"
   (with-codegen-state
     (let ((value (gen-value (gvar-value gvar))))
+      (when (gvar-local gvar)
+        ;; the key, which makes a value for each thread that asks: see rt-threads.lisp
+        (let ((inner (third (gvar-type gvar))))
+          (setf value `(make-local-key (lambda () ,value)
+                                       ,@(and (needs-drop-p inner)
+                                              (list `',(drop-descriptor inner)))))))
       (values `(defparameter ,(gvar-sym gvar) ,(progn-form (float-safe (list value)))
                  ,(format nil "~A ~A: ~A" (if (eq (gvar-kind gvar) :const) "const" "static")
                           (gvar-name gvar) (type-string (gvar-type gvar))))

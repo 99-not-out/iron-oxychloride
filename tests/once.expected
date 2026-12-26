@@ -1,0 +1,42 @@
+None OnceLock(<uninit>)
+(the motto is composed)
+pay at the gate | pay at the gate
+Some("pay at the gate") Err("free on Sundays")
+OnceLock("pay at the gate")
+Ok(()) Err(8) Some(7)
+7 true
+Some(8) None
+Ok(()) Some(11)
+before any toll is asked for
+(the tolls are looked up)
+15
+2 12 43
+false 42 LazyLock(42)
+54 1
+[11, 11, 11, 11] 111
+false Once { .. }
+the gate is opened on day 1
+true
+OnceCell(<uninit>)
+(the mean is taken)
+5 5
+OnceCell(5.0) Some(5.0)
+Ok(()) Err("second") Some("first")
+0 LazyCell(<uninit>)
+5 gates 7 1
+LazyCell("5 gates") 5 GATES
+101
+(the roster is read)
+Tessaly Bram Odile Odile+Bram+Tessaly
+[12, 3] 1
+lit from the gate lantern
+bridge 1
+Some("tower") true LazyCell(<uninit>)
+OnceCell(Lantern("tower")) LazyCell(Lantern("bridge"))
+the watch ends
+the tower lantern is put out
+the bridge lantern is put out
+the spare lantern is put out
+the gate lantern is put out
+true true
+exit: 0

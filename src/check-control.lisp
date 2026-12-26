@@ -652,7 +652,7 @@ is :next, a position, or a name; AT is where in STRING a name is written."
                               (push expr used))
                             (let ((kind (getf spec :kind)) (ty (ty-of expr)))
                               (defer
-                                (let ((ty (peel ty)))
+                                (let ((ty (shown-type ty)))
                                   (case kind
                                     (:display
                                      (unless (displayable-p ty)
@@ -798,7 +798,8 @@ is :next, a position, or a name; AT is where in STRING a name is written."
 (defun check-global (gvar &optional self-type)
   (with-inference
     (setf *self-type* self-type)
-    (check-expr (gvar-value gvar) (gvar-type gvar))
+    (check-expr (gvar-value gvar)
+                (if (gvar-local gvar) (third (gvar-type gvar)) (gvar-type gvar)))
     (finish-inference)
     (check-moves (gvar-value gvar))
     (check-borrows (gvar-value gvar) :global t)))

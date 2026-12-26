@@ -172,7 +172,7 @@ the front of it."
 (defun fs-path-iter (path)
   "Path::iter: each component as an OsStr."
   (let ((text (os-text path)))
-    (list-iter (loop for (kind start end) in (fs-path-parts text)
+    (both-ends (loop for (kind start end) in (fs-path-parts text)
                      collect (if (eq kind :root) "/" (subseq text start end))))))
 
 (defun fs-path-ancestors (path)

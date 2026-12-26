@@ -143,6 +143,45 @@ drops.lisp."
   (setf (crate-drops *crate*) t)
   (list :tuple (list :std sender inner) (list :std 'receiver inner)))
 
+(defun local-key-method (ty name)
+  "The methods of a `LocalKey<T>`, which is what a `thread_local!` declares:
+`with`, and what a Cell or a RefCell that it is the key to can be asked
+without that."
+  (let* ((inner (prune (third ty)))
+         (kind (and (eq (type-head inner) :std) (second inner)))
+         (held (and (member kind '(cell ref-cell)) (third inner))))
+    (flet ((through (bm)
+             ;; the method of the Cell or the RefCell, asked of this thread's own
+             (and bm (make-bm :ref (bm-params bm) (bm-ret bm)
+                              (lambda (key &rest args)
+                                (apply (bm-emit bm) `(local-key-value ,key) args)))))
+           (put ()
+             ;; (it is put there without the value that would have been made first)
+             (builtin :ref (list held) :unit (key value)
+               `(local-key-set ,key ,value
+                               ,@(and (needs-drop-p held) (list `',(drop-descriptor held)))))))
+      (string-case name
+        ("with" (let ((result (fresh)))
+                  (builtin :ref (list (list :fn (list (list :ref nil inner)) result)) result (key f)
+                    `(funcall ,f (local-key-value ,key)))))
+        (t (case kind
+             (cell (string-case name
+                     ("set" (put))
+                     (("get" "take" "replace") (through (cell-method inner name)))))
+             (ref-cell
+              (string-case name
+                ("set" (put))
+                (("take" "replace") (through (ref-cell-method inner name)))
+                ("with_borrow"
+                 (let ((result (fresh)))
+                   (builtin :ref (list (list :fn (list (list :ref nil held)) result)) result (key f)
+                     `(call-borrowing ,f (local-key-value ,key)))))
+                ("with_borrow_mut"
+                 (let ((result (fresh)))
+                   (builtin :ref (list (list :fn (list (list :ref t held)) result)) result (key f)
+                     `(call-borrowing-mut ,f (local-key-value ,key)
+                                          ,(not (container-type-p held))))))))))))))
+
 (defun sync-function (segs targs)
   "The associated function of Mutex, RwLock, Condvar or Barrier that the path
 SEGS names, or the function of std::sync::mpsc."

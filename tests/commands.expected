@@ -1,0 +1,54 @@
+"lamp lit at dusk\n" "" true
+exit status: 0 | ExitStatus(unix_wait_status(0)) | Some(0)
+"horn on\n" "fog bank\n"
+exit status: 3 | ExitStatus(unix_wait_status(768)) | false | with 3
+150008 210000 Some("sounded")
+two casks two casks nine wicks wicks nine
+"echo" "two casks" "two casks" "nine" "wicks" "wicks" "nine" "echo"
+Marit has the north light, on the ebb
+Odd has no light, on the ebb
+Signe has the skerry light, on the ebb
+Signe has the skerry light, at the flood
+no tide, the cat
+CLRUST_TIDE="at the flood" KEEPER="Signe" LIGHT="the skerry light" "sh" "-c" "echo \"$KEEPER has ${LIGHT-no light}, $CLRUST_TIDE\""
+env -i KEEPER="the cat" "/bin/sh" "-c" "echo \"${CLRUST_TIDE:-no tide}, ${KEEPER:-nobody}\""
+cd "/" && env -u LIGHT A="1" B="2" "ls"
+ledger.txt
+three ships passed
+"brass polish\noil\nwick\n" well
+true true
+ALL SHIPS
+STAND OFF
+"copied out\n" "no more\n" well
+true Output { status: ExitStatus(unix_wait_status(0)), stdout: "copied out\n", stderr: "no more\n" }
+Child { stdin: Some(ChildStdin { .. }), stdout: Some(ChildStdout { .. }), stderr: None, .. } Some(ChildStdin { .. })
+"handed over\n"
+"in a box\n" well
+"the first\n"
+None
+"the second\n"
+is anyone there | you said "is anyone there"
+well
+well
+Err(BrokenPipe)
+1:gull 2:tern 3:auk well
+"holm\nness\nskerry\n" well
+"THREE SHIPS PASSED\n" well
+the keeper says:
+all is well
+and ends well
+the lamp is trimmed
+true well
+everybody hears
+well ""
+and a whole one from elsewhere
+a line begun, and ended
+"" well
+true None
+signal: 9 (SIGKILL) | ExitStatus(unix_wait_status(9)) | None | by a signal
+Some(ExitStatus(unix_wait_status(9))) true
+true
+NotFound: No such file or directory (os error 2)
+PermissionDenied: Permission denied (os error 13)
+Err(NotFound)
+exit: 0

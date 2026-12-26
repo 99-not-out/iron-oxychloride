@@ -411,8 +411,11 @@ then padded to the width."
         (:std (funcall (get (second type) 'debug-writer) value type stream indent))
         (:adt
          (let ((adt (type-adt type))
-               (custom (type-impl type :debug)))
-           (cond (custom              ; an `impl Debug` of yours sees what was asked for
+               (custom (type-impl type :debug))
+               (writer (get (second type) 'debug-writer)))
+           (cond (writer              ; a struct of the library's that shows itself its own way
+                  (funcall writer value type stream indent))
+                 (custom              ; an `impl Debug` of yours sees what was asked for
                   (funcall custom value
                            (make-formatter stream (append (and indent '(:alternate t))
                                                           *debug-spec*))))

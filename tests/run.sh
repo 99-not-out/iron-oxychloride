@@ -33,6 +33,12 @@
 #    program printed. It needs python3, as the scorer does, and is left out
 #    where there is none.
 #
+# Nothing is waited for without end. A program has two minutes, and each of the
+# other checks ten; what is not over by then is stopped, with all that it
+# started, and has failed. CLRUST_TEST_SECONDS is how long a program gets, if
+# not 120, and 0 is for as long as it takes. This needs perl: where there is
+# none, nothing is timed.
+#
 # The Emacs side has its own script, tests/emacs.sh.
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -40,6 +46,35 @@ tmp="${TMPDIR:-/tmp}/clrust-tests.$$"
 mkdir -p "$tmp"
 trap 'rm -rf "$tmp"' EXIT
 pass=0; fail=0
+
+seconds="${CLRUST_TEST_SECONDS:-120}"
+case "$seconds" in ''|*[!0-9]*) seconds=120 ;; esac
+command -v perl > /dev/null 2>&1 || seconds=0
+
+# limited MARK SECONDS COMMAND...: run the command, with what it reads and writes as they
+# are here. If it is not over in so many seconds it is stopped, and whatever it started
+# with it, and the file MARK is made to say so.
+limited() {
+  mark="$1"; allowed="$2"; shift 2
+  if [ "$allowed" -gt 0 ]; then
+    perl -e '
+      my ($mark, $allowed) = (shift, shift);
+      my $pid = fork();
+      defined $pid or die "limited: $!\n";
+      if ($pid == 0) { setpgrp(0, 0); exec { $ARGV[0] } @ARGV; exit 127; }
+      # (the command is a group of its own, so that all of it can be stopped at once;
+      # and so what would have stopped it from the keyboard has to be passed on)
+      $SIG{INT} = $SIG{TERM} = $SIG{HUP} = sub { kill "KILL", -$pid; exit 130; };
+      $SIG{ALRM} = sub { open(my $late, ">", $mark); close $late; kill "KILL", -$pid; };
+      alarm $allowed;
+      waitpid($pid, 0);
+      alarm 0;
+      exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
+    ' "$mark" "$allowed" "$@"
+  else
+    "$@"
+  fi
+}
 
 # every line of Rust's panic message must appear in ours
 same_panic() {
@@ -75,6 +110,12 @@ else
   refused="$(ls "$here"/tests/refuse/*.rs 2> /dev/null)"
 fi
 
+# The compiler is built first, where it has to be: that takes as long as it takes, and
+# is no test's time.
+if ! "$here/bin/clrust" eval '()' > /dev/null 2> "$tmp/image.err" < /dev/null; then
+  cat "$tmp/image.err"; echo "the compiler could not be made ready"; exit 1
+fi
+
 for src in $sources; do
   name="$(basename "$src" .rs)"
   # the program's own arguments become this script's, to keep each one whole
@@ -88,8 +129,13 @@ for src in $sources; do
     edition="$(sed -n '1s|^// edition:||p' "$src")"
     if rustc --edition "${edition:-2021}" -A warnings -o "$tmp/$name" "$src" 2> "$tmp/$name.rustc"; then
       mkdir "$tmp/$name.rustc-dir"
-      (cd "$tmp/$name.rustc-dir" && "$tmp/$name" "$@") < "$input" > "$tmp/$name.out" 2> "$tmp/$name.stderr"
+      (cd "$tmp/$name.rustc-dir" && limited "$tmp/$name.rustc-late" "$seconds" "$tmp/$name" "$@") \
+        < "$input" > "$tmp/$name.out" 2> "$tmp/$name.stderr"
       echo "exit: $?" >> "$tmp/$name.out"
+      if [ -f "$tmp/$name.rustc-late" ]; then
+        echo "FAIL $name (rustc's program was not over after $seconds seconds)"; fail=$((fail + 1))
+        continue
+      fi
       cp "$tmp/$name.out" "$here/tests/$name.expected"
       rm -f "$here/tests/$name.panic"
       if grep -q "panicked at" "$tmp/$name.stderr"; then
@@ -102,9 +148,14 @@ for src in $sources; do
   fi
   [ -f "$here/tests/$name.expected" ] || { echo "SKIP $name (no .expected)"; continue; }
   mkdir "$tmp/$name.dir"
-  (cd "$tmp/$name.dir" && "$here/bin/clrust" run "$src" "$@") < "$input" > "$tmp/$name.got" 2> "$tmp/$name.err"
+  (cd "$tmp/$name.dir" && limited "$tmp/$name.late" "$seconds" "$here/bin/clrust" run "$src" "$@") \
+    < "$input" > "$tmp/$name.got" 2> "$tmp/$name.err"
   echo "exit: $?" >> "$tmp/$name.got"
-  if ! diff -u "$here/tests/$name.expected" "$tmp/$name.got" > "$tmp/$name.diff"; then
+  if [ -f "$tmp/$name.late" ]; then
+    echo "FAIL $name (not over after $seconds seconds)"
+    diff -u "$here/tests/$name.expected" "$tmp/$name.got" | head -40; head -12 "$tmp/$name.err"
+    fail=$((fail + 1))
+  elif ! diff -u "$here/tests/$name.expected" "$tmp/$name.got" > "$tmp/$name.diff"; then
     echo "FAIL $name"; head -40 "$tmp/$name.diff"; head -12 "$tmp/$name.err"; fail=$((fail + 1))
   elif [ -f "$here/tests/$name.panic" ] && ! same_panic "$here/tests/$name.panic" "$tmp/$name.err"; then
     echo "FAIL $name (panic message)"
@@ -127,8 +178,12 @@ for src in $refused; do
     verdicts "$tmp/$name.rustc" > "$here/tests/refuse/$name.expected"
   fi
   [ -f "$here/tests/refuse/$name.expected" ] || { echo "SKIP refuse/$name (no .expected)"; continue; }
-  if "$here/bin/clrust" expand "$src" > /dev/null 2> "$tmp/$name.err" < /dev/null; then
+  if limited "$tmp/$name.late" "$seconds" "$here/bin/clrust" expand "$src" > /dev/null 2> "$tmp/$name.err" < /dev/null; then
     echo "FAIL refuse/$name (clrust accepts it)"; fail=$((fail + 1))
+    continue
+  fi
+  if [ -f "$tmp/$name.late" ]; then
+    echo "FAIL refuse/$name (not over after $seconds seconds)"; fail=$((fail + 1))
     continue
   fi
   verdicts "$tmp/$name.err" > "$tmp/$name.verdicts"
@@ -144,15 +199,19 @@ for src in $refused; do
 done
 
 if [ -z "$only" ]; then
-  if "${SBCL:-sbcl}" --noinform --non-interactive --load "$here/tests/interop.lisp" \
-       > "$tmp/interop.out" 2>&1; then
+  longer=$((seconds * 5))
+  if limited "$tmp/interop.late" "$longer" "${SBCL:-sbcl}" --noinform --non-interactive \
+       --load "$here/tests/interop.lisp" > "$tmp/interop.out" 2>&1 < /dev/null; then
     grep "^ok" "$tmp/interop.out"; pass=$((pass + 1))
   else
+    [ -f "$tmp/interop.late" ] && echo "FAIL interop (not over after $longer seconds)"
     grep -v "^;" "$tmp/interop.out" | head -40; fail=$((fail + 1))
   fi
 
-  "$here/bin/clrust" repl < "$here/tests/repl.in" > "$tmp/repl.got" 2>&1
-  if diff -u "$here/tests/repl.expected" "$tmp/repl.got" > "$tmp/repl.diff"; then
+  limited "$tmp/repl.late" "$seconds" "$here/bin/clrust" repl < "$here/tests/repl.in" > "$tmp/repl.got" 2>&1
+  if [ -f "$tmp/repl.late" ]; then
+    echo "FAIL repl (not over after $seconds seconds)"; tail -5 "$tmp/repl.got"; fail=$((fail + 1))
+  elif diff -u "$here/tests/repl.expected" "$tmp/repl.got" > "$tmp/repl.diff"; then
     echo "ok   repl"; pass=$((pass + 1))
   else
     echo "FAIL repl"; head -40 "$tmp/repl.diff"; fail=$((fail + 1))
@@ -172,23 +231,29 @@ if [ -z "$only" ]; then
                              :output-file (sb-ext:posix-getenv "CLRUST_TEST_FASL"))
              (declare (ignore warnings))
              (when (or failure (null fasl)) (sb-ext:exit :code 1))))'
-  if "${SBCL:-sbcl}" --noinform --non-interactive --eval '(require :asdf)' --eval "$system" \
-       --eval "$build" > "$tmp/compiled.build" 2>&1 &&
-     "${SBCL:-sbcl}" --noinform --non-interactive --eval '(require :asdf)' --eval "$system" \
+  if limited "$tmp/compiled.late" "$longer" "${SBCL:-sbcl}" --noinform --non-interactive \
+       --eval '(require :asdf)' --eval "$system" \
+       --eval "$build" > "$tmp/compiled.build" 2>&1 < /dev/null &&
+     limited "$tmp/compiled.late" "$longer" "${SBCL:-sbcl}" --noinform --non-interactive \
+       --eval '(require :asdf)' --eval "$system" \
        --eval '(load (sb-ext:posix-getenv "CLRUST_TEST_FASL"))' \
-       --eval '(clrust-compiled-test:run)' > "$tmp/compiled.out" 2>&1; then
+       --eval '(clrust-compiled-test:run)' > "$tmp/compiled.out" 2>&1 < /dev/null; then
     grep "^ok" "$tmp/compiled.out"; pass=$((pass + 1))
   else
-    echo "FAIL compiled"
+    echo "FAIL compiled$([ -f "$tmp/compiled.late" ] && echo " (not over after $longer seconds)")"
     cat "$tmp/compiled.build" "$tmp/compiled.out" 2> /dev/null | grep -v "^;" | head -40
     fail=$((fail + 1))
   fi
 
   mkdir "$tmp/built.dir"
-  if "$here/bin/clrust" build "$here/examples/crew.rs" -o "$tmp/built" > "$tmp/built.log" 2>&1; then
-    (cd "$tmp/built.dir" && "$tmp/built") < /dev/null > "$tmp/built.got" 2> "$tmp/built.err"
+  if limited "$tmp/built.late" "$longer" "$here/bin/clrust" build "$here/examples/crew.rs" -o "$tmp/built" \
+       > "$tmp/built.log" 2>&1 < /dev/null; then
+    (cd "$tmp/built.dir" && limited "$tmp/built.late" "$seconds" "$tmp/built") \
+      < /dev/null > "$tmp/built.got" 2> "$tmp/built.err"
     echo "exit: $?" >> "$tmp/built.got"
-    if ! diff -u "$here/tests/crew.expected" "$tmp/built.got" > "$tmp/built.diff"; then
+    if [ -f "$tmp/built.late" ]; then
+      echo "FAIL built (not over after $seconds seconds)"; fail=$((fail + 1))
+    elif ! diff -u "$here/tests/crew.expected" "$tmp/built.got" > "$tmp/built.diff"; then
       echo "FAIL built"; head -40 "$tmp/built.diff"; head -12 "$tmp/built.err"; fail=$((fail + 1))
     elif ! same_panic "$here/tests/crew.panic" "$tmp/built.err"; then
       echo "FAIL built (panic message)"
@@ -200,6 +265,18 @@ if [ -z "$only" ]; then
     fi
   else
     echo "FAIL built (no executable)"; head -20 "$tmp/built.log"; fail=$((fail + 1))
+  fi
+
+  # the time limit itself: what does not end is stopped, with what it started
+  if [ "$seconds" -gt 0 ]; then
+    limited "$tmp/limit.late" 1 sh -c 'sleep 30 & echo $! > "$0"; wait' "$tmp/limit.pid"
+    if [ -f "$tmp/limit.late" ] && ! kill -0 "$(cat "$tmp/limit.pid")" 2> /dev/null; then
+      echo "ok   time limit"; pass=$((pass + 1))
+    else
+      echo "FAIL time limit"; fail=$((fail + 1))
+    fi
+  else
+    echo "skip time limit (nothing is timed: there is no perl, or CLRUST_TEST_SECONDS is 0)"
   fi
 
   if command -v python3 > /dev/null 2>&1; then

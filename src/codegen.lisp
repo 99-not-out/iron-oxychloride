@@ -99,11 +99,12 @@ variable SELF is the receiver. Taken by value, it is the function's to drop."
       `((let ((,self ,self)) ,@(owned-forms self (fsig-self-type sig) forms)))
       forms))
 
-(defun deref-all (form ty &optional to-rc to-guard layers)
+(defun deref-all (form ty &optional to-rc to-guard layers to-lazy)
   "FORM computes a value of type TY. Returns a form for what lies behind all
 its references, boxes, Rcs and guards, and that inner type. With TO-RC, an Rc
 is as far as it goes: the pointer, not what it points at. With TO-GUARD, a
-Ref or a RefMut is. With LAYERS, what that many Rcs and guards point at is."
+Ref or a RefMut is; with TO-LAZY, a LazyLock. With LAYERS, what that many Rcs
+and guards point at is."
   (let ((ty (prune ty)))
     (loop
       (case (type-head ty)
@@ -116,6 +117,10 @@ Ref or a RefMut is. With LAYERS, what that many Rcs and guards point at is."
                  ((and (guard-inner ty) (not to-guard))
                   (setf form `(guard-value ,form)
                         ty (prune (guard-inner ty))))
+                 ;; (a LazyLock makes what it holds, if this is the first look)
+                 ((and (lazy-inner ty) (not to-lazy))
+                  (setf form `(lazy-value ,form)
+                        ty (prune (lazy-inner ty))))
                  (t (return)))
            (when (and layers (zerop (decf layers))) (return)))))
     (values form ty)))
@@ -219,6 +224,7 @@ evaluated once into temporaries; returns (values bindings place)."
                     (cond ((locative-ref-p inner-type) `(loc-value ,(frozen (gen inner))))
                           ((rc-inner inner-type) `(rc-cell-value ,(frozen (gen inner))))
                           ((guard-inner inner-type) `(guard-value ,(frozen (gen inner))))
+                          ((lazy-inner inner-type) `(lazy-value ,(frozen (gen inner))))
                           ((and (eq (type-head inner-type) :box) (place-expr-p inner)) (place inner))
                           (t (gen inner))))))))
       (let ((result (place expr)))

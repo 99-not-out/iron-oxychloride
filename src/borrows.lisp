@@ -1518,6 +1518,8 @@ goes? It has if that owns what it gives out: `for x in v`, `v.into_iter()`,
              ;; what is put in a Box is in the Box
              ((member segs '(("Box" "new") ("Rc" "new") ("Arc" "new") ("RefCell" "new")
                              ("Cell" "new") ("Mutex" "new") ("RwLock" "new")
+                             ("OnceLock" "from") ("OnceCell" "from")
+                             ("LazyLock" "new") ("LazyCell" "new")
                              ("cmp" "max") ("cmp" "min"))
                       :test #'equal)
               (together temps))
@@ -1557,6 +1559,8 @@ goes? It has if that owns what it gives out: `for x in v`, `v.into_iter()`,
     (cell "get_mut")
     (mutex "lock" "try_lock" "get_mut")
     (rw-lock "read" "write" "try_read" "try_write" "get_mut")
+    (once-lock "get" "get_mut" "get_or_init")
+    (once-cell "get" "get_mut" "get_or_init")
     (rc "as_ref")
     (arc "as_ref")
     (:box "as_ref" "as_mut")
@@ -1587,6 +1591,8 @@ gives values and not references.")
     (cell "get" "take" "replace" "into_inner")
     (mutex "into_inner")
     (rw-lock "into_inner")
+    (once-lock "into_inner" "take")
+    (once-cell "into_inner" "take")
     (poison-error "into_inner" "get_ref" "get_mut"))
   "(family name ...): methods that hand back what was in the value they were
 called on, or a part of it: and so something that holds what that held. (It
@@ -1596,7 +1602,9 @@ is said only where both have one lifetime, which is then the same one.)")
   '((:row "push" "insert" "resize" "fill" "push_back" "push_front")
     (:option "insert" "replace" "get_or_insert")
     (hash-map "insert" "entry")
-    (hash-set "insert" "replace"))
+    (hash-set "insert" "replace")
+    (once-lock "set")
+    (once-cell "set"))
   "(family name ...): methods that take `&mut self`, and put what they are
 given in the value they are called on. (In Rust each is declared to take a
 `T`, the very type of what the value holds: so what the argument holds, the
@@ -2789,14 +2797,22 @@ code gives a type, and writes such a type as `{integer}`."
                           ;; what an Arc holds is shared, and may be dropped anywhere
                           ((arc sync-weak) (walk inner :sync) (walk inner :send))
                           (mutex (walk inner :send))
-                          (rw-lock (walk inner :send)
+                          ((rw-lock once-lock lazy-lock)
+                           (walk inner :send)
                            (when (eq want :sync) (walk inner :sync)))
+                          ;; (one thread's own: nothing keeps two from filling it at once)
+                          ((once-cell lazy-cell)
+                           (if (eq want :sync)
+                               (fault (type-string ty) :sync)
+                               (walk inner :send)))
                           (receiver
                            (if (eq want :sync)
                                (fault (type-string ty) :sync)
                                (walk inner :send)))
                           ((sender sync-sender) (walk inner :send))
                           ((join-handle scoped-join-handle) nil)
+                          ;; (a key, and each thread has its own of what it is to)
+                          (local-key nil)
                           (t (dolist (part (cddr ty)) (walk part want)))))))))))
       (walk (if early ty (resolve ty)) want))
     (nreverse found)))
@@ -2868,7 +2884,7 @@ what is wrong is an error of the types, in rustc's words. And `thread::spawn`
 keeps what it is given for as long as the program may run: what that holds is
 lent for good, which is noted as it is of what the body hands back, (:return
 temp node nil), with NODE marked."
-  (when (and (bm-p callee) (bm-keeps callee))
+  (when (and (bm-p callee) (member (bm-keeps callee) '(t :static)))
     (dolist (arg args)
       (let ((closure (thread-closure arg)))
         (when closure

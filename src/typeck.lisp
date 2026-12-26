@@ -461,7 +461,10 @@ library's own names for an iterator: std::iter::Rev<I>, Chain<A, B>, ..."
                       (let ((adt (gethash name (crate-types *crate*))))
                         (and adt (applied adt)))))
              ;; Path, OsString, path::Display ...
-             (let ((opaque (opaque-type-named name head))) (and opaque (progn (arity 0) opaque)))
+             (let ((opaque (opaque-type-named name head)))
+               (when (member opaque *dropped-opaque-types*)
+                 (setf (crate-drops *crate*) t)) ; see drops.lisp
+               (and opaque (progn (arity 0) opaque)))
              ;; BufReader<File>
              (let ((generic (std-generic-named name (or head (imported-module name)))))
                (when (or (member (first generic) '(rc weak arc sync-weak sender sync-sender receiver))
@@ -910,11 +913,15 @@ or at the head of a path, as in `T::default()`. NIL if it names none."
       ((:const :static)
        (let ((name (getf plist :name)))
          (set-table (crate-globals *crate*) name
-                    (make-gvar :name name :kind (car item) :mutable (getf plist :mut)
-                               :sym (global-symbol (format nil (if (eq (car item) :const) "+~A+" "*~A*")
-                                                           (lisp-name name)))
-                               :type (resolve (resolve-type (getf plist :type)))
-                               :value (getf plist :value)))))
+                    (let ((ty (resolve (resolve-type (getf plist :type))))
+                          (local (getf plist :thread-local)))
+                      (make-gvar :name name :kind (car item) :mutable (getf plist :mut)
+                                 :sym (global-symbol (format nil (if (eq (car item) :const) "+~A+" "*~A*")
+                                                             (lisp-name name)))
+                                 ;; (what a `thread_local!` declares is the key to a thread's own)
+                                 :type (if local (list :std 'local-key ty) ty)
+                                 :local local
+                                 :value (getf plist :value))))))
       ((:struct :enum :use :type-alias :trait) nil))))
 
 (defun hoist-nested-items (items)
@@ -923,7 +930,9 @@ or at the head of a path, as in `T::default()`. NIL if it names none."
     (labels ((walk (x)
                (when (consp x)
                  (if (eq (car x) :item)
-                     (progn (push (second x) found) (walk (second x)))
+                     ;; (a `thread_local!` there stands for the statics in it)
+                     (progn (setf found (revappend (spliced-items (second x)) found))
+                            (walk (second x)))
                      (loop for tail on x while (consp tail) do (walk (car tail)))))))
       (dolist (item items)
         (when (member (car item) '(:fn :impl :trait)) (walk item))))

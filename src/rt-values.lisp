@@ -74,11 +74,16 @@ descriptor TYPE has of its own: see REGISTER-IMPL."
   (getf (get (type-of object) 'rust-impls) key))
 
 ;;; ------------------------------------------------------------------
-;;; Iterators: a pair of closures.  NEXT returns the next item or %DONE.
+;;; Iterators: a pair of closures.  NEXT returns the next item or %DONE, and
+;;; BACK the last one, where the iterator can be taken from the back as well
+;;; (Rust's DoubleEndedIterator).  LEN says how many items are left, where
+;;; that is known for certain (its ExactSizeIterator): what numbers its items
+;;; from the front, or leaves some of them out, needs that to start at the back.
 
-(defstruct (iter (:constructor make-iter (next &optional back)) (:copier nil))
+(defstruct (iter (:constructor make-iter (next &optional back len)) (:copier nil))
   (next nil :type function)
   (back nil)
+  (len nil)
   (peek nil))                           ; set by .peekable()
 
 (defmacro do-iter ((var iter-form) &body body)
@@ -94,7 +99,8 @@ descriptor TYPE has of its own: see REGISTER-IMPL."
   "lo..hi"
   (let ((i lo) (j hi))
     (make-iter (lambda () (if (< i j) (prog1 i (incf i)) '%done))
-               (lambda () (if (< i j) (decf j) '%done)))))
+               (lambda () (if (< i j) (decf j) '%done))
+               (lambda () (max 0 (- j i))))))
 
 (defun char-rank (c)
   "Where the character C comes among all the characters, counting from
@@ -128,17 +134,35 @@ character's (the surrogates, U+D800 to U+DFFF)."
 (defun vec-iter (v)
   (let ((i 0) (j (length v)))
     (make-iter (lambda () (if (< i j) (prog1 (aref v i) (incf i)) '%done))
-               (lambda () (if (< i j) (aref v (decf j)) '%done)))))
+               (lambda () (if (< i j) (aref v (decf j)) '%done))
+               (lambda () (- j i)))))
 
 (defun vec-iter-mut (v)
   "Yields a locative for each element (for elements without identity, e.g. integers)."
   (let ((i 0) (j (length v)))
     (flet ((at (k) (locative (aref v k))))
       (make-iter (lambda () (if (< i j) (prog1 (at i) (incf i)) '%done))
-                 (lambda () (if (< i j) (at (decf j)) '%done))))))
+                 (lambda () (if (< i j) (at (decf j)) '%done))
+                 (lambda () (- j i))))))
 
 (defun list-iter (list)
+  "The items of LIST, from the front and no other way."
   (make-iter (lambda () (if list (pop list) '%done))))
+
+(defun both-ends (list)
+  "The items of LIST, which can be taken from the back as well: what is left
+of the list is laid out as a vector the first time that is asked for."
+  (let ((v nil) (i 0) (j 0))
+    (declare (type fixnum i j))
+    (make-iter (lambda ()
+                 (cond (v (if (< i j) (prog1 (svref v i) (incf i)) '%done))
+                       (list (pop list))
+                       (t '%done)))
+               (lambda ()
+                 (unless v
+                   (setf v (coerce list 'simple-vector) j (length v) list nil))
+                 (if (< i j) (svref v (decf j)) '%done))
+               (lambda () (if v (- j i) (length list))))))
 
 (defun user-iter (next object)
   "An `impl Iterator` of yours as one of ours: NEXT is its `next` method,
@@ -181,18 +205,23 @@ as it is handed out."
 
 (defmacro define-adaptor (name (it &rest args) &body body)
   "BODY is evaluated with (PULL) fetching the next upstream item, forwards;
-the same body, fetching from the other end, drives the reversed iterator."
-  `(defun ,name (,it ,@args)
-     (let ((,it (as-iter ,it)))
-       (flet ((adapt (source)
-                (declare (type function source))
-                (flet ((pull () (funcall source)))
-                  (declare (ignorable #'pull) (inline pull))
-                  ,@body)))
-         (make-iter (adapt (iter-next ,it))
-                    (and (iter-back ,it) (adapt (iter-back ,it))))))))
+the same body, fetching from the other end, drives the reversed iterator.
+A BODY that starts with :AS-MANY hands on an item for each one it is given:
+then as many are left of it as of what it adapts."
+  (let ((as-many (eq (first body) :as-many)))
+    `(defun ,name (,it ,@args)
+       (let ((,it (as-iter ,it)))
+         (flet ((adapt (source)
+                  (declare (type function source))
+                  (flet ((pull () (funcall source)))
+                    (declare (ignorable #'pull) (inline pull))
+                    ,@(if as-many (rest body) body))))
+           (make-iter (adapt (iter-next ,it))
+                      (and (iter-back ,it) (adapt (iter-back ,it)))
+                      ,(and as-many `(iter-len ,it))))))))
 
 (define-adaptor iter-map (it f)
+  :as-many
   (lambda () (let ((x (pull))) (if (eq x '%done) x (funcall f x)))))
 
 (define-adaptor iter-filter (it pred)
@@ -206,74 +235,156 @@ the same body, fetching from the other end, drives the reversed iterator."
                        (when (some-p y) (return (some-value y))))))))
 
 (define-adaptor iter-cloned (it &optional (how t))
+  :as-many
   (lambda () (let ((x (pull))) (if (eq x '%done) x (clone-as x how)))))
 
 (define-adaptor iter-inspect (it f)
+  :as-many
   (lambda () (let ((x (pull))) (unless (eq x '%done) (funcall f x)) x)))
 
 (defun forward-only (next) (make-iter next))
 
 (defun str-char-indices (s)
-  "char_indices(): each character with its byte offset."
-  (let ((i 0) (offset 0) (n (length s)))
-    (forward-only (lambda ()
-                    (if (< i n)
-                        (let ((c (char s i)))
-                          (prog1 (vector offset c)
-                            (incf offset (char-width c))
-                            (incf i)))
-                        '%done)))))
+  "char_indices(): each character with its byte offset, from either end."
+  (let ((i 0) (j (length s)) (offset 0) (end nil))
+    ;; END: the offset after the last character that is left, once one was
+    ;; asked for from the back
+    (make-iter (lambda ()
+                 (if (< i j)
+                     (let ((c (char s i)))
+                       (prog1 (vector offset c)
+                         (incf offset (char-width c))
+                         (incf i)))
+                     '%done))
+               (lambda ()
+                 (unless end
+                   (setf end (+ offset (loop for k from i below j sum (char-width (char s k))))))
+                 (if (< i j)
+                     (let ((c (char s (decf j))))
+                       (decf end (char-width c))
+                       (vector end c))
+                     '%done)))))
+
+;;; What follows keeps both ends where what it is given has them. Some of it
+;;; can only start at the back when it knows how many items there are: those
+;;; are Rust's own conditions (DoubleEndedIterator + ExactSizeIterator), and
+;;; its own ways of doing it.
 
 (defun iter-enumerate (it)
-  (let ((next (iter-next (as-iter it))) (i -1))
-    (forward-only (lambda () (let ((x (funcall next)))
-                               (if (eq x '%done) x (vector (incf i) x)))))))
+  "Each item with its place, which is counted from the front."
+  (let* ((it (as-iter it)) (next (iter-next it)) (back (iter-back it)) (len (iter-len it)) (i 0))
+    (make-iter (lambda ()
+                 (let ((x (funcall next)))
+                   (if (eq x '%done) x (prog1 (vector i x) (incf i)))))
+               (and back len
+                    (lambda ()
+                      (let* ((left (funcall len)) (x (funcall back)))
+                        (if (eq x '%done) x (vector (+ i left -1) x)))))
+               len)))
 
 (defun iter-rev (it)
   (let ((it (as-iter it)))
     (unless (iter-back it) (panic "this iterator cannot be reversed (it is not double-ended)"))
-    (make-iter (iter-back it) (iter-next it))))
+    (make-iter (iter-back it) (iter-next it) (iter-len it))))
 
 (defun iter-zip (a b)
-  (let ((na (iter-next (as-iter a))) (nb (iter-next (as-iter b))))
-    (forward-only (lambda ()
-                    (let ((x (funcall na)))
-                      (if (eq x '%done)
-                          x
-                          (let ((y (funcall nb)))
-                            (if (eq y '%done) y (vector x y)))))))))
+  (let* ((a (as-iter a)) (b (as-iter b))
+         (na (iter-next a)) (nb (iter-next b))
+         (ba (iter-back a)) (bb (iter-back b))
+         (la (iter-len a)) (lb (iter-len b)))
+    (make-iter (lambda ()
+                 (let ((x (funcall na)))
+                   (if (eq x '%done)
+                       x
+                       (let ((y (funcall nb)))
+                         (if (eq y '%done) y (vector x y))))))
+               (and ba bb la lb
+                    (lambda ()
+                      ;; the longer of the two loses its end first, down to the
+                      ;; length of the other: the pairs are the same from here
+                      (let ((left-a (funcall la)) (left-b (funcall lb)))
+                        (loop while (> left-a left-b) do (funcall ba) (decf left-a))
+                        (loop while (> left-b left-a) do (funcall bb) (decf left-b)))
+                      (let ((x (funcall ba)))
+                        (if (eq x '%done)
+                            x
+                            (let ((y (funcall bb)))
+                              (if (eq y '%done) y (vector x y)))))))
+               (and la lb (lambda () (min (funcall la) (funcall lb)))))))
 
 (defun iter-chain (a b)
-  (let ((na (iter-next (as-iter a))) (nb (iter-next (as-iter b))) (first t))
-    (forward-only (lambda ()
-                    (block chain
-                      (when first
-                        (let ((x (funcall na)))
-                          (if (eq x '%done) (setf first nil) (return-from chain x))))
-                      (funcall nb))))))
+  (let* ((a (as-iter a)) (b (as-iter b))
+         (na (iter-next a)) (nb (iter-next b))
+         (ba (iter-back a)) (bb (iter-back b))
+         (la (iter-len a)) (lb (iter-len b))
+         (first t) (second t))
+    (make-iter (lambda ()
+                 (block chain
+                   (when first
+                     (let ((x (funcall na)))
+                       (if (eq x '%done) (setf first nil) (return-from chain x))))
+                   (funcall nb)))
+               (and ba bb
+                    (lambda ()
+                      (block chain
+                        (when second
+                          (let ((x (funcall bb)))
+                            (if (eq x '%done) (setf second nil) (return-from chain x))))
+                        (funcall ba))))
+               (and la lb (lambda () (+ (funcall la) (funcall lb)))))))
 
 (defun iter-take (it n)
-  (let ((next (iter-next (as-iter it))) (left n))
-    (forward-only (lambda () (if (plusp left) (progn (decf left) (funcall next)) '%done)))))
+  (let* ((it (as-iter it)) (next (iter-next it)) (back (iter-back it)) (len (iter-len it)) (left n))
+    (make-iter (lambda () (if (plusp left) (progn (decf left) (funcall next)) '%done))
+               (and back len
+                    (lambda ()
+                      (if (plusp left)
+                          ;; what is past the last one that would be taken goes first
+                          (let ((past (- (funcall len) left)))
+                            (decf left)
+                            (loop repeat past do (funcall back))
+                            (funcall back))
+                          '%done)))
+               (and len (lambda () (min left (funcall len)))))))
 
 (defun iter-skip (it n)
-  (let ((next (iter-next (as-iter it))) (left n))
-    (forward-only (lambda ()
-                    (loop while (plusp left)
-                          do (decf left)
-                             (when (eq (funcall next) '%done) (setf left 0) (return)))
-                    (funcall next)))))
+  (let* ((it (as-iter it)) (next (iter-next it)) (back (iter-back it)) (len (iter-len it)) (left n))
+    (flet ((kept () (max 0 (- (funcall len) left))))
+      (make-iter (lambda ()
+                   (loop while (plusp left)
+                         do (decf left)
+                            (when (eq (funcall next) '%done) (setf left 0) (return)))
+                   (funcall next))
+                 ;; (from the back, what is still to be skipped is not there to take)
+                 (and back len (lambda () (if (plusp (kept)) (funcall back) '%done)))
+                 (and len #'kept)))))
 
 (defun iter-step-by (it n)
   (when (zerop n) (panic "assertion failed: step != 0"))
-  (let ((next (iter-next (as-iter it))) (first t))
-    (forward-only (lambda ()
-                    (if first
-                        (progn (setf first nil) (funcall next))
-                        (let ((x nil))
-                          (dotimes (i n x)
-                            (setf x (funcall next))
-                            (when (eq x '%done) (return x)))))))))
+  (let* ((it (as-iter it)) (next (iter-next it)) (back (iter-back it)) (len (iter-len it)) (first t))
+    (make-iter (lambda ()
+                 (if first
+                     (progn (setf first nil) (funcall next))
+                     (let ((x nil))
+                       (dotimes (i n x)
+                         (setf x (funcall next))
+                         (when (eq x '%done) (return x))))))
+               (and back len
+                    (lambda ()
+                      ;; the last one that the strides from the front would come to:
+                      ;; what is past it goes first
+                      (let* ((over (mod (funcall len) n))
+                             (past (cond ((not first) over)
+                                         ((zerop over) (1- n))
+                                         (t (1- over)))))
+                        (loop repeat past do (funcall back))
+                        (funcall back))))
+               (and len
+                    (lambda ()
+                      (let ((left (funcall len)))
+                        (cond ((not first) (floor left n))
+                              ((zerop left) 0)
+                              (t (1+ (floor (1- left) n))))))))))
 
 (defun iter-take-while (it pred)
   (let ((next (iter-next (as-iter it))) (done nil))
@@ -367,11 +478,46 @@ first Err that comes. Nothing after it is asked for."
     :none))
 
 (defun iter-rposition (it pred)
-  (let ((i 0) (found :none))
-    (do-iter (x it)
-      (when (funcall pred x) (setf found (some i)))
-      (incf i))
-    found))
+  "The place, counted from the front, of the last item that PRED is true of:
+found from the back, as Rust finds it."
+  (let* ((it (as-iter it)) (back (iter-back it)) (len (iter-len it)))
+    (unless (and back len)
+      (panic "this iterator cannot be searched from the back (it is not double-ended, or does not know its length)"))
+    (let ((i (funcall len)))
+      (loop (let ((x (funcall back)))
+              (when (eq x '%done) (return :none))
+              (decf i)
+              (when (funcall pred x) (return (some i))))))))
+
+(defun iter-rfind (it pred)
+  "DoubleEndedIterator::rfind"
+  (let ((back (iter-back (as-iter it))))
+    (unless back (panic "this iterator cannot be taken from the back (it is not double-ended)"))
+    (loop (let ((x (funcall back)))
+            (when (eq x '%done) (return :none))
+            (when (funcall pred x) (return (some x)))))))
+
+(defun iter-nth-back (it n)
+  "DoubleEndedIterator::nth_back"
+  (let ((back (iter-back (as-iter it))))
+    (unless back (panic "this iterator cannot be taken from the back (it is not double-ended)"))
+    (loop repeat n
+          do (when (eq (funcall back) '%done) (return-from iter-nth-back :none)))
+    (let ((x (funcall back))) (if (eq x '%done) :none (some x)))))
+
+(defun iter-rfold (it init f)
+  "DoubleEndedIterator::rfold"
+  (let ((back (iter-back (as-iter it))) (acc init))
+    (unless back (panic "this iterator cannot be taken from the back (it is not double-ended)"))
+    (loop (let ((x (funcall back)))
+            (when (eq x '%done) (return acc))
+            (setf acc (funcall f acc x))))))
+
+(defun iter-exact-len (it)
+  "ExactSizeIterator::len"
+  (let ((len (iter-len (as-iter it))))
+    (unless len (panic "this iterator does not know how many items are left (it is not exact-size)"))
+    (funcall len)))
 
 (defun iter-find-map (it f)
   (do-iter (x it)

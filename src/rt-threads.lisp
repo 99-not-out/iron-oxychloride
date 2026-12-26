@@ -114,6 +114,71 @@ first, and then what the thread held is dropped on the way out."
       (drop-as (ok-value outcome) (first unowned))))
   nil)
 
+;;; ------------------------------------------------------------------
+;;; thread_local!
+;;;
+;;; What a `thread_local!` declares is a key, a `LocalKey<T>`, which has a
+;;; value for each thread that has asked it for one: the value is made the
+;;; first time the thread asks. A thread that is Rust's own, which is one
+;;; that Rust code started, and the one that `main` runs in, lists what was
+;;; made for it. It drops all of that as it ends, last made first, before
+;;; anyone who waits for it goes on. A Lisp thread that calls Rust code keeps
+;;; what was made for it for as long as it lives, and nothing drops that.
+
+(defstruct (local-key (:constructor make-local-key (init &optional how)) (:copier nil))
+  (init nil :type function :read-only t) ; makes a thread's value
+  (how nil :read-only t)                 ; how one is dropped (see DROP-AS), if it has to be
+  (held (make-hash-table :test 'eq :weakness :key :synchronized t) :read-only t)) ; thread -> value
+
+(defvar *thread-locals* nil
+  "In a thread that is Rust's own, a cell whose car lists (key . value) for
+each value that a `thread_local!` made for the thread, newest first. NIL in
+any other thread.")
+
+(defun local-key-install (key value)
+  "VALUE is this thread's own of KEY from here on. => VALUE"
+  (setf (gethash sb-thread:*current-thread* (local-key-held key)) value)
+  (when *thread-locals*
+    (push (cons key value) (car *thread-locals*)))
+  value)
+
+(defun local-key-value (key)
+  "This thread's own value of KEY: it is made, if this is the first time."
+  (multiple-value-bind (value found) (gethash sb-thread:*current-thread* (local-key-held key))
+    (if found
+        value
+        (local-key-install key (funcall (local-key-init key))))))
+
+(defun local-key-set (key value &optional how)
+  "LocalKey::set, where KEY is to a Cell or to a RefCell: this thread's own
+holds VALUE from here on, and what it held is dropped as HOW says. A thread
+that had none yet gets one with VALUE in it: nothing else is made first."
+  (multiple-value-bind (cell found) (gethash sb-thread:*current-thread* (local-key-held key))
+    (if found
+        (let ((old (ref-cell-replace cell value)))
+          (when how (drop-as old how)))
+        (local-key-install key (make-ref-cell value))))
+  nil)
+
+(defun drop-thread-locals ()
+  "This thread is ending: what `thread_local!` made for it is dropped, last
+made first, and it has none from here on. (What is dropped may ask for one
+again, which is then made anew and dropped in its turn.)"
+  (let ((made *thread-locals*)
+        (thread sb-thread:*current-thread*))
+    (when made
+      (loop while (car made)
+            do (destructuring-bind (key . value) (pop (car made))
+                 (remhash thread (local-key-held key))
+                 (when (local-key-how key)
+                   (drop-as value (local-key-how key)))))))
+  nil)
+
+(setf (get 'local-key 'debug-writer)
+      (lambda (key type stream indent)
+        (declare (ignore key type indent))
+        (write-string "LocalKey { .. }" stream)))
+
 (defun thread-spawn (function &optional name)
   "thread::spawn(f) => a JoinHandle. FUNCTION is the new thread's from here on."
   (share-output)
@@ -134,8 +199,14 @@ first, and then what the thread held is dropped on the way out."
              (*package* package)
              (*this-thread* thread)
              (*panicking* nil)
+             (*thread-locals* (list nil))
              (outcome (err (make-panic-payload "the thread was stopped"))))
-         (unwind-protect (setf outcome (thread-outcome function))
+         (unwind-protect
+              (unwind-protect (setf outcome (thread-outcome function))
+                ;; what the thread had of its own goes before anyone hears that it is done
+                (setf *panicking* nil)
+                (handler-case (drop-thread-locals)
+                  (error (e) (report-thread-panic e))))
            (thread-finish thread outcome))))
      :name (rust-thread-name thread))
     (make-join-handle thread)))

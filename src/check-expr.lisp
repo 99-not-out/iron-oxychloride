@@ -254,6 +254,10 @@ with items of the type ITEM."
          ;; and for what is written to a file: text, or bytes
          (require-bytes-like arg (check-expr arg)))
         ((equal param '(:error-payload)) (check-error-payload arg))
+        ;; what a Command is given: see builtins-process.lisp
+        ((equal param '(:stdio-like)) (require-stdio-like arg (check-expr arg)))
+        ((equal param '(:path-likes)) (require-path-likes arg (check-expr arg)))
+        ((equal param '(:path-like-pairs)) (require-path-like-pairs arg (check-expr arg)))
         ((and (consp param) (member (car param) '(:reader :writer)))
          (check-io-argument arg param))
         ((equal param '(:range-bounds))
@@ -279,6 +283,9 @@ several functions they fit). Hold each to its parameter type."
                   (must-unify arg (second param) (peel (ty-of arg))))
                  ((equal param '(:path-like)) (require-path-like arg (ty-of arg)))
                  ((equal param '(:bytes-like)) (require-bytes-like arg (ty-of arg)))
+                 ((equal param '(:stdio-like)) (require-stdio-like arg (ty-of arg)))
+                 ((equal param '(:path-likes)) (require-path-likes arg (ty-of arg)))
+                 ((equal param '(:path-like-pairs)) (require-path-like-pairs arg (ty-of arg)))
                  ((or (equal param '(:range-bounds)) (equal param '(:error-payload))
                       (and (consp param) (member (car param) '(:reader :writer :key))))
                   (check-arg arg param))

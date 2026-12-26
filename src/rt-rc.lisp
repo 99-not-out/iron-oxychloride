@@ -146,6 +146,7 @@ needs dropping), T (X knows: it is a struct, a trait object or a closure), or
   (:map how how)     a HashMap, by key and by value; a HashSet has no values
   (:cell how)        a RefCell or a Cell
   :guard             a Ref or a RefMut
+  (:lazy how)        a LazyLock, which makes a value that is dropped as HOW
   (:handle how)      a JoinHandle, to a thread that hands back a value dropped as HOW
   (:receiver how)    a Receiver, of values that are dropped as HOW
   (:held how)        an error that holds what could not be sent, or a guard
@@ -170,6 +171,7 @@ done to."
                (:map (let ((value (third how)))
                        (maphash (lambda (k v) (drop-as k part) (drop-as v value)) x)))
                (:cell (drop-as (ref-cell-value x) part))
+               (:lazy (lazy-release x part))
                (:handle (join-handle-release x part))
                (:receiver (receiver-release x part))
                (:held (drop-as (held-error-value x) part))))))
@@ -250,6 +252,8 @@ fields are. All that is in X is taken to be X's own."
              (drop-value (slot-value x name)))
            (loop for (reader . how) in plan
                  do (drop-as (funcall reader x) how)))))
+    ;; this program's end of a pipe to one it started: see rt-process.lisp
+    (sb-sys:fd-stream (when (child-pipe-p x) (shut-pipe x)))
     ;; something of the library's that is not just memory: see rt-threads.lisp
     (structure-object (let ((drop (get (type-of x) 'dropped-by)))
                         (when drop (funcall (the function drop) x)))))
@@ -487,6 +491,26 @@ written there is the one guard, so the cell knows which kind this is.)"
   (unless (zerop (ref-cell-borrows cell))
     (borrow-panic "RefCell already borrowed"))
   (shiftf (ref-cell-value cell) value))
+
+(defun call-borrowing (function cell)
+  "LocalKey::with_borrow: call FUNCTION with what CELL, a RefCell, holds,
+which is borrowed meanwhile as by `borrow()`."
+  (when (minusp (ref-cell-borrows cell))
+    (borrow-panic "RefCell already mutably borrowed"))
+  (incf (ref-cell-borrows cell))
+  (unwind-protect (funcall function (ref-cell-value cell))
+    (decf (ref-cell-borrows cell))))
+
+(defun call-borrowing-mut (function cell by-locative)
+  "LocalKey::with_borrow_mut: the same, with what CELL holds borrowed to be
+written. BY-LOCATIVE: a `&mut` to a value of that type is a locative."
+  (unless (zerop (ref-cell-borrows cell))
+    (borrow-panic "RefCell already borrowed"))
+  (setf (ref-cell-borrows cell) -1)
+  (unwind-protect (funcall function (if by-locative
+                                        (locative (ref-cell-value cell))
+                                        (ref-cell-value cell)))
+    (setf (ref-cell-borrows cell) 0)))
 
 (defun ref-cell-swap (a b)
   "RefCell::swap: A is borrowed to be written, and then B."

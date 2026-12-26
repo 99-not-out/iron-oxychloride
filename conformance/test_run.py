@@ -201,13 +201,26 @@ class Expected(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.saved = {name: getattr(scorer, name) for name in ("WORK", "compiled", "run")}
         self.outputs, self.asked = [], 0
+        self.started = []   # (the file that was run, the directory it ran in, what was in the file)
+
+        def stand_in(code, edition, tmp):
+            with open(os.path.join(tmp, "program"), "wb") as f:
+                f.write(b"what rustc made")
+            os.chmod(os.path.join(tmp, "program"), 0o755)
+            return code
 
         def next_run(argv, cwd, seconds):
             self.asked += 1
+            with open(argv[0], "rb") as f:
+                self.started.append((argv[0], cwd, f.read(), os.access(argv[0], os.X_OK)))
+            if self.outputs == "its own place":
+                return ran(argv[0].encode() + b"\n")
+            if self.outputs == "its own name":
+                return ran(os.path.basename(argv[0]).encode() + b"\n")
             return self.outputs[min(self.asked, len(self.outputs)) - 1]
 
         scorer.WORK = self.tmp.name
-        scorer.compiled = lambda code, edition, tmp: code
+        scorer.compiled = stand_in
         scorer.run = next_run
 
     def tearDown(self):
@@ -254,6 +267,38 @@ class Expected(unittest.TestCase):
 
     def test_one_that_prints_something_else_each_time_does_not_count(self):
         self.outputs = [ran(b"at 0x10\n"), ran(b"at 0x20\n")]
+        self.assertEqual(self.expected(), {"counts": False, "why": "prints something different each time"})
+
+    def test_a_program_is_run_from_more_than_one_place_under_more_than_one_name(self):
+        self.outputs = [ran(b"ebb\n")]
+        self.assertTrue(self.expected()["counts"])
+        files = [file for file, _, _, _ in self.started]
+        self.assertGreaterEqual(len({os.path.dirname(file) for file in files}), 2)
+        self.assertGreaterEqual(len({os.path.basename(file) for file in files}), 2)
+        # (and it is what rustc made each time, there to be run)
+        self.assertEqual({(made, runnable) for _, _, made, runnable in self.started},
+                         {(b"what rustc made", True)})
+
+    def test_each_run_has_a_directory_of_its_own_with_nothing_in_it(self):
+        seen = []
+        run = scorer.run
+
+        def looking(argv, cwd, seconds):
+            seen.append((cwd, os.listdir(cwd)))
+            return run(argv, cwd, seconds)
+
+        scorer.run = looking
+        self.outputs = [ran(b"ebb\n")]
+        self.expected()
+        self.assertEqual(len({cwd for cwd, _ in seen}), scorer.RUNS)
+        self.assertEqual([found for _, found in seen], [[]] * scorer.RUNS)
+
+    def test_one_that_prints_where_it_is_itself_does_not_count(self):
+        self.outputs = "its own place"
+        self.assertEqual(self.expected(), {"counts": False, "why": "prints something different each time"})
+
+    def test_one_that_prints_its_own_name_does_not_count(self):
+        self.outputs = "its own name"
         self.assertEqual(self.expected(), {"counts": False, "why": "prints something different each time"})
 
 

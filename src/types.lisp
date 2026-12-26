@@ -201,7 +201,10 @@ Nothing follows it in the type of a closure as it is written, or of a
     (:atomic-i8 . "AtomicI8") (:atomic-i16 . "AtomicI16") (:atomic-i32 . "AtomicI32")
     (:atomic-i64 . "AtomicI64") (:atomic-isize . "AtomicIsize")
     (:atomic-u8 . "AtomicU8") (:atomic-u16 . "AtomicU16") (:atomic-u32 . "AtomicU32")
-    (:atomic-u64 . "AtomicU64") (:atomic-usize . "AtomicUsize"))
+    (:atomic-u64 . "AtomicU64") (:atomic-usize . "AtomicUsize")
+    (:once . "Once")
+    (:command . "Command") (:stdio . "Stdio") (:exit-status . "ExitStatus")
+    (:child-stdin . "ChildStdin") (:child-stdout . "ChildStdout") (:child-stderr . "ChildStderr"))
   "The types of the standard library that are a thing of their own at run
 time, with nothing for a program to see inside: keyword . Rust name. A name
 with `::` in it is one that only means the type after its module. See
@@ -209,8 +212,13 @@ builtins-io.lisp for what can be done with each.")
 
 (defparameter *copy-opaque-types*
   '(:strip-prefix-error :file-type :utf8-error :try-from-int-error :duration :instant :thread-id
-    :wait-timeout-result :recv-error)
+    :wait-timeout-result :recv-error :exit-status)
   "Those of *OPAQUE-TYPES* that are Copy, or might as well be: nothing changes one.")
+
+(defparameter *dropped-opaque-types* '(:command :child-stdin :child-stdout :child-stderr)
+  "Those of *OPAQUE-TYPES* that have something done to them when their owner
+is done with them: the end of a pipe to another program is shut, and a
+Command shuts what it was given to hand on. See drops.lisp.")
 
 (defparameter *std-generics*
   '((buf-reader "BufReader" 1) (buf-writer "BufWriter" 1) (cursor "Cursor" 1)
@@ -223,7 +231,9 @@ builtins-io.lisp for what can be done with each.")
     (rw-lock "RwLock" 1) (rw-read-guard "RwLockReadGuard" 1) (rw-write-guard "RwLockWriteGuard" 1)
     (poison-error "PoisonError" 1) (try-lock-error "TryLockError" 1)
     (sender "Sender" 1) (sync-sender "SyncSender" 1) (receiver "Receiver" 1)
-    (send-error "SendError" 1) (try-send-error "TrySendError" 1))
+    (send-error "SendError" 1) (try-send-error "TrySendError" 1)
+    (once-lock "OnceLock" 1) (once-cell "OnceCell" 1)
+    (lazy-lock "LazyLock" 1) (lazy-cell "LazyCell" 1) (local-key "LocalKey" 1))
   "The types of the standard library that are a thing of their own at run
 time and take type arguments: symbol, Rust name, how many; and the module
 whose type it is, where another module has one of the same name. `BufReader<File>`
@@ -403,10 +413,16 @@ RwLock lend theirs by. Each is (:std kind T).")
   (let ((ty (prune ty)))
     (and (eq (type-head ty) :std) (member (second ty) *mut-guard-kinds*) t)))
 
+(defun lazy-inner (ty)
+  "What the type TY makes the first time it is looked at, when it is a
+`LazyLock<T>` or a `LazyCell<T>`. TY is pruned."
+  (and (eq (type-head ty) :std) (member (second ty) '(lazy-lock lazy-cell)) (third ty)))
+
 (defun pointee (ty)
   "What a value of the type TY stands for wherever more is asked of it than
-it can do itself, TY being an Rc or one of a RefCell's guards. TY is pruned."
-  (or (rc-inner ty) (guard-inner ty)))
+it can do itself, TY being an Rc, one of a RefCell's guards, or a LazyLock.
+TY is pruned."
+  (or (rc-inner ty) (guard-inner ty) (lazy-inner ty)))
 
 (defun peel (ty)
   "Strip every reference, Box, Rc and guard layer: the type auto-deref arrives at."
@@ -416,6 +432,19 @@ it can do itself, TY being an Rc or one of a RefCell's guards. TY is pruned."
                         (:ref (third ty))
                         (:box (second ty))
                         (t (or (pointee ty) (return)))))))
+    ty))
+
+(defun shown-type (ty)
+  "What a formatting macro makes of a value of the type TY: the type that
+its references, boxes, Rcs and guards come down to. Unlike PEEL, that is no
+further than a LazyLock, which `{:?}` shows without looking into it, and
+which `{}` does not show at all."
+  (let ((ty (prune ty)))
+    (loop
+      (setf ty (prune (case (type-head ty)
+                        (:ref (third ty))
+                        (:box (second ty))
+                        (t (or (rc-inner ty) (guard-inner ty) (return)))))))
     ty))
 
 ;;; ------------------------------------------------------------------
@@ -571,7 +600,8 @@ out of a place has to duplicate it to keep Rust's value semantics."
   args                                  ; the trait's type arguments
   assoc)                                ; alist: associated type name -> type
 
-(defstruct gvar name sym type mutable kind value)  ; consts and statics
+(defstruct gvar name sym type mutable kind value   ; consts and statics
+  local)                                ; one of a `thread_local!`: VALUE makes a thread's own
 (defstruct var
   name sym type mut
   kind                                  ; :local or :repl

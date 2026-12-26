@@ -88,26 +88,32 @@ would be without this file."
 (defun needs-drop-p (ty &optional seen)
   "Does a value of the type TY have something done to it when its owner is
 done with it? An Rc does, and a Weak, and a Ref or a RefMut, and a type with
-an `impl Drop`, and whatever holds one of those. A closure may own one that
-it captured, and only the closure knows: so, in a crate that has such types
-at all, does a closure."
+an `impl Drop`, and the end of a pipe to another program, and whatever holds
+one of those. A closure may own one that it captured, and only the closure
+knows: so, in a crate that has such types at all, does a closure, and a
+LazyLock, which holds one until it is looked at. What a `thread_local!`
+declares is never dropped itself: each thread drops its own, as it ends."
   (let ((ty (prune ty)))
-    (and (consp ty)
-         (case (car ty)
-           (:std (case (second ty)
-                   ((rc weak arc sync-weak cell-ref cell-mut mutex-guard rw-read-guard
-                     rw-write-guard sender sync-sender receiver)
-                    t)
-                   (map-entry nil)
-                   (t (cl:some (lambda (arg) (needs-drop-p arg seen)) (cddr ty)))))
-           ((:box :vec :option :array :slice) (needs-drop-p (second ty) seen))
-           (:result (or (needs-drop-p (second ty) seen) (needs-drop-p (third ty) seen)))
-           (:tuple (cl:some (lambda (part) (needs-drop-p part seen)) (cdr ty)))
-           (:adt (adt-needs-drop-p ty seen))
-           ;; (nothing that is Copy has a `drop`)
-           (:dyn (and (not (copy-type-p ty)) (dyn-needs-drop-p ty)))
-           ((:fn :param) (drops-in-use-p))
-           (t nil)))))
+    (if (atom ty)
+        ;; (the end of a pipe to another program, which is shut: see rt-process.lisp)
+        (and (member ty *dropped-opaque-types*) t)
+        (case (car ty)
+          (:std (case (second ty)
+                  ((rc weak arc sync-weak cell-ref cell-mut mutex-guard rw-read-guard
+                    rw-write-guard sender sync-sender receiver)
+                   t)
+                  ((map-entry local-key) nil)
+                  ;; (until it is looked at it holds a closure, which may own anything)
+                  ((lazy-lock lazy-cell) (or (needs-drop-p (third ty) seen) (drops-in-use-p)))
+                  (t (cl:some (lambda (arg) (needs-drop-p arg seen)) (cddr ty)))))
+          ((:box :vec :option :array :slice) (needs-drop-p (second ty) seen))
+          (:result (or (needs-drop-p (second ty) seen) (needs-drop-p (third ty) seen)))
+          (:tuple (cl:some (lambda (part) (needs-drop-p part seen)) (cdr ty)))
+          (:adt (adt-needs-drop-p ty seen))
+          ;; (nothing that is Copy has a `drop`)
+          (:dyn (and (not (copy-type-p ty)) (dyn-needs-drop-p ty)))
+          ((:fn :param) (drops-in-use-p))
+          (t nil)))))
 
 (defun drop-descriptor (ty)
   "How a value of the type TY is dropped: what DROP-AS (rt-rc.lisp) is told.
@@ -116,14 +122,16 @@ for itself, as a struct does by its DROP-PLAN, and a trait object, and a
 closure; otherwise the parts of it that are owned, by their own types."
   (let ((ty (prune ty)))
     (and (needs-drop-p ty)
-         (case (car ty)
+         (case (type-head ty)
            (:std (case (second ty)
                    ((rc arc) (list :rc (drop-descriptor (third ty))))
                    ((weak sync-weak) :weak)
                    ((cell-ref cell-mut mutex-guard rw-read-guard rw-write-guard) :guard)
                    (hash-map (list :map (drop-descriptor (third ty)) (drop-descriptor (fourth ty))))
                    (hash-set (list :map (drop-descriptor (third ty)) nil))
-                   ((ref-cell cell mutex rw-lock) (list :cell (drop-descriptor (third ty))))
+                   ((ref-cell cell mutex rw-lock once-lock once-cell)
+                    (list :cell (drop-descriptor (third ty))))
+                   ((lazy-lock lazy-cell) (list :lazy (drop-descriptor (third ty))))
                    ((join-handle scoped-join-handle) (list :handle (drop-descriptor (third ty))))
                    (receiver (list :receiver (drop-descriptor (third ty))))
                    ((poison-error send-error try-send-error)
