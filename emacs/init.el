@@ -9,7 +9,7 @@
 ;; installed under ./elpa, and everything else Emacs wants to save lands
 ;; in this directory too.
 ;;
-;; To use clrust from your own Emacs instead, see the end of the README.
+;; To use clrust from your own Emacs instead, see docs/emacs.md.
 
 (defconst clrust-demo-directory (file-name-as-directory user-emacs-directory))
 

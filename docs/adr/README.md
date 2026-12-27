@@ -1,0 +1,41 @@
+# Decisions
+
+The architecture decisions that shaped clrust: what was chosen, what else was
+weighed where anything was, and why. Each is short, and each links to the
+page that shows the result.
+
+A decision is not changed after it is accepted. When one is overturned, a new
+one says what changed and why, and the old one's status says which replaced
+it.
+
+| | Decision | Date |
+| --- | --- | --- |
+| [0001](0001-a-rust-function-is-a-lisp-function.md) | A Rust function is a Lisp function | 2026-12-23 |
+| [0002](0002-sbcl-and-nothing-else.md) | SBCL, and nothing else | 2026-12-23 |
+| [0003](0003-the-syntax-tree-is-s-expressions.md) | The syntax tree is s-expressions | 2026-12-23 |
+| [0004](0004-rust-values-are-lisp-values.md) | Rust values are Lisp values | 2026-12-23 |
+| [0005](0005-rustc-is-the-judge.md) | rustc is the judge, and the tests are our own | 2026-12-23 |
+| [0006](0006-a-panic-is-a-condition.md) | A panic is a condition, with restarts | 2026-12-23 |
+| [0007](0007-traits-are-generic-functions.md) | Traits are generic functions | 2026-12-23 |
+| [0008](0008-generics-are-compiled-for-each-set-of-types.md) | Generics are compiled for each set of types | 2026-12-23 |
+| [0009](0009-ownership-is-checked-within-a-function.md) | Ownership is checked within a function, and only what is certain is refused | 2026-12-25 |
+| [0010](0010-drops-are-tracked-only-where-they-show.md) | Drops are tracked only where they show | 2026-12-24 |
+| [0011](0011-a-module-is-a-package.md) | A module is a package | 2026-12-26 |
+| [0012](0012-macro-rules-is-expanded-by-the-parser.md) | `macro_rules!` is expanded by the parser | 2026-12-26 |
+| [0013](0013-a-thread-is-a-lisp-thread.md) | A thread is a Lisp thread | 2026-12-25 |
+| [0014](0014-keep-lisp-safety-and-live-redefinition.md) | Declare every number's type; keep Lisp's checks and live redefinition | 2026-12-27 |
+| [0015](0015-an-executable-is-a-saved-image.md) | An executable is a saved image | 2026-12-23 |
+| [0016](0016-public-domain-as-sbcl-is.md) | Public domain, as SBCL is | 2026-12-23 |
+| [0017](0017-emacs-through-slime.md) | Emacs through SLIME, in a configuration of its own | 2026-12-23 |
+
+## Writing one
+
+Copy the shape of any of these: a title that states the decision, its status
+and date, then **Context** (what forced a choice), **Decision** (what was
+chosen), **Consequences** (what follows, the unwelcome parts included), and
+**Alternatives weighed** where there were any. Say only what was decided and
+why. Number it with the next number, and add it to the table.
+
+---
+
+[All the documentation](../README.md)

@@ -99,7 +99,7 @@ CLONE returns a closure like it that owns clones of it."
   function)
 
 (defun clone-closure (function)
-  "`.clone()` of a closure. One that owns nothing is its own clone: see the README."
+  "`.clone()` of a closure. One that owns nothing is its own clone: see docs/known-gaps.md."
   (let ((entry (gethash function **closure-drops**)))
     (if entry
         (funcall (the function (cdr entry)))

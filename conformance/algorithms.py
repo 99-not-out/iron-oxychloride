@@ -57,6 +57,7 @@ RESULTS = os.path.join(HERE, "algorithms.tsv")
 HISTORY = os.path.join(HERE, "algorithms-history.tsv")
 REPORT = os.path.join(HERE, "algorithms.md")
 README = os.path.join(ROOT, "README.md")
+GUIDE = os.path.join(ROOT, "docs", "conformance.md")  # the score is said there as well
 
 RUNS = 3               # times the tests that rustc built are run, to see what is the same each time
 RUN_SECONDS = 10       # each of them gets this long
@@ -357,14 +358,15 @@ def write_outputs(rows, tests, rustc_version, note):
     with open(REPORT, "w", encoding="utf-8") as f:
         f.write("\n".join(out) + "\n")
 
-    if os.path.exists(README):
-        with open(README, encoding="utf-8") as f:
-            text = f.read()
-        new = re.sub(r"(<!-- algorithms -->).*?(<!-- /algorithms -->)",
-                     lambda mo: mo.group(1) + headline + mo.group(2), text, flags=re.S)
-        if new != text:
-            with open(README, "w", encoding="utf-8") as f:
-                f.write(new)
+    for page in (README, GUIDE):
+        if os.path.exists(page):
+            with open(page, encoding="utf-8") as f:
+                text = f.read()
+            new = re.sub(r"(<!-- algorithms -->).*?(<!-- /algorithms -->)",
+                         lambda mo: mo.group(1) + headline + mo.group(2), text, flags=re.S)
+            if new != text:
+                with open(page, "w", encoding="utf-8") as f:
+                    f.write(new)
     return headline, ranked
 
 

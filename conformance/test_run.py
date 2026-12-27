@@ -419,7 +419,8 @@ class Report(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.saved = {name: getattr(scorer, name) for name in ("RESULTS", "HISTORY", "REPORT", "README")}
+        self.saved = {name: getattr(scorer, name)
+                      for name in ("RESULTS", "HISTORY", "REPORT", "README", "GUIDE")}
         for name in self.saved:
             setattr(scorer, name, os.path.join(self.tmp.name, name.lower()))
 
@@ -427,6 +428,30 @@ class Report(unittest.TestCase):
         for name, value in self.saved.items():
             setattr(scorer, name, value)
         self.tmp.cleanup()
+
+    def test_the_headline_goes_between_the_marks_of_the_readme_and_of_the_guide(self):
+        marked = "Before. <!-- conformance -->%s<!-- /conformance -->. After.\n"
+        for path in (scorer.README, scorer.GUIDE):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(marked % "an old line")
+        headline, _ = scorer.write_outputs(self.rows(), set(), 0, "rustc 1.0.0 (abc 2026-01-01)", "", "", ())
+        self.assertEqual(headline, "Rust by Example: 2 of 4 programs run identically (50%)")
+        for path in (scorer.README, scorer.GUIDE):
+            with open(path, encoding="utf-8") as f:
+                self.assertEqual(f.read(), marked % headline)
+
+    def test_a_page_that_is_not_there_is_not_made(self):
+        with open(scorer.README, "w", encoding="utf-8") as f:
+            f.write("<!-- conformance --><!-- /conformance -->\n")
+        self.written(self.rows())
+        self.assertFalse(os.path.exists(scorer.GUIDE))
+
+    def test_a_page_with_no_marks_is_left_as_it_is(self):
+        with open(scorer.GUIDE, "w", encoding="utf-8") as f:
+            f.write("Nothing here is the scorer's.\n")
+        self.written(self.rows())
+        with open(scorer.GUIDE, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "Nothing here is the scorer's.\n")
 
     def written(self, rows, free=()):
         scorer.write_outputs(rows, set(), 0, "rustc 1.0.0 (abc 2026-01-01)", "", "", free)

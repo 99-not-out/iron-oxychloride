@@ -155,9 +155,13 @@ fn divide(a: i32, b: i32) -> i32 { a / b }
        44)
 (check "USE-INDEX retries an index"
        (handler-bind ((rust:rust-panic (lambda (c) (declare (ignore c))
-                                         (invoke-restart 'clrust::use-index 0))))
+                                         (invoke-restart 'rust:use-index 0))))
          (third-of (make-array 2 :initial-contents '(7 8) :adjustable t :fill-pointer t)))
        7)
+(check "the restarts that a Lisp program asks for by name are the package's to give"
+       (mapcar (lambda (name) (nth-value 1 (find-symbol name :rust)))
+               '("USE-VALUE" "WRAP" "USE-INDEX"))
+       '(:external :external :external))
 (check "the restarts on offer for an overflow"
        (block found
          (handler-bind ((rust:rust-panic
@@ -3356,6 +3360,14 @@ was printed meanwhile where a program prints."
      (list values (get-output-stream-string said) (get-output-stream-string printed))))
 
 (defun says (text report) (and (search text (second report)) t))
+
+;; examples/hold.rs is the program that docs/compiler-guide.md runs, tests and
+;; builds: what the guide says of its tests has to stay true
+(check "the tests of the compiler guide's example all pass: there are two"
+       (first (tested (rust:test (merge-pathnames "../examples/hold.rs"
+                                                  (or *load-truename* *default-pathname-defaults*))
+                                 :package "HOLD-CHECK")))
+       '(t 2 0 0 0))
 
 (let ((whole (tested (rust:test *tides* :package "TIDE-CHECK"))))
   (check "the tests of a file are compiled and run: none failed? and how many passed, failed, were ignored, were left out"

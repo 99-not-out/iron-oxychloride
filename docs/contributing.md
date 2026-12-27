@@ -1,0 +1,332 @@
+# Contributing
+
+How the compiler works, where things are, how it is tested, and the rules
+that keep it honest.
+
+- [Getting set up](#getting-set-up)
+- [How it works](#how-it-works)
+- [Layout](#layout)
+- [The test suite](#the-test-suite)
+- [Making a change](#making-a-change)
+- [Recipes](#recipes)
+- [The rules](#the-rules)
+
+The reasons behind the design are in [the decisions](adr/README.md), one
+page each. Read those before proposing to change something that looks odd:
+most of the odd things were weighed.
+
+## Getting set up
+
+| Needed for | |
+| --- | --- |
+| everything | SBCL (2.6.11 is what it is built and tested with) |
+| writing a test's expected output, the scores, the benchmarks | rustc (1.100.1) |
+| the scorers and their tests, the check of the documentation's links | python3 |
+| the time limits of the test suite | perl |
+| the Emacs side | Emacs 29 or later; `rlwrap` gives the prompt a history |
+
+There is nothing to install and nothing to build by hand. `bin/clrust`
+builds the compiler into `build/clrust-image` when there is none, and again
+whenever a file under `src/` or `clrust.asd` is newer than the image. That
+takes a few seconds, and what SBCL said meanwhile is in `build/image.log`:
+there must be no warning in it.
+
+```sh
+bin/clrust eval '()'                      # build the image if it is stale
+grep -a -c WARNING build/image.log        # 0
+```
+
+`build/` holds everything that is made or fetched: the image, the two
+bodies of code that the scores are measured against, the benchmarks'
+executables. It is ignored by git and can be deleted.
+
+The compiler can also be worked on from inside a Lisp, which is the pleasant
+way. `M-x clrust-slime` (see [the Emacs mode](emacs.md)) gives a Lisp with
+clrust loaded from its sources: change a function of the compiler, compile
+it with `C-c C-c`, and the next Rust that is compiled goes through it.
+
+## How it works
+
+clrust reads Rust and writes Lisp. SBCL does the rest: it compiles the Lisp
+to machine code, and it is the run-time system. So the compiler is a front
+end, a set of checks, and a code generator that aims at a language with a
+compiler of its own.
+
+```
+Rust source
+   |  lexer                     tokens
+   |  parser, parse-expr        the tree; #[cfg] is answered here (cfg), and
+   |                            macro_rules! is expanded here (macros)
+   v
+a tree of s-expressions         (:binary :div (:path ("feet") nil) (:lit-int 6 nil))
+   |  declare-items             what there is: types, traits, impls, modules
+   |  check-item, check-fn      for each function: types are inferred and checked
+   |                            (typeck, check-expr, check-control), then moves
+   |                            (moves), then borrows (lifetimes, borrows)
+   |  check-pending             the instances of generic things that were asked
+   |                            for on the way (generics)
+   v
+the tree, with a type on every node
+   |  generate-items            Lisp forms (codegen, gen-*); where a value is
+   |                            dropped is worked out here (drops)
+   v
+Lisp: defun, defstruct, defgeneric, defmethod
+   |  install-definitions       each form is evaluated, and SBCL compiles it
+   v
+machine code in a running Lisp, which calls the runtime (runtime, rt-*)
+```
+
+All of it is driven from `src/driver.lisp`: `process` is what the prompt,
+`rust:eval` and `rust:load` come down to, and `compile-parsed` is the list
+above as code. A few things are worth knowing before reading any one part:
+
+- **A crate is a package and some tables.** The Rust that is compiled into
+  one Lisp package is one program: its types, traits and functions are
+  recorded against that package, and what is compiled later sees what was
+  compiled earlier. That is what lets a single function be compiled again.
+- **A failed compilation changes nothing.** Everything that a compilation
+  records goes through an undo log, and an error restores the tables to what
+  they were. A program that is refused leaves the crate as it found it.
+- **The tree is plain lists.** `(rust:parse "feet / 6")`, or `:ast` at the
+  prompt, shows the tree for any source. Types and other findings are kept
+  beside the nodes, not in them.
+- **Types are inferred by unification.** A type that is not known yet is a
+  variable, `fresh` makes one, `unify` says that two are the same and
+  `prune` follows what is known so far.
+- **A library method is two things**: its signature, for the checker, and
+  what to emit for it, for the code generator. Both are in one entry of a
+  table in `builtins*.lisp`, and most entries name a function of the runtime.
+- **Generic code is compiled per use.** `check-pending` and the code
+  generator make a function, a struct or an impl for each set of types that
+  something asks for, and the name says which: `TALLY<I32>`.
+- **The generated Lisp is ordinary Lisp.** `bin/clrust expand FILE.rs` prints
+  it, `:expand` at the prompt prints what one item became, and binding
+  `rust:*debug-codegen*` to true prints every form as it is installed, and
+  lets SBCL's warnings about it through.
+- **SBCL compiles under a fixed policy**: `(debug 2) (safety 1) (speed 1)`,
+  or `(debug 0) (safety 1) (speed 2)` when overflow checks are off. Safety
+  stays on [by decision](adr/0014-keep-lisp-safety-and-live-redefinition.md).
+
+## Layout
+
+```
+bin/clrust, bin/clrust-emacs    entry points
+bench/                          nine programs to time, and run.py, which times them as rustc builds them and as clrust does
+conformance/                    the scores: against Rust by Example, and against the tests of TheAlgorithms/Rust
+src/lexer, parser, parse-expr   Rust source to s-expressions
+src/macros, macroexpand         macro_rules!: matching a call, writing its tokens; and showing them as Rust
+src/cfg                         what #[cfg] asks: rust:*cfg*, from Lisp's *features*
+src/types, typeck, check-*      type inference and checking
+src/modules                     what a path names from where it is written, who may name it, and the package of each module
+src/traits                      traits, impls, trait objects, conversions
+src/generics                    type parameters: a function, struct or impl for each set of types
+src/builtins, builtins-*        the standard library's methods; files and std::io; HashMap; the other collections; ranges; Rc and RefCell; std::time; threads and std::sync; OnceLock and LazyLock; std::process
+src/moves                       a value used after it was moved: what rustc refuses as E0382 and its kin
+src/lifetimes                   what a signature says of lifetimes: what the value handed back can hold
+src/borrows                     what is lent, and until when: what rustc refuses as E0502, E0597 and their kin; and what a thread may be given
+src/drops                       when a value is dropped, and what a closure takes
+src/codegen, gen-*              s-expressions to Lisp
+src/runtime, rt-*               what compiled code calls at run time
+src/driver, repl, cli, emacs    loading (and the files of modules), the prompt, the command line, SLIME's entry points
+emacs/clrust.el, emacs/init.el  the minor mode, and the demo configuration
+examples/                       demo.rs, live.rs, interop.rs, macros.lisp, solids.rs + solids.lisp, ring.rs, crew.rs, hold.rs
+```
+
+and around those:
+
+```
+tests/                          the test suite: see below
+docs/                           the guides; docs/reference, a page for each part of Rust;
+                                docs/adr, the decisions
+AGENTS.md                       the short guide for coding agents
+COPYING                         the Unlicense
+build/                          everything made or fetched; not in git
+```
+
+`clrust.asd` lists the files of `src/` in the order they are loaded: the
+runtime early, since it needs nothing of the compiler, then the files of
+the pipeline in its order, and the command line last.
+
+## The test suite
+
+```sh
+tests/run.sh             # 340 checks
+tests/run.sh NAME        # one Rust program, by its name
+tests/run.sh --rustc     # first write the expected output again, with rustc
+tests/run.sh --rustc NAME
+tests/emacs.sh           # 63 checks through a real SLIME session, in batch
+```
+
+The idea of all of it: **rustc says what is right.** A Rust program in the
+tests is valid Rust, or a Rust program that rustc refuses, and what clrust
+has to do with it is what rustc did. Nobody writes an expected output by
+hand.
+
+`tests/*.rs`, `tests/files/*.rs`, `examples/demo.rs`, `examples/solids.rs`,
+`examples/ring.rs`, `examples/crew.rs` and `examples/hold.rs` are valid Rust.
+Each is compiled by
+rustc and by clrust, and the two must agree on standard output, exit status
+and panic message. (A program in `tests/files/` has modules in files of
+their own, in the directories beside it.) A `tests/NAME.args` holds the
+arguments a program is run with, one to a line, and a `tests/NAME.stdin` what
+it reads from standard input. Each
+program runs in an empty directory of its own, so the files it makes are its
+alone. The expected output was recorded on macOS: where it shows the system's
+error numbers, another system's differ. The programs that start threads are
+written so that what they print does not depend on which thread gets there
+first.
+
+Nothing is waited for without end: a program has two minutes, and so has the
+transcript of the prompt; the checks that load a whole Lisp have five times
+that. What is not over by then is stopped, with all that it started, and has
+failed. `CLRUST_TEST_SECONDS=30 tests/run.sh` gives a program half a minute,
+and `0` as long as it takes. (This needs perl. Where there is none, nothing
+is timed.)
+
+`tests/refuse/*.rs` are not valid Rust: each is full of mistakes that rustc
+refuses, a function to a mistake. Its `.expected` file has what rustc says of
+them, a line for each error: the error's number, the line and column it
+points at, and its first line. clrust has to refuse the program with the same
+list, twice: asked to expand it, when it reads the file as the prompt reads
+its lines, and asked to run it. `--rustc` asks rustc for the list again. A
+`.said` file beside it
+has every word that clrust prints: the lines under each error are clrust's
+own.
+
+`tests/unit/*.rs` are programs with tests in them. `rustc --test` builds
+each, and its `.expected` file has what that program says of its tests, once
+for each line of a `.args` file: the names to look for, `--ignored` and the
+like. `clrust test` has to say the same, and exit with the same status. Two
+things are left out of the comparison: how long the tests took, and where a
+panic was. `tests/unit/refuse/*.rs` are programs whose tests rustc will not
+build, which `clrust test` has to refuse with the same errors.
+
+`tests/interop.lisp`
+covers what rustc cannot: calls in both directions, restarts, macros
+written in Lisp and what Rust's own write, as Lisp and the editor ask for it,
+redefinition, traits as generic functions, generics as Lisp sees them,
+files, streams and hash tables shared between Lisp and Rust, what Lisp owns
+and drops, durations and the environment, threads that Lisp starts and
+threads that Rust starts, what is made once and what each thread has of its
+own, where a child process's output goes, the packages of a program's
+modules and what they export, a program in several files, tests run from
+Lisp, the types that the generated Lisp declares its numbers to be, loops
+that have to allocate nothing, the arithmetic of each integer type at its
+edges, and what `rust:*cfg*` and `rust:*args*` decide.
+`tests/repl.in` is a transcript of the prompt. `tests/compiled.lisp` is Rust
+inside a Lisp file, which is compiled to a fasl in one Lisp and loaded into
+another. `examples/crew.rs` is built into a standalone executable as well,
+which has to print what it prints when it is run from its source, threads
+and all. `conformance/test_run.py` checks the first of
+[the two scorers](conformance.md): how it tells that a program prints in no
+one order, and how it compares what such a program printed.
+`conformance/test_algorithms.py` checks the second: which files it
+takes, and how it sets what two test runners said against each other. Both
+are run where there is a python3.
+
+`tests/docs.py` follows every link between the pages of the documentation,
+and to a heading where a link names one, and `tests/test_docs.py` checks
+that script. A page that is moved or a heading that is reworded fails the
+suite until what points at it is put right.
+
+## Making a change
+
+Test first, and rustc's answer before clrust's.
+
+1. **Write the Rust that should work**, as a new program in `tests/`, or as
+   a function added to one that is about the same subject. Make it print what
+   shows the behaviour. Its name must not be that of any other program in
+   `tests/`, `tests/files/`, `tests/refuse/` or `tests/unit/`.
+2. **Ask rustc**: `tests/run.sh --rustc NAME` compiles it with rustc, runs
+   it, and writes `tests/NAME.expected` (and `tests/NAME.panic`, if it
+   panicked). If rustc will not compile the program, the program is wrong.
+3. **Watch it fail** under clrust, for the reason you expect:
+   `tests/run.sh NAME`.
+4. **Change the compiler** until it passes.
+5. **Run all of it**: `tests/run.sh`, and `tests/emacs.sh` if the change
+   could reach the editor. Check that `build/image.log` has no warning.
+6. **Say it in the documentation**: the page of the
+   [reference](reference/README.md) that covers the subject, and
+   [known gaps](known-gaps.md) if something was left out, or was there and
+   is now closed.
+
+For something that rustc refuses, the test is a program in `tests/refuse/`,
+with a function for each mistake. `tests/run.sh --rustc NAME` writes its
+`.expected` from what rustc said: the number of each error, the line and
+column, and its first line. clrust has to give the same list.
+
+For what rustc knows nothing of, the calls between Lisp and Rust, restarts,
+redefinition, what Lisp sees of a value, the test is a `check` in
+`tests/interop.lisp`. A Rust function in that file that is compiled without
+`:package` lands in the test's own package, so do not give one the name of
+a Common Lisp function.
+
+## Recipes
+
+**A method of the standard library that is missing.** Find the table for
+its type in `src/builtins*.lisp` and add an entry. Where the method is a
+call of a runtime function, the entry is one line:
+
+```lisp
+("trim" (rt :ref nil (str-ref) 'str-trim))
+```
+
+which reads: `trim` takes its receiver by reference, takes no arguments,
+gives a `&str`, and is a call of `str-trim`, which is in `src/rt-*.lisp`.
+`builtin` instead of `rt` gives the Lisp form to emit, where a call is not
+enough. Check the result against rustc at the edges: an empty string, a
+character that is not ASCII, an index at the end.
+
+**A panic.** Its message has to be rustc's, word for word, since the tests
+compare them. Signal it with one of the functions in `src/runtime.lisp` that
+offer restarts, so that it can be answered:
+[a panic is a condition](lisp-interop.md#a-panic-is-a-condition).
+
+**An error.** `rust-error` takes the node that is wrong and the message.
+Where rustc has a number for the mistake, give it rustc's number and first
+line, and point at the line and column that rustc points at: a test in
+`tests/refuse/` holds it to that.
+
+**A score that went down.** `conformance/run.py PART` or
+`conformance/algorithms.py PART` shows why each failing program of a part
+fails, and rewrites nothing. See [conformance](conformance.md).
+
+**Something slow.** `bench/run.py` times nine programs against rustc, and
+SBCL's profiler names the Rust functions that the time goes to:
+[how fast it is](performance.md) and
+[where the time goes](beyond-rust.md#everything-is-open-to-look-at).
+
+## The rules
+
+- **rustc is right.** Where clrust does something else, either clrust is
+  wrong or the difference is written down in [known gaps](known-gaps.md).
+  The checks of moves and borrows must never refuse a program that rustc
+  compiles: where they cannot be sure, they let it through.
+- **Tests and examples are written for this project.** clrust is in the
+  public domain. Rust's documentation, Rust by Example and TheAlgorithms/Rust
+  are not, so nothing of theirs is copied or adapted into `tests/`,
+  `examples/` or the documentation, however small. What is learnt from one
+  of their programs is tested with a program of our own.
+- **Nothing is vendored.** The scorers fetch what they measure against into
+  `build/`, and it stays there.
+- **No dependencies.** The compiler needs SBCL and nothing else: no
+  Quicklisp, no library. The scripts need python3's standard library and no
+  more.
+- **A check that passes has been seen to fail.** A new test is run before
+  the change that it is for, and fails for the right reason.
+- **A number in the documentation is one that was measured.** The scores in
+  the README are rewritten by the scorers. The counts of checks on this page
+  and the timings in [how fast it is](performance.md) are put in by hand,
+  from a run.
+- **A decision is written down.** A change to something that
+  [a decision](adr/README.md) settled comes with a new decision that says
+  what changed and why, and the old one is marked as superseded.
+
+A commit says in its title what the compiler does now that it did not,
+as a sentence. Its message lists what was added and what was fixed, each
+checked against rustc, says what was left out, and ends with the scores as
+they stand.
+
+---
+
+[All the documentation](README.md)

@@ -393,15 +393,19 @@ class Blocker(unittest.TestCase):
 
 
 class Written(unittest.TestCase):
-    """write_outputs: the results, the history, the report, and the line in the README."""
+    """write_outputs: the results, the history, the report, and the line in the README
+    and in the guide."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.saved = {name: getattr(scorer, name) for name in ("RESULTS", "HISTORY", "REPORT", "README")}
+        self.saved = {name: getattr(scorer, name)
+                      for name in ("RESULTS", "HISTORY", "REPORT", "README", "GUIDE")}
         for name in self.saved:
             setattr(scorer, name, os.path.join(self.tmp.name, name.lower()))
         with open(scorer.README, "w", encoding="utf-8") as f:
             f.write("Before. <!-- algorithms -->an old line<!-- /algorithms -->. After.\n")
+        with open(scorer.GUIDE, "w", encoding="utf-8") as f:
+            f.write("A page. <!-- algorithms -->an older line<!-- /algorithms -->, and the rest of it.\n")
 
     def tearDown(self):
         for name, value in self.saved.items():
@@ -434,6 +438,16 @@ class Written(unittest.TestCase):
     def test_the_readme_gets_the_headline_between_its_marks_and_nothing_else_is_touched(self):
         headline, read = self.written()
         self.assertEqual(read["README"], "Before. <!-- algorithms -->%s<!-- /algorithms -->. After.\n" % headline)
+
+    def test_the_guide_gets_the_headline_between_its_marks_too(self):
+        headline, read = self.written()
+        self.assertEqual(read["GUIDE"],
+                         "A page. <!-- algorithms -->%s<!-- /algorithms -->, and the rest of it.\n" % headline)
+
+    def test_a_guide_that_is_not_there_is_not_made(self):
+        os.remove(scorer.GUIDE)
+        scorer.write_outputs(self.rows(), self.how_many(), "rustc 1.0.0 (abc 2026-01-01)", "")
+        self.assertFalse(os.path.exists(scorer.GUIDE))
 
     def test_the_results_have_a_line_for_each_file(self):
         results = self.written()[1]["RESULTS"]

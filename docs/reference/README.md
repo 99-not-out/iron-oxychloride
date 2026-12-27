@@ -1,0 +1,43 @@
+# Reference
+
+A page for each part of Rust that needed more than a line to explain. Each
+says what the thing becomes when it is compiled, what Lisp sees of it, and
+what is left out. They are named for what the thing becomes, because that is
+what explains how it behaves.
+
+## The language
+
+| | |
+| --- | --- |
+| [Traits are generic functions](traits.md) | traits, `impl`, `dyn`, operators; a Lisp class that implements a Rust trait |
+| [Generics are a function for each set of types](generics.md) | type parameters, bounds, and what Lisp calls each instance |
+| [A module is a package](modules.md) | `mod`, `pub`, `use`, a program in several files |
+| [`#[cfg]` is answered by Lisp](cfg.md) | `#[cfg]`, `cfg!`, and the list they are asked of |
+| [A macro writes Rust as the program is read](macros.md) | `macro_rules!`: what is matched, what is written, what is refused |
+| [A test is a function, run when it is asked for](tests.md) | `#[test]`, `#[should_panic]`, `#[ignore]`, and the report |
+
+## Ownership
+
+| | |
+| --- | --- |
+| [A value that was moved is gone](moves.md) | what is refused as a use after a move, and what is let through |
+| [What is lent is left alone](borrows.md) | what is refused of borrows, within a function, and what is left out |
+| [A value is dropped when its owner is done with it](drop.md) | `Drop`, `Rc`, `Weak`, the order of drops, and Lisp as an owner |
+| [A RefCell counts its borrows](refcell.md) | `RefCell`, `Cell`, and the guards that hold a borrow |
+
+## The library
+
+| | |
+| --- | --- |
+| [A `HashMap` is a Lisp hash table](hashmap.md) | `HashMap`, `HashSet`, and what counts as the same key |
+| [Files and streams are Lisp streams](files-and-streams.md) | `std::fs`, `std::io`, `std::path` |
+| [A thread is a Lisp thread](threads.md) | `std::thread`, `Arc`, `Mutex`, channels, atomics, and what a thread may not be given |
+| [A `Command` is started by `run-program`](processes.md) | `std::process` |
+
+What these pages leave unsaid, because it is about no one part, is in
+[known gaps](../known-gaps.md). How every Rust thing looks from Lisp, in one
+table, is in [Lisp and Rust together](../lisp-interop.md#how-rust-looks-from-lisp).
+
+---
+
+[All the documentation](../README.md)

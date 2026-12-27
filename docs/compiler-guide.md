@@ -1,0 +1,364 @@
+# The compiler guide
+
+clrust as a Rust compiler and nothing more. If you have Rust source and want
+to run it, test it or make an executable of it, this page is all you need:
+nothing here asks you to read or write Lisp.
+
+- [Running a program](#running-a-program)
+- [When a program is refused](#when-a-program-is-refused)
+- [When a program panics](#when-a-program-panics)
+- [Integer overflow, and `--release`](#integer-overflow-and---release)
+- [Tests](#tests)
+- [Executables](#executables)
+- [A program in several files](#a-program-in-several-files)
+- [Trying a line](#trying-a-line)
+- [Seeing what was made](#seeing-what-was-made)
+- [What differs from rustc and cargo](#what-differs-from-rustc-and-cargo)
+- [What Rust it takes](#what-rust-it-takes)
+
+## Running a program
+
+```sh
+bin/clrust FILE.rs [ARGS...]        # compile FILE.rs and run its main
+bin/clrust run FILE.rs [ARGS...]    # the same
+```
+
+There is no separate build step, and nothing is left on disk. The file is
+compiled to machine code in memory, which takes a fraction of a second for a
+program of a few hundred lines, and its `main` is called.
+
+`examples/hold.rs` is a small program with everything this page needs: an
+enum, a method, arguments, a panic and two tests.
+
+```rust
+use std::env;
+
+#[derive(Debug)]
+enum Lot {
+    Grain { sacks: u32 },
+    Timber { lengths: u32, feet: u32 },
+    Ballast,
+}
+
+impl Lot {
+    fn tons(&self) -> u32 {
+        match self {
+            Lot::Grain { sacks } => sacks / 16,
+            Lot::Timber { lengths, feet } => lengths * feet / 45,
+            Lot::Ballast => 12,
+        }
+    }
+}
+
+fn laden(hold: &[Lot]) -> u32 {
+    hold.iter().map(Lot::tons).sum()
+}
+
+fn main() {
+    let hold = [Lot::Grain { sacks: 400 }, Lot::Timber { lengths: 60, feet: 18 }, Lot::Ballast];
+    let limit: u32 = match env::args().nth(1) {
+        Some(word) => word.parse().expect("the limit is a number of tons"),
+        None => 100,
+    };
+    let tons = laden(&hold);
+    println!("{tons} tons aboard, of {limit} allowed");
+    if tons > limit {
+        panic!("overladen by {} tons", tons - limit);
+    }
+}
+```
+
+```
+$ bin/clrust examples/hold.rs
+61 tons aboard, of 100 allowed
+```
+
+What follows the file's name belongs to the program. `std::env::args()`
+yields the file's name and then those, as it yields the executable's name
+under rustc:
+
+```
+$ bin/clrust examples/hold.rs 70
+61 tons aboard, of 70 allowed
+```
+
+Standard input, standard output and standard error are the program's own,
+so it can stand in a pipe. Its exit status is what Rust's would be:
+
+| Status | When |
+| --- | --- |
+| 0 | `main` returned |
+| 1 | the program was refused, or `main` returned an `Err`, which is printed as `Error: ...` |
+| 101 | the program panicked, or a test failed |
+| what it asked for | `std::process::exit(n)` |
+| 2 | clrust did not know the command. A file that is not there, named without `run` before it, is taken for one |
+
+## When a program is refused
+
+clrust checks a program before any of it runs: its types, what is moved and
+what is borrowed, what is mutable, which names can be seen from where, and
+what a thread may be given. A program with a mistake is not run at all.
+
+```rust
+fn main() {
+    let mut casks = vec![4, 9, 2];
+    let fullest = casks.iter().max();
+    casks.push(7);
+    println!("{:?} of {}", fullest, casks.len());
+}
+```
+
+```
+$ bin/clrust spill.rs
+error[E0502]: cannot borrow `casks` as mutable because it is also borrowed as immutable
+  --> spill.rs:4:5
+   |
+ 4 |     casks.push(7);
+   |     ^ mutable borrow occurs here
+   |
+ 3 |     let fullest = casks.iter().max();
+   |                   - immutable borrow occurs here
+   |
+ 5 |     println!("{:?} of {}", fullest, casks.len());
+   |                            - immutable borrow later used here
+```
+
+That is rustc's error, down to the three places it points at. clrust's tests
+hold it to rustc's number, line, column and first line for close to two
+thousand mistakes of these kinds:
+
+| What is wrong | For example |
+| --- | --- |
+| a value is used after it was moved | E0382, E0505, E0507 |
+| something is changed, moved or dropped while it is lent | E0499, E0502, E0506, E0597, E0515 |
+| a closure or a thread is given what it may not have | E0373, E0277 |
+| a name cannot be found, or may not be seen from here | E0425, E0433, E0603 |
+| the program cannot be read | `expected expression, found` and its kin |
+
+A type that does not fit is refused as well, but in clrust's own words,
+without rustc's number:
+
+```
+error: mismatched types: expected `u32`, found `&str`
+```
+
+Three things differ from rustc in what is refused, and each is written up:
+
+- **The borrow checker refuses only what it is sure of.** A valid program is
+  never turned away, and an intricate invalid one can slip through.
+  [What is lent is left alone](reference/borrows.md) says what is checked
+  and what is left out, and [a value that was moved is
+  gone](reference/moves.md) does the same for moves.
+- **One mistake to a function.** rustc often reads on and reports several.
+  clrust says the first thing that is wrong with the types or the names of
+  each function, and every wrong move and borrow.
+- **A few things are taken that rustc refuses.**
+  [Known gaps](known-gaps.md#the-language) lists them.
+
+## When a program panics
+
+```
+$ bin/clrust examples/hold.rs 50
+61 tons aboard, of 50 allowed
+thread 'main' panicked:
+overladen by 11 tons
+$ echo $?
+101
+```
+
+The message is rustc's, word for word, on standard error, and the status is
+101. Two things that rustc prints are not there: the `file:line:col` of the
+panic, and the number after the thread's name. There is no backtrace to ask
+for with `RUST_BACKTRACE`. To see where a panic came from, run the program
+at [the `rust>` prompt](repl.md) instead: there a panic stops in the
+debugger with the stack still standing.
+
+## Integer overflow, and `--release`
+
+Integer arithmetic is checked, as in a debug build of Rust:
+
+```rust
+fn main() {
+    let casks: Vec<u8> = vec![200, 100];
+    let total = casks[0] + casks[1];
+    println!("{total}");
+}
+```
+
+```
+$ bin/clrust wrap.rs
+thread 'main' panicked:
+attempt to add with overflow
+$ bin/clrust --release wrap.rs
+44
+```
+
+`--release` makes overflow wrap, as `rustc -O` does. A shift by more bits
+than the type has goes round with it: a `u32` shifted by 33 is shifted by 1.
+To run a file that way, `--release` goes before the file's name, since what
+comes after is the program's.
+It is not an optimization level: the checks are cheap, and the code is
+[about as fast](performance.md) either way.
+
+## Tests
+
+```
+$ bin/clrust test examples/hold.rs
+
+running 2 tests
+test tests::an_empty_hold_carries_nothing ... ok
+test tests::ballast_alone_is_twelve_tons ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+`clrust test FILE.rs` compiles the file with its `#[test]` functions and
+its `#[cfg(test)]` modules, runs the tests, and reports as `cargo test`
+does, to the letter. Its status is 101 if a test failed.
+
+```sh
+bin/clrust test FILE.rs ballast            # the tests with "ballast" in their names
+bin/clrust test FILE.rs tests::an_empty_hold_carries_nothing --exact
+bin/clrust test FILE.rs --ignored          # only those marked #[ignore]
+bin/clrust test FILE.rs --include-ignored  # those as well
+```
+
+`#[should_panic]`, with or without `expected = "..."`, and `#[ignore]` do
+what they do in Rust, and a test may return a `Result`. Tests run one after
+another, where Rust starts a thread for each, so `--test-threads` is taken
+and ignored. There are no benchmarks and no tests in doc comments.
+[A test is a function](reference/tests.md) has the rest.
+
+## Executables
+
+```
+$ bin/clrust build examples/hold.rs -o build/hold
+clrust: writing /path/to/clrust/build/hold
+$ build/hold 70
+61 tons aboard, of 70 allowed
+```
+
+```sh
+bin/clrust build FILE.rs                  # the output is named after the file, here
+bin/clrust build FILE.rs -o OUT
+bin/clrust build --release FILE.rs -o OUT   # integer overflow wraps
+bin/clrust build --compress FILE.rs -o OUT  # 13 MB, where it is 48 without
+```
+
+An executable needs nothing else on the machine it runs on: no SBCL, no
+clrust. That is because it is a whole Lisp with the program in it, which is
+why it is 48 MB however small the program. It starts in under 20 ms, or
+about 40 ms compressed, and making one takes a fifth of a second.
+
+Since it contains SBCL, SBCL's `COPYING` applies to it and should go with
+it: see [the licence](../README.md#licence).
+
+## A program in several files
+
+`mod name;` reads `name.rs` or `name/mod.rs` beside the file that says it,
+as rustc does. That is as far as it goes: there is one crate, the standard
+library, and no Cargo. A `use` of another crate is refused as rustc refuses
+one that it cannot find:
+
+```
+error[E0432]: unresolved import `rand`
+```
+
+[A module is a package](reference/modules.md) has what is supported of
+paths, `pub` and `use`.
+
+## Trying a line
+
+```
+$ bin/clrust eval '(1..=10).filter(|n| n % 3 == 0).sum::<u32>()'
+18 : u32
+```
+
+`clrust eval` takes statements or an expression and prints the value with
+its type. For more than a line, [the `rust>` prompt](repl.md) keeps what
+you define from one line to the next.
+
+## Seeing what was made
+
+`clrust expand FILE.rs` prints the Lisp that a file compiles to, without
+running it. This is `Lot::tons` from above:
+
+```lisp
+(declaim (ftype (function (lot) (unsigned-byte 32)) lot.tons))
+(defun lot.tons (self)
+  "fn Lot::tons(&self) -> u32"
+  (declare (type lot self))
+  (cond
+   ((typep self 'lot-grain)
+    (let ((sacks (lot-grain-sacks self)))
+      (declare (type (unsigned-byte 32) sacks))
+      (u32/ sacks 16)))
+   ((typep self 'lot-timber)
+    (let ((lengths (lot-timber-lengths self)) (feet (lot-timber-feet self)))
+      (declare (type (unsigned-byte 32) lengths feet))
+      (u32/ (u32* lengths feet) 45)))
+   (t 12)))
+```
+
+You do not have to read it. But it is the whole of what clrust does: the
+`match` became a `cond`, each number is declared to be the `u32` that Rust
+said it was, and SBCL compiles that to machine code.
+
+## What differs from rustc and cargo
+
+- **No Cargo and no crates.** A program is a file and the files of its
+  modules, with the standard library. Most of what is on crates.io needs
+  more than that.
+- **The standard library is a subset.** The common methods of the common
+  types are there. One that is missing is a compile error that names it:
+  nothing is quietly different. [Known gaps](known-gaps.md#the-standard-library)
+  lists what there is.
+- **No `async`, no raw pointers, no procedural macros.** `macro_rules!` is
+  there, and `#[derive]` for the standard traits.
+- **Something generic is checked when it is used**, for each set of types
+  it is used with, as a C++ template is. A generic function that nothing
+  calls is parsed and no more.
+- **The borrow checker refuses only what it is sure of**, as said above.
+- **It is slower, and its executables are large.** About as fast as rustc
+  without `-O`, about five times slower than with it, and 48 MB for
+  `hello world`. [How fast it is](performance.md) has the numbers.
+- **Compiling is quick**, since nothing is linked or written to disk.
+  `examples/demo.rs`, 173 lines, is compiled and run in a twentieth of a
+  second, and a program of 1,800 lines in a quarter of one.
+- **One edition.** clrust reads Rust as the 2021 edition has it, and there
+  is nothing to choose.
+- **A panic says less**: its message, without the place.
+- **Checked on one kind of machine.** Everything here was built and tested
+  with SBCL 2.6.11 and rustc 1.100.1 on macOS/ARM64.
+
+[Known gaps](known-gaps.md) is the long list. What you get in return is
+[what clrust adds to Rust](beyond-rust.md).
+
+## What Rust it takes
+
+Each of these has a page that says what is supported and what is not:
+
+| | |
+| --- | --- |
+| traits, `impl`, `dyn`, operators | [Traits are generic functions](reference/traits.md) |
+| type parameters, bounds, `where` | [Generics are a function for each set of types](reference/generics.md) |
+| `mod`, `pub`, `use`, files | [A module is a package](reference/modules.md) |
+| `macro_rules!` | [A macro writes Rust as the program is read](reference/macros.md) |
+| `#[test]`, `#[should_panic]`, `#[ignore]` | [A test is a function](reference/tests.md) |
+| `#[cfg]`, `cfg!` | [`#[cfg]` is answered by Lisp](reference/cfg.md) |
+| moves and `Copy` | [A value that was moved is gone](reference/moves.md) |
+| references and lifetimes | [What is lent is left alone](reference/borrows.md) |
+| `Drop`, `Rc`, `Weak` | [A value is dropped when its owner is done with it](reference/drop.md) |
+| `RefCell`, `Cell` | [A RefCell counts its borrows](reference/refcell.md) |
+| `HashMap`, `HashSet` | [A `HashMap` is a Lisp hash table](reference/hashmap.md) |
+| `std::fs`, `std::io`, `std::path` | [Files and streams are Lisp streams](reference/files-and-streams.md) |
+| `std::thread`, `std::sync` | [A thread is a Lisp thread](reference/threads.md) |
+| `std::process` | [A `Command` is started by `run-program`](reference/processes.md) |
+
+The pages are named for what each thing becomes, because that is what
+explains how it behaves. None of them needs any Lisp to read for what it
+says of Rust.
+
+---
+
+[All the documentation](README.md)

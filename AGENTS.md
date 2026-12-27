@@ -1,0 +1,129 @@
+# AGENTS.md
+
+A guide for coding agents working in this repository. People should start
+with the [README](README.md) and [docs/contributing.md](docs/contributing.md),
+which this page condenses.
+
+## What this is
+
+clrust compiles Rust to Common Lisp. Each Rust `fn` becomes an ordinary Lisp
+function, which SBCL compiles to machine code. The compiler is written in
+Common Lisp, runs on SBCL only, and has no dependencies. `src/` is about
+37,000 lines.
+
+rustc is the judge of everything. A Rust program in the tests is run by
+rustc and by clrust, and the two have to agree.
+
+## Commands
+
+```sh
+bin/clrust FILE.rs [ARGS...]      # compile and run
+bin/clrust test FILE.rs           # run its #[test] functions
+bin/clrust expand FILE.rs         # print the Lisp it compiles to
+bin/clrust eval 'RUST'            # one expression or some statements
+
+tests/run.sh                      # the whole suite: 340 checks, about half a minute
+tests/run.sh NAME                 # one Rust program of the suite
+tests/run.sh --rustc NAME         # write NAME's expected output again, from rustc
+sbcl --noinform --non-interactive --load tests/interop.lisp    # the Lisp-side checks alone
+python3 tests/docs.py             # every link between the pages
+tests/emacs.sh                    # the Emacs side; only on a machine doing nothing else
+```
+
+`bin/clrust` rebuilds the compiler image by itself when `src/` has changed.
+After a build, `grep -a -c WARNING build/image.log` must print 0.
+
+## Where things are
+
+| | |
+| --- | --- |
+| `src/lexer`, `parser`, `parse-expr`, `macros`, `cfg` | Rust source to a tree of s-expressions; `macro_rules!` and `#[cfg]` are dealt with here |
+| `src/types`, `typeck`, `check-*`, `traits`, `generics`, `modules` | type inference and checking |
+| `src/moves`, `lifetimes`, `borrows`, `drops` | ownership: what is refused, and where a value is dropped |
+| `src/codegen`, `gen-*` | the tree to Lisp forms |
+| `src/builtins*.lisp` | the standard library's methods: signature and what to emit |
+| `src/runtime`, `rt-*` | what compiled code calls when it runs |
+| `src/driver`, `repl`, `cli`, `emacs` | loading, the prompt, the command line, the editor's entry points |
+| `tests/` | `*.rs` valid programs; `refuse/` programs that rustc refuses; `unit/` programs with tests; `interop.lisp`; `repl.in` |
+| `conformance/`, `bench/` | the two scorers and their reports; the benchmarks |
+| `docs/` | the guides, `docs/reference/` by subject, `docs/adr/` the decisions |
+| `build/` | everything made or fetched; not in git |
+
+[docs/contributing.md](docs/contributing.md#how-it-works) has the pipeline
+in order, and [docs/adr/](docs/adr/README.md) has why it is built this way.
+Read the decision that covers a part before redesigning it.
+
+## Making a change
+
+1. Write the Rust that should work as a test: a new program in `tests/`, or
+   in `tests/refuse/` if it is something rustc refuses, or a `check` in
+   `tests/interop.lisp` if rustc knows nothing of it.
+2. `tests/run.sh --rustc NAME` writes the expected output from rustc. Never
+   write or edit a `.expected` file by hand.
+3. `tests/run.sh NAME` has to fail, for the reason you expect.
+4. Change `src/` until it passes.
+5. Run `tests/run.sh` in full, and check the image log for warnings.
+6. Update the page of `docs/reference/` that covers the subject, and
+   `docs/known-gaps.md` if a gap was opened or closed.
+
+## Rules
+
+- **rustc is right.** Messages of panics and errors are rustc's, word for
+  word; an error that rustc numbers has rustc's number, line and column. A
+  difference that stays is written in `docs/known-gaps.md`.
+- **Never refuse what rustc compiles** in the checks of moves and borrows.
+  Where a check cannot be sure, it lets the program through. Do not make a
+  test pass by loosening a check for everything else.
+- **Everything in `tests/`, `examples/` and the documentation is original.**
+  The project is in the public domain and Rust's documentation, Rust by
+  Example and TheAlgorithms/Rust are not. Never copy or adapt their code,
+  not even a short example. What is under `build/` is there to be measured
+  against and read, and for nothing else.
+- **No dependencies**: no Quicklisp, no Lisp library, nothing outside
+  python3's standard library in the scripts.
+- **Do not commit or push unless asked**, and work on a branch.
+
+## Things that go wrong
+
+- **`tests/run.sh --rustc` with no name rewrites every expected file.** Give
+  it a name unless that is what you mean.
+- **A scorer with no argument rewrites tracked files**: `README.md`,
+  `docs/conformance.md`, its report and its `.tsv` files. To look into a
+  failure, give it a part to run: `conformance/run.py trait/`,
+  `conformance/algorithms.py sorting/`. `conformance/run.py '#'` and
+  `conformance/algorithms.py ''` run everything and write nothing.
+- **Do not edit `src/` or `tests/` while the suite or a scorer is running**:
+  the next `bin/clrust` that it starts rebuilds the image under it.
+- **Do not start several `bin/clrust` at once straight after editing
+  `src/`**: each would try to build the image. Run one first.
+- **A source file that was changed and put back can leave a stale compiled
+  file**, since file times are compared to the second. If a result makes no
+  sense after an edit was undone, `touch src/package.lisp` and build again.
+- **Try a deliberately broken compiler on a copy** of the repository, never
+  in the working tree: mutation testing, or seeing what a check catches.
+- **Names of test programs are shared** by `tests/`, `tests/files/`,
+  `tests/refuse/` and `tests/unit/`: a new one must be new in all four.
+- **In `tests/interop.lisp`, a Rust function without `:package` lands in the
+  test's own package**, which uses `CL`. A function named after one of
+  Common Lisp's takes that name over.
+- **Inside `src/`, `eval`, `load`, `some`, `macroexpand` and `macroexpand-1`
+  are clrust's own.** The package shadows them: write `cl:eval` for Lisp's.
+- **The `rust>` prompt checks each line when it is entered**, so a test of
+  the prompt cannot lean on a later line to settle a type.
+
+## The documentation
+
+| | |
+| --- | --- |
+| [README.md](README.md) | the summary; its two score lines are rewritten by the scorers |
+| [docs/compiler-guide.md](docs/compiler-guide.md) | clrust as a Rust compiler |
+| [docs/repl.md](docs/repl.md), [docs/emacs.md](docs/emacs.md), [docs/tour.md](docs/tour.md) | the prompt, the editor, the demo |
+| [docs/beyond-rust.md](docs/beyond-rust.md), [docs/lisp-interop.md](docs/lisp-interop.md) | what Lisp brings, and the two languages together |
+| [docs/reference/](docs/reference/README.md) | a page for each part of Rust |
+| [docs/known-gaps.md](docs/known-gaps.md) | what is missing or different |
+| [docs/conformance.md](docs/conformance.md), [docs/performance.md](docs/performance.md) | the scores, the timings |
+| [docs/contributing.md](docs/contributing.md), [docs/adr/](docs/adr/README.md) | how it works, and why |
+
+Every example in the documentation was run before it was written down, and
+its output pasted from the run. Keep it so: an example that was not run does
+not go in. `tests/docs.py` checks the links, and is part of the suite.

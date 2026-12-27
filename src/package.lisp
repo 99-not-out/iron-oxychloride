@@ -52,7 +52,8 @@
    #:lazy-value                         ; what a LazyLock holds, which is made if nothing looked before
    #:local-key-value                    ; the calling thread's own of what `thread_local!` declares
    #:drop-value                         ; what an owner does when it is done with a value
-   #:use-value #:wrap))
+   ;; --- the restarts of a panic, for INVOKE-RESTART: see docs/beyond-rust.md
+   #:use-value #:wrap #:use-index))
 
 ;;; The default "crate": where Rust definitions land unless told otherwise.
 ;;; It uses CL so that a Lisp programmer can (in-package :rust-user) and call

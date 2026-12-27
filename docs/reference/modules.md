@@ -1,0 +1,124 @@
+# A module is a package
+
+A `mod` becomes a Lisp package, and what is `pub` in the module is what the
+package exports.
+
+```rust
+mod quarry {
+    pub const SEAMS: u32 = 3;
+
+    pub struct Block {
+        pub tonnes: u32,
+        flaws: u8,
+    }
+
+    impl Block {
+        pub fn cut(tonnes: u32) -> Block {
+            Block { tonnes, flaws: 0 }
+        }
+    }
+
+    pub fn haul(blocks: &[Block]) -> u32 {
+        blocks.iter().map(|b| b.tonnes).sum::<u32>() + tare()
+    }
+
+    fn tare() -> u32 {
+        2
+    }
+
+    pub mod yard {
+        pub fn stacked() -> usize {
+            super::SEAMS as usize * 4
+        }
+    }
+}
+
+use quarry::{haul, Block};
+
+fn main() {
+    let blocks = [Block::cut(5), Block::cut(7)];
+    println!("{} tonnes, {} stacked", haul(&blocks), quarry::yard::stacked());
+}
+```
+
+A `mod` is a Lisp package, named after the crate's package and the module's
+path: `RUST-USER.QUARRY`, and `RUST-USER.QUARRY.YARD` for the module inside
+it. In the crate's own packages each is known by its path alone, a nickname
+that is local to them. So Lisp writes one colon where Rust writes two:
+
+```lisp
+(rust:load "quarry.rs")
+(quarry:haul (vector (quarry:block.cut 5) (quarry:block.cut 7)))   ; => 14
+(quarry.yard:stacked)                                              ; => 12
+quarry:+seams+                                                     ; => 3
+(quarry::tare)                                                     ; => 2
+```
+
+`pub` is `export`. The package of a module exports the symbols of what is
+`pub` in the module and no others: here `HAUL`, `+SEAMS+`, `BLOCK`,
+`BLOCK-P`, `BLOCK.CUT`, and `BLOCK-TONNES`, the accessor of the one field that
+is `pub`. `tare` is private, and Lisp reaches it as it reaches any symbol that
+a package keeps to itself, with two colons. `make-block` is not exported
+either, since Rust code outside the module could not write the struct out:
+one of its fields is private. `pub(crate)`, `pub(super)` and `pub(in path)`
+are for the crate, which Lisp code in another package is not, and export
+nothing. What a `pub use` names is exported again by the module that says
+so: the same symbol, from one more package. The crate's own package is left
+alone, whatever is `pub` at the top of the program: that package is whoever's
+it is.
+
+Generated code is printed as it would be read in the crate's package,
+by `clrust expand quarry.rs` and by `:expand quarry::haul`:
+
+```lisp
+(defun quarry:haul (blocks)
+  "fn quarry::haul(blocks: &[Block]) -> u32"
+  (declare (type vector blocks))
+  (u32+
+   (iter-sum (iter-map (vec-iter blocks) (lambda (b) (quarry:block-tonnes b))) 0 32 nil)
+   (quarry::tare)))
+```
+
+Rust code is held to what rustc holds it to. A path means what it means where
+it is written: `self::`, `super::` and `crate::` are where they say, and a
+name is what the module declares or what a `use` brought in, by name, `as`
+another name or with a `*`, in the module or in a block. A name that may not
+be used from there is refused in rustc's words:
+
+```
+error[E0603]: function `tare` is private
+  --> 1:9
+   |
+ 1 | quarry::tare() + 1
+   |         ^
+```
+
+So are a private field (E0616, and E0451 where a struct is written out or
+taken apart), a private method or associated constant (E0624), a `use` that
+names nothing in the crate (E0432), and a path that leads nowhere (E0433,
+E0425 and their kin).
+
+What a trait holds is as public as the trait is, and so is what the `impl`
+of one holds: and an `impl` is nobody's to name. A `pub` on any of those is
+refused (E0449), and the rest is read.
+
+`mod rigging;` is a module in a file of its own: `rigging.rs` or
+`rigging/mod.rs`, beside the file that says so. The modules that one of those
+declares, and the ones declared in a `mod rigging { ... }` that is written
+out, are looked for in the directory `rigging/`, as rustc looks. They are
+found for whatever is given a file: `clrust run`, `test`, `build` and
+`expand`, `rust:load` and `rust:test`, `:load` at the prompt, and the keys of
+an Emacs buffer that has a file. What is wrong in the file of a module is
+reported under that file's name. A file that is not there is E0583, and one
+that is there twice E0761.
+
+A `mod` can be typed at the prompt, whose lines are written in the crate
+itself. The commands that take a name take a path through modules, and look
+past what is private: `:expand quarry::tare` shows a function that
+`quarry::tare()`, typed as Rust, may not call. In Emacs, "the function around
+the cursor" may be one in a module, and `C-c C-c` inside a `mod` compiles the
+whole module.
+
+---
+
+[The other reference pages](README.md) · [Known gaps](../known-gaps.md) · [All the documentation](../README.md)

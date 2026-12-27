@@ -1,0 +1,120 @@
+# What is lent is left alone
+
+A reference is a loan, and for as long as it may still be used the value is
+not all its owner's:
+
+```rust
+struct Chart {
+    soundings: Vec<u32>,
+}
+
+fn main() {
+    let mut chart = Chart { soundings: vec![4, 7, 5] };
+    let deepest = chart.soundings.iter().max();
+    chart.soundings.sort();
+    println!("{:?}", deepest);
+}
+```
+
+```
+error[E0502]: cannot borrow `chart.soundings` as mutable because it is also borrowed as immutable
+  --> 8:5
+   |
+ 8 |     chart.soundings.sort();
+   |     ^ mutable borrow occurs here
+   |
+ 7 |     let deepest = chart.soundings.iter().max();
+   |                   - immutable borrow occurs here
+   |
+ 9 |     println!("{:?}", deepest);
+   |                      - immutable borrow later used here
+```
+
+Nothing here needs this either: `deepest` would have gone on pointing at a
+number. But it is what Rust promises before a program runs. So the body of
+every function is gone over once more, for what is lent and until when: a
+loan lasts until whatever holds it is used for the last time, and no longer.
+What rustc refuses on these grounds is refused:
+
+- **A place that is used while it is lent** (E0499, E0502, E0503, E0505,
+  E0506): read, or lent again, while it is lent to be written to; written to,
+  moved, or lent to be written to, while it is lent at all. One field can be
+  lent while another is written to, and so can one part of a tuple, what
+  another variant of an enum holds, and an element that a slice pattern
+  names. Two elements that are named by index cannot, as in Rust.
+- **A value that goes while it is lent** (E0597, E0716): a variable whose
+  block is left, by whatever way out, or a value in no variable when its
+  statement ends, as in `let crumb: &str = String::from("rye").as_str();`.
+- **Something of the function's own that it hands back** (E0515): a
+  reference to one of its variables, or a value that holds one.
+- **What a call hands back** holds what the signature says it can. `fn
+  filed<'s, 'n>(shelf: &'s [String], note: &'n str) -> &'s str` says the
+  shelf and not the note; where no lifetime is written Rust's rules say which
+  was meant, and where they say nothing one has to be written (E0106). What a
+  `&mut Vec<&'a str>` refers to may be given what another argument was lent
+  for `'a`, and what a `&'a mut Vec<&'a str>` refers to is lent for as long
+  as it is there at all. For the standard library there are lists: `first`,
+  `get`, `iter`, `as_str`, `trim`, `split` and their like hand back a view of
+  what they were lent; `push`, `insert` and `extend` put what they are given
+  in the collection; `unwrap`, `pop`, `next` and `collect` hand on what was
+  in it.
+- **A `&mut` that is passed on** is lent anew wherever a reference is asked
+  for by name, and is back when the one it was passed to is done with it.
+  Anywhere else it is given away, and to do that while what it refers to is
+  lent is E0505. `v.push(v.len())` is no mistake: the `Vec` is not lent to
+  `push` until what `push` is called with has been worked out.
+- **Closures** (E0373, E0500, E0501, E0524). A closure borrows what its body
+  uses, as much of it as Rust says and in the way that asks for most, for as
+  long as the closure may be called. One that is handed back, as it is or
+  inside something else, may not have borrowed what the function owns.
+- **Patterns.** `ref` and `ref mut`, and a pattern that is matched against
+  what a reference refers to, borrow the part that they name.
+
+The error is rustc's here too: its number, its first line, the line and
+column. The lines under it are in rustc's words as well: where the first loan
+was made, where it is used later, where the value goes, which use in a
+closure's body made the closure ask for what it did. `tests/refuse/` has 19
+programs of this kind with close to 400 mistakes in them, and
+`tests/borrows_allowed.rs` is the other half: 1,800 lines that a careless
+borrow checker would turn away and Rust does not.
+
+A program that rustc compiles must never be refused. So wherever what a value
+holds cannot be told for certain it is taken to hold nothing, and these are
+left out:
+
+- **Lifetimes inside a body.** A signature is read for what it promises, and
+  the body is not held to it: that a function hands back something lent for
+  less long than it said (E0621, "lifetime may not live long enough") is not
+  seen, nor that something is asked to be `'static` and is not, except by
+  [`thread::spawn`](threads.md).
+- **A value with two lifetimes or more in it, taken apart.** A pair of two
+  references is known to hold what both were lent; `let (a, b) = pair;`
+  forgets it, since which part went where is not kept.
+- **What a pattern takes by value.** A `match`, an `if let` or a `let` that
+  moves or copies the parts of a variable out of it is not seen to use the
+  variable: that the variable is lent meanwhile (E0505, E0503) goes
+  unnoticed. And a variable that the body of a closure does nothing with but
+  take it apart is not among what the closure takes.
+- **What a closure hands back** when it is called holds nothing, and so
+  neither do the things that `.map(|entry| &entry.name)` gives. Calling a
+  closure that writes to what it took is not taken as borrowing the closure,
+  and a closure that is called in the body of another is not seen to be
+  taken by it.
+- **What is put behind a `Cell` or a `RefCell`, or in a `Vec` by index.**
+  What `push` or `insert` puts in a collection is in it from then on, and so
+  is what is given to a field or to an element of an array; what
+  `cell.set(..)`, `list.borrow_mut().push(..)` or `list[0] = ..` puts in is
+  not followed.
+- **The order that values are dropped in.** That a value with a `drop` of
+  its own outlives what it borrowed by a line, or that a value in no variable
+  lasts to the end of a block's last expression, is not seen.
+- **`?`**: nothing is looked at on the way out of the function that it is.
+- **At the prompt**, the functions that are defined are gone over and the
+  lines that are typed are not: what a variable of the prompt was lent would
+  have to be kept from one line to the next.
+- rustc's further advice ("consider cloning", "consider using a `let`
+  binding") is not given.
+
+---
+
+[The other reference pages](README.md) · [Known gaps](../known-gaps.md) · [All the documentation](../README.md)

@@ -6,8 +6,9 @@
 #   tests/run.sh NAME       run one of the Rust programs (tests/NAME.rs, tests/files/NAME.rs,
 #                           examples/NAME.rs, tests/refuse/NAME.rs or tests/unit/NAME.rs)
 #
-# 1. Every tests/*.rs, and examples/demo.rs, solids.rs, ring.rs and crew.rs, is run through clrust and
-#    compared with what the same program prints when real Rust compiles it. A .expected
+# 1. Every tests/*.rs, and examples/demo.rs, solids.rs, ring.rs, crew.rs and hold.rs,
+#    is run through clrust and compared with what the same program prints when
+#    real Rust compiles it. A .expected
 #    file is rustc's stdout plus a line "exit: N"; a .panic file is the message
 #    rustc's program panicked with, which ours has to match as well. A .args file
 #    holds the arguments the program is run with, one to a line, and a .stdin
@@ -44,6 +45,10 @@
 #    where there is none. conformance/test_algorithms.py does the same for the
 #    scorer of conformance/algorithms.py: what it takes for a file's tests,
 #    and how it reads what a test run reported.
+# 9. tests/docs.py follows every link between the project's pages (README.md,
+#    AGENTS.md, docs/, conformance/): each has to lead to a file that is there,
+#    and to a heading of it where it names one. tests/test_docs.py checks that
+#    script first. Both need python3 as well.
 #
 # Nothing is waited for without end. A program has two minutes, and each of the
 # other checks ten; what is not over by then is stopped, with all that it
@@ -157,7 +162,7 @@ if [ -n "$only" ]; then
     sources=; unit_refused="$here/tests/unit/refuse/$only.rs"
   fi
 else
-  sources="$(ls "$here"/tests/*.rs) $(ls "$here"/tests/files/*.rs) $here/examples/demo.rs $here/examples/solids.rs $here/examples/ring.rs $here/examples/crew.rs"
+  sources="$(ls "$here"/tests/*.rs) $(ls "$here"/tests/files/*.rs) $here/examples/demo.rs $here/examples/solids.rs $here/examples/ring.rs $here/examples/crew.rs $here/examples/hold.rs"
   refused="$(ls "$here"/tests/refuse/*.rs 2> /dev/null)"
   units="$(ls "$here"/tests/unit/*.rs 2> /dev/null)"
   unit_refused="$(ls "$here"/tests/unit/refuse/*.rs 2> /dev/null)"
@@ -420,8 +425,15 @@ if [ -z "$only" ]; then
     else
       echo "FAIL scorer of tests"; head -40 "$tmp/algorithms.out"; fail=$((fail + 1))
     fi
+    if python3 "$here/tests/test_docs.py" > "$tmp/docs.out" 2>&1 &&
+       python3 "$here/tests/docs.py" > "$tmp/docs.out" 2>&1; then
+      echo "ok   docs ($(sed -n 's/^\([0-9]*\) links in .*/\1/p' "$tmp/docs.out") links)"
+      pass=$((pass + 1))
+    else
+      echo "FAIL docs"; head -40 "$tmp/docs.out"; fail=$((fail + 1))
+    fi
   else
-    echo "skip scorer (there is no python3)"
+    echo "skip scorer and docs (there is no python3)"
   fi
 fi
 
