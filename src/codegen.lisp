@@ -18,6 +18,29 @@ build), arithmetic wraps silently.")
     (cond ((float-type-p ty) t)
           ((consp ty) (cl:some #'mentions-float-p (cdr ty)))
           (t nil))))
+
+(defun number-type (ty)
+  "The Lisp type of the Rust type TY, if that is a type of numbers: what a
+variable that holds one is declared to be, so that the Lisp compiler works on
+it as the machine has it, and not as a pointer to it."
+  (let ((ty (prune ty)))
+    (cond ((or (int-type-p ty) (float-type-p ty)) (cl-type ty))
+          ;; a number that is only looked at, through a &, is the number
+          ;; itself: it is a &mut that has to say where the number is kept
+          ((and (ref-type-p ty) (not (second ty))) (number-type (third ty))))))
+
+(defun type-declaration (typed)
+  "The DECLARE, in a list, for TYPED: a list of (variable . Lisp type). It has
+a clause for each type, as a person writes one; and where nothing is typed
+there is no declaration, and the list is empty."
+  (let ((clauses '()))
+    (loop for (variable . type) in typed
+          do (let ((clause (find type clauses :key #'second :test #'equal)))
+               (if clause
+                   (nconc clause (list variable))
+                   (setf clauses (nconc clauses (list (list 'type type variable)))))))
+    (and clauses `((declare ,@clauses)))))
+
 (defvar *gen-loops* nil "Loops enclosing the code being generated, innermost first.")
 (defvar *lp-names* nil "LP -> plist of block names and whether they were used.")
 
@@ -197,7 +220,9 @@ evaluated once into temporaries; returns (values bindings place)."
                (frozen (deref-all (gen base) (ty-of base))))
              (place (e)
                (ecase (car e)
-                 (:path (gen e))
+                 ;; (a static that holds a number is read through THE: the place is the variable)
+                 (:path (let ((form (gen e)))
+                          (if (and (consp form) (eq (car form) 'the)) (third form) form)))
                  (:field
                   (let ((path (place-path e)))
                     (or (and path (captured path)) ; the closure being written took it
@@ -477,13 +502,19 @@ drops it after BODY. The forms AFTER come between those two."
                             (owned-forms (var-sym (car b)) (var-type (car b)) forms))
                           (reverse owners)
                           :initial-value body))
+           ;; the numbers among them are declared, where they get their names
+           (declared (type-declaration
+                      (loop for b in locals
+                            for type = (number-type (var-type (car b)))
+                            when type collect (cons (var-sym (car b)) type))))
            (body (append (reverse marks)
                          after
-                         (if taken `((let ,(mapcar #'list names taken) ,@owned)) owned))))
+                         (if taken `((let ,(mapcar #'list names taken) ,@declared ,@owned)) owned))))
       (append (mapcar (lambda (b) `(setf (symbol-value ',(var-sym (car b))) ,(cdr b))) globals)
               (if locals
                   (list `(let (,@(mapcar #'list (or taken names) (mapcar #'cdr locals))
                                ,@(reverse choices))
+                           ,@(unless taken declared)
                            ,@body))
                   body)))))
 
@@ -559,13 +590,32 @@ WRAPPER turns body forms into body forms that destructure the variable."
 ;;; ------------------------------------------------------------------
 ;;; Statements and blocks
 
-(defun merge-let (binding body)
-  "(let (BINDING) . BODY), flattening directly nested LETs into one LET*."
-  (let ((inner (first body)))
-    (if (and (null (cdr body)) (consp inner) (member (car inner) '(let let*))
-             (not (and (consp (third inner)) (eq (car (third inner)) 'declare))))
-        `(let* (,binding ,@(second inner)) ,@(cddr inner))
-        `(let (,binding) ,@body))))
+(defun merge-let (binding body &optional type)
+  "(let (BINDING) . BODY), flattening directly nested LETs into one LET*. With
+TYPE, the variable is declared to be of that Lisp type."
+  (let* ((name (first binding))
+         (inner (first body))
+         (nested (and (null (cdr body)) (consp inner) (member (car inner) '(let let*))))
+         (declared (and nested (consp (third inner)) (eq (car (third inner)) 'declare)))
+         (clauses (and declared (cdr (third inner)))))
+    (if (and nested
+             ;; (the only declarations that are carried along are of types: these)
+             (every (lambda (clause) (eq (car clause) 'type)) clauses)
+             ;; a name that one LET* binds twice cannot be declared in it: of
+             ;; which would it be said?
+             (not (and (or type clauses)
+                       (member name (second inner)
+                               :key (lambda (other) (if (consp other) (first other) other))))))
+        (let ((clauses (if type
+                           (let ((same (find type clauses :key #'second :test #'equal)))
+                             (cons `(type ,type ,name ,@(cddr same)) (remove same clauses)))
+                           clauses)))
+          `(let* (,binding ,@(second inner))
+             ,@(when clauses `((declare ,@clauses)))
+             ,@(if declared (cdddr inner) (cddr inner))))
+        `(let (,binding)
+           ,@(when type `((declare (type ,type ,name))))
+           ,@body))))
 
 (defun gen-let (stmt rest)
   "Compile a `let`; REST is a thunk producing the forms that follow it."
@@ -590,7 +640,9 @@ WRAPPER turns body forms into body forms that destructure the variable."
           (if (eq (var-kind var) :repl)
               (cons `(setf (symbol-value ',(var-sym var)) ,made) (funcall rest))
               (list (merge-let (list (var-sym var) made)
-                               (owned-forms (var-sym var) (var-type var) (funcall rest))))))))
+                               (owned-forms (var-sym var) (var-type var) (funcall rest))
+                               ;; (`let x;` has no number in it yet)
+                               (and init (number-type (var-type var)))))))))
       ((and (eq (car pat) :p-wild) (not else-block))
        (if init
            (let ((kept (cons (gensym "KEPT") nil)))

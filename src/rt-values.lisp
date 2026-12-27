@@ -86,21 +86,32 @@ descriptor TYPE has of its own: see REGISTER-IMPL."
   (len nil)
   (peek nil))                           ; set by .peekable()
 
-(defmacro do-iter ((var iter-form) &body body)
-  "Run BODY for each item of the Rust iterator. A NIL block surrounds the loop."
-  (let ((next (gensym "NEXT")))
+(defmacro do-iter ((var iter-form &optional type) &body body)
+  "Run BODY for each item of the Rust iterator. A NIL block surrounds the loop.
+With TYPE, each item is declared to be of that Lisp type."
+  (let* ((next (gensym "NEXT"))
+         ;; (what says that there are no more is of no item's type)
+         (handed (if type (gensym "ITEM") var)))
     `(let ((,next (iter-next (as-iter ,iter-form))))
        (declare (type function ,next))
-       (loop (let ((,var (funcall ,next)))
-               (when (eq ,var '%done) (return))
-               ,@body)))))
+       (loop (let ((,handed (funcall ,next)))
+               (when (eq ,handed '%done) (return))
+               ,@(if type
+                     `((let ((,var ,handed)) (declare (type ,type ,var)) ,@body))
+                     body))))))
 
 (defun range-iter (lo hi)
   "lo..hi"
-  (let ((i lo) (j hi))
-    (make-iter (lambda () (if (< i j) (prog1 i (incf i)) '%done))
-               (lambda () (if (< i j) (decf j) '%done))
-               (lambda () (max 0 (- j i))))))
+  (macrolet ((from-either-end (&rest declarations)
+               `(let ((i lo) (j hi))
+                  ,@declarations
+                  (make-iter (lambda () (if (< i j) (prog1 i (incf i)) '%done))
+                             (lambda () (if (< i j) (decf j) '%done))
+                             (lambda () (max 0 (- j i)))))))
+    ;; (nearly every range is of integers that fit a word, and those the machine counts)
+    (if (and (typep lo 'fixnum) (typep hi 'fixnum))
+        (from-either-end (declare (type fixnum i j)))
+        (from-either-end))))
 
 (defun char-rank (c)
   "Where the character C comes among all the characters, counting from
@@ -133,9 +144,12 @@ character's (the surrogates, U+D800 to U+DFFF)."
 
 (defun vec-iter (v)
   (let ((i 0) (j (length v)))
-    (make-iter (lambda () (if (< i j) (prog1 (aref v i) (incf i)) '%done))
-               (lambda () (if (< i j) (aref v (decf j)) '%done))
-               (lambda () (- j i)))))
+    (declare (type fixnum i j))
+    (flet ((item (at) (with-simple-storage (data place v at) (svref data place) (aref v at))))
+      (declare (inline item))
+      (make-iter (lambda () (if (< i j) (prog1 (item i) (incf i)) '%done))
+                 (lambda () (if (< i j) (item (decf j)) '%done))
+                 (lambda () (- j i))))))
 
 (defun vec-iter-mut (v)
   "Yields a locative for each element (for elements without identity, e.g. integers)."
@@ -813,7 +827,12 @@ says (drops.lisp): a reference is cloned by referring to the same thing."
   "-1, 0 or 1: #[derive(PartialOrd)] for everything; an `impl Ord` or
 `impl PartialOrd` of yours where there is one."
   (typecase a
-    (real (cond ((< a b) -1) ((> a b) 1) (t 0)))
+    (real (macrolet ((side (a b) `(cond ((< ,a ,b) -1) ((> ,a ,b) 1) (t 0))))
+            ;; most of what is compared is integers that fit a word, and those
+            ;; the machine compares
+            (if (and (typep a 'fixnum) (typep b 'fixnum))
+                (side (the fixnum a) (the fixnum b))
+                (side a b))))
     (character (cond ((char< a b) -1) ((char> a b) 1) (t 0)))
     (string (cond ((string< a b) -1) ((string> a b) 1) (t 0)))
     (vector (loop for i from 0 below (min (length a) (length b))

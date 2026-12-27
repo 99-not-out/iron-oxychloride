@@ -3370,6 +3370,352 @@ was printed meanwhile where a program prints."
          "error: the `test` attribute may only be used on a free function"))
 
 ;;; ------------------------------------------------------------------
+;;; Numbers are worked on as the machine has them
+;;;
+;;; A number that Lisp does not know the type of is a pointer to a number, and
+;;; arithmetic on it makes another: sixteen bytes for each f64, and more for a
+;;; u64 that has its top bits set. So what a loop allocated says whether the
+;;; types that the Rust gave were handed on to the Lisp compiler.
+
+(defun bytes-made (thunk)
+  "What calling THUNK allocated, in bytes."
+  (let ((before (sb-ext:get-bytes-consed)))
+    (funcall thunk)
+    (- (sb-ext:get-bytes-consed) before)))
+
+(defmacro makes-little (form)
+  "FORM's value, and whether working it out allocated under a tenth of a megabyte."
+  `(let* ((value nil)
+          (made (bytes-made (lambda () (setf value ,form)))))
+     (list value (if (< made 100000) :little made))))
+
+(rust:rust "
+const LEGS: u32 = 150_000;
+const SLIP: f64 = 0.0625;
+
+fn swung(gust: f64, turns: u32) -> f64 {
+    let mut port = 0.5;
+    let mut starboard = 0.25;
+    let mut turn = 0;
+    while turn < turns {
+        let lean = port * 0.5 + starboard * 0.25;
+        starboard = port - lean + gust;
+        port = lean * 0.5 + starboard * 0.125;
+        turn += 1;
+    }
+    port + starboard
+}
+
+fn churned(seed: u64, turns: u32) -> u64 {
+    let mut x = seed;
+    let mut turn = 0;
+    while turn < turns {
+        x = x.wrapping_mul(0xB5C1_7D3A_96E4_2F8B).rotate_left(23) ^ (x >> 31);
+        x = x.wrapping_add(0xC000_0000_0000_0001) ^ (x << 7);
+        turn += 1;
+    }
+    x
+}
+
+fn reckoned() -> f64 {
+    let mut run = 0.0;
+    let mut leg = 0;
+    while leg < LEGS {
+        run += SLIP * (leg as f64);
+        leg += 1;
+    }
+    run
+}
+
+fn scored(marks: u64) -> u64 {
+    let mut total: u64 = 0xFFFF_FFFF_0000_0000;
+    let mut mark = 0;
+    while mark < marks {
+        total -= mark * 3;
+        total += mark * 2 + 1;
+        mark += 1;
+    }
+    total
+}
+")
+
+(check "f64s in local variables that are worked out from one another are not boxed"
+       (makes-little (swung 0.125d0 200000))
+       '(0.15384615384615385d0 :little))
+(check "u64 arithmetic that wraps, shifts and rotates makes no bignums"
+       (makes-little (churned 77 200000))
+       '(14926199539993901756 :little))
+(check "a loop that reads consts makes nothing either"
+       (makes-little (reckoned))
+       '(703120312.5d0 :little))
+(check "a const or a static is read as a number of its type, and a static is assigned to as a variable"
+       ;; (a special variable may be given anything, for all the Lisp compiler
+       ;; knows: so it is told, each time one is read)
+       (let ((lisp (with-output-to-string (out)
+                     (rust:expand "const LEGS: u32 = 150_000;
+                                   const SLIP: f64 = 0.0625;
+                                   static mut LOGGED: i64 = 0;
+                                   fn reckoned() -> f64 {
+                                       unsafe { LOGGED = LOGGED + 1; }
+                                       SLIP * LEGS as f64
+                                   }"
+                                  :stream out))))
+         (list (and (search "(the double-float +slip+)" lisp) t)
+               (and (search "(the (unsigned-byte 32) +legs+)" lisp) t)
+               (and (search "(i64+ (the (signed-byte 64) *logged*) 1)" lisp) t)
+               (and (search "(setq *logged* " lisp) t)))
+       '(t t t t))
+(check "u64 arithmetic that is checked for overflow makes no bignums"
+       (makes-little (scored 200000))
+       '(18446744049414884320 :little))
+(check "the types of numbers in local variables are declared, as a person would write them"
+       (let ((lisp (with-output-to-string (out)
+                     (rust:expand "fn paced(strokes: u32) -> f64 {
+                                       let mut reach = 0.0;
+                                       let glide = 1.5;
+                                       let mut stroke = 0;
+                                       while stroke < strokes { reach += glide; stroke += 1; }
+                                       reach
+                                   }"
+                                  :stream out))))
+         (list (and (search "(let* ((reach 0.0d0) (glide 1.5d0) (stroke 0))" lisp) t)
+               (and (search "(declare (type double-float reach glide)" lisp) t)
+               (and (search "(type (unsigned-byte 32) stroke))" lisp) t)))
+       '(t t t))
+
+(rust:rust "
+fn fathomed(marks: &[u16]) -> u64 {
+    let deep = |sounding: u32, under: f64| (sounding as f64) > under;
+    let mut all: u64 = 0;
+    for (at, mark) in marks.iter().enumerate() {
+        if deep(*mark as u32, 2.5) {
+            all += at as u64;
+        }
+    }
+    all
+}
+")
+
+(check "the numbers that a closure is given, and those that a pattern takes out, are declared too"
+       (let ((lisp (with-output-to-string (out)
+                     (rust:expand "fn fathomed(marks: &[u16]) -> u64 {
+                                       let deep = |sounding: u32, under: f64| (sounding as f64) > under;
+                                       let mut all: u64 = 0;
+                                       for (at, mark) in marks.iter().enumerate() {
+                                           if deep(*mark as u32, 2.5) { all += at as u64; }
+                                       }
+                                       all
+                                   }"
+                                  :stream out))))
+         (list (fathomed (vector 9 1 2 3 0 65535))
+               (and (search "(type (unsigned-byte 32) sounding)" lisp) t)
+               (and (search "(type double-float under)" lisp) t)
+               (and (search "(type (unsigned-byte 64) at)" lisp) t)
+               ;; (a number that is only looked at, through a &, is the number)
+               (and (search "(type (unsigned-byte 16) mark)" lisp) t)))
+       '(8 t t t t))
+(check "and so is the number that a loop is handed each time, by a Vec or by an iterator"
+       (let ((lisp (with-output-to-string (out)
+                     (rust:expand "fn hauled(nets: &Vec<f32>, lines: &[i16]) -> f32 {
+                                       let mut catch = 0.0;
+                                       for net in nets { catch += *net; }
+                                       for line in lines.iter().rev() { catch -= *line as f32; }
+                                       catch
+                                   }"
+                                  :stream out))))
+         (list (and (search "(loop for net of-type single-float across nets" lisp) t)
+               (and (search "(do-iter (line (iter-rev (vec-iter lines)) (signed-byte 16))" lisp) t)))
+       '(t t))
+(check "numbers of one type that a pattern takes out are declared together, as a person would write it"
+       (let ((lisp (with-output-to-string (out)
+                     (rust:expand "fn spread(tides: &[(u8, u8, f64)]) -> f64 {
+                                       let (low, high, rise) = tides[0];
+                                       (high - low) as f64 * rise
+                                   }"
+                                  :stream out))))
+         (and (search "(declare (type (unsigned-byte 8) low high)" lisp)
+              (search "(type double-float rise))" lisp)
+              t)))
+(check "a number is declared where it gets its name, when the pattern first takes it under another"
+       ;; (`if let Some((name, ells)) = ells`: the place that is taken out of has
+       ;; a name that the pattern gives to something else)
+       (let ((lisp (with-output-to-string (out)
+                     (rust:expand "struct Selvage { picks: u32 }
+                                   impl Drop for Selvage { fn drop(&mut self) {} }
+                                   fn cut(ells: Option<(Selvage, u16)>) -> u32 {
+                                       if let Some((edge, ells)) = ells {
+                                           edge.picks + ells as u32
+                                       } else {
+                                           0
+                                       }
+                                   }"
+                                  :stream out))))
+         (list (and (search "(let ((edge edge" lisp) t)
+               (and (search "(declare (type (unsigned-byte 16) ells))" lisp) t)))
+       '(t t))
+(check "a loop's number that a closure in the loop takes is declared where the closure sees it"
+       (let ((lisp (with-output-to-string (out)
+                     (rust:expand "fn raised(sails: &Vec<f32>) -> f32 {
+                                       let mut lift = 0.0;
+                                       for sail in sails {
+                                           let fill = |wind: f32| *sail * wind;
+                                           lift += fill(0.5);
+                                       }
+                                       lift
+                                   }"
+                                  :stream out))))
+         (and (search "(declare (type single-float sail))" lisp) t)))
+
+;;; Arithmetic on an integer that fills a machine word is done in the word:
+;;; that it went over the edge is read off signs and carries, where a smaller
+;;; integer is simply looked at afterwards. So every operation is tried at the
+;;; edges of each type, and at the edges of the 32 and 62 bits that the short
+;;; cuts turn on, against the same sum done with integers that have no edges.
+
+(defparameter *machine-integers*
+  '(("i8" 8 t) ("u8" 8 nil) ("i32" 32 t) ("u32" 32 nil)
+    ("i64" 64 t) ("u64" 64 nil) ("isize" 64 t) ("usize" 64 nil)))
+
+(defun sums-source (ending)
+  "Rust functions that do one sum each, for every type of *MACHINE-INTEGERS*."
+  (with-output-to-string (out)
+    (loop for (type nil signed) in *machine-integers*
+          do (loop for (name operator) in '(("add" "+") ("sub" "-") ("mul" "*") ("div" "/") ("rem" "%"))
+                   do (format out "fn ~A_~A~A(a: ~A, b: ~A) -> ~A { a ~A b }~%"
+                              name type ending type type type operator))
+             (loop for (name operator) in '(("shl" "<<") ("shr" ">>"))
+                   do (format out "fn ~A_~A~A(a: ~A, b: u32) -> ~A { a ~A b }~%"
+                              name type ending type type operator))
+             (when signed
+               (format out "fn neg_~A~A(a: ~A, b: ~A) -> ~A { -a }~%" type ending type type type)))))
+
+(rust:eval (sums-source "") :package :clrust-interop-test)
+(let ((rust:*overflow-checks* nil))
+  (rust:eval (sums-source "_released") :package :clrust-interop-test))
+
+(defun edges (bits signed)
+  "Integers of a type at and about where something changes."
+  (let ((least (if signed (- (expt 2 (1- bits))) 0))
+        (most (1- (expt 2 (if signed (1- bits) bits)))))
+    (sort (remove-duplicates
+           (remove-if-not (lambda (n) (<= least n most))
+                          (loop for mark in (list 0 1 100 (expt 2 7) (expt 2 8) (expt 2 31) (expt 2 32)
+                                                  3037000500 (expt 2 61) (expt 2 62) (expt 2 63)
+                                                  (expt 2 64) #x9E3779B97F4A7C15 #x2545F4914F6CDD1D)
+                                append (loop for n in (list (- mark 1) mark (+ mark 1))
+                                             append (list n (- n))))))
+          #'<)))
+
+(defun fitted (n bits signed)
+  "N as an integer of BITS bits holds what is left of it."
+  (if signed
+      (- (mod (+ n (expt 2 (1- bits))) (expt 2 bits)) (expt 2 (1- bits)))
+      (mod n (expt 2 bits))))
+
+(defun summed (name a b bits signed checked)
+  "What Rust makes of the sum NAME of A and B: an integer, or :PANIC."
+  (let ((least (if signed (- (expt 2 (1- bits))) 0))
+        (most (1- (expt 2 (if signed (1- bits) bits)))))
+    (flet ((kept (n) (cond ((<= least n most) n) (checked :panic) (t (fitted n bits signed)))))
+      (cond ((equal name "add") (kept (+ a b)))
+            ((equal name "sub") (kept (- a b)))
+            ((equal name "mul") (kept (* a b)))
+            ((equal name "neg") (kept (- a)))
+            ;; (dividing by nought, or the least integer by -1, is a panic however it was built)
+            ((member name '("div" "rem") :test #'equal)
+             (cond ((zerop b) :panic)
+                   ((and signed (= a least) (= b -1)) :panic)
+                   ((equal name "div") (values (truncate a b)))
+                   (t (rem a b))))
+            ;; (a shift by the whole width or more panics, or without checks goes round)
+            ((and checked (>= b bits)) :panic)
+            ((equal name "shl") (fitted (ash a (mod b bits)) bits signed))
+            ((equal name "shr") (ash a (- (mod b bits))))))))
+
+(defun sums-astray (ending checked)
+  "The sums that the Rust functions named with ENDING get wrong: the first few of them."
+  (let ((astray '()) (tried 0))
+    (loop for (type bits signed) in *machine-integers*
+          do (dolist (name '("add" "sub" "mul" "div" "rem" "shl" "shr" "neg"))
+               (let ((function (find-symbol (string-upcase (format nil "~A-~A~A" name type ending))
+                                            :clrust-interop-test)))
+                 (when function
+                   (dolist (a (edges bits signed))
+                     (dolist (b (if (member name '("shl" "shr") :test #'equal)
+                                    '(0 1 7 8 31 32 33 62 63 64 65 200)
+                                    (edges bits signed)))
+                       (let ((got (handler-case (funcall function a b)
+                                    (rust:rust-panic () :panic)))
+                             (wanted (summed name a b bits signed checked)))
+                         (incf tried)
+                         (unless (eql got wanted)
+                           (push (list name type a b :got got :wanted wanted) astray)))))))))
+    (list (and (> tried 20000) :tried-enough) (last astray 4))))
+
+(check "integers of every width add, subtract, multiply, divide, negate and shift as Rust's do, and panic where Rust's do"
+       (sums-astray "" t)
+       '(:tried-enough nil))
+(check "and in a release build they wrap where Rust's do"
+       (sums-astray "-RELEASED" nil)
+       '(:tried-enough nil))
+(check "each panic of a 64-bit sum says what Rust's says"
+       (list (panic-message (add-u64 18446744073709551615 1))
+             (panic-message (sub-u64 0 1))
+             (panic-message (mul-i64 4611686018427387904 2))
+             (panic-message (neg-i64 -9223372036854775808 0))
+             (panic-message (shl-u64 1 64))
+             (panic-message (shr-i64 -1 64))
+             (panic-message (div-i64 -9223372036854775808 -1))
+             (panic-message (rem-i64 -9223372036854775808 -1)))
+       '("attempt to add with overflow"
+         "attempt to subtract with overflow"
+         "attempt to multiply with overflow"
+         "attempt to negate with overflow"
+         "attempt to shift left with overflow"
+         "attempt to shift right with overflow"
+         "attempt to divide with overflow"
+         "attempt to calculate the remainder with overflow"))
+
+;;; Rust's floats never trap, and Lisp's do: a Rust function sees to that for
+;;; as long as it runs, whoever called it, and leaves things as they were.
+
+(declaim (notinline lisp-quotient))
+(defun lisp-quotient (a b) (/ a b))
+
+(defun lisp-traps ()
+  "What dividing by nought does in Lisp just now."
+  (handler-case (progn (lisp-quotient 1d0 0d0) :no-trap)
+    (division-by-zero () :trapped)))
+
+(rust:rust "
+fn slack(depth: f64) -> f64 {
+    depth / 0.0
+}
+
+fn ebbing(depth: f64) -> f64 {
+    let first = slack(depth);
+    (first - first) + slack(-depth) / 0.0
+}
+
+fn aground(depth: f64) -> f64 {
+    if slack(depth) > 1.0 {
+        panic!(\"aground at {}\", depth);
+    }
+    depth
+}
+")
+
+(check "a Rust function called from Lisp divides by nought as Rust does, and Lisp then as Lisp does"
+       (list (lisp-traps) (slack 2d0) (lisp-traps))
+       (list :trapped sb-ext:double-float-positive-infinity :trapped))
+(check "a Rust function that another has called leaves the floats as its caller wants them"
+       (list (sb-ext:float-nan-p (ebbing 2d0)) (lisp-traps))
+       '(t :trapped))
+(check "a panic on the way out of a Rust function leaves Lisp's floats as they were"
+       (list (panic-message (aground 3d0)) (lisp-traps))
+       '("aground at 3" :trapped))
+
+;;; ------------------------------------------------------------------
 ;;; (This one is the last: from here on `list` is Rust's, in this package.)
 
 (check "a Rust fn does not clobber the Lisp function of the same name"

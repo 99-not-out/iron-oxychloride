@@ -16,10 +16,13 @@
 (defun global-form (g)
   "A form for the value of the const or static G."
   (pushnew g *referenced-globals*)
-  ;; every use of a `const` is a fresh value
-  (if (and (eq (gvar-kind g) :const) (not (copy-type-p (gvar-type g))))
-      (clone-form (gvar-sym g) (gvar-type g))
-      (gvar-sym g)))
+  (cond ((and (eq (gvar-kind g) :const) (not (copy-type-p (gvar-type g))))
+         ;; every use of a `const` is a fresh value
+         (clone-form (gvar-sym g) (gvar-type g)))
+        ;; a number is read as one of its type: the variable is a special one,
+        ;; which may be given anything, and the Lisp compiler knows no more of it
+        ((number-type (gvar-type g)) `(the ,(number-type (gvar-type g)) ,(gvar-sym g)))
+        (t (gvar-sym g))))
 
 (defgen (:path segs targs &optional type-targs)
   (let ((var (info node :var)))
@@ -193,6 +196,15 @@ iterator, which goes on calling the closure, or BM keeps what it is given, as
 ;;; ------------------------------------------------------------------
 ;;; Operators
 
+(defun shift-count (count ty)
+  "The form COUNT, for how far an integer of the type TY is shifted. Where
+overflow is not checked for, a count of the type's width or more goes round,
+as rustc has it: in an i32, 1 << 33 is 1 << 1."
+  (let ((most (1- (int-bits ty))))
+    (cond (*overflow-checks* count)
+          ((integerp count) (logand count most))
+          (t `(logand ,count ,most)))))
+
 (defun arith-form (op ty a b)
   (let ((ty (prune ty)))
     (cond ((float-type-p ty)
@@ -219,8 +231,8 @@ iterator, which goes on calling the closure, or BM keeps what it is given, as
              (:bit-and `(logand ,a ,b))
              (:bit-or `(logior ,a ,b))
              (:bit-xor `(logxor ,a ,b))
-             (:shl `(,(int-op ty "<<") ,a ,b))
-             (:shr `(,(int-op ty ">>") ,a ,b)))))))
+             (:shl `(,(int-op ty "<<") ,a ,(shift-count b ty)))
+             (:shr `(,(int-op ty ">>") ,a ,(shift-count b ty))))))))
 
 (defun compare-form (op lhs rhs)
   (compare-values op (operand lhs) (operand rhs) (peel (ty-of lhs))))
@@ -632,39 +644,52 @@ that establishes a NIL block."
 
 (defgen (:for pat iter body label)
   (multiple-value-bind (var wrap) (gen-parameter pat)
-    ;; LOOP steps one binding; a closure made in the body must capture its own
-    (when (and (simple-binding-p pat) (contains-closure-p body))
-      (let ((inner var) (previous wrap))
-        (setf var (make-symbol (symbol-name inner))
-              wrap (let ((outer var))
-                     (lambda (forms) `((let ((,inner ,outer)) ,@(funcall previous forms))))))))
-    (gen-loop node (lambda () (funcall wrap (body-forms body)))
-              (lambda (forms)
-                (ecase (info node :iter)
-                  (:range
-                   (destructuring-bind (lo hi inclusive) (cdr iter)
-                     `(loop for ,var from ,(gen lo)
-                            ,@(cond ((null hi) nil)
-                                    (inclusive `(to ,(gen hi)))
-                                    (t `(below ,(gen hi))))
-                            do ,@forms)))
-                  (:vec (if (needs-drop-p (ty-of pat))
-                            ;; `for x in v`: each turn takes one out of the Vec,
-                            ;; and what a `break` leaves there is dropped with it
-                            (let ((items (gensym "ITEMS")) (i (gensym "I")))
-                              `(let ((,items ,(deref-all (gen-value iter) (ty-of iter))))
-                                 (unwind-protect
-                                      (loop for ,i from 0 below (length ,items)
-                                            do (let ((,var (shiftf (aref ,items ,i) '%moved)))
-                                                 ,@forms))
-                                   ,(drop-form items (list :vec (ty-of pat))))))
-                            `(loop for ,var across ,(deref-all (gen iter) (ty-of iter)) do ,@forms)))
-                  (:vec-mut
-                   (multiple-value-bind (vector inner) (deref-all (gen iter) (ty-of iter))
-                     (if (container-type-p (second inner))
-                         `(loop for ,var across ,vector do ,@forms)
-                         `(do-iter (,var (vec-iter-mut ,vector)) ,@forms))))
-                  (:iter `(do-iter (,var ,(deref-all (gen iter) (ty-of iter))) ,@forms)))))))
+    ;; A number that a Vec or an iterator hands out is declared to be one, as
+    ;; a `let` declares its own. (What counts through a range needs no telling:
+    ;; the Lisp compiler works its type out from where it starts and ends.)
+    (let ((type (and (simple-binding-p pat) (number-type (var-type (info pat :var))))))
+      ;; LOOP steps one binding; a closure made in the body must capture its own
+      (when (and (simple-binding-p pat) (contains-closure-p body))
+        (let* ((inner var)
+               (previous wrap)
+               ;; (and it is that one, which the body sees, that is declared)
+               (declared (and type `((declare (type ,type ,inner))))))
+          (setf type nil
+                var (make-symbol (symbol-name inner))
+                wrap (let ((outer var))
+                       (lambda (forms)
+                         `((let ((,inner ,outer)) ,@declared ,@(funcall previous forms))))))))
+      (gen-loop node (lambda () (funcall wrap (body-forms body)))
+                (lambda (forms)
+                  (ecase (info node :iter)
+                    (:range
+                     (destructuring-bind (lo hi inclusive) (cdr iter)
+                       `(loop for ,var from ,(gen lo)
+                              ,@(cond ((null hi) nil)
+                                      (inclusive `(to ,(gen hi)))
+                                      (t `(below ,(gen hi))))
+                              do ,@forms)))
+                    (:vec (if (needs-drop-p (ty-of pat))
+                              ;; `for x in v`: each turn takes one out of the Vec,
+                              ;; and what a `break` leaves there is dropped with it
+                              (let ((items (gensym "ITEMS")) (i (gensym "I")))
+                                `(let ((,items ,(deref-all (gen-value iter) (ty-of iter))))
+                                   (unwind-protect
+                                        (loop for ,i from 0 below (length ,items)
+                                              do (let ((,var (shiftf (aref ,items ,i) '%moved)))
+                                                   ,@forms))
+                                     ,(drop-form items (list :vec (ty-of pat))))))
+                              `(loop for ,var ,@(when type `(of-type ,type))
+                                     across ,(deref-all (gen iter) (ty-of iter))
+                                     do ,@forms)))
+                    (:vec-mut
+                     (multiple-value-bind (vector inner) (deref-all (gen iter) (ty-of iter))
+                       (if (container-type-p (second inner))
+                           `(loop for ,var across ,vector do ,@forms)
+                           `(do-iter (,var (vec-iter-mut ,vector)) ,@forms))))
+                    (:iter `(do-iter (,var ,(deref-all (gen iter) (ty-of iter))
+                                           ,@(when type (list type)))
+                              ,@forms))))))))
 
 (defgen (:labeled-block label body)
   (let* ((lp (info node :lp))
@@ -710,12 +735,15 @@ that establishes a NIL block."
 
 (defun gen-closure-function (node &aux (params (second node)) (body (fourth node)))
   "The LAMBDA form for the closure NODE."
-  (let ((vars '()) (wrappers '()) (ignored '()) (floats nil) (form nil))
+  (let ((vars '()) (wrappers '()) (ignored '()) (typed '()) (floats nil) (form nil))
     (loop for (pat nil) in params
           do (multiple-value-bind (var wrap ignore) (gen-parameter pat)
                (push var vars)
                (push wrap wrappers)
-               (when ignore (push var ignored))))
+               (when ignore (push var ignored))
+               ;; a number that it is given is declared to be one, as a function's is
+               (let ((type (and (simple-binding-p pat) (number-type (var-type (info pat :var))))))
+                 (when type (push (cons var type) typed)))))
     (let* ((*fn-block* (make-symbol "CLOSURE"))
            (*fn-block-used* nil)
            (*gen-loops* nil)
@@ -726,6 +754,7 @@ that establishes a NIL block."
       (setf floats *uses-floats*
             form `(lambda ,(reverse vars)
                     ,@(when ignored `((declare (ignore ,@ignored))))
+                    ,@(type-declaration (reverse typed))
                     ,@(float-safe forms))))
     ;; the closure may outlive this function, so it masks float traps itself
     (when floats (setf *uses-floats* t))

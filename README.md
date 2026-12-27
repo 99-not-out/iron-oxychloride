@@ -51,7 +51,8 @@ file or in one of its own. A `macro_rules!` macro
 [writes Rust as the program is read](#a-macro-writes-rust-as-the-program-is-read),
 and Lisp can ask what it wrote. A `#[test]` is
 [a function that is run when it is asked for](#a-test-is-a-function-run-when-it-is-asked-for),
-and reported as `cargo test` reports it.
+and reported as `cargo test` reports it. How fast the result runs, beside
+rustc's own, [is measured](#how-fast-it-is).
 
 ## Quick start
 
@@ -152,8 +153,8 @@ REPL, in the package `RUST-USER`, on the right.
     an `extern "Lisp"` block and calls them, bignums included.
 
 11. **Ship a binary.** `bin/clrust build examples/demo.rs -o demo` writes a
-    standalone executable: about 42 MB, starting in under 20 ms. With
-    `--compress` it is 12 MB and starts in about 40 ms.
+    standalone executable: about 47 MB, starting in under 20 ms. With
+    `--compress` it is 13 MB and starts in about 40 ms.
 
 ### Keys in a Rust buffer
 
@@ -229,8 +230,10 @@ Other commands: `clrust run FILE.rs ARGS...`, `clrust repl FILE.rs ...`,
 `clrust build`. What follows the file in `clrust run FILE.rs ...`, or in
 `clrust FILE.rs ...`, belongs to the program: `std::env::args()` yields the
 file's name and then those. `--release` makes integer overflow wrap instead
-of panicking, as `rustc -O` does; to run a file that way, put it before the
-file's name. A program that panics exits with status 101, as in Rust.
+of panicking, as `rustc -O` does, and a shift by more bits than the type has
+goes round with it: a `u32` shifted by 33 is shifted by 1. To run a file that
+way, put it before the file's name. A program that panics exits with status
+101, as in Rust.
 
 ## From Lisp
 
@@ -424,7 +427,8 @@ and with `String`s in another, it compiles to
   (declare (type vector items)
            (type (signed-byte 32) wanted))
   (let ((count 0))
-    (loop for item across items
+    (declare (type (unsigned-byte 64) count))
+    (loop for item of-type (signed-byte 32) across items
           do (when (= item wanted) (setq count (usize+ count 1))))
     count))
 (defun tally<string> (items wanted)
@@ -432,12 +436,15 @@ and with `String`s in another, it compiles to
   (declare (type vector items)
            (type string wanted))
   (let ((count 0))
+    (declare (type (unsigned-byte 64) count))
     (loop for item across items
           do (when (string= item wanted) (setq count (usize+ count 1))))
     count))
 ```
 
-where `==` is `=` in one and `string=` in the other. A struct or an enum with
+where `==` is `=` in one and `string=` in the other, and each number is
+declared to be of the type that Rust gave it, which is
+[what makes them fast](#how-fast-it-is). A struct or an enum with
 type parameters is likewise a Lisp struct for each set of them, and an
 `impl<T>` is an impl for each type it is used for. `examples/ring.rs` has one
 of each.
@@ -1885,6 +1892,108 @@ fn main() {
 
 The declared types are checked when a value comes back from Lisp.
 
+## How fast it is
+
+The Lisp compiler is at its best with numbers whose types it knows, and Rust
+knows the type of every number. So the Lisp that clrust writes says what each
+of them is: a parameter, a result, a field, a `let`, what a pattern or a
+closure takes, what a loop is handed.
+
+```rust
+fn mean(depths: &[f64]) -> f64 {
+    let mut sum = 0.0;
+    let mut casts = 0;
+    for depth in depths {
+        sum += depth;
+        casts += 1;
+    }
+    sum / casts as f64
+}
+```
+
+compiles to
+
+```lisp
+(defun mean (depths)
+  "fn mean(depths: &[f64]) -> f64"
+  (declare (type vector depths))
+  (with-rust-floats
+    (let* ((sum 0.0d0) (casts 0))
+      (declare (type double-float sum)
+               (type (signed-byte 32) casts))
+      (loop for depth of-type double-float across depths
+            do (setq sum (+ sum depth)) (setq casts (i32+ casts 1)))
+      (/ sum (float casts 0.0d0)))))
+```
+
+The loop in it allocates nothing. `sum` is a float in a register, and adding
+to it is one instruction of the machine's, as `(disassemble 'mean)` shows.
+(`with-rust-floats` lets a float overflow, or be divided by zero, as Rust's
+are: the answer is an infinity or a NaN, where Lisp would signal an error.)
+
+`bench/` has nine small programs, each a different kind of work, and
+`bench/run.py` times them as rustc builds them and as clrust does:
+
+```sh
+bench/run.py               # build and time all nine
+bench/run.py mix sieve     # only those
+bench/run.py tides.rs      # a program of your own, if both compilers take it
+```
+
+Each program is built four ways: by `rustc -O` and by
+`clrust build --release`, where integer overflow wraps, and by `rustc` and by
+`clrust build`, where it panics. The four have to print the same, or the
+program is not timed. These are seconds, the least of five runs, on one
+machine (ARM64 macOS, rustc 1.100.1, SBCL 2.6.11), and how many times
+rustc's time clrust's is:
+
+| | `rustc -O` | `clrust build --release` | | `rustc` | `clrust build` | |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `mandel`: floats in local variables | 0.298 | 0.317 | 1.1 | 0.634 | 0.319 | 0.5 |
+| `trees`: boxes made, walked and thrown away | 0.232 | 0.266 | 1.1 | 0.433 | 0.298 | 0.7 |
+| `mix`: 64-bit integers that wrap, shift and rotate | 0.151 | 0.474 | 3.1 | 0.596 | 0.496 | 0.8 |
+| `sieve`: a `Vec<bool>`, indexed | 0.040 | 0.218 | 5.5 | 0.202 | 0.232 | 1.2 |
+| `sorting`: `sort` and `binary_search` over a `Vec<u64>` | 0.091 | 0.537 | 5.9 | 1.343 | 0.536 | 0.4 |
+| `words`: strings counted in a `HashMap` | 0.137 | 0.828 | 6.0 | 0.833 | 0.883 | 1.1 |
+| `shapes`: calls through `dyn` | 0.121 | 0.805 | 6.7 | 0.255 | 0.824 | 3.2 |
+| `orbits`: floats in a `Vec` of structs | 0.184 | 2.656 | 14.4 | 2.558 | 2.701 | 1.1 |
+| `chains`: iterator adaptors and closures | 0.113 | 1.980 | 17.5 | 1.329 | 2.132 | 1.6 |
+| geometric mean | | | 4.8 | | | 1.0 |
+
+So clrust's code runs about as fast as what rustc makes when it is not asked
+to optimize, and rustc's optimizer is some five times ahead: hardly at all
+where the work is floats in local variables or allocation, and most where
+rustc makes one loop out of many small pieces. What costs the time, where it
+is lost:
+
+- **An iterator is a closure that is called for each item**, and an adaptor
+  is another closure around it. `zip` and `enumerate` make a tuple for each
+  item as well. rustc compiles a whole chain into one loop (`chains`).
+- **`bodies[i].x` is looked up each time it is written.** The index is
+  checked and the struct fetched for each, where rustc keeps what it has
+  already found (`orbits`).
+- **A `Vec` holds Lisp objects, whatever its type.** An item of a `Vec<bool>`
+  is a word, not a byte (`sieve`), and a float that is stored in a `Vec<f64>`
+  is allocated.
+- **What goes from one function to another goes as a Lisp object.** An `f64`
+  that a function returns is allocated, and so is a `u64` that is too big for
+  a fixnum. Inside a function they are in registers (`mix`, `shapes`).
+- **A call through `dyn` is a call of a generic function**, which finds its
+  method by the class of the value (`shapes`).
+- **A `&mut` to a variable is an object** that is made for the purpose, with
+  two closures in it (`words`).
+
+`--release` changes little here: it leaves out the overflow checks, and those
+are cheap. Lisp's own checks stay in either way, so `(mean "fathom")` is a
+type error, and the Lisp goes on. Compiling without them was tried: two of
+the nine programs ran an eighth faster and the rest the same.
+
+An executable is a whole Lisp with the program in it: 47 megabytes, or 13
+with `--compress`. Running, it has 50 megabytes in use before the program has
+made anything of its own, and 110 by the time Lisp first collects what the
+program threw away, where rustc's has under two. Building one takes a fifth
+of a second.
+
 ## What is missing
 
 Rust's guarantees stop at what this version implements:
@@ -2032,7 +2141,8 @@ Rust's guarantees stop at what this version implements:
   `char`, `str`/`String`, slices/`Vec`, `Option`, `Result`, `Ordering`,
   iterators, `HashMap`, `HashSet`, `Rc`, `Weak`, `RefCell`, `Cell`,
   `Duration` and `Instant`; `swap`, `replace`, `take`, `drop`, `size_of`,
-  `size_of_val` and `align_of` from `std::mem`; `once`, `empty`, `repeat`,
+  `size_of_val` and `align_of` from `std::mem`; `black_box` and `spin_loop`
+  from `std::hint`; `once`, `empty`, `repeat`,
   `repeat_with`, `from_fn` and `successors` from `std::iter`; `std::fs`,
   `std::path` and the readers and writers of `std::io`; `args`, `var`,
   `set_var`, `remove_var`, `current_dir` and `temp_dir` from `std::env`;
@@ -2128,7 +2238,7 @@ Everything Lisp does to Rust values is unchecked: Lisp can put a string in a
 ## Tests
 
 ```sh
-tests/run.sh           # 267 checks
+tests/run.sh           # 270 checks
 tests/run.sh --rustc   # first regenerate the expected output with rustc
 tests/emacs.sh         # 63 checks through a real SLIME session, in batch
 ```
@@ -2180,7 +2290,9 @@ and drops, durations and the environment, threads that Lisp starts and
 threads that Rust starts, what is made once and what each thread has of its
 own, where a child process's output goes, the packages of a program's
 modules and what they export, a program in several files, tests run from
-Lisp, and what `rust:*cfg*` and `rust:*args*` decide.
+Lisp, the types that the generated Lisp declares its numbers to be, loops
+that have to allocate nothing, the arithmetic of each integer type at its
+edges, and what `rust:*cfg*` and `rust:*args*` decide.
 `tests/repl.in` is a transcript of the prompt. `tests/compiled.lisp` is Rust
 inside a Lisp file, which is compiled to a fasl in one Lisp and loaded into
 another. `examples/crew.rs` is built into a standalone executable as well,
@@ -2228,6 +2340,7 @@ and python3, and fetches the book into `build/` on its first run.
 
 ```
 bin/clrust, bin/clrust-emacs    entry points
+bench/                          nine programs to time, and run.py, which times them as rustc builds them and as clrust does
 conformance/                    the score against Rust by Example
 src/lexer, parser, parse-expr   Rust source to s-expressions
 src/macros, macroexpand         macro_rules!: matching a call, writing its tokens; and showing them as Rust

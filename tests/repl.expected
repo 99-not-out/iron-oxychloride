@@ -91,6 +91,7 @@ rust> (declaim (ftype (function (vector string) (unsigned-byte 64)) tally<&str>)
   (declare (type vector items)
            (type string wanted))
   (let ((n 0))
+    (declare (type (unsigned-byte 64) n))
     (loop for item across items
           do (when (string= item wanted) (setq n (usize+ n 1))))
     n))
@@ -100,7 +101,8 @@ rust> (declaim (ftype (function (vector string) (unsigned-byte 64)) tally<&str>)
   (declare (type vector items)
            (type (signed-byte 32) wanted))
   (let ((n 0))
-    (loop for item across items
+    (declare (type (unsigned-byte 64) n))
+    (loop for item of-type (signed-byte 32) across items
           do (when (= item wanted) (setq n (usize+ n 1))))
     n))
 rust> 2

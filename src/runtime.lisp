@@ -105,6 +105,13 @@
 ;;; ------------------------------------------------------------------
 ;;; Integers.  Debug-build semantics: overflow panics -- with a WRAP restart
 ;;; that carries on with what a release build would have computed.
+;;;
+;;; These are inline, and written so that what the Lisp compiler makes of
+;;; them, for numbers whose types it was told, is arithmetic on machine words:
+;;; a sum that is cut to 64 bits is one instruction, where the whole sum, of
+;;; 65 bits, is a bignum to make and to look at.
+
+(declaim (inline wrap-int int-rotate))
 
 (defun wrap-int (value bits signed)
   (let ((m (ldb (byte bits 0) value)))
@@ -152,23 +159,51 @@
 
 (defmacro define-int-ops (name bits signed)
   (let* ((type (if signed `(signed-byte ,bits) `(unsigned-byte ,bits)))
-         (min (if signed (- (ash 1 (1- bits))) 0)))
-    (flet ((op (suffix) (int-symbol name suffix)))
+         (min (if signed (- (ash 1 (1- bits))) 0))
+         (word (= bits 64))             ; what does not fit is not a machine word
+         (half (if signed '(signed-byte 32) '(unsigned-byte 32))))
+    (flet ((op (suffix) (int-symbol name suffix))
+           (overflow (what value)
+             ;; (what a restart gives is of the type, or that is said there)
+             `(the ,type (arith-overflow ,what ,value ,bits ,signed)))
+           (cut (form)
+             (if signed `(wrap-signed ,bits ,form) `(ldb (byte ,bits 0) ,form))))
       `(progn
          (declaim (inline ,(op "+") ,(op "-") ,(op "*") ,(op "/") ,(op "-REM") ,(op "-NEG")
                           ,(op "<<") ,(op ">>")))
          (defun ,(op "+") (a b)
            (declare (type ,type a b))
-           (let ((r (+ a b)))
-             (if (typep r ',type) r (arith-overflow "add" r ,bits ,signed))))
+           ,(cond ((not word)
+                   `(let ((r (+ a b)))
+                      (if (typep r ',type) r ,(overflow "add" 'r))))
+                  (signed
+                   ;; it overflowed if the sum is of another sign than both
+                   `(let ((r ,(cut '(+ a b))))
+                      (if (minusp (logand (logxor a r) (logxor b r))) ,(overflow "add" '(+ a b)) r)))
+                  (t
+                   ;; ... or, unsigned, if it came out below what was added to
+                   `(let ((r ,(cut '(+ a b))))
+                      (if (< r a) ,(overflow "add" '(+ a b)) r)))))
          (defun ,(op "-") (a b)
            (declare (type ,type a b))
-           (let ((r (- a b)))
-             (if (typep r ',type) r (arith-overflow "subtract" r ,bits ,signed))))
+           ,(cond ((not word)
+                   `(let ((r (- a b)))
+                      (if (typep r ',type) r ,(overflow "subtract" 'r))))
+                  (signed
+                   `(let ((r ,(cut '(- a b))))
+                      (if (minusp (logand (logxor a b) (logxor a r))) ,(overflow "subtract" '(- a b)) r)))
+                  (t
+                   `(if (< a b) ,(overflow "subtract" '(- a b)) ,(cut '(- a b))))))
          (defun ,(op "*") (a b)
            (declare (type ,type a b))
-           (let ((r (* a b)))
-             (if (typep r ',type) r (arith-overflow "multiply" r ,bits ,signed))))
+           ,(if word
+                ;; the product of two numbers of 32 bits is one of 64
+                `(if (and (typep a ',half) (typep b ',half))
+                     (* a b)
+                     (let ((r (* a b)))
+                       (if (typep r ',type) r ,(overflow "multiply" 'r))))
+                `(let ((r (* a b)))
+                   (if (typep r ',type) r ,(overflow "multiply" 'r)))))
          (defun ,(op "/") (a b)
            (declare (type ,type a b))
            (cond ((zerop b) (divide-by-zero "divide"))
@@ -183,18 +218,20 @@
                  (t (rem a b))))
          (defun ,(op "-NEG") (a)
            (declare (type ,type a))
-           (let ((r (- a)))
-             (if (typep r ',type) r (arith-overflow "negate" r ,bits ,signed))))
+           ,(if signed
+                `(if (> a ,min) (- a) ,(overflow "negate" '(- a)))
+                `(let ((r (- a)))
+                   (if (typep r ',type) r ,(overflow "negate" 'r)))))
          (defun ,(op "<<") (a n)
            (declare (type ,type a) (type integer n))
            (if (< -1 n ,bits)
-               (wrap-int (ash a n) ,bits ,signed)
-               (arith-overflow "shift left" 0 ,bits ,signed)))
+               ,(cut '(ash a n))
+               ,(overflow "shift left" 0)))
          (defun ,(op ">>") (a n)
            (declare (type ,type a) (type integer n))
            (if (< -1 n ,bits)
                (ash a (- n))
-               (arith-overflow "shift right" 0 ,bits ,signed)))))))
+               ,(overflow "shift right" 0)))))))
 
 (define-int-ops "I8" 8 t)     (define-int-ops "U8" 8 nil)
 (define-int-ops "I16" 16 t)   (define-int-ops "U16" 16 nil)
@@ -264,15 +301,40 @@ right for an executable that `clrust build` made; `clrust run FILE ARGS...`
 binds it to FILE and ARGS. Bind it yourself to call a Rust function that
 reads its arguments.")
 
+;; std::hint::black_box: what it is given, which the Lisp compiler can know
+;; nothing of, as it is called and not built in. That is all it is for: so
+;; that what is timed is worked out when the program runs, and not before.
+(declaim (notinline black-box))
+(defun black-box (x) x)
+
 (defun program-args ()
   "The arguments, as the Strings that std::env::args() hands out."
   (mapcar #'to-string (or *args* sb-ext:*posix-argv*)))
 
 (defmacro with-rust-floats (&body body)
   "Run BODY with IEEE semantics, as Rust has them: float operations never
-trap, so 1.0/0.0 is inf and 0.0/0.0 is NaN."
-  `(sb-int:with-float-traps-masked (:overflow :invalid :divide-by-zero :inexact)
-     ,@body))
+trap, so 1.0/0.0 is inf and 0.0/0.0 is NaN.
+
+This is SB-INT:WITH-FLOAT-TRAPS-MASKED, which it does no more than, except
+where the traps are off already: as they are in whatever a Rust function
+calls. There it only looks, which costs a sixth of what setting them does, and
+a small function that works on floats is called often."
+  (let* ((traps (sb-vm::float-trap-mask '(:overflow :invalid :divide-by-zero :inexact)))
+         (enabled (dpb traps sb-vm:float-traps-byte 0))
+         ;; (with the traps go the notes of what has happened, which stay as they were)
+         (ours (logior enabled (dpb traps sb-vm:float-sticky-bits 0)))
+         (modes (gensym "MODES"))
+         (trapping (gensym "TRAPPING")))
+    `(let* ((,modes (sb-vm:floating-point-modes))
+            (,trapping (logtest ,modes ,enabled)))
+       (unwind-protect
+            (progn (when ,trapping
+                     (setf (sb-vm:floating-point-modes) (logandc2 ,modes ,ours)))
+                   ,@body)
+         (when ,trapping
+           (setf (sb-vm:floating-point-modes)
+                 (logior (logand ,modes ,ours)
+                         (logandc2 (sb-vm:floating-point-modes) ,ours))))))))
 
 (defmacro fmt (control &rest args)
   "format!(): FORMAT into a fresh Rust String."
@@ -690,15 +752,45 @@ HOW: how one of them is cloned. See CLONE-AS."
       :interactive read-value
       (vref v index))))
 
+;;; What is in an array or a tuple is in a simple vector; what is in a Vec is
+;;; in the simple vector that the Vec has for now. Lisp gets at either with
+;;; one instruction, where AREF of a vector that it knows no more of is a
+;;; call that finds all this out again. Anything else that is indexed (a
+;;; slice of a Vec, bytes) goes the long way.
+(defmacro with-simple-storage ((data offset v i) quick slow)
+  "QUICK, with DATA the simple vector that the element I of the vector V is
+in and OFFSET where it is; or SLOW, where it is in no simple vector."
+  `(cond ((simple-vector-p ,v)
+          (let ((,data ,v) (,offset ,i)) ,quick))
+         ((and (sb-kernel:array-header-p ,v) (simple-vector-p (sb-kernel:%array-data ,v)))
+          (let ((,data (sb-kernel:%array-data ,v))
+                (,offset (+ ,i (the fixnum (sb-kernel:%array-displacement ,v)))))
+            ,quick))
+         (t ,slow)))
+
+(declaim (inline simple-storage))
+(defun simple-storage (v)
+  "The simple vector that the elements of the vector V are in, and where in it
+the first of them is: for what goes through V from end to end. NIL, where
+they are in no simple vector."
+  (cond ((simple-vector-p v) (values v 0))
+        ((and (sb-kernel:array-header-p v) (simple-vector-p (sb-kernel:%array-data v)))
+         (values (sb-kernel:%array-data v) (the fixnum (sb-kernel:%array-displacement v))))
+        (t (values nil 0))))
+
 (defun vref (v i)
   (declare (type vector v))
   (if (and (typep i 'fixnum) (< -1 i (length v)))
-      (aref v i)
+      (with-simple-storage (data at v i)
+        (svref data at)
+        (aref v i))
       (index-out-of-bounds v i)))
 (defun (setf vref) (value v i)
   (declare (type vector v))
   (if (and (typep i 'fixnum) (< -1 i (length v)))
-      (setf (aref v i) value)
+      (with-simple-storage (data at v i)
+        (setf (svref data at) value)
+        (setf (aref v i) value))
       (progn (index-out-of-bounds v i) value)))
 
 (defun vec-push (v x) (vector-push-extend x v) nil)
@@ -753,9 +845,16 @@ HOW: how one of them is cloned. See CLONE-AS."
           do (loop for x across inner do (vector-push-extend (clone-value x) out)))
     out))
 
-(defun vec-sort (v &optional (less #'rust-less))
-  (let ((sorted (stable-sort (coerce v 'simple-vector) less)))
-    (replace v sorted)
+(defun vec-sort (v &optional less)
+  "Sort V where it is, leaving what is alike in the order it came in: by
+LESS, or as Rust orders what is in it."
+  (let ((items (coerce v 'simple-vector)))
+    (replace v (cond (less (stable-sort items less))
+                     ;; integers that fit a word are compared as the machine
+                     ;; compares them, with no asking what each one is
+                     ((every (lambda (item) (typep item 'fixnum)) items)
+                      (stable-sort items (lambda (a b) (< (the fixnum a) (the fixnum b)))))
+                     (t (stable-sort items #'rust-less))))
     nil))
 
 (defun vec-sort-by (v compare)
@@ -763,15 +862,28 @@ HOW: how one of them is cloned. See CLONE-AS."
   (vec-sort v (lambda (a b) (eq (funcall compare a b) :less))))
 
 (defun vec-binary-search (v x)
-  "Ok(index of X) or Err(where X would be inserted), in a sorted V."
-  (let ((lo 0) (hi (length v)))
-    (loop while (< lo hi)
-          do (let* ((mid (floor (+ lo hi) 2))
-                    (c (rust-compare (aref v mid) x)))
-               (cond ((zerop c) (return-from vec-binary-search (ok mid)))
-                     ((minusp c) (setf lo (1+ mid)))
-                     (t (setf hi mid)))))
-    (err lo)))
+  "Ok(index of X) or Err(where X would be inserted), in a sorted V. Where
+several are X, the one found is the one that Rust's search comes to: it does
+not stop at the first X it meets, but halves what is left until one element
+is, keeping to the upper half unless that starts above X."
+  (multiple-value-bind (data start) (simple-storage v)
+    (let ((base 0) (left (length v)))
+      (declare (type fixnum base left start))
+      (flet ((order (at)                ; -1, 0 or 1: how the element AT stands to X
+               (let ((item (if data (svref data (+ start at)) (aref v at))))
+                 (if (and (typep item 'fixnum) (typep x 'fixnum))
+                     (cond ((< item x) -1) ((> item x) 1) (t 0))
+                     (rust-compare item x)))))
+        (declare (inline order))
+        (cond ((zerop left) (err 0))
+              (t (loop while (> left 1)
+                       do (let ((half (ash left -1)))
+                            (unless (plusp (order (+ base half))) (incf base half))
+                            (decf left half)))
+                 (let ((c (order base)))
+                   (cond ((zerop c) (ok base))
+                         ((minusp c) (err (1+ base)))
+                         (t (err base))))))))))
 
 (defun vec-chunks (v size)
   (when (zerop size) (panic "chunk size must be non-zero"))
@@ -857,6 +969,10 @@ as DROP-HOW says."
     (when (zerop n) (drop-as x drop-how))
     (dotimes (i n a) (setf (aref a i) (if (= i (1- n)) x (clone-as x clone-how))))))
 (defun vec-repeat (x n &optional drop-how (clone-how t))
-  (let ((v (make-vec n)))
-    (when (zerop n) (drop-as x drop-how))
-    (dotimes (i n v) (vector-push-extend (if (= i (1- n)) x (clone-as x clone-how)) v))))
+  (if (and (null drop-how) (eq clone-how t) (typep x '(or number character symbol)))
+      ;; a number, a char, a bool, a variant with nothing in it: each is what it
+      ;; is, and one will do for all
+      (make-array (max n 4) :adjustable t :fill-pointer n :initial-element x)
+      (let ((v (make-vec n)))
+        (when (zerop n) (drop-as x drop-how))
+        (dotimes (i n v) (vector-push-extend (if (= i (1- n)) x (clone-as x clone-how)) v)))))

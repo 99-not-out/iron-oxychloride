@@ -248,7 +248,12 @@ dividing by zero gives NaN rather than an error."
         ((sb-ext:float-infinity-p b) a)
         (t (rem a b))))
 
-(defun float-sqrt (x) (if (minusp x) (- (/ (float 0 x) (float 0 x))) (sqrt x)))
+(defun negative-nan (x)
+  "What the square root of a number below nought is: the NaN of X's kind, with its sign set."
+  (- (/ (float 0 x) (float 0 x))))
+;; (inline, so that where the Lisp compiler knows the kind of float, the root is one instruction)
+(declaim (inline float-sqrt))
+(defun float-sqrt (x) (if (minusp x) (negative-nan x) (sqrt x)))
 (defun float-ln (x)
   (cond ((minusp x) (/ (float 0 x) (float 0 x)))
         ((zerop x) (- (/ (float 1 x) (float 0 x))))
@@ -1274,6 +1279,10 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
         ((equal head "env")
          (string-case last
            ("args" (fn nil (list :iter :string) (lambda () '(both-ends (program-args)))))))
+        ((equal head "hint")
+         (string-case last
+           ("black_box" (fn (list a) a (lambda (x) `(black-box ,x))))
+           ("spin_loop" (fn nil :unit (lambda () '(sb-ext:spin-loop-hint))))))
         ;; std::iter: iterators made from a value or a closure
         ((equal head "iter")
          (string-case last
