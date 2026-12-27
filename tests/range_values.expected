@@ -1,0 +1,39 @@
+2 7 2..7
+3..10 7
+5 true false
+0..4 4..9
+true false true
+true false false 7
+true true 0 false
+0 1 2 3 
+[16, 25, 36, 49, 64] [8, 7, 6, 5, 4] [4, 6, 8] 10
+Some(4) Some(8) 5..8 3
+Some(6) 7..8 Some(7)
+Some(7) 8..8
+None None 8..8
+Some(-2) Some(-1) Some(0) None 1..1
+[0, 3, 6, 9] [0, 4, 8]
+name 4..9 efghi
+Some("name")
+[0..2, 2..5, 5..9] [2, 3, 4] Some(1)
+2 5
+1.5..2.5 true false
+[20, 30, 40] 90
+[2.5, 3.5, 4.5] "ré"
+[20, 30, 40] [10, 50, 60]
+1..=3 1 3 true false
+[20, 30, 40] [1, 2, 3] false
+true (1, 3)
+"hello, " "world"
+"WORLlD!"
+aei igeca 'a'..='i'
+Some(254) Some(255) None 0..=255 (exhausted) true
+Some(4) Some(1) 2..=3 2
+3..=2 true None
+0..0 true false false
+Some(3..5) 3..5 (
+    1..3,
+    'a'..='c',
+)
+[   1..   3] [1   ..3   ] [01..03]
+exit: 0

@@ -1,0 +1,73 @@
+[12, 7, 30] [12, 7, 30, 4]
+[7, 30] [70, 30, 1]
+[[true, false], [false]] [[true, false], [false, true]]
+[Bale { of: "wool", kilos: 40 }] [Bale { of: "wool", kilos: 42 }]
+wool woollen
+7 10 k
+["flax", "hemp"] 2
+[2.0, 6.0]
+copying 3
+kept 3
+wiping 3
+wiping 3
+[5, 6, 7, 1, 2, 3]
+[6, 7, 1, 2]
+[116, 119, 105, 110, 101]
+["warps", "weft"]
+[Bale { of: "sisal", kilos: 9 }] [Bale { of: "sisal", kilos: 8 }]
+copying 10
+wiping 1
+copying 20
+wiping 2
+the slate has 10 and 20
+wiping 10
+wiping 20
+wiping 10
+wiping 20
+[3, 4, 5, 6, 1, 2]
+[6, 1, 2, 3, 4, 5]
+[6, 1, 2, 3, 4, 5]
+["green", "red", "blue"]
+["red", "green", "blue"]
+[]
+[7, 1] [1, 4, 5, 10]
+[7, 1, 1, 4, 5, 10]
+["down!", "up"]
+6 0
+[7, 1, 1, 104, 105, 100]
+abcd true
+abcd true
+true 0
+true [1, 2, 3]
+true [1, 2, 3]
+[1, 2, 3, 4]
+[0.0, 8.0, 7.0] [9.0, 8.0, 7.0]
+madder
+9
+Bale { of: "linen", kilos: 31 } Bale { of: "linen", kilos: 30 }
+Some(6)
+[120, 117, 117, 117]
+-----
+[[0, 0], [0, 0], [0, 0]] 0
+Some("ding") Some("ding") None
+4
+["la", "la"]
+copying 5
+2 tallies
+wiping 6
+0 unwanted
+wiping 5
+wiping 5
+a \t \n \r \' \" \\   ~ \u{7f} \u{e9} \u{1f9f5} \u{0} 
+\u{7a} \u{a}
+\t 2
+'\t' (a tab)
+['\\', 'u', '{', 'e', '9', '}']
+a\tb\"c\'d\u{e9}
+cotton 11
+11
+selvage [2, 4, 6]
+6
+[9, 2] LOOM
+Bale { of: "felt", kilos: 6 }
+exit: 0

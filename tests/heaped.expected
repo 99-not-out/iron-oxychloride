@@ -1,0 +1,67 @@
+numbers
+None 0 true
+Some(9) 8 false
+[9, 8, 8, 7, 3, 2, 5, 1]
+[9, 8, 8, 7, 3, 2, 5, 1]
+[9, 8, 8, 7, 3, 2, 5, 1]
+[18, 16, 16, 14, 6, 4, 10, 2]
+Some(9) Some(8) Some(8)
+[7, 3, 5, 1, 2]
+[9, 8, 8, 7, 3, 2, 5, 1] [1, 2, 3, 5, 7]
+[7, 5, 3, 2, 1] None []
+made of what there is
+[9, 7, 8, 6, 3, 1, 2, 4, 5]
+[9, 6, 4, 1, 5, 3, 2, 1]
+['t', 's', 'r', 'p', 'h', 'o', 'a', 'e']
+[9, 9, 5, 5, 3, 3, 1, 4, 4, 1] Some(9)
+[9, 7, 8, 6, 3, 1, 2, 4, 5] [9, 6, 4, 1, 5, 3, 2, 1]
+"eaohprst"
+[1, 1, 3, 3, 4, 4, 5, 5, 9, 9]
+equals
+["pump", "splice", "reef", "caulk", "sweep", "paint", "scrub"]
+Some("pump")
+["pump", "reef", "splice", "paint", "caulk", "scrub", "sweep"]
+["f", "d", "a", "b", "e", "c"]
+["c", "a", "b", "e", "d", "f"]
+more at once
+["g", "d", "a", "b", "e", "f", "c"]
+[(3, "m"), (3, "m"), (3, "x"), (3, "m"), (2, "m"), (2, "m"), (0, "m"), (1, "m"), (0, "m"), (1, "m"), (0, "m"), (1, "m"), (2, "m"), (0, "y")]
+["p", "t", "r", "q", "s"] 0
+["p", "t", "r", "q", "s", "u"] []
+[9, 7, 8, 5, 6]
+[971, 922, 964, 511, 858, 828, 933, 377, 467, 818, 803, 712, 671, 795, 888, 311, 351, 417, 253, 574, 744, 515, 145, 681, 474, 429, 481, 678, 395, 698, 477, 93, 301, 112, 291, 211, 334, 133, 147, 440, 68, 18, 53, 74, 312, 90, 20, 85, 33, 171, 321, 330, 41, 409, 182, 556, 383, 105, 163, 571, 465, 77, 304, 25]
+[999, 999, 998, 999, 998, 993, 995, 997] 888108946
+["r", "q", "s", "u"]
+["r", "q", "s", "u"]
+["r", "q", "s", "u"] true
+the least first
+Some(Reverse(7))
+[Reverse(7), Reverse(7), Reverse(23), Reverse(41), Reverse(58)]
+[7, 7, 23, 41, 58]
+1:Wick 2:Thurso 3:Stromness 3:Lerwick 
+Some((30, ["a", "c"]))
+[(12, ["z"]), (30, ["a", "b"])]
+held in a struct
+Yard { waiting: [], name: "north" } Yard { waiting: [30, 25, 20, 10], name: "north" }
+[1] true
+what it owns
+  pop
+    crate 9 gone
+  9
+  retain
+    crate 4 gone
+  push
+  clear
+    crate 8 gone
+    crate 7 gone
+    crate 1 gone
+    crate 2 gone
+  end
+many
+481 Some(81) 814150
+true Some(0) Some(81)
+true 481
+    crate 6 gone
+    crate 3 gone
+    crate 5 gone
+exit: 0

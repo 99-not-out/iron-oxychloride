@@ -1,0 +1,9 @@
+Knot(14) Fathom(4.5)
+[Knot(12), Knot(4)] [Knot(6), Knot(2), Knot(8)] 18
+[Lead { line: Knot(1), feet: 2, wet: true }, Lead { line: Knot(3), feet: -4, wet: false }]
+Knot(500) 250
+[Knot(16), Knot(18)] [Knot(20), Knot(22)] [Fathom(0.5), Fathom(1.5)]
+4000000000 4000000000
+18
+Some(Knot(12)) [Lead { line: Knot(5), feet: 6, wet: true }]
+exit: 0

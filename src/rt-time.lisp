@@ -167,6 +167,39 @@ goes to the left unless the spec says otherwise."
                          (list (cons "tv_sec" (number secs)) (cons "tv_nsec" (number nanos)))
                          :braces t)))))
 
+;;; ------------------------------------------------------------------
+;;; SystemTime: so many nanoseconds after 1970 began, by the clock that can be
+;;; set; or before it. What is added to an Instant is added to one the same way.
+
+(defun system-time-now ()
+  "SystemTime::now"
+  (multiple-value-bind (secs nanos) (sb-unix:clock-gettime sb-unix:clock-realtime)
+    (+ (* secs +nanos-per-sec+) nanos)))
+
+(defun system-time-since (later earlier)
+  "duration_since: how long LATER is after EARLIER; or, in an Err, how long
+before it, which is what a SystemTimeError is."
+  (if (>= later earlier) (ok (- later earlier)) (err (- earlier later))))
+
+(defun system-time-elapsed (time) (system-time-since (system-time-now) time))
+
+(setf (get :system-time 'debug-writer)
+      (lambda (time stream indent)
+        (multiple-value-bind (secs nanos) (floor time +nanos-per-sec+)
+          (flet ((number (n)
+                   (lambda (stream indent) (declare (ignore indent)) (format stream "~D" n))))
+            (write-items stream indent "SystemTime" "}"
+                         (list (cons "tv_sec" (number secs)) (cons "tv_nsec" (number nanos)))
+                         :braces t)))))
+
+(setf (get :system-time-error 'debug-writer)
+      (lambda (nanos stream indent)
+        (write-items stream indent "SystemTimeError(" ")"
+                     (list (cons nil (lambda (stream indent)
+                                       (funcall (get :duration 'debug-writer) nanos stream indent))))))
+      (get :system-time-error 'display-text)
+      (lambda (nanos) (declare (ignore nanos)) "second time provided was later than self"))
+
 (defun thread-sleep (d)
   "std::thread::sleep"
   (yield-output)

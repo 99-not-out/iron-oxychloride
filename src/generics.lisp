@@ -108,6 +108,9 @@ for a bound that says nothing here."
             (name (let ((name (car (last segs)))) (if (string= name "ToString") "Display" name)))
             (trait (or own (std-trait name))))
        (cond ((and (not own) (member name *marker-traits* :test #'string=)) nil)
+             ;; (FromIterator is a trait that a program may implement, and the
+             ;; library's types implement it with nothing here to say so)
+             ((and (not own) (member name *unmodelled-bounds* :test #'string=)) nil)
              (trait
               (make-bound :subject subject :trait trait
                           :args (trait-arguments trait syn subject)
@@ -116,7 +119,6 @@ for a bound that says nothing here."
                                          when (eq (car arg) :t-binding)
                                            collect (cons (second arg)
                                                          (resolve (resolve-type (third arg))))))))
-             ((member name *unmodelled-bounds* :test #'string=) nil)
              ;; (which is said: and then the bound says nothing here)
              (t (no-such-trait syn segs t)))))
     (t (rust-error syn "expected the name of a trait here"))))
@@ -886,20 +888,22 @@ types, as far as they say it yet."
   "For the function made from GFN for TYPES: its Rust path and its Lisp name."
   (let* ((item (gfn-item gfn))
          (fn-name (shown-name (getf (cdr item) :name)))
+         ;; (what Lisp calls it after: see KEY-NAME)
+         (lisp (lisp-name (key-name (getf (cdr item) :name))))
          (own (last types (gfn-own gfn))))
     (cond
       ((gfn-impl gfn)                   ; <Log as Visitor>::visit::<i32>, LOG.VISITOR.VISIT<I32>
        (values (format nil "~A::<~{~A~^, ~}>" (gfn-name gfn) (mapcar #'type-string own))
-               (format nil "~A.~A<~{~A~^*~}>" (impl-name-prefix (gfn-impl gfn)) (lisp-name fn-name)
+               (format nil "~A.~A<~{~A~^*~}>" (impl-name-prefix (gfn-impl gfn)) lisp
                        (mapcar #'type-key-name own))))
       (self
         (values (format nil "~A::~A~@[::<~{~A~^, ~}>~]" (type-string self) fn-name
                         (mapcar #'type-string own))
-                (format nil "~A.~A~@[<~{~A~^*~}>~]" (type-own-name self) (lisp-name fn-name)
+                (format nil "~A.~A~@[<~{~A~^*~}>~]" (type-own-name self) lisp
                         (mapcar #'type-key-name own))))
       (t                                ; orchard::graft::<i32>, GRAFT<I32> in the module's package
         (values (format nil "~A::<~{~A~^, ~}>" (getf (cdr item) :name) (mapcar #'type-string own))
-                (format nil "~A<~{~A~^*~}>" (lisp-name fn-name) (mapcar #'type-key-name own)))))))
+                (format nil "~A<~{~A~^*~}>" lisp (mapcar #'type-key-name own)))))))
 
 (defun member-package (self &optional gfn)
   "The package for the name of a function of the type SELF: the one that the
@@ -1118,7 +1122,26 @@ compilation get the standard impls that its templates give them."
 (defparameter *std-types-source* "
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 struct PhantomData<T>;
-")
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+struct Reverse<T>(pub T);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+struct Range<T> {
+    pub start: T,
+    pub end: T,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct RangeInclusive<T> {
+    start: T,
+    end: T,
+    exhausted: bool,
+}
+"
+  "The library's generic types that are ordinary structs. (What is not
+ordinary about `Reverse<T>` is its order: see REVERSED-ORDER-FORM. And about
+a range, see builtins-ranges.lisp.)")
 
 (defun declare-std-types ()
   (let ((*crate* *std-crate*)
@@ -1139,3 +1162,7 @@ struct PhantomData<T>;
     (values)))
 
 (declare-std-types)
+
+;;; (a range shows itself as it is written)
+(dolist (name '("Range" "RangeInclusive"))
+  (setf (get (adt-sym (gethash name *builtin-types*)) 'debug-writer) 'write-range-debug))

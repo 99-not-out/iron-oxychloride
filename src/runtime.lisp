@@ -128,6 +128,19 @@
       (setf result (logior (ash result 8) (ldb (byte 8 (* 8 i)) x))))
     (wrap-int result bits signed)))
 
+(defun int-to-bytes (value count big-end)
+  "to_be_bytes and to_le_bytes: the COUNT bytes of VALUE as an array, the highest of
+them first where BIG-END, and otherwise the lowest, which is how this machine keeps them."
+  (let ((bytes (make-array count)))
+    (dotimes (i count bytes)
+      (setf (aref bytes (if big-end (- count i 1) i)) (ldb (byte 8 (* 8 i)) value)))))
+
+(defun int-from-bytes (bytes bits signed big-end)
+  "from_be_bytes and from_le_bytes: the integer of BITS bits that the array BYTES spells."
+  (let ((count (length bytes)) (value 0))
+    (dotimes (i count (wrap-int value bits signed))
+      (setf value (logior value (ash (aref bytes (if big-end (- count i 1) i)) (* 8 i)))))))
+
 (defun int-reverse-bits (value bits signed)
   (let ((x (ldb (byte bits 0) value)) (result 0))
     (dotimes (i bits)
@@ -253,6 +266,52 @@
   "Some(value) if it fits, else None."
   (if (= value (wrap-int value bits signed)) (some value) :none))
 
+;;; What the C library works out, which is where Rust gets these too: so the last digit is
+;;; the same. A float of each kind has a function of its own there, with an `f` after its name.
+(macrolet ((define (name c-name)
+             `(defun ,name (x)
+                (etypecase x
+                  (double-float
+                   (sb-alien:alien-funcall
+                    (sb-alien:extern-alien ,c-name (function double-float double-float)) x))
+                  (single-float
+                   (sb-alien:alien-funcall
+                    (sb-alien:extern-alien ,(concatenate 'string c-name "f")
+                                           (function single-float single-float))
+                    x))))))
+  (define float-sinh "sinh") (define float-cosh "cosh") (define float-tanh "tanh")
+  (define float-asinh "asinh") (define float-acosh "acosh") (define float-atanh "atanh")
+  (define float-cbrt "cbrt") (define float-exp2 "exp2")
+  (define float-expm1 "expm1") (define float-log1p "log1p"))
+
+(defun double-float-bits (x)
+  "f64::to_bits: the 64 bits of X, as a whole number."
+  (logior (ash (ldb (byte 32 0) (sb-kernel:double-float-high-bits x)) 32)
+          (sb-kernel:double-float-low-bits x)))
+
+(defun double-float-of-bits (bits)
+  "f64::from_bits: the float that the 64 BITS spell."
+  (sb-kernel:make-double-float (wrap-int (ash bits -32) 32 t) (ldb (byte 32 0) bits)))
+
+(defun float-copysign (x y)
+  "X with the sign of Y: of their bits, so that a NaN has one to give and to take."
+  (let ((negative (minusp (float-sign y))))
+    (flet ((signed (high) (if negative (logior high (- (ash 1 31))) (logand high #x7fffffff))))
+      (etypecase x
+        (double-float (sb-kernel:make-double-float (signed (sb-kernel:double-float-high-bits x))
+                                                   (sb-kernel:double-float-low-bits x)))
+        (single-float (sb-kernel:make-single-float (signed (sb-kernel:single-float-bits x))))))))
+
+(defun float-midpoint (a b)
+  "The middle of A and B, as Rust works it out: of two f32s, in an f64, where their sum
+always fits; of two f64s, by halving each first where their sum might not fit."
+  (etypecase a
+    (single-float (coerce (/ (+ (coerce a 'double-float) (coerce b 'double-float)) 2) 'single-float))
+    (double-float (let ((most (/ most-positive-double-float 2)))
+                    (if (and (<= (abs a) most) (<= (abs b) most))
+                        (/ (+ a b) 2)
+                        (+ (/ a 2) (/ b 2)))))))
+
 (defun float-to-int (x bits signed)
   "Rust `as` semantics: truncate toward zero, saturate, NaN becomes 0."
   (cond ((sb-ext:float-nan-p x) 0)
@@ -377,29 +436,67 @@ a small function that works on floats is called often."
     (dotimes (i char-index n)
       (incf n (char-width (char s i))))))
 
-(defun char-index (s offset)
-  "The index of the character that starts at byte OFFSET of S; the length of
-S for the offset just past its end."
+(defun char-boundary (s offset)
+  "The index of the character that starts at byte OFFSET of S, and the length
+of S for the offset just past its end. NIL for an offset that is inside a
+character, or further on than that."
   (declare (type string s))
   (let ((n 0))
-    (dotimes (i (length s) (length s))
+    (dotimes (i (length s) (and (= n offset) (length s)))
       (when (= n offset) (return i))
-      (let ((width (char-width (char s i))))
-        (when (> (+ n width) offset)
-          (panic (format nil "byte index ~D is not a char boundary; it is inside ~S (bytes ~D..~D) of `~A`"
-                         offset (char s i) n (+ n width) s)))
-        (incf n width)))))
+      (incf n (char-width (char s i)))
+      (when (> n offset) (return nil)))))
 
-(defun str-slice (s start end)
+(defun str-slice-fail (s begin end)
+  "What the library's `slice_error_fail` says of the bytes BEGIN..END of S,
+which S has not got, or which would cut a character in two."
+  (let ((len (str-len s)))
+    (flet ((inside (offset which)
+             (let ((at 0))
+               (loop for ch across s
+                     for past = (+ at (char-width ch))
+                     do (when (< at offset past)
+                          (panic (format nil "~A byte index ~D is not a char boundary; it is inside ~
+                                              ~A (bytes ~D..~D of string)"
+                                         which offset (debug-string ch :char) at past)))
+                        (setf at past)))))
+      (cond ((> begin len)
+             (panic (format nil "start byte index ~D is out of bounds for string of length ~D"
+                            begin len)))
+            ((> end len)
+             (panic (format nil "end byte index ~D is out of bounds for string of length ~D"
+                            end len)))
+            ((> begin end)
+             (panic (format nil "byte range starts at ~D but ends at ~D" begin end))))
+      (inside begin "start")
+      (inside end "end")
+      ;; (`text[..=n]` for the n that is the length of the text)
+      (panic (format nil "end byte index ~D is out of bounds for string of length ~D" end len)))))
+
+(defun char-index (s offset)
+  "The index of the character that starts at byte OFFSET of S; the length of
+S for the offset just past its end. Where no character starts there, what
+`text[offset..]` says."
+  (or (char-boundary s offset)
+      (str-slice-fail s offset (str-len s))))
+
+(defun str-slice (s start end &optional last)
+  "`text[start..end]`, in bytes, either of which may be NIL for an end that
+was left out. With LAST, END is the last byte wanted: `text[start..=end]`."
   (let* ((len (str-len s))
          (start (or start 0))
          (end (or end len)))
-    (unless (<= 0 start end len)
-      (panic (format nil "byte index ~D is out of bounds of `~A`"
-                     (if (<= 0 start len) end start) s)))
+    (when last
+      (if (< end len)
+          (incf end)
+          (str-slice-fail s start end)))
+    (unless (<= start end len)
+      (str-slice-fail s start end))
     (if (= len (length s))              ; all ASCII: bytes are characters
         (subseq s start end)
-        (subseq s (char-index s start) (char-index s end)))))
+        (let ((from (char-boundary s start)) (to (char-boundary s end)))
+          (unless (and from to) (str-slice-fail s start end))
+          (subseq s from to)))))
 
 ;;; Rust's char predicates follow Unicode properties, and so do these.
 
@@ -522,13 +619,21 @@ S for the offset just past its end."
 
 (defun str-insert (s offset x)
   "String::insert and insert_str: X is a char or a string, OFFSET in bytes."
-  (let* ((i (char-index s offset)) (tail (subseq s i)))
-    (when (> offset (str-len s))
-      (panic (format nil "byte index ~D is out of bounds of `~A`" offset s)))
+  (let* ((i (or (char-boundary s offset)
+                (panic "assertion failed: self.is_char_boundary(idx)")))
+         (tail (subseq s i)))
     (setf (fill-pointer s) i)
     (if (characterp x) (vector-push-extend x s) (push-str s x))
     (push-str s tail)
     nil))
+
+(defun str-truncate (s new-len)
+  "String::truncate: S is cut to NEW-LEN bytes, if it is longer than that."
+  (when (<= new-len (str-len s))
+    (setf (fill-pointer s)
+          (or (char-boundary s new-len)
+              (panic "assertion failed: self.is_char_boundary(new_len)"))))
+  nil)
 
 (defun str-remove (s offset)
   (let ((i (char-index s offset)))
@@ -611,6 +716,28 @@ S for the offset just past its end."
   (cond ((< n (if signed (- (ash 1 (1- bits))) 0)) (err :neg-overflow))
         ((>= n (ash 1 (if signed (1- bits) bits))) (err :pos-overflow))
         (t (ok n))))
+
+;;; TryFromSliceError: what `<[u8; 4]>::try_from(slice)` fails with, where the
+;;; slice is not four long. There is nothing in it to tell one from another.
+
+(defun slice-try-into-array (s n &optional (how t))
+  "<[T; N]>::try_from(slice): Ok of an array of copies of what S has, each made
+as HOW says, if S has N things."
+  (if (= (length s) n)
+      (let ((array (make-array n)))
+        (dotimes (i n) (setf (svref array i) (clone-as (aref s i) how)))
+        (ok array))
+      (err :not-as-long)))
+
+(defun vec-try-into-array (v n)
+  "<[T; N]>::try_from(vec): Ok of an array of what V had, if that is N things;
+if not, V comes back as the error."
+  (if (= (length v) n)
+      (ok (replace (make-array n) v))
+      (err v)))
+
+(setf (get :try-from-slice-error 'display-text)
+      (lambda (kind) (declare (ignore kind)) "could not convert slice to array"))
 
 (setf (get :try-from-int-error 'display-text)
       (lambda (kind)
@@ -736,6 +863,12 @@ HOW: how one of them is cloned. See CLONE-AS."
     (loop for item across items do (vector-push-extend (clone-as item how) v))
     v))
 
+(defun slice-repeat (items n)
+  "[T]::repeat: a Vec of what ITEMS holds, N times over."
+  (let ((v (make-vec (* n (length items)))))
+    (dotimes (i n v)
+      (loop for item across items do (vector-push-extend item v)))))
+
 (declaim (inline vref (setf vref)))
 
 (defun index-out-of-bounds (v i)
@@ -818,19 +951,115 @@ they are in no simple vector."
       (replace v v :start1 i :start2 (1+ i))
       (decf (fill-pointer v)))))
 
+(defun vec-reserve (v more)
+  "`reserve`, of a Vec or a String: room in V for MORE than it has."
+  (let ((wanted (+ (length v) more)))
+    (when (>= wanted array-dimension-limit) (panic "capacity overflow"))
+    (when (< (array-dimension v 0) wanted) (adjust-array v wanted))
+    nil))
+
+(defun string-capacity (s)
+  "String::capacity, in bytes as Rust counts it: those S has, and room for as many more
+as it has places for chars."
+  (+ (str-len s) (- (array-dimension s 0) (length s))))
+
+(defun slice-split-at (v mid)
+  "split_at and split_at_mut: V up to MID, and V from there on."
+  (when (> mid (length v)) (panic "mid > len"))
+  (vector (slice v 0 mid) (slice v mid nil)))
+
+(defun slice-copy-from (v from)
+  "copy_from_slice: what FROM has, into V, which has to be as long."
+  (unless (= (length v) (length from))
+    (panic "copy_from_slice: source slice length (~D) does not match destination slice length (~D)"
+           (length from) (length v)))
+  (replace v from)
+  nil)
+
+(defun slice-clone-from (v from &optional drop-how (clone-how t))
+  "clone_from_slice: a clone of each thing in FROM, into its place in V, which has to be as
+long. Each is made, as CLONE-HOW says, before what it takes the place of is dropped, as
+DROP-HOW says."
+  (unless (= (length v) (length from))
+    (panic "destination and source slices have different lengths"))
+  (dotimes (i (length v) nil)
+    (let ((new (clone-as (aref from i) clone-how)))
+      (drop-as (aref v i) drop-how)
+      (setf (aref v i) new))))
+
+(defun slice-rotate-left (v mid)
+  "V turned round, so that what was at MID comes first."
+  (let ((n (length v)))
+    (unless (<= mid n) (panic "assertion failed: mid <= self.len()"))
+    (when (< 0 mid n)
+      (replace v (concatenate 'simple-vector (subseq v mid) (subseq v 0 mid))))
+    nil))
+
+(defun slice-rotate-right (v k)
+  "V turned round the other way, so that what was first is at K."
+  (unless (<= k (length v)) (panic "assertion failed: k <= self.len()"))
+  (slice-rotate-left v (- (length v) k)))
+
+(defun char-escape-unicode (c)
+  "char::escape_unicode: C as `\\u{..}`, with its number in hexadecimal."
+  (format nil "\\u{~(~X~)}" (char-code c)))
+
+(defun char-escape-default (c)
+  "char::escape_default: C as it may be written in a program in ASCII alone."
+  (case c
+    (#\Tab "\\t") (#\Return "\\r") (#\Newline "\\n")
+    (#\' "\\'") (#\" "\\\"") (#\\ "\\\\")
+    (t (if (<= #x20 (char-code c) #x7e) (string c) (char-escape-unicode c)))))
+
 (defun vec-swap (v i j)
   (let ((a (vref v i)) (b (vref v j)))
     (setf (aref v i) b (aref v j) a)
     nil))
 
-(defun slice (v start end)
-  "A &[T] onto part of V: a displaced array, which is exactly what a slice is."
+(defun slice-index-fail (start end len)
+  "What the library's `slice_index_fail` says of a part START..END that a row
+of LEN elements has not got."
+  (panic (cond ((> start len)
+                (format nil "range start index ~D out of range for slice of length ~D" start len))
+               ((or (> end len) (<= start end)) ; (the second: `row[..=n]`, n the length)
+                (format nil "range end index ~D out of range for slice of length ~D" end len))
+               (t (format nil "slice index starts at ~D but ends at ~D" start end)))))
+
+(defun slice-range (bounds len)
+  "The part of a row of LEN elements that BOUNDS are of, which a method such
+as `drain` was given: (values start end). BOUNDS is (start . end), either of
+them NIL for an end that was left out, or (start last) for `a..=b`. What does
+not fit is said as the library's `slice::range` says it."
+  (let* ((start (or (car bounds) 0))
+         (end (let ((end (cdr bounds)))
+                (cond ((null end) len)
+                      ((consp end)
+                       (if (< (car end) len)
+                           (1+ (car end))
+                           (slice-index-fail 0 (car end) len)))
+                      ((> end len) (slice-index-fail 0 end len))
+                      (t end)))))
+    (when (> start end) (slice-index-fail start end len))
+    (values start end)))
+
+(defun slice (v start end &optional last)
+  "A &[T] onto part of V: a displaced array, which is exactly what a slice is.
+With LAST, END is the index of the last element wanted, and not the one after.
+It is displaced onto what V keeps its elements in, and not onto V: Lisp
+keeps a list, for a vector that can grow, of every array that is displaced
+onto it, and goes through that list each time there is one more. So the
+slice is of V as V is now, which is all that a slice may be: while there is
+one, Rust lets nothing make its Vec longer or shorter."
   (let* ((len (length v)) (start (or start 0)) (end (or end len)))
-    (unless (<= 0 start end len)
-      (panic (if (> start end)
-                 (format nil "slice index starts at ~D but ends at ~D" start end)
-                 (format nil "range end index ~D out of range for slice of length ~D" end len))))
-    (make-array (- end start) :displaced-to v :displaced-index-offset start)))
+    (when last                          ; `row[a..=b]`
+      (if (< end len)
+          (incf end)
+          (slice-index-fail start end len)))
+    (unless (<= start end len)
+      (slice-index-fail start end len))
+    (sb-kernel:with-array-data ((data v) (from start) (to end))
+      (declare (ignore to))
+      (make-array (- end start) :displaced-to data :displaced-index-offset from))))
 
 (defun vec-join (v sep)
   (let ((out (new-string)))
@@ -885,32 +1114,34 @@ is, keeping to the upper half unless that starts above X."
                          ((minusp c) (err (1+ base)))
                          (t (err base))))))))))
 
-(defun vec-chunks (v size)
+(defun vec-chunks (v size &optional exact from-end)
+  "chunks(): V, SIZE at a time, each a view of it; what is left over comes last, and is
+shorter. With EXACT, chunks_exact(): what is left over is left out. With FROM-END,
+rchunks(): they are taken from the end, and what is left over is the start of V."
   (when (zerop size) (panic "chunk size must be non-zero"))
-  (let ((i 0) (n (length v)))
-    (forward-only (lambda ()
-                    (if (< i n)
-                        (prog1 (slice v i (min n (+ i size))) (incf i size))
-                        '%done)))))
+  (let ((n (length v)))
+    (both-ends
+     (if from-end
+         (loop for end from n above 0 by size
+               collect (slice v (max 0 (- end size)) end))
+         (loop for start from 0 below (if exact (- n (rem n size)) n) by size
+               collect (slice v start (min n (+ start size))))))))
 
 (defun vec-windows (v size)
+  "windows(): each run of SIZE things in V that are next to one another, as a view of it."
   (when (zerop size) (panic "window size must be non-zero"))
-  (let ((i 0) (n (length v)))
-    (forward-only (lambda ()
-                    (if (<= (+ i size) n)
-                        (prog1 (slice v i (+ i size)) (incf i))
-                        '%done)))))
+  (both-ends (loop for start from 0 to (- (length v) size)
+                   collect (slice v start (+ start size)))))
 
 (defun vec-drain (v bounds)
-  "Remove the range BOUNDS, (start . end) with NIL for an open end, from V;
-an iterator over what was removed."
-  (let* ((n (length v))
-         (start (or (car bounds) 0))
-         (end (or (cdr bounds) n))
-         (removed (copy-seq (slice v start end))))
-    (replace v v :start1 start :start2 end)
-    (setf (fill-pointer v) (- n (- end start)))
-    (vec-iter removed)))
+  "Remove the range BOUNDS from V, which are as SLICE-RANGE takes them; an
+iterator over what was removed."
+  (multiple-value-bind (start end) (slice-range bounds (length v))
+    (let ((n (length v))
+          (removed (subseq v start end)))
+      (replace v v :start1 start :start2 end)
+      (setf (fill-pointer v) (- n (- end start)))
+      (vec-iter removed))))
 
 (defun vec-split-off (v at)
   (let ((n (length v)))

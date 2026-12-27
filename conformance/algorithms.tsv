@@ -1,0 +1,423 @@
+# TheAlgorithms/Rust at 976f1cd, against rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew). Written by conformance/algorithms.py.
+# pass: its tests report the same under clrust. fail: they do not. skip: rustc makes no tests of it alone that say one thing.
+backtracking/all_combination_of_size_k	pass	
+backtracking/graph_coloring	pass	
+backtracking/hamiltonian_cycle	pass	
+backtracking/knight_tour	pass	
+backtracking/mod	skip	rustc does not compile it on its own
+backtracking/n_queens	pass	
+backtracking/parentheses_generator	pass	
+backtracking/permutations	pass	
+backtracking/rat_in_maze	pass	
+backtracking/subset_sum	pass	
+backtracking/sudoku	pass	
+big_integer/fast_factorial	skip	rustc does not compile it on its own
+big_integer/mod	skip	has no tests
+big_integer/multiply	pass	
+big_integer/poly1305	skip	rustc does not compile it on its own
+bit_manipulation/binary_coded_decimal	pass	
+bit_manipulation/binary_count_trailing_zeros	pass	
+bit_manipulation/binary_shifts	pass	
+bit_manipulation/counting_bits	pass	
+bit_manipulation/find_missing_number	pass	
+bit_manipulation/find_previous_power_of_two	pass	
+bit_manipulation/find_unique_number	pass	
+bit_manipulation/hamming_distance	pass	
+bit_manipulation/highest_set_bit	pass	
+bit_manipulation/is_power_of_two	pass	
+bit_manipulation/mod	skip	rustc does not compile it on its own
+bit_manipulation/n_bits_gray_code	pass	
+bit_manipulation/reverse_bits	pass	
+bit_manipulation/rightmost_set_bit	pass	
+bit_manipulation/sum_of_two_integers	pass	
+bit_manipulation/swap_odd_even_bits	pass	
+bit_manipulation/twos_complement	pass	
+ciphers/aes	pass	
+ciphers/affine_cipher	skip	rustc does not compile it on its own
+ciphers/another_rot13	pass	
+ciphers/baconian_cipher	pass	
+ciphers/base16	pass	
+ciphers/base32	pass	
+ciphers/base64	pass	
+ciphers/base85	pass	
+ciphers/caesar	pass	
+ciphers/chacha	pass	
+ciphers/diffie_hellman	skip	rustc does not compile it on its own
+ciphers/gronsfeld	pass	
+ciphers/hill_cipher	pass	
+ciphers/kernighan	pass	
+ciphers/mod	skip	rustc does not compile it on its own
+ciphers/morse_code	pass	
+ciphers/polybius	pass	
+ciphers/rail_fence	pass	
+ciphers/rot13	pass	
+ciphers/rsa_cipher	pass	
+ciphers/salsa	pass	
+ciphers/tea	fail	error: cannot find type `Wrapping` in this scope
+ciphers/theoretical_rot13	pass	
+ciphers/transposition	pass	
+ciphers/trifid	pass	
+ciphers/vernam	pass	
+ciphers/vigenere	pass	
+ciphers/xor	pass	
+compression/burrows_wheeler_transform	pass	
+compression/huffman_encoding	pass	
+compression/lz77	pass	
+compression/mod	skip	rustc does not compile it on its own
+compression/move_to_front	pass	
+compression/peak_signal_to_noise_ratio	pass	
+compression/run_length_encoding	pass	
+conversions/binary_to_decimal	skip	rustc does not compile it on its own
+conversions/binary_to_hexadecimal	pass	
+conversions/binary_to_octal	pass	
+conversions/decimal_to_binary	pass	
+conversions/decimal_to_hexadecimal	pass	
+conversions/decimal_to_octal	pass	
+conversions/energy	pass	
+conversions/hexadecimal_to_binary	pass	
+conversions/hexadecimal_to_decimal	pass	
+conversions/hexadecimal_to_octal	pass	
+conversions/ipv4_conversion	pass	
+conversions/length_conversion	skip	rustc does not compile it on its own
+conversions/mod	skip	rustc does not compile it on its own
+conversions/octal_to_binary	pass	
+conversions/octal_to_decimal	pass	
+conversions/octal_to_hexadecimal	pass	
+conversions/order_of_magnitude_conversion	pass	
+conversions/pressure	pass	
+conversions/rectangular_to_polar	pass	
+conversions/rgb_cmyk_conversion	pass	
+conversions/rgb_hsv_conversion	pass	
+conversions/roman_numerals	pass	
+conversions/speed	pass	
+conversions/temperature	pass	
+conversions/time	pass	
+conversions/volume	pass	
+conversions/weight	pass	
+data_structures/avl_tree	pass	
+data_structures/b_tree	pass	
+data_structures/binary_search_tree	pass	
+data_structures/fenwick_tree	pass	
+data_structures/floyds_algorithm	skip	rustc does not compile it on its own
+data_structures/graph	pass	
+data_structures/hash_table	pass	
+data_structures/heap	pass	
+data_structures/lazy_segment_tree	skip	rustc does not compile it on its own
+data_structures/linked_list	fail	error: cannot find type `NonNull` in this scope
+data_structures/mod	skip	rustc does not compile it on its own
+data_structures/probabilistic/bloom_filter	skip	rustc does not compile it on its own
+data_structures/probabilistic/count_min_sketch	skip	rustc does not compile it on its own
+data_structures/probabilistic/mod	skip	rustc does not compile it on its own
+data_structures/queue	pass	
+data_structures/range_minimum_query	pass	
+data_structures/rb_tree	fail	error: raw pointers are not supported; this is a garbage-collected Rust
+data_structures/segment_tree	pass	
+data_structures/segment_tree_recursive	pass	
+data_structures/skip_list	skip	rustc does not compile it on its own
+data_structures/stack_using_singly_linked_list	pass	
+data_structures/treap	pass	
+data_structures/trie	pass	
+data_structures/union_find	pass	
+data_structures/veb_tree	skip	rustc does not compile it on its own
+dynamic_programming/catalan_numbers	pass	
+dynamic_programming/coin_change	pass	
+dynamic_programming/egg_dropping	pass	
+dynamic_programming/fibonacci	pass	
+dynamic_programming/fractional_knapsack	pass	
+dynamic_programming/integer_partition	pass	
+dynamic_programming/is_subsequence	pass	
+dynamic_programming/knapsack	pass	
+dynamic_programming/longest_common_subsequence	pass	
+dynamic_programming/longest_common_substring	pass	
+dynamic_programming/longest_continuous_increasing_subsequence	pass	
+dynamic_programming/longest_increasing_subsequence	pass	
+dynamic_programming/matrix_chain_multiply	pass	
+dynamic_programming/maximal_square	pass	
+dynamic_programming/maximum_subarray	pass	
+dynamic_programming/minimum_cost_path	pass	
+dynamic_programming/mod	skip	rustc does not compile it on its own
+dynamic_programming/optimal_bst	pass	
+dynamic_programming/palindrome_partitioning	pass	
+dynamic_programming/rod_cutting	pass	
+dynamic_programming/smith_waterman	pass	
+dynamic_programming/snail	pass	
+dynamic_programming/subset_generation	pass	
+dynamic_programming/subset_sum	pass	
+dynamic_programming/task_assignment	pass	
+dynamic_programming/trapped_rainwater	pass	
+dynamic_programming/word_break	skip	rustc does not compile it on its own
+financial/depreciation	pass	
+financial/equated_monthly_installments	pass	
+financial/exponential_moving_average	pass	
+financial/finance_ratios	pass	
+financial/interest	pass	
+financial/mod	skip	rustc does not compile it on its own
+financial/npv	pass	
+financial/npv_sensitivity	pass	
+financial/payback	pass	
+financial/present_value	pass	
+financial/treynor_ratio	pass	
+general/convex_hull	pass	
+general/fisher_yates_shuffle	skip	rustc does not compile it on its own
+general/genetic	skip	rustc does not compile it on its own
+general/hanoi	pass	
+general/huffman_encoding	pass	
+general/kadane_algorithm	pass	
+general/kmeans	pass	
+general/mex	pass	
+general/mod	skip	rustc does not compile it on its own
+general/permutations/heap	skip	rustc does not compile it on its own
+general/permutations/mod	skip	rustc does not compile it on its own
+general/permutations/naive	skip	rustc does not compile it on its own
+general/permutations/steinhaus_johnson_trotter	skip	rustc does not compile it on its own
+general/subarray_sum_equals_k	pass	
+general/two_sum	pass	
+geometry/closest_points	skip	rustc does not compile it on its own
+geometry/graham_scan	skip	rustc does not compile it on its own
+geometry/jarvis_scan	skip	rustc does not compile it on its own
+geometry/mod	skip	rustc does not compile it on its own
+geometry/point	skip	has no tests
+geometry/polygon_points	pass	
+geometry/ramer_douglas_peucker	skip	rustc does not compile it on its own
+geometry/segment	skip	rustc does not compile it on its own
+graph/ant_colony_optimization	skip	rustc does not compile it on its own
+graph/astar	skip	rustc does not compile it on its own
+graph/bellman_ford	pass	
+graph/bipartite_matching	pass	
+graph/breadth_first_search	pass	
+graph/centroid_decomposition	skip	rustc does not compile it on its own
+graph/decremental_connectivity	pass	
+graph/depth_first_search	pass	
+graph/depth_first_search_tic_tac_toe	pass	
+graph/detect_cycle	skip	rustc does not compile it on its own
+graph/dijkstra	pass	
+graph/dinic_maxflow	pass	
+graph/disjoint_set_union	pass	
+graph/eulerian_path	pass	
+graph/floyd_warshall	skip	rustc does not compile it on its own
+graph/ford_fulkerson	pass	
+graph/graph_enumeration	pass	
+graph/heavy_light_decomposition	pass	
+graph/kosaraju	pass	
+graph/lee_breadth_first_search	pass	
+graph/lowest_common_ancestor	skip	rustc does not compile it on its own
+graph/minimum_spanning_tree	skip	rustc does not compile it on its own
+graph/mod	skip	rustc does not compile it on its own
+graph/page_rank	pass	
+graph/prim	pass	
+graph/prufer_code	pass	
+graph/strongly_connected_components	pass	
+graph/tarjans_ssc	pass	
+graph/topological_sort	skip	rustc does not compile it on its own
+graph/two_satisfiability	skip	rustc does not compile it on its own
+greedy/job_sequencing	pass	
+greedy/minimum_coin_change	pass	
+greedy/mod	skip	rustc does not compile it on its own
+greedy/smallest_range	pass	
+greedy/stable_matching	pass	
+hashing/blake2b	pass	
+hashing/fletcher	pass	
+hashing/hashing_traits	skip	has no tests
+hashing/md5	fail	error: expected type, found `64`
+hashing/mod	skip	rustc does not compile it on its own
+hashing/sha1	pass	
+hashing/sha2	skip	rustc does not compile it on its own
+hashing/sha3	pass	
+lib	skip	rustc does not compile it on its own
+machine_learning/cholesky	pass	
+machine_learning/decision_tree	pass	
+machine_learning/k_means	skip	rustc does not compile it on its own
+machine_learning/k_nearest_neighbors	pass	
+machine_learning/linear_regression	pass	
+machine_learning/logistic_regression	skip	rustc does not compile it on its own
+machine_learning/loss_function/average_margin_ranking_loss	pass	
+machine_learning/loss_function/hinge_loss	pass	
+machine_learning/loss_function/huber_loss	pass	
+machine_learning/loss_function/kl_divergence_loss	pass	
+machine_learning/loss_function/mean_absolute_error_loss	pass	
+machine_learning/loss_function/mean_squared_error_loss	pass	
+machine_learning/loss_function/mod	skip	rustc does not compile it on its own
+machine_learning/loss_function/negative_log_likelihood	pass	
+machine_learning/mod	skip	rustc does not compile it on its own
+machine_learning/naive_bayes	pass	
+machine_learning/optimization/adam	pass	
+machine_learning/optimization/gradient_descent	pass	
+machine_learning/optimization/mod	skip	rustc does not compile it on its own
+machine_learning/optimization/momentum	pass	
+machine_learning/perceptron	pass	
+machine_learning/principal_component_analysis	pass	
+machine_learning/random_forest	skip	rustc does not compile it on its own
+machine_learning/support_vector_classifier	skip	rustc does not compile it on its own
+math/abs	skip	rustc does not compile it on its own
+math/aliquot_sum	pass	
+math/amicable_numbers	pass	
+math/area_of_polygon	pass	
+math/area_under_curve	pass	
+math/armstrong_number	pass	
+math/average	skip	rustc does not compile it on its own
+math/baby_step_giant_step	skip	rustc does not compile it on its own
+math/bell_numbers	skip	rustc does not compile it on its own
+math/binary_exponentiation	pass	
+math/binomial_coefficient	skip	rustc does not compile it on its own
+math/catalan_numbers	pass	
+math/ceil	pass	
+math/chinese_remainder_theorem	skip	rustc does not compile it on its own
+math/collatz_sequence	pass	
+math/combinations	pass	
+math/cross_entropy_loss	pass	
+math/decimal_to_fraction	pass	
+math/doomsday	pass	
+math/elliptic_curve	skip	rustc does not compile it on its own
+math/euclidean_distance	pass	
+math/exponential_linear_unit	pass	
+math/extended_euclidean_algorithm	pass	
+math/factorial	skip	rustc does not compile it on its own
+math/factors	pass	
+math/fast_fourier_transform	pass	
+math/fast_power	pass	
+math/faster_perfect_numbers	skip	rustc does not compile it on its own
+math/field	fail	error: const generics are not supported yet: only type parameters are
+math/frizzy_number	pass	
+math/gaussian_elimination	pass	
+math/gaussian_error_linear_unit	pass	
+math/gcd_of_n_numbers	pass	
+math/geometric_series	pass	
+math/greatest_common_divisor	pass	
+math/huber_loss	pass	
+math/infix_to_postfix	pass	
+math/interest	pass	
+math/interpolation	pass	
+math/interquartile_range	pass	
+math/karatsuba_multiplication	pass	
+math/lcm_of_n_numbers	pass	
+math/leaky_relu	pass	
+math/least_square_approx	skip	rustc does not compile it on its own
+math/linear_sieve	pass	
+math/logarithm	pass	
+math/lucas_series	pass	
+math/matrix_ops	pass	
+math/mersenne_primes	pass	
+math/miller_rabin	skip	rustc does not compile it on its own
+math/mod	skip	rustc does not compile it on its own
+math/modular_exponential	pass	
+math/newton_raphson	pass	
+math/nthprime	pass	
+math/pascal_triangle	pass	
+math/perfect_cube	pass	
+math/perfect_numbers	pass	
+math/perfect_square	pass	
+math/pollard_rho	skip	rustc does not compile it on its own
+math/postfix_evaluation	pass	
+math/prime_check	pass	
+math/prime_factors	pass	
+math/prime_numbers	pass	
+math/quadratic_residue	skip	rustc does not compile it on its own
+math/random	pass	
+math/relu	pass	
+math/sieve_of_eratosthenes	pass	
+math/sigmoid	pass	
+math/signum	pass	
+math/simpsons_integration	pass	
+math/softmax	pass	
+math/sprague_grundy_theorem	pass	
+math/square_pyramidal_numbers	pass	
+math/square_root	pass	
+math/sum_of_digits	pass	
+math/sum_of_geometric_progression	pass	
+math/sum_of_harmonic_series	pass	
+math/sylvester_sequence	pass	
+math/tanh	pass	
+math/trapezoidal_integration	pass	
+math/trial_division	pass	
+math/trig_functions	pass	
+math/vector_cross_product	pass	
+math/zellers_congruence_algorithm	pass	
+navigation/bearing	pass	
+navigation/haversine	pass	
+navigation/mod	skip	rustc does not compile it on its own
+navigation/rhumbline	pass	
+number_theory/compute_totient	pass	
+number_theory/euler_totient	pass	
+number_theory/kth_factor	pass	
+number_theory/mod	skip	rustc does not compile it on its own
+searching/binary_search	pass	
+searching/binary_search_recursive	pass	
+searching/exponential_search	pass	
+searching/fibonacci_search	pass	
+searching/interpolation_search	pass	
+searching/jump_search	pass	
+searching/kth_smallest	skip	rustc does not compile it on its own
+searching/kth_smallest_heap	skip	rustc does not compile it on its own
+searching/linear_search	pass	
+searching/mod	skip	rustc does not compile it on its own
+searching/moore_voting	pass	
+searching/quick_select	pass	
+searching/saddleback_search	pass	
+searching/ternary_search	pass	
+searching/ternary_search_min_max	pass	
+searching/ternary_search_min_max_recursive	pass	
+searching/ternary_search_recursive	pass	
+signal_analysis/mod	skip	rustc does not compile it on its own
+signal_analysis/yin	pass	
+sorting/bead_sort	skip	rustc does not compile it on its own
+sorting/binary_insertion_sort	pass	
+sorting/bingo_sort	pass	
+sorting/bitonic_sort	skip	rustc does not compile it on its own
+sorting/bogo_sort	skip	rustc does not compile it on its own
+sorting/bubble_sort	skip	rustc does not compile it on its own
+sorting/bucket_sort	skip	rustc does not compile it on its own
+sorting/cocktail_shaker_sort	skip	rustc does not compile it on its own
+sorting/comb_sort	skip	rustc does not compile it on its own
+sorting/counting_sort	skip	rustc does not compile it on its own
+sorting/cycle_sort	skip	rustc does not compile it on its own
+sorting/dutch_national_flag_sort	skip	rustc does not compile it on its own
+sorting/exchange_sort	skip	rustc does not compile it on its own
+sorting/gnome_sort	skip	rustc does not compile it on its own
+sorting/heap_sort	skip	rustc does not compile it on its own
+sorting/insertion_sort	skip	rustc does not compile it on its own
+sorting/intro_sort	pass	
+sorting/merge_sort	skip	rustc does not compile it on its own
+sorting/mod	skip	rustc does not compile it on its own
+sorting/odd_even_sort	skip	rustc does not compile it on its own
+sorting/pancake_sort	pass	
+sorting/patience_sort	skip	rustc does not compile it on its own
+sorting/pigeonhole_sort	skip	rustc does not compile it on its own
+sorting/quick_sort	skip	rustc does not compile it on its own
+sorting/quick_sort_3_ways	skip	rustc does not compile it on its own
+sorting/radix_sort	skip	rustc does not compile it on its own
+sorting/selection_sort	skip	rustc does not compile it on its own
+sorting/shell_sort	skip	rustc does not compile it on its own
+sorting/sleep_sort	pass	
+sorting/sort_utils	skip	rustc does not compile it on its own
+sorting/stooge_sort	skip	rustc does not compile it on its own
+sorting/strand_sort	skip	rustc does not compile it on its own
+sorting/tim_sort	skip	rustc does not compile it on its own
+sorting/tournament_sort	skip	rustc does not compile it on its own
+sorting/tree_sort	pass	
+sorting/wave_sort	pass	
+sorting/wiggle_sort	skip	rustc does not compile it on its own
+string/aho_corasick	pass	
+string/anagram	pass	
+string/autocomplete_using_trie	pass	
+string/boyer_moore_search	pass	
+string/burrows_wheeler_transform	pass	
+string/duval_algorithm	pass	
+string/hamming_distance	pass	
+string/isogram	pass	
+string/isomorphism	pass	
+string/jaro_winkler_distance	pass	
+string/knuth_morris_pratt	pass	
+string/levenshtein_distance	pass	
+string/lipogram	pass	
+string/manacher	pass	
+string/mod	skip	rustc does not compile it on its own
+string/palindrome	pass	
+string/pangram	pass	
+string/rabin_karp	pass	
+string/reverse	pass	
+string/run_length_encoding	pass	
+string/shortest_palindrome	skip	rustc does not compile it on its own
+string/suffix_array	pass	
+string/suffix_array_manber_myers	pass	
+string/suffix_tree	pass	
+string/z_algorithm	pass	

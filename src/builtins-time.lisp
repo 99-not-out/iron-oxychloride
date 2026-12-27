@@ -1,9 +1,9 @@
 ;;;; builtins-time.lisp -- std::time, and thread::sleep: what the compiler knows
 ;;;;
-;;;; Duration and Instant are the opaque types :DURATION and :INSTANT, which
-;;;; are integers at run time: see rt-time.lisp. Their operators are not
-;;;; impls that a program could have written, so TIME-OPERATOR says what
-;;;; `+`, `-`, `*` and `/` make of them.
+;;;; Duration, Instant and SystemTime are the opaque types :DURATION, :INSTANT
+;;;; and :SYSTEM-TIME, which are integers at run time: see rt-time.lisp. Their
+;;;; operators are not impls that a program could have written, so
+;;;; TIME-OPERATOR says what `+`, `-`, `*` and `/` make of them.
 
 (in-package :clrust)
 
@@ -40,6 +40,9 @@ Instant's, or thread::sleep."
           ("Instant"
            (string-case last
              ("now" (call nil :instant 'instant-now))))
+          ("SystemTime"
+           (string-case last
+             ("now" (call nil :system-time 'system-time-now))))
           ("thread"
            (string-case last
              ("sleep" (call (list :duration) :unit 'thread-sleep)))))))))
@@ -51,11 +54,22 @@ Instant's, or thread::sleep."
     ("MAX" (values :duration +duration-max+))))
 
 (defun time-method (ty name)
-  "The methods of a Duration, and of an Instant."
-  (let ((d :duration) (i :instant))
+  "The methods of a Duration, of an Instant, and of a SystemTime and the
+error that it gives when asked how long it is since a later time."
+  (let ((d :duration) (i :instant) (s :system-time))
     (flet ((whole (ret form)             ; how many whole units, or how many past a second
              (make-bm :ref nil ret (lambda (x) (subst x 'nanos form)))))
-      (if (eq ty :duration)
+      (case ty
+        (:system-time
+         (string-case name
+           ("duration_since" (rt :ref (list s) (list :result d :system-time-error) 'system-time-since))
+           ("elapsed" (rt :ref nil (list :result d :system-time-error) 'system-time-elapsed))
+           ("checked_add" (rt :ref (list d) (list :option s) 'instant-checked-add))
+           ("checked_sub" (rt :ref (list d) (list :option s) 'instant-checked-sub))))
+        (:system-time-error
+         (string-case name
+           ("duration" (builtin :ref nil d (e) e)))) ; how far the wrong way round they were
+        (:duration
           (string-case name
             ("as_secs" (whole :u64 '(values (floor nanos 1000000000))))
             ("as_millis" (whole :u128 '(values (floor nanos 1000000))))
@@ -75,13 +89,14 @@ Instant's, or thread::sleep."
             ("saturating_sub" (rt :value (list d) d 'duration-saturating-sub))
             ("mul_f64" (rt :value (list :f64) d 'duration-mul-f64))
             ("div_f64" (rt :value (list :f64) d 'duration-div-f64))
-            ("abs_diff" (builtin :value (list d) d (a b) `(abs (- ,a ,b)))))
+            ("abs_diff" (builtin :value (list d) d (a b) `(abs (- ,a ,b))))))
+        (t
           (string-case name
             ("elapsed" (rt :ref nil d 'instant-elapsed))
             (("duration_since" "saturating_duration_since") (rt :ref (list i) d 'instant-since))
             ("checked_duration_since" (rt :ref (list i) (list :option d) 'instant-checked-since))
             ("checked_add" (rt :ref (list d) (list :option i) 'instant-checked-add))
-            ("checked_sub" (rt :ref (list d) (list :option i) 'instant-checked-sub)))))))
+            ("checked_sub" (rt :ref (list d) (list :option i) 'instant-checked-sub))))))))
 
 (defun time-operator (op l r)
   "What the operator OP makes of operands of the types L and R, if one is a
@@ -103,5 +118,11 @@ that is one thing only: `|extra| lap + extra` takes a Duration."
                (:add (and (is r :duration) (values :instant 'instant-add)))
                (:sub (cond ((eq r :duration) (values :instant 'instant-sub))
                            ((eq r :instant) (values :duration 'instant-since))))))
+            ;; (a SystemTime is not taken from another: `duration_since` says
+            ;; which of them was the later)
+            ((eq l :system-time)
+             (case op
+               (:add (and (is r :duration) (values :system-time 'instant-add)))
+               (:sub (and (is r :duration) (values :system-time 'instant-sub)))))
             ((and (eq op :mul) (eq r :duration) (is l :u32))
              (values :duration 'duration-times))))))

@@ -1,0 +1,32 @@
+1..=3 true [1, 2, 3]
+4 0
+Some(4) 5..=9
+Some(3) 4..=3
+None 7..=3
+Some(255) 0..=255 (exhausted)
+None 4..=255 (exhausted)
+None 0..=253 (exhausted)
+Some(7) 1..=6
+Some(1) 1..=0
+None 1..=-5
+Some(0) 0..=255 (exhausted)
+None 0..=251 (exhausted)
+Some(0) 0..=255 (exhausted)
+None 0..=255 (exhausted)
+Some(-128) -128..=127 (exhausted)
+false 3..=3 (exhausted)
+true 3..=3 (exhausted)
+None 3..=3 (exhausted)
+None 3..=3 (exhausted)
+None 1..=1 (exhausted)
+None 1..=1 (exhausted)
+true 5..=9
+false 4..=9
+Some(7) 1..=6
+Some(6) 1..=6
+false 4..4
+None 1..1
+Some(3) 5..9
+3..=3 (exhausted) false false true
+true false false
+exit: 0

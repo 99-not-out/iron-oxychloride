@@ -1,0 +1,16 @@
+Grid { cells: [11, 22] } Grid { cells: [9, 18] } Grid { cells: [3, 6] } Grid { cells: [-1, -2] }
+Grid { cells: [1, 2, 10, 20] } Grid { cells: [1, 2, 1000, 2000] }
+Grid { cells: [12, 24] } Grid { cells: [23, 46] } Grid { cells: [1, 2] } Grid { cells: [10, 20] }
+Load { hold: 'b', tons: 5.75 } Load { hold: 'b', tons: 5.75 } Load { hold: 'c', tons: 14 }
+ABC X D! E
+F! G
+Some(2) None
+Some(2) None
+Some(1) true Some(3)
+3 30 6 2
+3 12 4
+3 30 ABC
+6 12 11 7
+["P", "Q"] ABC
+Grid { cells: [1, 2] } [1, 2, 3]
+exit: 0

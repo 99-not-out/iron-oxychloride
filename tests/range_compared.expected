@@ -1,0 +1,19 @@
+false true
+true false
+true false
+true
+true true false false
+true true
+Less Greater
+Some(Equal) Some(Less)
+Equal Less
+4..=3 6..=5 false
+true
+2..=3 true
+false
+true true
+true true false
+true false
+true true
+true
+exit: 0

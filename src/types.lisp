@@ -190,9 +190,10 @@ Nothing follows it in the type of a closure as it is written, or of a
     (:stdin . "Stdin") (:stdout . "Stdout") (:stderr . "Stderr")
     (:stdin-lock . "StdinLock") (:stdout-lock . "StdoutLock") (:stderr-lock . "StderrLock")
     (:utf8-error . "Utf8Error") (:from-utf8-error . "FromUtf8Error")
-    (:try-from-int-error . "TryFromIntError")
+    (:try-from-int-error . "TryFromIntError") (:try-from-slice-error . "TryFromSliceError")
     (:borrow-error . "BorrowError") (:borrow-mut-error . "BorrowMutError")
     (:duration . "Duration") (:instant . "Instant")
+    (:system-time . "SystemTime") (:system-time-error . "SystemTimeError")
     (:thread . "Thread") (:thread-id . "ThreadId") (:thread-builder . "thread::Builder")
     (:thread-scope . "thread::Scope") (:panic-payload . "Box<dyn Any + Send>")
     (:condvar . "Condvar") (:wait-timeout-result . "WaitTimeoutResult") (:recv-error . "RecvError")
@@ -211,7 +212,8 @@ with `::` in it is one that only means the type after its module. See
 builtins-io.lisp for what can be done with each.")
 
 (defparameter *copy-opaque-types*
-  '(:strip-prefix-error :file-type :utf8-error :try-from-int-error :duration :instant :thread-id
+  '(:strip-prefix-error :file-type :utf8-error :try-from-int-error :try-from-slice-error
+    :duration :instant :system-time :thread-id
     :wait-timeout-result :recv-error :exit-status)
   "Those of *OPAQUE-TYPES* that are Copy, or might as well be: nothing changes one.")
 
@@ -223,6 +225,8 @@ Command shuts what it was given to hand on. See drops.lisp.")
 (defparameter *std-generics*
   '((buf-reader "BufReader" 1) (buf-writer "BufWriter" 1) (cursor "Cursor" 1)
     (hash-map "HashMap" 2) (hash-set "HashSet" 1) (map-entry "Entry" 2)
+    (vec-deque "VecDeque" 1) (linked-list "LinkedList" 1) (binary-heap "BinaryHeap" 1)
+    (btree-map "BTreeMap" 2) (btree-set "BTreeSet" 1)
     (rc "Rc" 1) (weak "Weak" 1) (ref-cell "RefCell" 1) (cell "Cell" 1)
     (cell-ref "Ref" 1) (cell-mut "RefMut" 1)
     (arc "Arc" 1) (sync-weak "Weak" 1 "sync")
@@ -238,7 +242,8 @@ Command shuts what it was given to hand on. See drops.lisp.")
 time and take type arguments: symbol, Rust name, how many; and the module
 whose type it is, where another module has one of the same name. `BufReader<File>`
 is (:std buf-reader :file). See builtins-io.lisp, builtins-hash.lisp,
-builtins-rc.lisp and builtins-threads.lisp for what can be done with each.")
+builtins-collections.lisp, builtins-rc.lisp and builtins-threads.lisp for
+what can be done with each.")
 
 (defun std-generic-named (name &optional module)
   "The entry of *STD-GENERICS* for the type called NAME. MODULE: the module
@@ -341,6 +346,17 @@ it was until then."
 
 (defvar *deferred* nil "Checks to run once the body's types are all known.")
 (defmacro defer (&body body) `(push (lambda () ,@body) *deferred*))
+
+(defvar *before-defaults* nil
+  "What to try once a body is checked, before a number that nothing gave a
+type to is given the usual one: each a function, that may know a better. See
+SETTLE-BEFORE-DEFAULTS, which calls them.")
+(defmacro before-defaults ((final) &body body)
+  "BODY is tried once the body being checked has been gone through, and again
+for as long as others like it find things out. It gives true when it has no
+more to do. When nothing more is to be found out, it is called a last time
+with FINAL true, and has to make do with what there is."
+  `(push (lambda (,final) (declare (ignorable ,final)) ,@body) *before-defaults*))
 
 (defvar *uses* :off
   "While a body is checked: the generic functions and impls used in it, each
@@ -538,7 +554,7 @@ out of a place has to duplicate it to keep Rust's value semantics."
           ((eq ty :char) 'character)
           ((member ty '(:str :string)) 'string)
           ((eq ty :duration) 'duration) ; (rt-time.lisp: both are integers of nanoseconds)
-          ((eq ty :instant) 'instant)
+          ((member ty '(:instant :system-time)) 'instant)
           ((atom ty) t)
           (t (case (car ty)
                (:ref (if (locative-ref-p ty) 'loc (cl-type (third ty))))
@@ -553,7 +569,11 @@ out of a place has to duplicate it to keep Rust's value semantics."
                          (second ty)))
                (:fn 'function)
                (:iter 'iter)
-               (:std (if (member (second ty) '(hash-map hash-set)) 'hash-table t))
+               (:std (case (second ty)
+                       ((hash-map hash-set) 'hash-table)
+                       ((vec-deque linked-list binary-heap) 'vector)
+                       ((btree-map btree-set) 'sorted-map)
+                       (t t)))
                (t t))))))
 
 ;;; ------------------------------------------------------------------

@@ -1,0 +1,50 @@
+{} 0 true
+true true false
+{-3, 0, 7, 12, 40, 99} 6 false
+true false Some(12) None
+Some(-3) Some(99)
+[99, 40, 12, 7, 0, -3]
+[7, 12, 40]
+Some(0) Some(99)
+Some(-3) Some(99)
+true false
+Some(99) None Some(7)
+Some(-3) Some(40) {0, 7}
+{0}
+{7}
+{} None
+None
+{1, 2, 3, 4, 5, 6} {1, 3, 5, 7, 9}
+[1, 2, 3, 4, 5, 6, 7, 9]
+[1, 3, 5]
+[2, 4, 6]
+[7, 9]
+[2, 4, 6, 7, 9]
+{1, 2, 3, 4, 5, 6, 7, 9} {1, 3, 5}
+{2, 4, 6} {2, 4, 6, 7, 9}
+true false true
+false true
+{0, 1, 2, 3, 4, 5} {6, 7, 9, 20}
+{0, 1, 2, 3, 4, 5, 6, 7, 9, 20} {} 57
+[0, 2, 4, 6, 8, 10, 12, 14, 18, 40, 0, 1, 2, 3, 4, 5, 6, 7, 9, 20]
+true false false
+false true false Less
+{"brown", "dog", "fox", "jumps", "lazy", "over", "quick", "the"} true
+{3, 4, 5}
+{'i', 'm', 'p', 's'}
+"spmi"
+3
+["Hull", "Bergen", "Leith"]
+Hull:40 Whitby:140 Bergen:300 Leith:300 
+None Less
+Watch { hands: {"bosun", "mate"} } false true
+Watch {
+    hands: {
+        "bosun",
+        "mate",
+    },
+}
+{{}, {1}, {1, 2}} 3
+{(1, 'z'), (2, 'a'), (2, 'x')} Some((2, 'x'))
+{} true
+exit: 0

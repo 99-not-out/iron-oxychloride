@@ -1,0 +1,73 @@
+# TheAlgorithms/Rust
+
+**TheAlgorithms/Rust: the tests of 305 of 310 files run identically (98%).**
+
+[TheAlgorithms/Rust](https://github.com/TheAlgorithms/Rust) at commit `976f1cd` is a collection of algorithms by many hands: each
+in a file of its own, with its unit tests in the same file. A file counts when rustc (1.100.1)
+compiles a copy of it on its own, in a directory with nothing else in it; it has tests; and
+they report the same thing each of 3 times. That leaves out the files that need another file
+of the repository or another crate. A file passes when `clrust test` reports the same of it:
+the same tests, each coming out as it did, the same words from each one that fails, and the
+same exit status. Where a panic was, and how long the tests took, are no part of a report.
+
+The 310 files have 2197 tests between them.
+
+`conformance/algorithms.py` measures all this and rewrites this page. `algorithms.tsv` has the
+verdict on each file, and `conformance/algorithms.py sorting/` runs part of the repository and
+shows what went wrong in each failure.
+
+## What stops the rest
+
+Each failing file is listed once: under the first thing clrust complains about in it, or
+under what became of its tests.
+
+| Files | Stopped by |
+|---:|---|
+| 2 | Something missing from the standard library: `NonNull`, `Wrapping` |
+| 1 | const generics are not supported yet: only type parameters are |
+| 1 | expected type, found `64` |
+| 1 | raw pointers are not supported; this is a garbage-collected Rust |
+
+## By directory
+
+| Directory | Identical | Files | |
+|---|---:|---:|---:|
+| backtracking | 10 | 10 | 100% |
+| big_integer | 1 | 1 | 100% |
+| bit_manipulation | 16 | 16 | 100% |
+| ciphers | 24 | 25 | 96% |
+| compression | 6 | 6 | 100% |
+| conversions | 24 | 24 | 100% |
+| data_structures | 15 | 17 | 88% |
+| dynamic_programming | 25 | 25 | 100% |
+| financial | 10 | 10 | 100% |
+| general | 8 | 8 | 100% |
+| geometry | 1 | 1 | 100% |
+| graph | 20 | 20 | 100% |
+| greedy | 4 | 4 | 100% |
+| hashing | 4 | 5 | 80% |
+| machine_learning | 17 | 17 | 100% |
+| math | 69 | 70 | 99% |
+| navigation | 3 | 3 | 100% |
+| number_theory | 3 | 3 | 100% |
+| searching | 14 | 14 | 100% |
+| signal_analysis | 1 | 1 | 100% |
+| sorting | 7 | 7 | 100% |
+| string | 23 | 23 | 100% |
+
+## History
+
+A line is added when the score changes. A `+` after the commit means the compiler had
+changes that were not yet committed.
+
+| Date | clrust | Identical | Files | | Note |
+|---|---|---:|---:|---:|---|
+| 2026-12-27 | `80a93cf` | 217 | 310 | 70% | First measurement |
+| 2026-12-27 | `80a93cf+` | 305 | 310 | 98% | The other collections, ranges that are values, what a block declares, impls for references, and the library's smaller corners |
+
+## Left out
+
+111 more files do not count:
+
+- 108: rustc does not compile it on its own
+- 3: has no tests

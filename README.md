@@ -24,7 +24,8 @@ compiles to
 This is a first version. It covers functions, closures, integers, floats,
 strings, structs, enums, traits, generics, modules, `macro_rules!`, `match`,
 `Vec`/`Option`/`Result`,
-`HashMap`/`HashSet`, `Rc`/`RefCell` and `Drop`, iterators, `println!`,
+`HashMap`/`HashSet` and the other collections, `Rc`/`RefCell` and `Drop`,
+iterators, `println!`,
 panics, files, paths, readers and writers, other programs run with `Command`,
 and threads with what they share: `Arc`, `Mutex`, channels, atomics, and
 what is made once (`OnceLock`, `LazyLock`) or once a thread
@@ -52,7 +53,8 @@ file or in one of its own. A `macro_rules!` macro
 and Lisp can ask what it wrote. A `#[test]` is
 [a function that is run when it is asked for](#a-test-is-a-function-run-when-it-is-asked-for),
 and reported as `cargo test` reports it. How fast the result runs, beside
-rustc's own, [is measured](#how-fast-it-is).
+rustc's own, [is measured](#how-fast-it-is); and so is
+[how much of other people's Rust it runs](#conformance).
 
 ## Quick start
 
@@ -153,7 +155,7 @@ REPL, in the package `RUST-USER`, on the right.
     an `extern "Lisp"` block and calls them, bignums included.
 
 11. **Ship a binary.** `bin/clrust build examples/demo.rs -o demo` writes a
-    standalone executable: about 47 MB, starting in under 20 ms. With
+    standalone executable: about 48 MB, starting in under 20 ms. With
     `--compress` it is 13 MB and starts in about 40 ms.
 
 ### Keys in a Rust buffer
@@ -287,12 +289,16 @@ returns one. (Rust's own, `macro_rules!`, are
 | `mod quarry`, and `pub fn haul` in it | the package `RUST-USER.QUARRY`, which exports `HAUL`: `(quarry:haul ...)`; see [below](#a-module-is-a-package) |
 | `#[test] fn holds_water` | function `HOLDS-WATER`, where tests are compiled, and one of what `(rust:run-tests)` runs; see [below](#a-test-is-a-function-run-when-it-is-asked-for) |
 | `fn tally<T>`, `struct Ring<T>` | one for each set of types in use: `TALLY<I32>`, `(make-ring<f64> ...)`; see [below](#generics-are-a-function-for-each-set-of-types) |
+| `fn half` that `fn port` declares in its body | function `HALF#PORT`: what a block declares is named after what it is declared in. A `const LIMIT` in the method `boil` of `Kettle` is `+LIMIT#KETTLE.BOIL+` |
 | integers, `bool`, `char`, `f64` | integers, `t`/`nil`, characters, double floats |
 | `String`, `&str` | strings |
 | `Vec<T>`, tuples, arrays, slices | vectors: `(total #(1 2 3))` |
 | `Option<T>` | `:none` or `(rust:some v)` |
 | `Result<T, E>` | `(rust:ok v)` or `(rust:err e)` |
 | `HashMap<K, V>`, `HashSet<T>` | hash tables: `gethash`, `maphash`, `(rust:make-hash-map)`, `(rust:make-hash-set)`; see [below](#a-hashmap-is-a-lisp-hash-table) |
+| `BTreeMap<K, V>`, `BTreeSet<T>` | a row kept in the order of its keys: `(rust:make-btree-map)`, `(rust:sorted-get key map)` and `setf` of it, `rust:sorted-remove`, `rust:sorted-count`, `(rust:do-sorted (key value map) ...)`. A set is one with no values: `(rust:make-btree-set)` |
+| `VecDeque<T>`, `LinkedList<T>`, `BinaryHeap<T>` | vectors, as a `Vec` is: a queue from its front, a heap with the greatest first. A list or a vector that Lisp hands back for one is made into one |
+| `Range<T>`, `RangeInclusive<T>`, `Reverse<T>` | structs of the library's, one for each `T` in use, as a generic struct of yours is, in the package `CLRUST-STD`: `(clrust-std::make-range<usize> :start 2 :end 9)`, `clrust-std::range<usize>-start`. A range prints as `#<2..9>` |
 | `Rc<T>` | a cell with the value and the count of its owners: `(rust:make-rc v)`, `rust:rc-value`, `rust:rc-strong-count`. Every clone is that same cell |
 | `RefCell<T>`, `Cell<T>` | a box: `(rust:make-ref-cell v)`, `rust:ref-cell-value`. A `RefCell` also knows who has borrowed it; see [below](#a-refcell-counts-its-borrows) |
 | `Ref<T>`, `RefMut<T>` | a guard: the borrow lasts until Rust drops it, or Lisp does with `(rust:drop-value guard)` |
@@ -303,7 +309,7 @@ returns one. (Rust's own, `macro_rules!`, are
 | closures, `impl Fn`, `Box<dyn Fn>` | functions; pass `#'1+` where Rust wants an `impl Fn(i32) -> i32` |
 | `&mut i32` | a locative: `(bump (rust:locative x))` |
 | `std::cmp::Ordering` | `:less`, `:equal`, `:greater` |
-| `Duration`, `Instant` | integers, counting nanoseconds: `(lingered 1500000000)` |
+| `Duration`, `Instant`, `SystemTime` | integers, counting nanoseconds: `(lingered 1500000000)`. A `SystemTime` counts them from `UNIX_EPOCH`, which is 0 |
 | `File`, `io::stdout()`, `impl Read`, `&mut dyn Write` | Lisp streams; see [below](#files-and-streams-are-lisp-streams) |
 | `&Path`, `PathBuf` | a path object, `#<Path "a/b.txt">`; a Lisp pathname or string is taken as one |
 | `Command`, `Child`, `ChildStdin`, `ChildStdout` | a program to start, one that was started, and the ends of its pipes, which are Lisp streams; see [below](#a-command-is-started-by-run-program) |
@@ -394,7 +400,8 @@ no applicable method for the generic function", when Rust calls the method.
 The standard library's traits that a program can implement are `Display`,
 `Debug`, `Clone`, `Default`, `PartialEq`, `PartialOrd`, `Ord`, the operators
 (`Add` to `Shr`, `Neg`, `Not`, `AddAssign` and the rest, `Index`,
-`IndexMut`), `From`, `Into`, `TryFrom`, `FromStr`, `Iterator` and `Error`.
+`IndexMut`), `From`, `Into`, `TryFrom`, `FromStr`, `Iterator`, `FromIterator`
+and `Error`.
 With `Error` come `Box<dyn Error>`, `?` converting an error through `From`,
 and `source()`. Printed with `~A`, a boxed error is its message.
 
@@ -1949,16 +1956,23 @@ rustc's time clrust's is:
 
 | | `rustc -O` | `clrust build --release` | | `rustc` | `clrust build` | |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `mandel`: floats in local variables | 0.298 | 0.317 | 1.1 | 0.634 | 0.319 | 0.5 |
-| `trees`: boxes made, walked and thrown away | 0.232 | 0.266 | 1.1 | 0.433 | 0.298 | 0.7 |
-| `mix`: 64-bit integers that wrap, shift and rotate | 0.151 | 0.474 | 3.1 | 0.596 | 0.496 | 0.8 |
-| `sieve`: a `Vec<bool>`, indexed | 0.040 | 0.218 | 5.5 | 0.202 | 0.232 | 1.2 |
-| `sorting`: `sort` and `binary_search` over a `Vec<u64>` | 0.091 | 0.537 | 5.9 | 1.343 | 0.536 | 0.4 |
-| `words`: strings counted in a `HashMap` | 0.137 | 0.828 | 6.0 | 0.833 | 0.883 | 1.1 |
-| `shapes`: calls through `dyn` | 0.121 | 0.805 | 6.7 | 0.255 | 0.824 | 3.2 |
-| `orbits`: floats in a `Vec` of structs | 0.184 | 2.656 | 14.4 | 2.558 | 2.701 | 1.1 |
-| `chains`: iterator adaptors and closures | 0.113 | 1.980 | 17.5 | 1.329 | 2.132 | 1.6 |
-| geometric mean | | | 4.8 | | | 1.0 |
+| `mandel`: floats in local variables | 0.298 | 0.317 | 1.1 | 0.615 | 0.318 | 0.5 |
+| `trees`: boxes made, walked and thrown away | 0.236 | 0.270 | 1.1 | 0.437 | 0.302 | 0.7 |
+| `mix`: 64-bit integers that wrap, shift and rotate | 0.151 | 0.475 | 3.1 | 0.599 | 0.500 | 0.8 |
+| `sieve`: a `Vec<bool>`, indexed | 0.040 | 0.221 | 5.6 | 0.204 | 0.235 | 1.2 |
+| `sorting`: `sort` and `binary_search` over a `Vec<u64>` | 0.092 | 0.535 | 5.8 | 1.365 | 0.537 | 0.4 |
+| `words`: strings counted in a `HashMap` | 0.140 | 0.874 | 6.3 | 0.842 | 0.918 | 1.1 |
+| `shapes`: calls through `dyn` | 0.121 | 0.808 | 6.7 | 0.256 | 0.837 | 3.3 |
+| `orbits`: floats in a `Vec` of structs | 0.188 | 2.713 | 14.4 | 2.624 | 2.723 | 1.0 |
+| `chains`: iterator adaptors and closures | 0.113 | 2.338 | 20.7 | 1.358 | 2.454 | 1.8 |
+| geometric mean | | | 4.9 | | | 1.0 |
+
+A time of clrust's is good to about a tenth, and not only because a machine
+has other things to do: the same compiled code runs that much faster or
+slower with where it comes to lie in the executable. `chains` was built
+eight times with nothing changed but how many functions that are never
+called stood at the end of the file, and its `clrust build --release` took
+from 2.18 to 2.36 seconds.
 
 So clrust's code runs about as fast as what rustc makes when it is not asked
 to optimize, and rustc's optimizer is some five times ahead: hardly at all
@@ -1988,7 +2002,7 @@ are cheap. Lisp's own checks stay in either way, so `(mean "fathom")` is a
 type error, and the Lisp goes on. Compiling without them was tried: two of
 the nine programs ran an eighth faster and the rest the same.
 
-An executable is a whole Lisp with the program in it: 47 megabytes, or 13
+An executable is a whole Lisp with the program in it: 48 megabytes, or 13
 with `--compress`. Running, it has 50 megabytes in use before the program has
 made anything of its own, and 110 by the time Lisp first collects what the
 program threw away, where rustc's has under two. Building one takes a fifth
@@ -2007,19 +2021,29 @@ Rust's guarantees stop at what this version implements:
   checked at each use, with two gaps: every struct and enum counts as `Debug`,
   `Clone` and `PartialEq` (see `#[derive]` below), and a bound written on a
   struct itself, `struct Wrapper<T: Display>`, is not checked.
-- **Generics stop short of** const generics (`const N: usize`), generic
-  associated types, an associated constant that depends on a type parameter,
+- **Generics stop short of** const generics (`const N: usize`, and so a
+  number in angle brackets where a method is called, `as_chunks::<64>()`),
+  generic associated types, an associated constant that depends on a type
+  parameter,
   and `dyn Trait<T>` for a trait with type parameters. Lifetime parameters
   are parsed and ignored, and so is `for<'a>` in a bound.
-- **Traits stop short, too.** A trait cannot be implemented for `&T`, for
-  a `dyn` type or for a closure. An `impl` for `Box<T>` is never the one
+- **Traits stop short, too.** A trait of yours can be implemented for `&T`,
+  and so can an operator of the library's: `impl Add for &Grid` is what
+  `&a + &b` calls, and `Grid + Grid` is then another impl's. No other trait of
+  the library's can be, and none can for `&mut T`, for a `dyn` type or for a
+  closure; nor can a method of an impl for a reference take `&mut self`. An
+  `impl` for `Box<T>` is never the one
   called: a `Box` is the value that it holds, and what `T` implements is what
   is found. A trait object is a `&dyn Trait`, a
   `Box<dyn Trait>` or an `impl Trait`: there is no `Rc<dyn Trait>`.
-  `Iterator` can be implemented by structs only. A trait's method is not a value: write `|s| s.volume()`, not
+  `Iterator` can be implemented by structs only, and `IntoIterator` not at
+  all: what `for` goes through is the library's, or an `Iterator` of yours.
+  A trait's method is not a value: write `|s| s.volume()`, not
   `Solid::volume`. (A method of a built-in type is one under the type's name,
-  `Result::is_ok` or `str::trim`, but not under a trait's:
-  `ToString::to_string`.) `f.debug_struct()` and the other `Formatter`
+  `Result::is_ok` or `str::trim`. Under a trait's it can be called,
+  `ToString::to_string(&n)` or `Iterator::sum(it)`, but not handed on:
+  write `|n| n.to_string()`, and `|x| x.into()` for `Into::into`.)
+  `f.debug_struct()` and the other `Formatter`
   builders are not there; `write!` is. The body of a method that a trait
   provides is checked as something generic is: for each type whose `impl`
   leaves the method as it is, and not at all in a trait that nothing
@@ -2027,6 +2051,16 @@ Rust's guarantees stop at what this version implements:
 - `#[derive]`: `PartialOrd`, `Ord`, `Default` and `Copy` do what they say.
   `{:?}`, `.clone()` and `==` work on every struct and enum, whether or not
   it derives `Debug`, `Clone` and `PartialEq`.
+- **A few things are taken that rustc refuses.** What `collect()` makes, if
+  nothing ever says, is a `Vec`: `let v = (1..3).collect();` compiles. A
+  number that nothing gave a type to is turned `into()` whatever is wanted of
+  it. `a.eq(b)` looks through any number of `&`s on `b`. A trait that asks
+  arithmetic of its implementors, `trait Element: Add<Output = Self>`, is met
+  by `bool`. `catch_unwind` takes any closure, whether or not it is
+  `UnwindSafe`: `AssertUnwindSafe(f)` is `f`. (What a panic was raised with
+  comes back as the `Box<dyn Any + Send>` that it is in Rust, but cannot be
+  downcast.) And a function can have the name of something that a `use`
+  brings in beside it: the name is then the function's.
 - **The borrow checker refuses only what it is sure of.**
   [Moves are checked](#a-value-that-was-moved-is-gone), and so is mutability
   (`let` versus `let mut`, `&` versus `&mut`), and so is
@@ -2106,22 +2140,38 @@ Rust's guarantees stop at what this version implements:
   the prompt's variables as they are when it is called. `rust:macroexpand`
   leaves the calls inside what it shows as they are, as Lisp's does, and the
   printer does not break a long line.
-- **No collections but `Vec`, `HashMap` and
-  `HashSet`**, no `async`, and of `unsafe` Rust no raw pointers, no unions
-  and no functions of C's. A `use` of the standard library's brings in the
+- **The other collections are simple inside.** A `VecDeque` and a
+  `LinkedList` are vectors, as a `Vec` is: what is put at the front, or taken
+  from it, moves everything behind it along by a place. A `BTreeMap` and a
+  `BTreeSet` are a row kept in order: a key is found by halving the row, and
+  one that goes in or comes out moves what is on the shorter side of it. So
+  the answers are Rust's, and the order of everything that can be seen, but
+  a queue of a million, or a map filled a key at a time in no order, costs
+  more here than there. A `BinaryHeap` is a heap in a vector, as Rust's is.
+  None of them asks that its keys have an `Ord`: a `BTreeMap<f64, u8>` and
+  a `BinaryHeap<f64>` are accepted here. `map[key]` takes the key with or
+  without its `&`, `BTreeMap::range` takes a range that is written out and
+  no other, and `BinaryHeap::peek_mut` is not there.
+- **No `async`**, and of `unsafe` Rust no raw pointers (so no `NonNull`), no
+  unions and no functions of C's. A `use` of the standard library's brings in the
   functions, constants and types that are known here, under other names if it
   says so (`use std::fmt::Result as Written;`); one that names something
   there that is not known is accepted and ignored, where rustc would say that
   it names nothing.
 - **[Modules](#a-module-is-a-package) stop at the crate, and at the function.**
   There is one crate: no `extern crate`, and a `use` of another crate's is an
-  unresolved import. An item that a function declares is kept in the module
-  around the function, and not in its block: the rest of the module can name
-  it, which rustc would refuse, and a program in which two such items have
-  one name, or one has the name of an item of the module, is refused here
-  unless the two are declared alike, where rustc tells them apart. A trait's
-  methods can be called wherever a value has them, without the `use` of the
-  trait that rustc asks for. `#[path]` is refused. The file of a module,
+  unresolved import. What a block declares, a function or a constant, a
+  struct or a trait, is known in that block alone, as in Rust; Lisp knows it
+  by its name and what it is declared in, `HALF#PORT`. A module is the one
+  thing that a function declares which is kept in the module around the
+  function: two functions that each declare a `mod` of one name are refused
+  here unless the two are declared alike, where rustc tells them apart. A
+  trait's methods can be called wherever a value has them, without the `use`
+  of the trait that rustc asks for; so two traits that are declared in two
+  blocks, and give one type a method of one name, are
+  `multiple applicable items` here. A function that is typed at the `rust>`
+  prompt can declare items in its body; a block that is typed there by
+  itself, or in a `let`, cannot. `#[path]` is refused. The file of a module,
   opened in Emacs, is compiled as a program of its own: `C-c C-c` on the
   `mod name;` line of the file that declares it compiles it as the module
   that it is, from what is on disk. A `pub use ... as` another name, and a
@@ -2139,20 +2189,35 @@ Rust's guarantees stop at what this version implements:
   to be. The report does not say where a panic was.
 - The standard library is a subset: the common methods of integers, floats,
   `char`, `str`/`String`, slices/`Vec`, `Option`, `Result`, `Ordering`,
-  iterators, `HashMap`, `HashSet`, `Rc`, `Weak`, `RefCell`, `Cell`,
-  `Duration` and `Instant`; `swap`, `replace`, `take`, `drop`, `size_of`,
+  iterators, `HashMap`, `HashSet`, `BTreeMap`, `BTreeSet`, `VecDeque`,
+  `LinkedList`, `BinaryHeap`, `Reverse`, `Range`, `RangeInclusive`, `Rc`,
+  `Weak`, `RefCell`, `Cell`, `PhantomData`, `Duration`, `Instant` and
+  `SystemTime`; `swap`, `replace`, `take`, `drop`, `size_of`,
   `size_of_val` and `align_of` from `std::mem`; `black_box` and `spin_loop`
-  from `std::hint`; `once`, `empty`, `repeat`,
-  `repeat_with`, `from_fn` and `successors` from `std::iter`; `std::fs`,
+  from `std::hint`; `once`, `empty`, `repeat`, `repeat_n`,
+  `repeat_with`, `from_fn`, `successors` and `zip` from `std::iter`;
+  `catch_unwind` and `AssertUnwindSafe` from `std::panic`; `std::fs`,
   `std::path` and the readers and writers of `std::io`; `args`, `var`,
   `set_var`, `remove_var`, `current_dir` and `temp_dir` from `std::env`;
   [the threads, locks, channels and atomics](#a-thread-is-a-lisp-thread) of
   `std::thread` and `std::sync`; and
   [`std::process`](#a-command-is-started-by-run-program). A missing one is a
-  compile error naming the method.
-- **A range is an iterator and no more.** `(1..=9).contains(&n)` works where
-  the range is written out. A range that is in a variable has no `contains`,
-  `start` or `end`, and `Range<i32>` is not a type that can be named.
+  compile error naming the method. `std::num::Wrapping` is not there: the
+  numbers have `wrapping_add` and its kin.
+- **A range is a value where it is kept, and only an iterator where it is
+  gone through.** `let beds = 2..6;` is a `Range`, as it is in Rust: a
+  struct with its `start` and `end`, that can be kept in a field or a `Vec`,
+  compared, shown with `{:?}`, asked `contains`, `len` and `is_empty`, given
+  as an index or to `drain`, and gone through, since it is an iterator
+  besides. So is `1..=4`, a `RangeInclusive`. A range that is written where
+  it is gone through (`for i in 0..n`, `(0..n).map(..)`, `zip(0..n)`, what a
+  function hands back as an `impl Iterator`) is never made into a struct:
+  it is counted through as it stands. What is left out: `a..`, `..b`, `..=b`
+  and `..` are written where an index or a method wants them, `row[2..]` or
+  `drain(..)`, and `a..` is an iterator, but they are not values with fields,
+  and `RangeFrom`, `RangeTo`, `RangeToInclusive` and `RangeFull` are not
+  types that can be named. And `len()` is there for a range of any integers,
+  where rustc has it for the smaller ones alone.
 - **Whether an iterator has a back, and knows its length, is found out as the
   program runs.** A range, the iterators of a `Vec`, `chars()`,
   `char_indices()`, `split()` and its kin, `lines()`, and what `map`,
@@ -2164,8 +2229,8 @@ Rust's guarantees stop at what this version implements:
   length (a `filter`), these are a panic when the program runs, where rustc
   refuses to compile it. And `text.split(' ').enumerate().rev()`, which rustc
   refuses because a `Split` does not know its length, runs here.
-- **Time and the environment stop short of** `SystemTime` and `UNIX_EPOCH`,
-  `env::vars` and `env::var_os`. The `OsString` in a `VarError::NotUnicode`
+- **The environment stops short of** `env::vars` and `env::var_os`. The
+  `OsString` in a `VarError::NotUnicode`
   is the text that the bytes decode to, with U+FFFD where they are not UTF-8:
   an `OsString` is text here.
 - `{:x?}`, `{:X?}` and `{:p}` are not there. Which characters `{:?}` shows by
@@ -2238,7 +2303,7 @@ Everything Lisp does to Rust values is unchecked: Lisp can put a string in a
 ## Tests
 
 ```sh
-tests/run.sh           # 270 checks
+tests/run.sh           # 338 checks
 tests/run.sh --rustc   # first regenerate the expected output with rustc
 tests/emacs.sh         # 63 checks through a real SLIME session, in batch
 ```
@@ -2297,9 +2362,11 @@ edges, and what `rust:*cfg*` and `rust:*args*` decide.
 inside a Lisp file, which is compiled to a fasl in one Lisp and loaded into
 another. `examples/crew.rs` is built into a standalone executable as well,
 which has to print what it prints when it is run from its source, threads
-and all. `conformance/test_run.py` checks the scorer below: how it tells that
-a program prints in no one order, and how it compares what such a program
-printed. It is run where there is a python3.
+and all. `conformance/test_run.py` checks the first scorer below: how it tells
+that a program prints in no one order, and how it compares what such a program
+printed. `conformance/test_algorithms.py` checks the second: which files it
+takes, and how it sets what two test runners said against each other. Both
+are run where there is a python3.
 
 ## Conformance
 
@@ -2336,12 +2403,41 @@ the book's 16 programs of inline assembly: rustc leaves that code out, and so
 does clrust. The line above is rewritten by the script. It needs rustc, git
 and python3, and fetches the book into `build/` on its first run.
 
+<!-- algorithms -->TheAlgorithms/Rust: the tests of 305 of 310 files run identically (98%)<!-- /algorithms -->.
+
+```sh
+conformance/algorithms.py            # run every file's tests, rewrite conformance/algorithms.md
+conformance/algorithms.py sorting/   # run part of it and show what went wrong
+conformance/test_algorithms.py       # check the scorer itself
+```
+
+Rust by Example is written to teach, a feature at a time.
+[TheAlgorithms/Rust](https://github.com/TheAlgorithms/Rust) is not: it is a
+collection of algorithms by many hands, each in a file of its own with its
+unit tests in the same file, and none of it was written with clrust in mind.
+A file counts when rustc compiles a copy of it on its own, with no crate but
+the standard library; it has tests; and they report the same thing three
+times running. That leaves out the files that need another file of the
+repository, or another crate. A file passes when `clrust test` reports the
+same of it: the same tests, each coming out as it did, the same words from
+each one that fails, and the same exit status. The 310 files that count have
+2197 tests between them.
+
+[conformance/algorithms.md](conformance/algorithms.md) has the score by
+directory, what stops each failing file, and the history of the score. It
+began at 217: `BTreeMap`, `VecDeque` and the other collections, ranges that
+are values, items that a block declares, and impls for references each came
+of reading what stopped a file. What stops the last five is under
+[What is missing](#what-is-missing): const generics, raw pointers and
+`Wrapping`. The script needs rustc, git and python3, and fetches the
+repository into `build/` on its first run.
+
 ## Layout
 
 ```
 bin/clrust, bin/clrust-emacs    entry points
 bench/                          nine programs to time, and run.py, which times them as rustc builds them and as clrust does
-conformance/                    the score against Rust by Example
+conformance/                    the scores: against Rust by Example, and against the tests of TheAlgorithms/Rust
 src/lexer, parser, parse-expr   Rust source to s-expressions
 src/macros, macroexpand         macro_rules!: matching a call, writing its tokens; and showing them as Rust
 src/cfg                         what #[cfg] asks: rust:*cfg*, from Lisp's *features*
@@ -2349,7 +2445,7 @@ src/types, typeck, check-*      type inference and checking
 src/modules                     what a path names from where it is written, who may name it, and the package of each module
 src/traits                      traits, impls, trait objects, conversions
 src/generics                    type parameters: a function, struct or impl for each set of types
-src/builtins, builtins-*        the standard library's methods; files and std::io; HashMap; Rc and RefCell; std::time; threads and std::sync; OnceLock and LazyLock; std::process
+src/builtins, builtins-*        the standard library's methods; files and std::io; HashMap; the other collections; ranges; Rc and RefCell; std::time; threads and std::sync; OnceLock and LazyLock; std::process
 src/moves                       a value used after it was moved: what rustc refuses as E0382 and its kin
 src/lifetimes                   what a signature says of lifetimes: what the value handed back can hold
 src/borrows                     what is lent, and until when: what rustc refuses as E0502, E0597 and their kin; and what a thread may be given
@@ -2385,7 +2481,9 @@ signatures of the parts of the standard library it supports, and the wording
 of panics and error messages. The tests and examples were written for this
 project. Rust by Example, which the conformance score is measured against, is
 not included: `conformance/run.py` downloads it into `build/`, where it stays
-under its own licence (also MIT or Apache 2.0).
+under its own licence (also MIT or Apache 2.0). Nor is TheAlgorithms/Rust,
+which `conformance/algorithms.py` downloads there in the same way, and which
+is under the MIT licence.
 
 clrust is an independent project, not affiliated with or endorsed by the Rust
 Project or the Rust Foundation. "Rust" appears here only to name the language

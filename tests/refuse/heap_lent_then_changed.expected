@@ -1,0 +1,9 @@
+E0502 11:5 cannot borrow `swell` as mutable because it is also borrowed as immutable
+E0502 15:5 cannot borrow `swell` as mutable because it is also borrowed as immutable
+E0382 20:20 borrow of moved value: `gust`
+E0502 23:5 cannot borrow `swell` as mutable because it is also borrowed as immutable
+E0502 29:18 cannot borrow `more` as mutable because it is also borrowed as immutable
+E0382 33:37 borrow of moved value: `swell`
+E0499 37:5 cannot borrow `lulls` as mutable more than once at a time
+E0502 42:5 cannot borrow `calms` as mutable because it is also borrowed as immutable
+E0382 45:5 borrow of moved value: `calms`

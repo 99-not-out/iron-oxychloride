@@ -1,0 +1,14 @@
+None Lamp { lit: false, oil: 0 } [] ""
+Lamp { lit: false, oil: 0 } RefCell { value: [] } true
+0 [Lamp { lit: true, oil: 3 }]
+Cell { value: false } [] (0, None) {}
+0
+Lamp { lit: false, oil: 0 }
+Lamp { lit: true, oil: 9 } 1
+[RefCell { value: 0 }, RefCell { value: 5 }]
+true 0 0 true
+[RefCell { value: Lamp { lit: false, oil: 7 } }] 1
+None None
+65535 1
+0 0 false
+exit: 0

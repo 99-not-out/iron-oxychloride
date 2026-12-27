@@ -40,6 +40,13 @@
    #:locative #:loc-value
    #:make-hash-map                      ; a HashMap: a hash table under Rust's `==`
    #:make-hash-set                      ; a HashSet: one that holds each element under itself
+   #:make-btree-map                     ; a BTreeMap: a row of keys in order, with their values
+   #:make-btree-set                     ; a BTreeSet: such a row, with no values
+   #:sorted-map-p                       ; is it either?
+   #:sorted-get                         ; GETHASH for those: (sorted-get key map), and SETF of it
+   #:sorted-remove                      ; REMHASH
+   #:sorted-count                       ; HASH-TABLE-COUNT
+   #:do-sorted                          ; (do-sorted (key value map) ...), in the order of the keys
    #:make-rc #:rc-value #:rc-strong-count ; an Rc: (make-rc value) has one owner, the caller
    #:make-ref-cell #:ref-cell-value     ; a RefCell or a Cell; a OnceLock, when something is in it
    #:lazy-value                         ; what a LazyLock holds, which is made if nothing looked before

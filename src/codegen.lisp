@@ -67,7 +67,17 @@ its context asked for."
 (defun convert-form (node form)
   "FORM computes NODE's own value. Where NODE stands, the checker may have
 asked for more: a trait object, an iterator, another type by way of Into."
-  (let ((coerce (info node :coerce)))
+  (let* ((coerce (info node :coerce))
+         (form (convert-form-as coerce node form))
+         (copied (info node :items-copied)))
+    ;; `row.extend(&other)`: references are given, and copies are what is wanted
+    (if copied
+        `(iter-cloned ,form ,@(clone-how copied))
+        form)))
+
+(defun convert-form-as (coerce node form)
+  "FORM, as the coercion COERCE that the checker noted of NODE makes it."
+  (progn
     (if (consp coerce)
         (ecase (first coerce)
           ;; (a trait object made from a reference has been lent what it holds)
@@ -77,6 +87,9 @@ asked for more: a trait object, an iterator, another type by way of Into."
           (:lent-fn (lent-fn-form (values (deref-all form (ty-of node))) (peel (ty-of node))))
           (:upcast form)
           (:iter (user-iter-form form (second coerce)))
+          ;; a `Range<T>` that is a value of its own: see builtins-ranges.lisp
+          (:range-iter (range-iter-form (values (deref-all form (ty-of node))) (second coerce)))
+          (:range-bounds (range-bounds-form (values (deref-all form (ty-of node))) (second coerce)))
           (:as-iter `(as-iter ,form))
           (:hash-iter (hash-iter-form form (second coerce)))
           (:deref (if (third coerce)
@@ -238,6 +251,7 @@ evaluated once into temporaries; returns (values bindings place)."
                          (reader (info e :index-impl))
                          (writer (info e :index-mut-impl)))
                     (cond ((info e :map-index) `(hash-map-index ,obj ,index))
+                          ((info e :deque-index) `(deque-ref ,obj ,index))
                           ((null reader) `(vref ,obj ,index))
                           ;; x[i] on a type of yours: `index` gives the element,
                           ;; `index_mut` a `&mut` to it

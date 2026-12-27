@@ -127,10 +127,20 @@ what a name means is known."
   "The name in the crate's tables of the item called NAME in MODULE."
   (format nil "~{~A::~}~A" (module-path module) name))
 
-(defun shown-name (key)
-  "A key as an error message or a `{:?}` shows it: the name alone."
+(defun key-name (key)
+  "The name that the key KEY ends with: what the item is called in its
+module, which is what Lisp calls it after. For an item that a block declares
+that is the name it was written with, a `#`, and what the block is in: see
+OWN-NAME."
   (let ((cut (and (stringp key) (search "::" key :from-end t))))
     (if cut (subseq key (+ cut 2)) key)))
+
+(defun shown-name (key)
+  "A key as an error message or a `{:?}` shows it: the name alone, as it was
+written."
+  (let* ((name (key-name key))
+         (mark (and (stringp name) (position #\# name))))
+    (if mark (subseq name 0 mark) name)))
 
 (defun folded-p (name)
   "Is NAME, the first name of a path, a key that FOLD-PATH put there?"
@@ -361,13 +371,14 @@ all of it has to name something, so the variant of an enum is gone on to."
          (first (first segs)))
     (cond ((string= first "crate") (setf base (root-module (module-crate home)) i 1))
           ((string= first "self") (when (> n 1) (setf base home i 1)))
-          ((string= first "super")
-           (setf base home)
-           (loop while (and (< i n) (string= (nth i segs) "super"))
-                 do (setf base (or (module-parent base)
-                                   (return-from walk-path
-                                     (values nil nil (list :too-many-supers i home) nil))))
-                    (incf i))))
+          ((string= first "super") (setf base home)))
+    ;; `super::super::x`, and `self::super::x`, which is `super::x`
+    (when (and base (not (string= first "crate")))
+      (loop while (and (< i n) (string= (nth i segs) "super"))
+            do (setf base (or (module-parent base)
+                              (return-from walk-path
+                                (values nil nil (list :too-many-supers i home) nil))))
+               (incf i)))
     (when (= i n)
       ;; `crate`, `self` or `super` and no more
       (return-from walk-path
@@ -774,6 +785,50 @@ are those of the blocks around it: a list of USE-DECLs, which is made once."
                     (block-frame stmts (here) (frames)))))
     (if frame (cons frame (frames)) *block-uses*)))
 
+(defun syntax-label (syn)
+  "A name for what SYN says, the syntax of a type or of a trait: one that
+tells it from what another says. Nothing reads it but Lisp: see OWN-NAME."
+  (let ((text (with-output-to-string (out)
+                (labels ((say (x)
+                           (cond ((null x))
+                                 ((stringp x) (write-string x out))
+                                 ((symbolp x) (format out "~(~A~)" x))
+                                 ((atom x) (princ x out))
+                                 ((eq (car x) :t-path) ; a::Pair<u8, T> is a:Pair<u8,T>
+                                  (format out "~{~A~^:~}" (second x))
+                                  (when (consp (third x))
+                                    (write-char #\< out)
+                                    (loop for (arg . more) on (third x)
+                                          do (say arg)
+                                             (when more (write-char #\, out)))
+                                    (write-char #\> out)))
+                                 ((eq (car x) :t-ref)
+                                  (write-string (if (second x) "&mut-" "&") out)
+                                  (say (third x)))
+                                 (t
+                                  (write-char #\[ out)
+                                  (loop for tail = x then (cdr tail)
+                                        while (consp tail)
+                                        do (say (car tail))
+                                           (when (cdr tail) (write-char #\, out))
+                                        finally (say tail))
+                                  (write-char #\] out)))))
+                  (say syn)))))
+    ;; (a key is cut at its last `::`: see KEY-NAME)
+    (loop for at = (search "::" text)
+          while at
+          do (setf text (concatenate 'string (subseq text 0 at) (subseq text (1+ at)))))
+    text))
+
+(defun own-name (name path)
+  "The name in its module of the item that a block declares as NAME, where
+PATH names what the block is in, from the outside in: the function, and for a
+method the impl or the trait before it. `LIMIT#Kettle.boil`, for the `LIMIT`
+of `impl Kettle { fn boil(..) { const LIMIT .. } }`. Nothing can write such a
+name, so it is no name of the module's; what a function declares is named the
+same whenever the function is compiled, and not as another function's is."
+  (format nil "~A#~{~A~^.~}" name path))
+
 (defun same-declaration-p (a b)
   "Are A and B, two items as they were read, the same but for where they
 were written? (An item says where its name is, after :AT.)"
@@ -793,18 +848,62 @@ is in (see PLACE-ITEM), with its key for a name. The second value is the
   (let ((flat '()) (nested '()) (uses '())
         ;; (module namespace name) => what was declared by that name, as it
         ;; was read, and whether that was inside a function
-        (declared (make-hash-table :test 'equal)))
+        (declared (make-hash-table :test 'equal))
+        ;; (module . name) => true of a name that a block's item was given
+        (given (make-hash-table :test 'equal)))
     ;; SOURCE is the text that an item is in, where that is the file of a
-    ;; module (see READ-MODULE-FILES): the item is given it, as its :SOURCE
-    (labels ((one-thing (item module inside)
-               ;; An item that a function declares is kept in the module around
-               ;; the function, and not in its block: so the name of one may not
-               ;; be the name of something else there, though Rust would tell
-               ;; the two apart. (Declared twice alike, it is one thing.)
+    ;; module (see READ-MODULE-FILES): the item is given it, as its :SOURCE.
+    ;; PATH names what an item is inside, for OWN-NAME.
+    (labels ((namespaces (item)
+               (case (car item)
+                 ((:fn :const :static) '(:value))
+                 (:struct (if (eq (getf (cdr item) :style) :named) '(:type) '(:type :value)))
+                 ((:enum :trait :type-alias) '(:type))))
+             (own-names (stmts module path)
+               ;; STMTS may be the statements of a block. An item among them
+               ;; is kept in the module around the block, as every item is
+               ;; kept in a module: under a name of its own there (see
+               ;; OWN-NAME), with a `use` in the block that brings it in by
+               ;; the name that it was written with. So that name means the
+               ;; item in the block, and outside the block whatever else it
+               ;; means there, as in Rust.
+               (let ((imports '()) (seen '()))
+                 (loop for tail on stmts
+                       while (consp tail)
+                       do (let ((stmt (car tail)))
+                            (when (and (consp stmt) (eq (car stmt) :item) (consp (cdr stmt))
+                                       (consp (second stmt)))
+                              (dolist (item (spliced-items (second stmt)))
+                                (let ((name (getf (cdr item) :name))
+                                      (spaces (namespaces item)))
+                                  (when (and name spaces)
+                                    (dolist (ns spaces)
+                                      (when (member (cons ns name) seen :test #'equal)
+                                        (rust-error item "the name `~A` is defined multiple times" name))
+                                      (push (cons ns name) seen))
+                                    (let* ((own (own-name name path))
+                                           ;; (another block of the function may declare one too)
+                                           (own (if (gethash (cons module own) given)
+                                                    (loop for n from 2
+                                                          for next = (format nil "~A#~D" own n)
+                                                          unless (gethash (cons module next) given)
+                                                            return next)
+                                                    own)))
+                                      (setf (gethash (cons module own) given) t
+                                            (getf (cdr item) :name) own)
+                                      (push (list (list "self" own) name nil) imports))))))))
+                 (when imports
+                   ;; (the `use` goes first, and the list is still the list that it was)
+                   (setf (cdr stmts) (cons (car stmts) (cdr stmts))
+                         (car stmts) (list :item (list :use :imports (nreverse imports) :pub nil))))))
+             (one-thing (item module inside)
+               ;; A module that a function declares is kept in the module
+               ;; around the function, by the name that it was written with:
+               ;; so what two such modules of one name declare may not have
+               ;; one name, though Rust would tell the two apart. (Declared
+               ;; twice alike, it is one thing.)
                (let ((name (getf (cdr item) :name))
-                     (ns (case (car item)
-                           ((:fn :const :static) :value)
-                           ((:struct :enum :trait :type-alias) :type))))
+                     (ns (first (namespaces item))))
                  (when (and name ns)
                    (let* ((key (list module ns name))
                           (before (gethash key declared)))
@@ -812,11 +911,23 @@ is in (see PLACE-ITEM), with its key for a name. The second value is the
                                 (or inside (cdr before))
                                 (not (same-declaration-p (car before) item)))
                        (rust-error item "`~A` is declared more than once in this module, counting ~
-                                         what its functions declare: here an item of a function is ~
-                                         kept in the module around it, where a name is one thing"
+                                         what the modules of its functions declare: here a module ~
+                                         that a function declares is kept in the module around the ~
+                                         function, where a name is one thing"
                                    name))
                      (setf (gethash key declared) (cons (copy-tree item) inside))))))
-             (add (item module frames inside source)
+             (inside-of (x path)
+               ;; PATH, and what X adds to it for what is inside X
+               (case (car x)
+                 (:fn (append path (list (shown-name (getf (cdr x) :name)))))
+                 (:trait (append path (list (shown-name (getf (cdr x) :name)))))
+                 (:impl (append path
+                                (list (format nil "~A~@[~~~A~]"
+                                              (syntax-label (getf (cdr x) :type))
+                                              (and (getf (cdr x) :trait)
+                                                   (syntax-label (getf (cdr x) :trait)))))))
+                 (t path)))
+             (add (item module frames inside source path)
                (cond ((eq (car item) :mod)
                       (cond ((not (getf (cdr item) :file)))
                             (inside
@@ -833,7 +944,7 @@ is in (see PLACE-ITEM), with its key for a name. The second value is the
                             (source (or (getf (cdr item) :source) source)))
                         (with-source (source)
                           (dolist (inner (getf (cdr item) :items))
-                            (add inner child nil inside source)))))
+                            (add inner child nil inside source nil)))))
                      ((and inside (eq (car item) :use))) ; of a block: see BLOCK-FRAME
                      (t
                       (one-thing item module inside)
@@ -841,30 +952,33 @@ is in (see PLACE-ITEM), with its key for a name. The second value is the
                       (when source (setf (getf (cdr item) :source) source))
                       (if inside (push item nested) (push item flat))
                       (when (member (car item) '(:fn :impl :trait))
-                        (walk item module frames source)))))
-             (walk (x module frames source)
+                        (walk item module frames source path)))))
+             (walk (x module frames source path)
                (when (consp x)
                  (cond ((eq (car x) :item)
                         ;; (a `thread_local!` there stands for the statics in it)
                         (dolist (item (spliced-items (second x)))
-                          (add item module frames t source)))
+                          (add item module frames t source path)))
                        (t
-                        ;; the statements of a block, among the parts of this:
-                        ;; their `use`s hold for all of it
-                        (loop for tail on x
-                              while (consp tail)
-                              do (when (statements-with-uses-p (car tail))
-                                   (let ((frame (block-frame (car tail) module frames)))
-                                     (when source
-                                       (dolist (use frame)
-                                         (setf (getf (cdr (use-decl-item use)) :source) source)))
-                                     (setf uses (append uses frame)
-                                           frames (cons frame frames)))))
-                        (loop for tail on x
-                              while (consp tail)
-                              do (walk (car tail) module frames source)))))))
+                        (let ((path (inside-of x path)))
+                          ;; the statements of a block, among the parts of this:
+                          ;; their `use`s hold for all of it
+                          (loop for tail on x
+                                while (consp tail)
+                                do (when (and (consp (car tail)) (consp (caar tail)))
+                                     (own-names (car tail) module path))
+                                   (when (statements-with-uses-p (car tail))
+                                     (let ((frame (block-frame (car tail) module frames)))
+                                       (when source
+                                         (dolist (use frame)
+                                           (setf (getf (cdr (use-decl-item use)) :source) source)))
+                                       (setf uses (append uses frame)
+                                             frames (cons frame frames)))))
+                          (loop for tail on x
+                                while (consp tail)
+                                do (walk (car tail) module frames source path))))))))
       (let ((root (root-module)))
-        (dolist (item items) (add item root nil nil nil))))
+        (dolist (item items) (add item root nil nil nil nil))))
     (values (append (nreverse flat) (nreverse nested)) uses)))
 
 ;;; ------------------------------------------------------------------
@@ -939,15 +1053,26 @@ compiled or left to the crate by what was compiled before?"
 was made from."
   (get (or (first (adt-instance-of adt)) (adt-sym adt)) 'rust-item))
 
+(defun library-struct-p (adt)
+  "Is ADT one of the library's structs that are written in Rust, or made from
+one? See *STD-TYPES-SOURCE*."
+  (let ((definition (gethash (adt-name adt) *builtin-types*)))
+    (and definition
+         (eq (adt-sym definition) (or (first (adt-instance-of adt)) (adt-sym adt))))))
+
 (defun field-private-p (adt name)
   "May the field NAME of the struct ADT not be named here?"
   (let ((item (adt-item adt)))
     (and item
          (eq (car item) :struct)
-         (eq (module-crate (item-module item)) *crate*)
          (let ((field (find name (getf (cdr item) :fields) :key #'first :test #'string=)))
            (and field
-                (not (visible-p (third field) (item-module item) (here))))))))
+                (if (library-struct-p adt)
+                    ;; what the library does not show of a struct of its own,
+                    ;; nobody else may name: the fields of a RangeInclusive
+                    (and (null (third field)) (not (eq *crate* *std-crate*)))
+                    (and (eq (module-crate (item-module item)) *crate*)
+                         (not (visible-p (third field) (item-module item) (here))))))))))
 
 (defun constructor-private-p (adt)
   "May the tuple struct ADT not be made, or taken apart, by its name here?

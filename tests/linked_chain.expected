@@ -1,0 +1,37 @@
+[] 0 true
+[10, 20, 30] 3 false
+Some(10) Some(30) true false
+[11, 20, 29]
+Some(11) Some(29) [20]
+Some(20) None None
+1 3 5 
+[10, 30, 50] [-2, -4, -6]
+[10, 30, 50, -2, -4, -6] [] true
+[10, 30, 50, -2] [-4, -6]
+[10, 30, 50, -2, -400, -600, 7, 8]
+[8, 7, -600]
+-897 Some(3)
+-897 [-400, -600]
+true false false
+false true false
+[] 0 true
+Train { cars: [] }
+Train { cars: ["engine", "coal", "passengers"] } Some("passengers")
+Train {
+    cars: [
+        "engine",
+        "coal",
+        "passengers",
+    ],
+}
+false true
+Some("passengers (full)")
+[[1, 2], []] 2
+lamps
+  lamp 1 out
+  took 1
+  split: 1 and 1
+  lamp 2 out
+  end
+  lamp 3 out
+exit: 0

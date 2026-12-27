@@ -1,0 +1,46 @@
+extend
+    badge 4 handed in
+    locker d emptied
+  {Badge(4): Locker("D")}
+retain
+    badge 4 handed in
+    locker D emptied
+  {Badge(5): Locker("e")}
+    badge 5 handed in
+    locker e emptied
+  0
+collect
+    badge 7 handed in
+    locker first emptied
+    badge 7 handed in
+    locker second emptied
+  {Badge(7): Locker("third")}
+    badge 7 handed in
+    locker third emptied
+from
+    badge 8 handed in
+    locker first emptied
+  {Badge(8): Locker("second")}
+    badge 8 handed in
+    locker second emptied
+from_iter
+    badge 9 handed in
+    locker first emptied
+  {Badge(9): Locker("second")}
+    badge 9 handed in
+    locker second emptied
+set collect
+    badge 1 handed in
+  {Badge(1)}
+    badge 1 handed in
+set from
+    badge 2 handed in
+    badge 2 handed in
+  {Badge(2)}
+    badge 2 handed in
+set from_iter
+    badge 3 handed in
+  {Badge(3)}
+end
+    badge 3 handed in
+exit: 0

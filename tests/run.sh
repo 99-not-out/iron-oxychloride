@@ -41,7 +41,9 @@
 # 8. conformance/test_run.py checks the scorer of conformance/run.py: how it tells
 #    that a program prints in no one order, and how it compares what such a
 #    program printed. It needs python3, as the scorer does, and is left out
-#    where there is none.
+#    where there is none. conformance/test_algorithms.py does the same for the
+#    scorer of conformance/algorithms.py: what it takes for a file's tests,
+#    and how it reads what a test run reported.
 #
 # Nothing is waited for without end. A program has two minutes, and each of the
 # other checks ten; what is not over by then is stopped, with all that it
@@ -411,6 +413,12 @@ if [ -z "$only" ]; then
       pass=$((pass + 1))
     else
       echo "FAIL scorer"; head -40 "$tmp/scorer.out"; fail=$((fail + 1))
+    fi
+    if python3 "$here/conformance/test_algorithms.py" > "$tmp/algorithms.out" 2>&1; then
+      echo "ok   scorer of tests ($(sed -n 's/^Ran \([0-9]*\) tests.*/\1/p' "$tmp/algorithms.out") checks)"
+      pass=$((pass + 1))
+    else
+      echo "FAIL scorer of tests"; head -40 "$tmp/algorithms.out"; fail=$((fail + 1))
     fi
   else
     echo "skip scorer (there is no python3)"

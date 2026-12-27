@@ -1783,7 +1783,7 @@ they take `&mut self`: the iterator is still there afterwards.")
        (flow-borrowed (second args) node)
        (when (info node :message) (flow (info node :message))))
       ("vec" (mapc #'flow args))
-      ("dbg" (flow (first args)))
+      ("dbg" (flow (or (info node :expansion) (first args))))
       ("lisp" nil)
       (t (flow (info node :expansion))))))
 

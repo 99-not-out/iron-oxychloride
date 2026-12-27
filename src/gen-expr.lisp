@@ -59,7 +59,10 @@ harmless, converted) to be a value of the Rust type TY."
           ((eq ty :never) form)
           ((eq ty :bool) `(and ,form t))
           ((eq ty :string) `(to-string (lisp-value ,form 'string "String")))
-          ((eq (type-head ty) :vec) `(vec-from (lisp-value ,form 'sequence ,(type-string ty))))
+          ((or (eq (type-head ty) :vec) (queue-type-p ty)) ; a list will do, or any vector
+           `(vec-from (lisp-value ,form 'sequence ,(type-string ty))))
+          ((heap-type-p ty)             ; and is made a heap of, whatever order it came in
+           `(heap-from (vec-from (lisp-value ,form 'sequence ,(type-string ty)))))
           ((float-type-p ty)
            `(lisp-value (let ((v ,form)) (if (realp v) (float v ,(float-zero ty)) v))
                         ',(cl-type ty) ,(type-string ty)))
@@ -180,13 +183,17 @@ iterator, which goes on calling the closure, or BM keeps what it is given, as
 (defgen (:field base name) (place-form node))
 
 (defgen (:index base index)
-  (if (info node :slice)
-      (destructuring-bind (lo hi inclusive) (cdr index)
-        (let ((object (deref-all (gen base) (ty-of base)))
-              (lo (and lo (gen lo)))
-              (hi (and hi (if inclusive `(1+ ,(gen hi)) (gen hi)))))
-          `(,(if (eq (info node :slice) :str) 'str-slice 'slice) ,object ,lo ,hi)))
-      (place-form node)))
+  (cond ((info node :sliced-by)         ; by a `Range<usize>` that is a value of its own
+         (sliced-by-range-form (deref-all (gen base) (ty-of base))
+                               (deref-all (gen index) (ty-of index))
+                               (info node :sliced-by)
+                               (eq (info node :slice) :str)))
+        ((info node :slice)
+         (destructuring-bind (lo hi inclusive) (cdr index)
+           `(,(if (eq (info node :slice) :str) 'str-slice 'slice)
+             ,(deref-all (gen base) (ty-of base))
+             ,(and lo (gen lo)) ,(and hi (gen hi)) ,@(when inclusive '(t)))))
+        (t (place-form node))))
 
 (defgen (:ref mut operand)
   (if (and mut (locative-ref-p (ty-of node)))
@@ -275,12 +282,22 @@ as rustc has it: in an i32, 1 << 33 is 1 << 1."
 looked through, and copied where Rust would copy."
   (gen-receiver node :value nil))
 
+(defun operator-operands (method &rest nodes)
+  "The values of NODES, the operands of an operator that METHOD answers for:
+each is handed over by value, unless what the method takes there is a
+reference, as in `impl Add<&Grid> for &Grid`."
+  (loop for node in nodes
+        for takes in (fsig-all-params method)
+        collect (if (ref-type-p (prune takes))
+                    (gen-receiver node :ref nil)
+                    (owned-operand node))))
+
 (defgen (:binary op lhs rhs)
   (let ((method (info node :op-method))
         (comparison (info node :cmp-method)))
     (cond
       (method                           ; your `impl Add<R> for L`
-       (call-form method (owned-operand lhs) (owned-operand rhs)))
+       (apply #'call-form method (operator-operands method lhs rhs)))
       (comparison                       ; your `impl PartialEq`, `impl PartialOrd`
        (let ((call (call-form comparison (operand lhs) (operand rhs))))
          (ecase op
@@ -298,26 +315,32 @@ looked through, and copied where Rust would copy."
               (:library `(,(info node :library-op) ,(operand lhs) ,(operand rhs)))
               (:concat `(str-concat ,(gen lhs) ,(operand rhs)))
               ((nil) (arith-form op (ty-of node) (operand lhs) (operand rhs)))
-              ;; two HashSets: a new one, of clones
-              (t `(iter-collect-set
+              ;; two HashSets, or two BTreeSets: a new one, of clones
+              (t `(,(collector-of (ty-of node))
                    (iter-cloned (,(info node :op) ,(operand lhs) ,(operand rhs))
                                 ,@(clone-how (third (prune (ty-of node))))))))))))))
 
+(defun negate-form (ty x)
+  "`-x`, where the form X computes a number of the type TY."
+  (let ((ty (prune ty)))
+    (cond ((float-type-p ty) (if (realp x) (- x) `(- ,x)))
+          ((integerp x) (- x))
+          (*overflow-checks* `(,(int-op ty "-NEG") ,x))
+          (t (wrap-form ty `(- ,x))))))
+
+(defun not-form (ty x)
+  "`!x`, where the form X computes a bool or an integer of the type TY."
+  (let ((ty (prune ty)))
+    (cond ((eq ty :bool) `(not ,x))
+          ((int-signed-p ty) `(lognot ,x))
+          (t `(ldb (byte ,(int-bits ty) 0) (lognot ,x))))))
+
 (defgen (:unary op operand)
   (if (info node :op-method)            ; your `impl Neg`, `impl Not`
-      (call-form (info node :op-method) (owned-operand operand))
+      (apply #'call-form (info node :op-method) (operator-operands (info node :op-method) operand))
       (ecase op
-        (:neg
-         (let ((ty (prune (ty-of node))) (x (operand operand)))
-           (cond ((float-type-p ty) (if (realp x) (- x) `(- ,x)))
-                 ((integerp x) (- x))
-                 (*overflow-checks* `(,(int-op ty "-NEG") ,x))
-                 (t (wrap-form ty `(- ,x))))))
-        (:not
-         (let ((ty (prune (ty-of node))) (x (operand operand)))
-           (cond ((eq ty :bool) `(not ,x))
-                 ((int-signed-p ty) `(lognot ,x))
-                 (t `(ldb (byte ,(int-bits ty) 0) (lognot ,x))))))
+        (:neg (negate-form (ty-of node) (operand operand)))
+        (:not (not-form (ty-of node) (operand operand)))
         (:deref (place-form node)))))
 
 (defun value-first (value assign)
@@ -365,7 +388,10 @@ TYPE, with VALUE. What it held is dropped first, if it has to be."
 (defgen (:op-assign op lhs rhs)
   (let ((method (info node :op-method)))
     (cond (method                       ; your `impl AddAssign`
-           (call-form method (gen-receiver lhs :mut (fsig-self-type method)) (owned-operand rhs)))
+           (call-form method (gen-receiver lhs :mut (fsig-self-type method))
+                      (if (ref-type-p (prune (first (fsig-params method))))
+                          (gen-receiver rhs :ref nil)
+                          (owned-operand rhs))))
           ((or (eq (info node :op) :concat) (info node :library-op))
            ;; `+=` that the library gives a meaning to: the place, then what is added
            (multiple-value-bind (bindings place) (gen-place lhs t)
@@ -383,27 +409,29 @@ TYPE, with VALUE. What it held is dropped first, if it has to be."
                                 ,(arith-form op (ty-of lhs) place by))))))))))
 
 (defgen (:cast operand syn)
-  (let ((from (prune (ty-of operand))) (to (prune (ty-of node))) (x (gen operand)))
-    (flet ((fit (form lo hi)
-             ;; FORM is an integer in [lo, hi]: wrap it into TO unless it always fits
-             (if (and (<= (int-min to) lo) (<= hi (int-max to))) form (wrap-form to form))))
-      (cond ((equal (resolve from) (resolve to)) x)
-            ((and (int-type-p from) (int-type-p to)) (fit x (int-min from) (int-max from)))
-            ((and (int-type-p from) (float-type-p to)) `(float ,x ,(float-zero to)))
-            ((and (float-type-p from) (int-type-p to))
-             (setf *uses-floats* t)
-             `(float-to-int ,x ,(int-bits to) ,(int-signed-p to)))
-            ((float-type-p from)
-             (setf *uses-floats* t)
-             `(coerce ,x ',(cl-type to)))
-            ((eq from :char) (fit `(char-code ,x) 0 #x10FFFF))
-            ((eq from :bool) `(if ,x 1 0))
-            ((eq to :char) `(code-char ,x))
-            (t (let ((variants (adt-variants (adt-of from))))
-                 (fit `(ecase ,x ,@(mapcar (lambda (v) (list (variant-keyword v) (variant-disc v)))
-                                            variants))
-                      (reduce #'min variants :key #'variant-disc)
-                      (reduce #'max variants :key #'variant-disc))))))))
+  (if (eq (info node :cast-how) :coercion)
+      (gen-value operand)               ; the value itself, passed on as what it was coerced to
+      (let ((from (prune (ty-of operand))) (to (prune (ty-of node))) (x (gen operand)))
+        (flet ((fit (form lo hi)
+                 ;; FORM is an integer in [lo, hi]: wrap it into TO unless it always fits
+                 (if (and (<= (int-min to) lo) (<= hi (int-max to))) form (wrap-form to form))))
+          (cond ((equal (resolve from) (resolve to)) x)
+                ((and (int-type-p from) (int-type-p to)) (fit x (int-min from) (int-max from)))
+                ((and (int-type-p from) (float-type-p to)) `(float ,x ,(float-zero to)))
+                ((and (float-type-p from) (int-type-p to))
+                 (setf *uses-floats* t)
+                 `(float-to-int ,x ,(int-bits to) ,(int-signed-p to)))
+                ((float-type-p from)
+                 (setf *uses-floats* t)
+                 `(coerce ,x ',(cl-type to)))
+                ((eq from :char) (fit `(char-code ,x) 0 #x10FFFF))
+                ((eq from :bool) `(if ,x 1 0))
+                ((eq to :char) `(code-char ,x))
+                (t (let ((variants (adt-variants (adt-of from))))
+                     (fit `(ecase ,x ,@(mapcar (lambda (v) (list (variant-keyword v) (variant-disc v)))
+                                                variants))
+                          (reduce #'min variants :key #'variant-disc)
+                          (reduce #'max variants :key #'variant-disc)))))))))
 
 (defgen (:try operand)
   (let ((r (gensym "R")))
@@ -438,13 +466,19 @@ x, and it is dropped."
                 ,@(cond (clone `(',drop ,@clone))
                         (drop `(',drop))))))
 
-(defgen (:array-repeat element count) (repeated-form 'array-repeat element (const-usize count)))
+(defgen (:array-repeat element count) (repeated-form 'array-repeat element (info node :length)))
 (defgen (:vec-repeat element count) (repeated-form 'vec-repeat element (gen count)))
 
 (defgen (:range lo hi inclusive)
-  (cond ((info node :bounds)            ; indices for drain(): (start . end)
-         `(cons ,(and lo (gen lo))
-                ,(cond ((null hi) nil) (inclusive `(1+ ,(gen hi))) (t (gen hi)))))
+  (cond ((info node :adt)               ; a `Range<T>` of its own: see builtins-ranges.lisp
+         `(,(adt-ctor (info node :adt)) ,(gen-value lo) ,(gen-value hi) ,@(when inclusive '(nil))))
+        ((eq (info node :bounds) :keys) ; keys for BTreeMap::range: see SORTED-BOUNDS
+         `(list ,(and lo t) ,(and lo (gen-value lo)) ,(and hi t) ,(and hi (gen-value hi))
+                ,(and inclusive t)))
+        ((info node :bounds)            ; indices for drain(): see SLICE-RANGE
+         (if inclusive
+             `(list ,(and lo (gen lo)) ,(gen hi))
+             `(cons ,(and lo (gen lo)) ,(and hi (gen hi)))))
         ((eq (prune (second (prune (ty-of node)))) :char)
          `(char-range-iter ,(gen lo) ,(and hi (gen hi)) ,inclusive))
         ((null hi) `(range-from-iter ,(gen lo)))

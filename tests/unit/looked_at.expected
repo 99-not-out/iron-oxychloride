@@ -1,0 +1,56 @@
+$ test 
+
+running 5 tests
+test tests::none_says_where ... FAILED
+test tests::one_is_said_with_all_its_parts ... FAILED
+test tests::several_are_said_one_to_a_line ... FAILED
+test tests::several_come_back_as_a_tuple ... ok
+test tests::what_comes_back_is_what_went_in ... ok
+
+failures:
+
+---- tests::none_says_where stdout ----
+[looked_at.rs:46:9]
+[looked_at.rs:47:27]
+
+thread 'tests::none_says_where' panicked:
+assertion `left == right` failed
+  left: "()"
+ right: "[]"
+
+---- tests::one_is_said_with_all_its_parts stdout ----
+[looked_at.rs:39:19] stacked(5) = Crate {
+    of: "apples",
+    count: 5,
+}
+[looked_at.rs:40:20] (top.count, Some(&top.of)) = (
+    5,
+    Some(
+        "apples",
+    ),
+)
+
+thread 'tests::one_is_said_with_all_its_parts' panicked:
+assertion `left == right` failed
+  left: 5
+ right: 6
+
+---- tests::several_are_said_one_to_a_line stdout ----
+[looked_at.rs:32:9] &crates[0].count = 2
+[looked_at.rs:32:9] &heavy = 40
+[looked_at.rs:33:9] crates.len() = 2
+[looked_at.rs:33:9] heavy * 2 = 80
+[looked_at.rs:33:9] crates[1].of.as_str() = "apples"
+
+thread 'tests::several_are_said_one_to_a_line' panicked:
+there are 2 crates
+
+
+failures:
+    tests::none_says_where
+    tests::one_is_said_with_all_its_parts
+    tests::several_are_said_one_to_a_line
+
+test result: FAILED. 2 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in no time
+
+exit: 101

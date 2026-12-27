@@ -1,0 +1,37 @@
+true false true
+false true
+true true
+[6, 12, 18, 24]
+true true
+an odd number of changes
+8 8 252
+-2 2 -4
+2147483646 0
+-9223372036854775807 9223372036854775808
+0 3
+0 0
+68
+8 0 1
+8 -2147483648
+64 0 -128
+0 1 8 64
+5 128 9
+2147483648
+[26, 43, 60, 77] [77, 60, 43, 26]
+[255, 254] [7]
+[8, 7, 6, 5, 4, 3, 2, 1]
+0x1a2b3c4d 0x4d3c2b1a
+-2 -128
+72623859790382856
+513
+-3
+[202, 254, 240, 13] true
+Some("ring") None
+Some(7) None
+None 0
+Some(2) 2
+[9, 36, 81]
+the treble falls silent
+true false
+the tenor falls silent
+exit: 0

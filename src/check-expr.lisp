@@ -44,23 +44,81 @@ NIL for any other type."
                (:vec "Vec")
                (:option "Option")
                (:result "Result")
-               (:box "Box"))))))
+               (:box "Box")
+               ;; HashMap, Rc; and `rc::Weak`, which is not the Weak of `sync`
+               (:std (destructuring-bind (&optional name arity module)
+                         (cdr (assoc (second ty) *std-generics*))
+                       (declare (ignore arity))
+                       (cond ((null name) nil)
+                             (module (format nil "~A::~A" module name))
+                             ((eq (second ty) 'weak) "rc::Weak")
+                             (t name)))))))))
 
 (defun builtin-path (segs owner-type)
-  "SEGS is a path such as `T::from`, where the type parameter T (or Self)
-stands for OWNER-TYPE. If that is a built-in type, the path as it would be
-written for it, `u64::from`: what the built-in functions are found by."
+  "SEGS is a path such as `T::from`, where the type parameter T (or Self, or
+an alias: `type Word = u64`) stands for OWNER-TYPE. If that is a built-in
+type, the path as it would be written for it, `u64::from`: what the built-in
+functions are found by."
   (let* ((n (length segs))
          (owner-name (and (> n 1) (nth (- n 2) segs)))
          (known (and owner-name owner-type
                      (or (string= owner-name "Self")
-                         (assoc owner-name *type-env* :test #'string=))
+                         (assoc owner-name *type-env* :test #'string=)
+                         (alias-at owner-name))
                      (builtin-type-name owner-type))))
     (if known
         (append (butlast segs 2)
                 (let ((cut (search "::" known))) ; io::Error is two names
                   (if cut (list (subseq known 0 cut) (subseq known (+ cut 2))) (list known)))
                 (last segs))
+        segs)))
+
+(defun library-generic-named (name)
+  "The type of the standard library that is written NAME<..>, with nothing
+said yet of what it holds: Vec, Option, Rc. NIL if NAME names none of them."
+  (cond ((string= name "Vec") (list :vec (fresh)))
+        ((string= name "Option") (list :option (fresh)))
+        ((string= name "Box") (list :box (fresh)))
+        (t (let ((entry (find-if (lambda (entry)
+                                   (and (string= (second entry) name) (null (fourth entry))))
+                                 *std-generics*)))
+             (and entry
+                  (list* :std (first entry) (loop repeat (third entry) collect (fresh))))))))
+
+(defun lacking-default (ty)
+  "The type that TY has no Default for the want of: what the Rc of a RefCell
+of it holds."
+  (let ((ty (prune ty)))
+    (cond ((eq (type-head ty) :box) (lacking-default (second ty)))
+          ((and (eq (type-head ty) :std)
+                (member (second ty) '(rc arc ref-cell cell mutex rw-lock)))
+           (lacking-default (third ty)))
+          (t ty))))
+
+(defun check-library-default (node ty)
+  "`Vec::default()`, `<Rc<Cell<u8>>>::default()`: the Default of TY, a type
+of the library, which has one where what it holds has one. What that is may
+only be known later, so that is when it is looked into."
+  (defer (unless (has-default-p ty)
+           (let ((lacking (lacking-default ty)))
+             (if (tv-p (prune lacking))
+                 (rust-error node "type annotations needed for `~A`" (type-string ty))
+                 (rust-error node "the trait bound `~A: Default` is not satisfied"
+                             (type-string lacking))))))
+  (setf (info node :call) :builtin
+        (info node :bm) (make-bm nil nil ty (lambda () (default-form ty))))
+  ty)
+
+(defun path-for-builtins (segs)
+  "SEGS, the path of a constant, as it would be written for the built-in type
+that its owner stands for, where that is `Self` or an alias: `Word::MAX` is
+`u64::MAX` after `type Word = u64`."
+  (let* ((n (length segs))
+         (owner-name (and (> n 1) (nth (- n 2) segs))))
+    (if (and owner-name
+             (or (and (string= owner-name "Self") *self-type*)
+                 (alias-at owner-name)))
+        (builtin-path segs (type-named owner-name))
         segs)))
 
 (defun path-owner-type (segs type-targs)
@@ -167,7 +225,7 @@ type arguments of a generic struct or enum are otherwise left to inference."
                                                (shown-name name)))
                                   (t (unresolved-name node segs :value)))))))))))
         (t
-         (multiple-value-bind (const-type const-value) (builtin-const segs)
+         (multiple-value-bind (const-type const-value) (builtin-const (path-for-builtins segs))
            (if const-type
                (progn (found :literal :value const-value) const-type)
                (multiple-value-bind (adt variant adt-type) (resolve-adt-path segs node)
@@ -244,19 +302,52 @@ with items of the type ITEM."
                   (must-unify arg item (list :ref nil (second inner)))
                   (rust-error arg "`~A` is not an iterator" (type-string ty)))))
       (t (let ((impl (iterator-impl ty)))  ; a type of yours with `impl Iterator`
-           (unless impl (rust-error arg "`~A` is not an iterator" (type-string ty)))
-           (must-unify arg item (iterator-item-type impl))
-           (setf (info arg :coerce) (list :iter impl)))))))
+           (multiple-value-bind (kind held) (and (not impl) (range-kind ty))
+             (cond (impl
+                    (must-unify arg item (iterator-item-type impl))
+                    (setf (info arg :coerce) (list :iter impl)))
+                   ((and kind (stepped-type-p held)) ; a `Range<T>` that is a value of its own
+                    (must-unify arg item held)
+                    (note-range-struct ty)
+                    (setf (info arg :coerce) (list :range-iter ty)))
+                   (t (rust-error arg "`~A` is not an iterator" (type-string ty))))))))))
+
+(defun fit-iterable-or-refs (arg ty item)
+  "ARG, of type TY, stands where a Vec is given what to put in it: anything
+`for` could loop over, whose items are of the type ITEM, or are references to
+it where a copy of each will do. (`impl Extend<&T> for Vec<T>`, for a T that
+is Copy.)"
+  (let ((given (fresh)))
+    (fit-iterable arg ty given)
+    (let ((given (prune given)) (wanted (prune item)))
+      (cond ((and (ref-type-p given) (not (second given))
+                  (not (tv-p wanted)) (not (ref-type-p wanted))
+                  (could-unify (third given) wanted))
+             (must-unify arg item (third given))
+             (setf (info arg :items-copied) item)
+             (defer (unless (copy-type-p item)
+                      (rust-error arg "the trait bound `Vec<~A>: Extend<&~:*~A>` is not satisfied"
+                                  (type-string item)))))
+            (t (must-unify arg item given))))))
 
 (defun check-arg (arg param)
   (cond ((and (consp param) (eq (car param) :into-iter))
          ;; anything `for` could loop over
-         (fit-iterable arg (check-expr arg) (second param)))
+         (fit-iterable arg (check-expr arg (gone-through arg)) (second param)))
+        ((and (consp param) (eq (car param) :into-iter-or-refs))
+         (fit-iterable-or-refs arg (check-expr arg (gone-through arg)) (second param)))
         ((and (consp param) (eq (car param) :peeled))
          ;; a value of this type behind any number of references
          (let ((actual (check-expr arg nil (second param))))
            (must-unify arg (second param) (peel actual))
            (when (rc-layer-p actual)    ; an `&Rc<T>`, or a guard, where a `&T` will do
+             (setf (info arg :coerce) (list :deref actual)))))
+        ((and (consp param) (eq (car param) :comparable))
+         ;; what `eq` is given: something this type has an `==` for, however borrowed
+         (let ((actual (check-expr arg nil (second param))))
+           (unless (comparable-p (peel (second param)) (peel actual))
+             (type-mismatch arg (second param) (peel actual)))
+           (when (rc-layer-p actual)
              (setf (info arg :coerce) (list :deref actual)))))
         ((and (consp param) (eq (car param) :key))
          ;; what a HashMap is asked about: a reference to a key
@@ -278,16 +369,34 @@ with items of the type ITEM."
         ((equal param '(:path-like-pairs)) (require-path-like-pairs arg (check-expr arg)))
         ((and (consp param) (member (car param) '(:reader :writer)))
          (check-io-argument arg param))
+        ((and (equal param '(:range-bounds)) (not (eq (car arg) :range)))
+         ;; ... or a `Range<usize>` that is a value of its own
+         (let ((ty (prune (check-expr arg))))
+           (multiple-value-bind (kind item) (range-kind ty)
+             (unless kind
+               (rust-error arg "expected a range of indices here, such as `1..3` or `..`"))
+             (must-unify arg :usize item)
+             (note-range-struct ty)
+             (setf (info arg :coerce) (list :range-bounds ty)))))
         ((equal param '(:range-bounds))
          ;; the range of indices given to Vec::drain: 1..3, 2.., ..
-         (unless (eq (car arg) :range)
-           (rust-error arg "expected a range of indices here, such as `1..3` or `..`"))
          (destructuring-bind (lo hi inclusive) (cdr arg)
            (declare (ignore inclusive))
            (when lo (check-expr lo :usize))
            (when hi (check-expr hi :usize))
            (setf (ty-of arg) (list :iter :usize)
                  (info arg :bounds) t)))
+        ((and (consp param) (eq (car param) :key-range))
+         ;; the range of keys given to BTreeMap::range: 'a'..'m', 3.., ..
+         (unless (eq (car arg) :range)
+           (rust-error arg "expected a range of keys here, such as `1..3` or `..`"))
+         (destructuring-bind (lo hi inclusive) (cdr arg)
+           (declare (ignore inclusive))
+           (let ((key (second param)))
+             (when lo (must-unify lo key (check-expr lo key)))
+             (when hi (must-unify hi key (check-expr hi key)))
+             (setf (ty-of arg) (list :iter key)
+                   (info arg :bounds) :keys))))
         (t (check-expr arg param))))
 
 (defun coerce-args (args params)
@@ -297,8 +406,13 @@ several functions they fit). Hold each to its parameter type."
         for param in params
         do (cond ((and (consp param) (eq (car param) :into-iter))
                   (fit-iterable arg (ty-of arg) (second param)))
+                 ((and (consp param) (eq (car param) :into-iter-or-refs))
+                  (fit-iterable-or-refs arg (ty-of arg) (second param)))
                  ((and (consp param) (eq (car param) :peeled))
                   (must-unify arg (second param) (peel (ty-of arg))))
+                 ((and (consp param) (eq (car param) :comparable))
+                  (unless (comparable-p (peel (second param)) (peel (ty-of arg)))
+                    (type-mismatch arg (second param) (peel (ty-of arg)))))
                  ((equal param '(:path-like)) (require-path-like arg (ty-of arg)))
                  ((equal param '(:bytes-like)) (require-bytes-like arg (ty-of arg)))
                  ((equal param '(:int-or-bool))
@@ -308,7 +422,7 @@ several functions they fit). Hold each to its parameter type."
                  ((equal param '(:path-likes)) (require-path-likes arg (ty-of arg)))
                  ((equal param '(:path-like-pairs)) (require-path-like-pairs arg (ty-of arg)))
                  ((or (equal param '(:range-bounds)) (equal param '(:error-payload))
-                      (and (consp param) (member (car param) '(:reader :writer :key))))
+                      (and (consp param) (member (car param) '(:reader :writer :key :key-range))))
                   (check-arg arg param))
                  (t (coerce-to arg (ty-of arg) param)))))
 
@@ -473,11 +587,19 @@ which `impl IntoIterator`."
                   ((and trait args (trait-std trait)
                         (member (trait-name trait) *io-traits* :test #'string=))
                    ;; io::Write::flush(&mut out): a method, called the long way round
-                   (let ((rewrite (list :method-call (first args) name nil (rest args))))
-                     (setf (gethash rewrite *locs*) (node-loc node))
-                     (called :rewrite :rewrite rewrite)
-                     (check-expr rewrite expected)))
+                   (method-the-long-way node (first args) name (rest args) expected))
+                  ((and owner-name (not owner-type) args
+                        (member owner-name *method-traits* :test #'string=)
+                        (or (null trait) (trait-std trait)))
+                   ;; ToString::to_string(&n), IntoIterator::into_iter(row): the same
+                   (if (and (string= name "from_iter") (null (rest args)))
+                       (collected-the-long-way node (first args) expected)
+                       (method-the-long-way node (first args) name (rest args) expected)))
                   (trait (check-trait-call node trait name args expected))
+                  ((and owner-name (not owner-type) (null args) (string= name "default")
+                        (null bfn) (not trait) (library-generic-named owner-name))
+                   ;; Vec::default(), Rc::default(): of what, is to be seen
+                   (check-library-default node (library-generic-named owner-name)))
                   ((and owner-type (null args) (string= name "default") (null bfn)
                         (has-default-p owner-type))
                    ;; Settings::default(), by way of #[derive(Default)]
@@ -508,6 +630,18 @@ which `impl IntoIterator`."
                                       (rust-compile-error () nil))))
                          (when named (unify ret named))))
                      ret))
+                  ((and owner-name args (null (rest args)) (string= name "from_iter")
+                        (not owner) (not trait)
+                        (or owner-type (library-generic-named owner-name)))
+                   ;; Vec::from_iter(items), String::from_iter(chars): what
+                   ;; `collect()` makes of them, where that type is wanted
+                   (let ((ty (or owner-type (library-generic-named owner-name))))
+                     (loop for given in type-targs
+                           for arg in (cond ((atom ty) '())
+                                            ((eq (car ty) :std) (cddr ty))
+                                            (t (cdr ty)))
+                           do (must-unify node arg given))
+                     (collected-the-long-way node (first args) ty)))
                   ((and owner-type args (not owner))
                    ;; i32::pow(2, 3), f64::sqrt(x): a method call in disguise
                    (let ((rewrite (list :method-call (first args) name nil (rest args))))
@@ -599,12 +733,52 @@ whatever may be done through an Rc.)"
                (:box (deref-chain (second ty)))
                (t (and (pointee ty) (deref-chain (pointee ty))))))))
 
+(defun reference-method (node ty name expected &optional above)
+  "The method NAME that an impl of a trait for a reference gives TY, which is
+a step of the auto-deref: `impl Tally for &Grid`. For a `&Grid`, that is a
+method of the impl that takes `self`, which is the reference. For a Grid it
+is the same, the Grid being borrowed for the call; and where the Grid was
+come to through a `&Grid`, which is what ABOVE says, the step before, it may
+be a method that takes `&self` as well: that is a reference to the `&Grid`."
+  (let ((ty (prune ty)))
+    (case (type-head ty)
+      (:ref (and (not (second ty))
+                 (or (trait-method node ty name expected '(:value))
+                     ;; (a `&&str`, and a method of `impl Loud for &str` that
+                     ;; takes `&self`: that is what it is)
+                     (let ((to (prune (third ty))))
+                       (and (ref-type-p to) (not (second to))
+                            (trait-method node to name expected '(:ref)))))))
+      (:box nil)
+      (t (and (not (tv-p ty))
+              (trait-method node (list :ref nil ty) name expected
+                            (unless (and (ref-type-p above) (not (second above)))
+                              '(:value))))))))
+
+(defun lent-to-reference-method (ty)
+  "What a method of an impl for a reference is lent, when it is found for TY,
+a step of the auto-deref: TY without the `&`s that it begins with."
+  (let ((ty (prune ty)))
+    (if (and (ref-type-p ty) (not (second ty)))
+        (lent-to-reference-method (third ty))
+        ty)))
+
+(defun unsized-view (ty)
+  "What a String, a Vec or an array is to a trait that is implemented for
+`str` or for a slice: the last step of the auto-deref."
+  (let ((ty (prune ty)))
+    (cond ((eq ty :string) :str)
+          ((member (type-head ty) '(:vec :array)) (list :slice (second ty))))))
+
 (defun lookup-method (node recv-type name targs expected)
-  "Returns (values callee self-type): CALLEE is an FSIG or a BM. A method of
-the type itself comes first, then one a trait gives it, at each step of the
-auto-deref; last, what every type can do (clone, to_string...)."
+  "Returns (values callee self-type lent): CALLEE is an FSIG or a BM. A method
+of the type itself comes first, then one a trait gives it, at each step of
+the auto-deref; last, what every type can do (clone, to_string...). LENT: the
+method is that of an impl for a reference to SELF-TYPE, and so is lent the
+receiver whichever way it takes `self`."
   (let* ((chain (deref-chain recv-type))
-         (inner (car (last chain))))
+         (inner (car (last chain)))
+         (above nil))
     (when (and (member name '("into" "try_into") :test #'string=)
                (not (let ((adt (adt-of inner))) (and adt (gethash name (adt-methods adt))))))
       ;; which conversion this is depends on the type wanted, not on the receiver's
@@ -624,7 +798,19 @@ auto-deref; last, what every type can do (clone, to_string...)."
           (when (and (fsig-p found) (null (fsig-self-kind found)))
             (rust-error node "`~A` is an associated function, not a method; call it as `~A(..)`"
                         name (fsig-name found)))
-          (return-from lookup-method (values found ty)))))
+          (return-from lookup-method (values found ty))))
+      (let ((found (reference-method node ty name expected above)))
+        (when found
+          (return-from lookup-method (values found (lent-to-reference-method ty) t))))
+      (setf above ty))
+    (let* ((view (unsized-view inner))
+           (found (and view
+                       (or (and (not (eq view :str)) (trait-method node view name expected))
+                           (reference-method node view name expected)))))
+      ;; a Vec is a slice to `impl Tally for [i32]`, and to `impl Tally for &[i32]`
+      (when found
+        (return-from lookup-method
+          (values found view (ref-type-p (prune (fsig-self-type found)))))))
     (let ((universal (or (and (eq inner :string) (trait-method node :str name)) ; String derefs to str
                          (universal-method inner name (and (cl:some #'ref-type-p chain) t)))))
       (if universal
@@ -648,15 +834,24 @@ through `x[i]` on a type of yours, that takes IndexMut."
       (:unary (if (eq (second expr) :deref) (setf expr (third expr)) (return)))
       (t (return)))))
 
+(defparameter *asked-of-a-range-value* '("is_empty" "start" "end" "into_inner" "clone" "hash")
+  "The methods that a range has as the value it is, and not as an iterator.")
+
 (defun check-method-call (node expected recv name targs args)
   (setf (info node :args-checked) nil)
-  (let ((recv-type (check-expr recv))
+  (let ((recv-type (cond ((eq (car *checked-receiver*) recv) (cdr *checked-receiver*))
+                         ;; `(1..n).map(..)`: the range is gone through here;
+                         ;; `(1..n).is_empty()` asks the value
+                         ((member name *asked-of-a-range-value* :test #'string=) (check-expr recv))
+                         (t (check-expr recv (gone-through recv)))))
         (targs (mapcar #'resolve-type targs)))
-    (multiple-value-bind (callee self-type)
+    (multiple-value-bind (callee self-type lent)
         (let ((*call-site* (cons node targs)))
           (lookup-method node recv-type name targs expected))
       (let* ((user (fsig-p callee))
-             (self-kind (if user (fsig-self-kind callee) (bm-self callee))))
+             (self-kind (cond (lent :ref) ; `impl Tally for &Grid`: the reference is what it takes
+                              (user (fsig-self-kind callee))
+                              (t (bm-self callee)))))
         (when (eq self-kind :mut)
           (let ((problem (if (and (ref-type-p self-type) (eq self-type (prune recv-type)))
                              ;; `impl Read for &[u8]`: it is the reference itself that
@@ -708,6 +903,25 @@ through `x[i]` on a type of yours, that takes IndexMut."
              (setf (info node :field) field)
              (field-type field))))))
 
+(defun sliced-by-range-value (node inner index)
+  "Where INDEX is a `Range<usize>` that is a value of its own, and INNER the
+type of a row or of text: the type of that part of it, which NODE is then."
+  (when (or (member inner '(:str :string)) (member (type-head inner) '(:vec :array :slice)))
+    (let ((ty (prune (check-expr index))))
+      (multiple-value-bind (kind item) (range-kind ty)
+        (cond (kind
+               (must-unify index :usize item)
+               (note-range-struct ty)
+               (setf (info node :slice) (if (member inner '(:str :string)) :str :vec)
+                     (info node :sliced-by) ty)
+               (if (member inner '(:str :string)) :str (list :slice (second inner))))
+              ((member inner '(:str :string))
+               (rust-error node "the type `str` cannot be indexed by `~A`" (type-string ty)))
+              (t
+               ;; an index, then: as it would be had it been checked as one
+               (must-unify index :usize ty)
+               (second inner)))))))
+
 (defcheck (:index base index)
   (let* ((base-type (check-expr base)) (inner (peel base-type)))
     (cond ((tv-p inner)
@@ -722,13 +936,18 @@ through `x[i]` on a type of yours, that takes IndexMut."
                     (setf (info node :slice) :vec)
                     (list :slice (second inner)))
                    (t (rust-error node "cannot slice a value of type `~A`" (type-string base-type))))))
+          ((sliced-by-range-value node inner index))
           ((member (type-head inner) '(:vec :array :slice))
            (check-expr index :usize)
            (second inner))
-          ((hash-map-type-p inner)      ; map[&key]
+          ((map-type-p inner)           ; map[&key]
            (check-key-argument index (third inner))
            (setf (info node :map-index) t)
            (fourth inner))
+          ((deque-type-p inner)         ; queue[i]
+           (check-expr index :usize)
+           (setf (info node :deque-index) t)
+           (third inner))
           ((index-method node inner index)) ; a type of yours with `impl Index`
           (t (rust-error node "cannot index into a value of type `~A`" (type-string base-type))))))
 
@@ -745,13 +964,17 @@ derived, or implemented by hand."
   (let ((ty (peel ty)))
     (or (numeric-type-p ty)
         (member ty '(:char :bool :str :string :unit :path :path-buf :os-str :os-string
-                     :duration :instant))
+                     :duration :instant :system-time))
         (and (consp ty)
              (case (car ty)
                ((:tuple) (every #'orderable-p (cdr ty)))
                ((:vec :array :slice :option) (orderable-p (second ty)))
                ;; a RefCell or a Cell is compared as what is in it
-               (:std (and (member (second ty) '(ref-cell cell)) (orderable-p (third ty))))
+               ;; (and a VecDeque or a LinkedList, as a Vec is)
+               ;; and a BTreeMap or a BTreeSet, entry by entry
+               (:std (and (member (second ty) '(ref-cell cell vec-deque linked-list
+                                                btree-map btree-set))
+                          (every #'orderable-p (cddr ty))))
                (:adt (let ((adt (adt-of ty)))
                        (and adt
                             (or (intersection '("PartialOrd" "Ord") (adt-derives adt) :test #'string=)
@@ -763,8 +986,13 @@ derived, or implemented by hand."
 (defcheck (:unary op operand)
   (ecase op
     (:neg
-     (let* ((ty (peel (check-expr operand nil (numeric-hint expected))))
-            (method (and (not (primitive-operand-p ty)) (operator-method :neg ty))))
+     (let* ((as-it-is (check-expr operand nil (numeric-hint expected)))
+            (ty (peel as-it-is))
+            (method (and (not (primitive-operand-p ty))
+                         (or (operator-method :neg as-it-is)
+                             (let ((loose (operator-method :neg ty)))
+                               (when loose (operator-refused node "-" as-it-is nil))
+                               loose)))))
        (when (eq (car operand) :lit-int)
          (let ((entry (assoc operand *int-literals*))) (when entry (setf (third entry) t))))
        (cond (method                    ; your `impl Neg`
@@ -776,9 +1004,14 @@ derived, or implemented by hand."
                          (rust-error node "cannot apply unary operator `-` to type `~A`" (type-string ty)))))
               ty))))
     (:not
-     (let* ((ty (peel (check-expr operand nil (and expected (not (eq (type-head (prune expected)) :ref))
-                                                  expected))))
-            (method (and (not (primitive-operand-p ty)) (operator-method :not ty))))
+     (let* ((as-it-is (check-expr operand nil (and expected (not (eq (type-head (prune expected)) :ref))
+                                                   expected)))
+            (ty (peel as-it-is))
+            (method (and (not (primitive-operand-p ty))
+                         (or (operator-method :not as-it-is)
+                             (let ((loose (operator-method :not ty)))
+                               (when loose (operator-refused node "!" as-it-is nil))
+                               loose)))))
        (cond (method                    ; your `impl Not`
               (setf (info node :op-method) method)
               (fsig-ret method))
@@ -808,22 +1041,61 @@ derived, or implemented by hand."
       (require-index-mut-through node operand))
     (list :ref mut inner)))
 
+(defun sequence-type-p (ty)
+  (member (type-head ty) '(:vec :array :slice)))
+
+(defun held-comparable-p (l r)
+  "May what one Vec, array or slice holds, of the type L, be compared for
+equality with what another holds, of the type R? What is of one type may;
+and so may a String and a &str, and two rows of things that may, each
+borrowed or not: a `Vec<String>` is equal to a `Vec<&str>`, and a
+`Vec<Vec<u8>>` to a `Vec<&[u8]>`."
+  (let ((l (prune l)) (r (prune r)))
+    (if (could-unify l r)
+        (unify l r)
+        (let ((bare-l (prune (peel l))) (bare-r (prune (peel r))))
+          (or (and (member bare-l '(:str :string)) (member bare-r '(:str :string)))
+              (and (sequence-type-p bare-l) (sequence-type-p bare-r)
+                   (comparable-p bare-l bare-r)))))))
+
+(defun comparison-hint (ty)
+  "What TY, the type of the left of an `==`, says of the type of the right:
+the same, but that where a Vec, an array or a slice on the left holds text,
+the right is free to hold the other kind, a `vec![\"a\"]` for a Vec<String>."
+  (let ((ty (prune ty)))
+    (flet ((held (elt)
+             (let ((bare (prune (peel elt))))
+               (cond ((member bare '(:str :string)) (fresh))
+                     ((sequence-type-p bare) (comparison-hint elt))
+                     (t elt)))))
+      (case (type-head ty)
+        ((:vec :slice) (list (car ty) (held (second ty))))
+        (:array (list :array (held (second ty)) (third ty)))
+        (:ref (list :ref (second ty) (comparison-hint (third ty))))
+        (t ty)))))
+
 (defun comparable-p (l r &optional (equality t))
   "May a value of the type L be compared with one of the type R, both with
 their references taken off? Settles what that says about the two types. A
 String compares with a str, a PathBuf with a Path, and an OsString with an
 OsStr or a str; and, for EQUALITY, a Vec, an array and a slice of things that
-compare do so in any pairing."
+compare do so in any pairing (but two arrays are of one length)."
   (let ((l (prune l)) (r (prune r)))
     (or (and (member l '(:str :string)) (member r '(:str :string)))
         (and (member l '(:path :path-buf)) (member r '(:path :path-buf)))
         (and (member l '(:os-str :os-string)) (member r '(:os-str :os-string :str :string)))
         (and (member l '(:str :string)) (member r '(:os-str :os-string)))
         (and equality
-             (member (type-head l) '(:vec :array :slice))
+             (sequence-type-p l)
+             (sequence-type-p r)
+             (or (not (and (eq (car l) :array) (eq (car r) :array)))
+                 (eql (third l) (third r)))
+             (held-comparable-p (second l) (second r)))
+        ;; a VecDeque, with a Vec, an array or a slice on its right
+        (and equality
+             (deque-type-p l)
              (member (type-head r) '(:vec :array :slice))
-             (not (eq (car l) (car r)))
-             (comparable-p (peel (second l)) (peel (second r))))
+             (comparable-p (peel (third l)) (peel (second r))))
         (unify l r))))
 
 (defcheck (:binary op lhs rhs)
@@ -832,7 +1104,7 @@ compare do so in any pairing."
       ((:and :or) (check-expr lhs :bool) (check-expr rhs :bool) :bool)
       ((:eq :ne :lt :gt :le :ge)
        (let* ((l (peel (check-expr lhs)))
-              (r (peel (check-expr rhs nil l)))
+              (r (peel (check-expr rhs nil (if (member op '(:eq :ne)) (comparison-hint l) l))))
               (method (comparison-method op l r)))
          (cond
            (method                      ; your `impl PartialEq` or `impl PartialOrd`
@@ -841,32 +1113,57 @@ compare do so in any pairing."
             (unless (comparable-p l r (member op '(:eq :ne)))
               (rust-error node "mismatched types: cannot compare `~A` with `~A`"
                           (type-string l) (type-string r)))
+            ;; a BinaryHeap is not equal to another, nor unequal: it has no `==`
+            (when (member op '(:eq :ne))
+              (defer (when (heap-type-p l)
+                       (rust-error node "binary operation `~A` cannot be applied to type `~A`"
+                                   op-name (type-string l)))))
             (unless (member op '(:eq :ne))
               (defer (unless (orderable-p l)
                        (rust-error node "binary operation `~A` cannot be applied to type `~A`"
                                    op-name (type-string l)))))))
          :bool))
       ((:shl :shr)
-       (let ((l (peel (check-expr lhs nil (numeric-hint expected))))
-             (r (peel (check-expr rhs))))
-         (defer (unless (and (int-type-p (prune l)) (int-type-p (prune r)))
-                  (rust-error node "no implementation for `~A ~A ~A`"
-                              (type-string l) op-name (type-string r))))
-         l))
+       (let* ((left (check-expr lhs nil (numeric-hint expected)))
+              (l (peel left))
+              (right (check-expr rhs))  ; what it is shifted by is a type of its own
+              (r (peel right))
+              (method (and (not (and (primitive-operand-p l) (primitive-operand-p r)))
+                           (or (operator-method op left :r right)
+                               (let ((loose (operator-method op l :r r)))
+                                 (when loose (operator-refused node op-name left right))
+                                 loose)))))
+         (cond (method                  ; your `impl Shl<R> for L`
+                (setf (info node :op-method) method)
+                (fsig-ret method))
+               (t
+                (defer (unless (and (int-type-p (prune l)) (int-type-p (prune r)))
+                         ;; (a number is shifted behind a `&` too: only what
+                         ;; is no number is named with the `&` it has)
+                         (flet ((named (whole peeled)
+                                  (type-string (if (int-type-p (prune peeled)) peeled whole))))
+                           (rust-error node "no implementation for `~A ~A ~A`"
+                                       (named left l) op-name (named right r)))))
+                l))))
       (t
-       (let ((l (peel (check-expr lhs nil (numeric-hint expected)))))
+       (let* ((left (check-expr lhs nil (numeric-hint expected)))
+              (l (peel left)))
          (cond ((and (eq op :add) (eq l :string))
                 (check-expr rhs (str-ref))
                 (setf (info node :op) :concat)
                 :string)
-               ;; &a | &b on two HashSets: a new set
-               ((and (hash-set-type-p l) (set-operator op))
+               ;; &a | &b on two HashSets, or two BTreeSets: a new set
+               ((and (set-type-p l) (set-operator op))
                 (must-unify rhs l (peel (check-expr rhs nil l)))
                 (setf (info node :op) (set-operator op))
                 l)
-               ((let* ((r (peel (check-expr rhs nil l)))
+               ((let* ((right (check-expr rhs nil l))
+                       (r (peel right))
                        (method (and (not (and (primitive-operand-p l) (primitive-operand-p r)))
-                                    (operator-method op l :r r))))
+                                    (or (operator-method op left :r right)
+                                        (let ((loose (operator-method op l :r r)))
+                                          (when loose (operator-refused node op-name left right))
+                                          loose)))))
                   (when method          ; your `impl Add<R> for L`
                     (setf (info node :op-method) method)
                     (fsig-ret method))))
@@ -919,7 +1216,7 @@ compare do so in any pairing."
     (cond ((and (eq op :add) (eq ty :string))
            (check-expr rhs (str-ref))
            (setf (info node :op) :concat))
-          ((member ty '(:duration :instant))
+          ((member ty '(:duration :instant :system-time))
            ;; `total += lap`, `deadline -= grace`: what `+` or `-` makes of the
            ;; two has to be what is assigned to
            (multiple-value-bind (type function) (time-operator op ty (peel (check-expr rhs)))
@@ -929,8 +1226,12 @@ compare do so in any pairing."
              (setf (info node :library-op) function)))
           ((not (primitive-operand-p ty))
            ;; only your `impl AddAssign` can make sense of this
-           (let* ((r (peel (check-expr rhs)))
-                  (method (operator-method op ty :r r :assign t)))
+           (let* ((right (check-expr rhs))
+                  (method (or (operator-method op ty :r right :assign t)
+                              (let ((loose (operator-method op ty :r (peel right) :assign t)))
+                                (when loose
+                                  (operator-refused node (format nil "~A=" op-name) ty right))
+                                loose))))
              (unless method
                (rust-error node "binary assignment operation `~A=` cannot be applied to type `~A`"
                            op-name (type-string ty)))

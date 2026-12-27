@@ -50,7 +50,9 @@ sight of its size or of what it is: a `&[T; 3]` as a `&[T]`, a `&String` as a
 (defcheck (:array-repeat element count)
   (let ((elt (element-hint expected '(:array :slice))))
     (check-expr element elt)
-    (list :array elt (const-usize count))))
+    ;; (the length may name a constant of a block around this: the name is
+    ;; looked up here, where the blocks are known)
+    (list :array elt (setf (info node :length) (const-usize count)))))
 
 (defcheck (:vec-repeat element count)
   (let ((elt (element-hint expected '(:vec))))
@@ -115,9 +117,52 @@ missing. Returns the type of what the range holds: an integer type, or char."
     (when hi (check-expr hi item))
     item))
 
+(defun written-range-type (lo hi inclusive)
+  "What rustc calls the type of a range that is written with these ends, LO
+and HI, which are checked here; either may be missing."
+  (let ((ty (fresh)))
+    (when lo (check-expr lo ty))
+    (when hi (check-expr hi ty))
+    (format nil "~A~:[<~A>~;~]"
+            (cond ((and lo hi) (if inclusive "RangeInclusive" "Range"))
+                  (lo "RangeFrom")
+                  (hi (if inclusive "RangeToInclusive" "RangeTo"))
+                  (t "RangeFull"))
+            (not (or lo hi)) (type-string ty))))
+
 (defcheck (:range lo hi inclusive)
-  (unless lo (rust-error node "a range used as a value needs a starting point"))
-  (list :iter (range-item-type lo hi)))
+  (multiple-value-bind (kind item) (range-kind expected)
+    (cond (kind
+           ;; where a `Range<T>` is wanted, the range has to be one
+           (unless (and lo hi (eq kind (if inclusive :inclusive :range)))
+             (rust-error node "mismatched types: expected `~A`, found `~A`"
+                         (type-string expected) (written-range-type lo hi inclusive)))
+           (check-expr lo item)
+           (check-expr hi item)
+           (setf (info node :adt) (adt-of expected))
+           (prune expected))
+          ;; Where a range is gone through as soon as it is written, it is the
+          ;; iterator and nothing more: whoever goes through it says so, by
+          ;; wanting an iterator (see GONE-THROUGH). So is a range without an
+          ;; end, which is never anything else here.
+          ((or (null lo) (null hi) (eq (type-head (and expected (prune expected))) :iter))
+           (unless lo (rust-error node "a range used as a value needs a starting point"))
+           (list :iter (range-item-type lo hi)))
+          ;; Anywhere else it is a value of its own, as it is in Rust: a struct
+          ;; of the library's with its ends for fields, which can be kept,
+          ;; compared, shown and asked about, and is an iterator besides (see
+          ;; builtins-ranges.lisp).
+          (t
+           (let ((ty (written-range-value-type node)))
+             (check-expr lo (third ty))
+             (check-expr hi (third ty))
+             (setf (info node :adt) (adt-of ty))
+             ty)))))
+
+(defun gone-through (node)
+  "What is wanted of NODE where it is only ever gone through: of a range
+that is written there, that it be the iterator; of anything else, nothing."
+  (and (eq (car node) :range) (list :iter (fresh))))
 
 (defun check-range-contains (node range item)
   "`(lo..hi).contains(&x)`, asked of a range where it is written: does x lie
@@ -139,13 +184,24 @@ between its ends, either of which may be missing?"
         (source (check-expr operand)))
     (defer
       (let ((s (prune source)) (dst (prune target)))
-        (unless (or (and (or (int-type-p s) (float-type-p s)) (or (int-type-p dst) (float-type-p dst)))
-                    (and (member s '(:char :bool)) (int-type-p dst))
-                    (and (eq s :u8) (eq dst :char))
-                    (and (adt-of s) (eq (adt-kind (adt-of s)) :enum) (int-type-p dst)
-                         (every #'variant-keyword (adt-variants (adt-of s))))
-                    (equal (resolve s) (resolve dst)))
-          (rust-error node "cannot cast `~A` as `~A`" (type-string s) (type-string dst)))))
+        (cond ((or (and (or (int-type-p s) (float-type-p s)) (or (int-type-p dst) (float-type-p dst)))
+                   (and (member s '(:char :bool)) (int-type-p dst))
+                   (and (eq s :u8) (eq dst :char))
+                   (and (adt-of s) (eq (adt-kind (adt-of s)) :enum) (int-type-p dst)
+                        (every #'variant-keyword (adt-variants (adt-of s))))
+                   (equal (resolve s) (resolve dst))))
+              ;; `vec![] as Vec<&str>`: what nothing else gave a type to is of the
+              ;; type it is cast to
+              ((and (could-unify s dst) (unify s dst)))
+              ;; `&[] as &[u8]`, `Box::new(x) as Box<dyn Trait>`: what the value would
+              ;; become of itself, were the other type asked for by name where it is.
+              ;; (Once the numbers are of the types they are left with, as here: so
+              ;; `&[1, 2] as &[u8]` is a row of i32, and is not cast.)
+              ((and (or (ref-type-p dst) (eq (type-head dst) :box))
+                    (handler-case (progn (coerce-to operand s dst) t)
+                      (rust-compile-error () nil)))
+               (setf (info node :cast-how) :coercion))
+              (t (rust-error node "cannot cast `~A` as `~A`" (type-string s) (type-string dst))))))
     target))
 
 (defcheck (:try operand)
@@ -425,7 +481,14 @@ generator, when the arms provably cover everything."
                     (when impl
                       (setf (info iter :coerce) (list :iter impl))
                       (how :iter)
-                      (iterator-item-type impl)))))
+                      (iterator-item-type impl))))
+                (ranged (ty)            ; a `Range<T>` that is a value of its own
+                  (multiple-value-bind (kind item) (range-kind ty)
+                    (when (and kind (stepped-type-p item))
+                      (note-range-struct ty)
+                      (setf (info iter :coerce) (list :range-iter ty))
+                      (how :iter)
+                      item))))
            (loop while (eq (type-head ty) :box) ; Box<dyn Iterator<Item = T>>
                  do (setf ty (prune (second ty))))
            (let ((entries (hash-iteration ty))) ; for (key, value) in &map
@@ -443,8 +506,10 @@ generator, when the arms provably cover everything."
                        (list :ref (second ty) (second inner)))
                       ((eq (type-head inner) :iter) (how :iter) (second inner))
                       ((yours inner))
+                      ((and (second ty) (ranged inner))) ; for x in &mut range
                       (t (rust-error iter "`~A` is not an iterator" (type-string ty))))))
              (t (or (yours ty)
+                    (ranged ty)
                     (rust-error iter "`~A` is not an iterator~:[~;; try `.chars()`~]"
                                 (type-string ty) (member (peel ty) '(:str :string))))))))))))
 
@@ -753,7 +818,7 @@ is :next, a position, or a name; AT is where in STRING a name is written."
     (("assert_eq" "assert_ne" "debug_assert_eq" "debug_assert_ne")
      (unless (>= (length args) 2) (rust-error node "`~A!` needs two values to compare" name))
      (let* ((left (peel (check-expr (first args))))
-            (right (peel (check-expr (second args) nil left))))
+            (right (peel (check-expr (second args) nil (comparison-hint left)))))
        (unless (comparable-p left right)
          (rust-error node "mismatched types: cannot compare `~A` with `~A`"
                      (type-string left) (type-string right)))
@@ -767,10 +832,17 @@ is :next, a position, or a name; AT is where in STRING a name is written."
        (dolist (a args) (check-expr a elt))
        (list :vec elt)))
     ("dbg"
-     (unless (= (length args) 1) (rust-error node "`dbg!` takes exactly one argument"))
-     (let ((ty (check-expr (first args) nil expected)))
-       (defer (known-type (first args)))
-       ty))
+     (if (= (length args) 1)
+         (let ((ty (check-expr (first args) nil expected)))
+           (defer (known-type (first args)))
+           ty)
+         ;; of several things, the tuple of what `dbg!` of each gives back; of none, `()`
+         (let ((each (loop for arg in args
+                           for i from 0
+                           collect (mark node (list :macro "dbg" (list arg)
+                                                    (and (nth i texts) (list (nth i texts))))))))
+           (setf (info node :expansion) (mark node (list :tuple each)))
+           (check-expr (info node :expansion) expected))))
     ("lisp"
      (unless (and args (eq (car (first args)) :lit-str))
        (rust-error node "`lisp!` takes a string of Lisp code, as in lisp!(\"(random 10)\")"))
@@ -800,7 +872,7 @@ is :next, a position, or a name; AT is where in STRING a name is written."
 ;;; Entry points: a function body, a global's initializer, REPL statements
 
 (defmacro with-inference (&body body)
-  `(let ((*tvs* nil) (*deferred* nil) (*int-literals* nil) (*loops* nil)
+  `(let ((*tvs* nil) (*deferred* nil) (*before-defaults* nil) (*int-literals* nil) (*loops* nil)
          (*scope* nil) (*macro-ribs* nil) (*or-vars* nil) (*repl-level* nil) (*fn-ret* nil)
          (*self-type* nil)
          (*uses* nil) (*view-infos* nil) (*closure-depth* 0))

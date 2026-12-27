@@ -21,6 +21,10 @@ one of the runtime's own iterators."
   (ecase (first conversion)
     (:fn (setf *calls-functions* t) `(,(fsig-sym (second conversion)) ,form))
     (:identity form)
+    (:row `(vec-from ,form))            ; of an array: something that can grow
+    (:heap `(heap-from (vec-from ,form)))
+    (:to-vec `(to-vec ,form ,@(clone-how (second (prune to)))))
+    (:bytes `(vec-from (str-bytes ,form)))
     (:to-string `(to-string ,form))
     (:path-buf `(fs-path-from ,form))
     (:error-kind `(io-error-of-kind ,form))
@@ -50,6 +54,7 @@ to keep, as a Box<dyn Trait> is, and so is what drops it."
   ;; <Scooter as Vehicle>::WHEELS, or a function of an impl, not being called
   (ecase (info node :kind)
     (:global (global-form (info node :gvar)))
+    (:literal (info node :value))       ; <f64>::INFINITY
     (:fn `(function ,(fsig-sym (info node :fsig))))))
 
 ;;; ------------------------------------------------------------------

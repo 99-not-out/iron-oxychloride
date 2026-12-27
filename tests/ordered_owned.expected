@@ -1,0 +1,104 @@
+keys and values
+  again
+    tag 2 off
+  Some(Load("b"))
+    load b down
+  remove
+    tag 1 off
+    tag 1 off
+  Some(Load("a"))
+    load a down
+  entry
+    tag 3 off
+    load unused down
+  entry of a new key
+  extend
+    tag 4 off
+    load d down
+  retain
+    tag 3 off
+    load c down
+  pop
+  Some((5, "e"))
+    tag 5 off
+    load e down
+  split
+    tag 4 off
+  1 and 1
+    tag 4 off
+    load D down
+  clear
+    tag 2 off
+    load B down
+    tag 9 off
+    load z down
+  0
+append
+    load l2 down
+    tag 2 off
+  ["l1", "r2", "r3"]
+  0
+    tag 1 off
+    load l1 down
+    tag 2 off
+    load r2 down
+    tag 3 off
+    load r3 down
+collected
+    tag 7 off
+    load first down
+  ["second", "only"]
+    tag 7 off
+    load second down
+    tag 8 off
+    load only down
+sets
+  one it has
+    tag 5 off
+  false
+  replace
+  Some(Tag(6))
+    tag 6 off
+  take
+    tag 5 off
+    tag 5 off
+  remove
+    tag 6 off
+  true
+    tag 6 off
+    tag 1 off
+  retain
+    tag 1 off
+  clones
+  {Tag(2), Tag(3)}
+    tag 2 off
+    tag 3 off
+  first
+    tag 2 off
+  end of sets
+    tag 2 off
+    tag 3 off
+shared
+  4
+  4
+  7
+  5
+  2
+  1
+taken and assigned
+  {1: [9], 2: [1, 2]} {}
+  {1: [9], 2: [1, 2]} {5: [5]}
+  Wharf { stacks: {0: []}, names: {"east"} }
+  {7: [7, 7, 8]} {0: [], 3: [3]}
+  {"east"} {"north", "west"}
+  {7: [7, 7, 8]} {0: [], 7: []}
+  {"north", "quay", "west"} {"north", "west"} false
+  {"north", "quay", "west"}
+  {0: [], 3: [3]}
+many
+  2000 Some((0, 0)) Some((2002, 280))
+  true
+  1335 [10, 11, 13, 14, 16, 17, 19]
+  -2250000 0
+end
+exit: 0

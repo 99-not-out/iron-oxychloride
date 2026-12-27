@@ -1,0 +1,21 @@
+dropped inside
+Ok(10)
+dropped inside
+true false Err(Any { .. })
+true
+true
+true
+6
+true 1
+dropped inside
+inner true
+dropped inside
+Ok(20) false
+dropped moved
+true
+true true
+Some(6) false
+dropped inside
+caught
+end
+exit: 0

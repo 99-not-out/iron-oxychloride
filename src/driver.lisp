@@ -199,7 +199,7 @@ NIL if it is an old instance that the template, redefined, no longer allows."
                             (and impl
                                  (member (getf (cdr (gfn-item gfn)) :name) (timpl-defaults impl)
                                          :test #'string=)
-                                 (cons (resolve (timpl-self-type impl)) (timpl-trait impl)))))
+                                 (list* (resolve (timpl-self-type impl)) (timpl-trait impl) impl))))
                      (check-fn (second entry) (third entry))))
               (:impl (check-work (timpl-work (second entry)))))))
         ;; a value used after it was moved: an error like any other for an
@@ -270,7 +270,7 @@ the entries of *PENDING* to compile with them."
                ;; the functions and constants of trait implementations
                (dolist (entry entries)
                  (destructuring-bind (impl kind &rest data) entry
-                   (let ((*type-env* (impl-env impl))
+                   (let ((*type-env* (work-env impl kind data))
                          (*self-type* (timpl-self-type impl)))
                      (ecase kind
                        (:const (global (first data)))

@@ -30,6 +30,16 @@
            ("park" (fn nil :unit (lambda () '(thread-park))))
            ("park_timeout" (fn (list :duration) :unit (lambda (d) `(thread-park ,d))))
            ("panicking" (fn nil :bool (lambda () '(thread-panicking))))))
+        ("panic"
+         (string-case last
+           ;; (the closure is the call's own, to drop: see CATCH-UNWIND)
+           ("catch_unwind" (fn (list (list :fn nil made)) (list :result made :panic-payload)
+                               (lambda (f) `(catch-unwind ,f))
+                               :own))
+           ;; who vouches for a closure is the closure still: nothing here
+           ;; says that a closure is not safe to unwind past
+           ("AssertUnwindSafe" (let ((closure (list :fn nil made)))
+                                 (fn (list closure) closure (lambda (f) f) :own)))))
         ("Builder"
          (and (equal module "thread")
               (string-case last

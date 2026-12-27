@@ -1,0 +1,14 @@
+{1: [2], 3: [4]}
+{} true
+513 18446744073709551615 7
+Ok(255)
+["reef", ""] [] true
+0 2
+[0, 1, 2]
+{"a": 2}
+Buoy { lit: false, depth: 40 } Buoy { lit: true, depth: 2 } Buoy { lit: false, depth: 0 }
+RefCell { value: Buoy { lit: false, depth: 9 } } 2
+{1: RefCell { value: Buoy { lit: true, depth: 6 } }}
+0 Buoy { lit: false, depth: 0 } [] RefCell { value: "" } None
+(0, RefCell { value: false })
+exit: 0

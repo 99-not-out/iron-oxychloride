@@ -687,6 +687,45 @@ Option (zero or one item) or a Result."
 (defun iter-max-by (it compare)
   (iter-extreme it (lambda (a b) (not (eq (funcall compare a b) :less)))))
 
+(defmacro do-iter-pairs ((a b) (iter-a iter-b) &key a-done b-done both-done body)
+  "Step two iterators together: A and B are the next item of each, from behind
+a `&mut` if need be. BODY is run for each pair; when one runs out, A-DONE,
+B-DONE or BOTH-DONE is what the loop gives."
+  (let ((next-a (gensym "NEXT")) (next-b (gensym "NEXT")))
+    `(let ((,next-a (iter-next (as-iter ,iter-a)))
+           (,next-b (iter-next (as-iter ,iter-b))))
+       (declare (type function ,next-a ,next-b))
+       (loop
+         (let ((,a (funcall ,next-a)) (,b (funcall ,next-b)))
+           (cond ((eq ,a '%done) (return (if (eq ,b '%done) ,both-done ,a-done)))
+                 ((eq ,b '%done) (return ,b-done))
+                 (t (let ((,a (if (loc-p ,a) (loc-value ,a) ,a))
+                          (,b (if (loc-p ,b) (loc-value ,b) ,b)))
+                      ,body))))))))
+
+(defun iter-equal (a b)
+  "Iterator::eq: the same number of items, each equal to the one it meets."
+  (do-iter-pairs (x y) (a b)
+    :both-done t :a-done nil :b-done nil
+    :body (unless (rust-equal x y) (return nil))))
+
+(defun iter-cmp (a b)
+  "Iterator::cmp: by the first two items that differ, or else by which runs
+out first."
+  (do-iter-pairs (x y) (a b)
+    :both-done :equal :a-done :less :b-done :greater
+    :body (let ((c (rust-compare x y)))
+            (unless (zerop c) (return (ordering-of c))))))
+
+(defun iter-partial-cmp (a b)
+  "Iterator::partial_cmp: the same, and None where two items cannot be put
+in order."
+  (do-iter-pairs (x y) (a b)
+    :both-done (some :equal) :a-done (some :less) :b-done (some :greater)
+    :body (let ((o (partial-ordering x y)))
+            (unless (and (some-p o) (eq (some-value o) :equal))
+              (return o)))))
+
 (defun iter-last (it)
   (let ((last '%done))
     (do-iter (x it) (setf last x))

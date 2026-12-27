@@ -1,0 +1,6 @@
+E0502 13:5 cannot borrow `line` as mutable because it is also borrowed as immutable
+E0502 17:5 cannot borrow `line` as mutable because it is also borrowed as immutable
+E0382 21:26 borrow of moved value: `line`
+E0499 25:5 cannot borrow `chain` as mutable more than once at a time
+E0382 29:17 borrow of moved value: `chain`
+E0502 36:5 cannot borrow `line` as mutable because it is also borrowed as immutable

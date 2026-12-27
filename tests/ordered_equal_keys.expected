@@ -1,0 +1,51 @@
+maps
+Some('a')
+{Berth { ship: "Tern", number: 1 }: 'b'}
+Some((Berth { ship: "Tern", number: 1 }, 'b'))
+Some((Berth { ship: "Tern", number: 1 }, 'b'))
+{Berth { ship: "Tern", number: 1 }: 'c'}
+Berth { ship: "Tern", number: 1 }
+Berth { ship: "Petrel", number: 6 }
+{Berth { ship: "Tern", number: 1 }: 'd'}
+{Berth { ship: "Tern", number: 1 }: 'e', Berth { ship: "Auk", number: 2 }: 'f'}
+{Berth { ship: "Diver", number: 2 }: 'g', Berth { ship: "Eider", number: 3 }: 'i'}
+{Berth { ship: "Tern", number: 1 }: 'e', Berth { ship: "Auk", number: 2 }: 'g', Berth { ship: "Eider", number: 3 }: 'i'} {}
+{Berth { ship: "Ruff", number: 4 }: 'm', Berth { ship: "Dunlin", number: 5 }: 'n'}
+{Berth { ship: "Reeve", number: 5 }: 'p'}
+Some((Berth { ship: "Auk", number: 2 }, 'g'))
+true false
+["Tern", "Eider"]
+Some((Berth { ship: "Eider", number: 3 }, 'i'))
+sets
+true
+false
+{Berth { ship: "Wigeon", number: 1 }}
+Some(Berth { ship: "Wigeon", number: 1 })
+Some(Berth { ship: "Wigeon", number: 1 })
+None
+{Berth { ship: "Smew", number: 1 }, Berth { ship: "Pochard", number: 4 }}
+{Berth { ship: "Smew", number: 1 }, Berth { ship: "Shoveler", number: 2 }, Berth { ship: "Pochard", number: 4 }}
+{Berth { ship: "Pintail", number: 2 }, Berth { ship: "Mallard", number: 3 }}
+["Smew", "Shoveler", "Mallard", "Pochard"]
+["Smew", "Pintail", "Mallard", "Pochard"]
+[Berth { ship: "Shoveler", number: 2 }]
+[Berth { ship: "Pintail", number: 2 }]
+["Smew", "Pochard"]
+["Smew", "Mallard", "Pochard"]
+{Berth { ship: "Smew", number: 1 }, Berth { ship: "Shoveler", number: 2 }, Berth { ship: "Mallard", number: 3 }, Berth { ship: "Pochard", number: 4 }}
+{Berth { ship: "Shoveler", number: 2 }}
+{Berth { ship: "Smew", number: 1 }, Berth { ship: "Pochard", number: 4 }}
+{Berth { ship: "Smew", number: 1 }, Berth { ship: "Mallard", number: 3 }, Berth { ship: "Pochard", number: 4 }}
+false true false
+{Berth { ship: "Goldeneye", number: 8 }, Berth { ship: "Scaup", number: 9 }}
+{Berth { ship: "Smew", number: 1 }, Berth { ship: "Shoveler", number: 2 }, Berth { ship: "Pochard", number: 4 }, Berth { ship: "Brent", number: 7 }} {}
+Some(Berth { ship: "Brent", number: 7 })
+Some(Berth { ship: "Smew", number: 1 }) Some(Berth { ship: "Pochard", number: 4 })
+equal, and in order
+false Equal
+true false
+false Equal false true
+Some(1) None
+true Equal false
+true Less Some(Greater)
+exit: 0

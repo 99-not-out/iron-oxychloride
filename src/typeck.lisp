@@ -293,19 +293,48 @@ one that the last of those expansions did not write."
 ;;; ------------------------------------------------------------------
 ;;; Syntactic types -> types
 
+(defvar *lengths-being-worked-out* '()
+  "The `const` items whose values are being worked out as array lengths, the
+innermost first.")
+
+(defun const-item-at (segs)
+  "The `const` item that the path SEGS names where it is written, if it names
+one: whether or not it has been declared yet."
+  (multiple-value-bind (binding rest) (walk-path segs (here) :value :frames (frames))
+    (and binding (null rest) (eq (binding-kind binding) :const) (binding-item binding))))
+
 (defun const-usize (expr)
   "Evaluate a constant expression used as an array length."
-  (case (car expr)
-    (:lit-int (second expr))
-    (:path (let ((g (and (null (cdr (second expr))) (find-global (first (second expr))))))
-             (if (and g (gvar-value g))
-                 (const-usize (gvar-value g))
-                 (rust-error expr "array lengths must be integer constants"))))
-    (:binary (let ((a (const-usize (third expr))) (b (const-usize (fourth expr))))
-               (ecase (second expr)
-                 (:add (+ a b)) (:sub (- a b)) (:mul (* a b)) (:div (truncate a b)))))
-    (:cast (const-usize (second expr)))
-    (t (rust-error expr "array lengths must be integer constants"))))
+  (flet ((fail () (rust-error expr "array lengths must be integer constants")))
+    (case (car expr)
+      (:lit-int (second expr))
+      (:path
+       (let* ((segs (second expr))
+              (item (and *crate* (not (folded-p (first segs))) (const-item-at segs)))
+              (g (and (null item) (null (cdr segs)) (find-global (first segs)))))
+         (cond (item
+                ;; a constant of the program's, which may be declared further on: its
+                ;; value, as it is written where the constant is
+                (when (member item *lengths-being-worked-out*)
+                  (rust-error expr "cycle detected when evaluating the constant `~A`"
+                              (shown-name (getf (cdr item) :name))))
+                (let ((*lengths-being-worked-out* (cons item *lengths-being-worked-out*)))
+                  (with-item-scope (item)
+                    (const-usize (getf (cdr item) :value)))))
+               ((and g (gvar-value g)) (const-usize (gvar-value g)))
+               ;; u64::BITS, and the like
+               (t (multiple-value-bind (type value) (builtin-const segs)
+                    (if (and type (integerp value)) value (fail)))))))
+      (:binary (let ((a (const-usize (third expr))) (b (const-usize (fourth expr))))
+                 (case (second expr)
+                   (:add (+ a b)) (:sub (- a b)) (:mul (* a b))
+                   (:div (if (zerop b) (fail) (truncate a b)))
+                   (:rem (if (zerop b) (fail) (rem a b)))
+                   (:shl (ash a b)) (:shr (ash a (- b)))
+                   (:bit-and (logand a b)) (:bit-or (logior a b)) (:bit-xor (logxor a b))
+                   (t (fail)))))
+      (:cast (const-usize (second expr)))
+      (t (fail)))))
 
 (defstruct generic-alias
   "type Name<T, U> = ...: what the alias stands for depends on its arguments."
@@ -410,13 +439,23 @@ NIL if there is no such alias."
 ;;; where each `use` is written. These say what that means here.
 
 (defun imported-variant (name)
-  "If a `use` brought an enum variant into scope under NAME: (values adt variant)."
+  "If a `use` brought an enum variant into scope under NAME: (values adt variant).
+The enum may be the program's, or one of the standard library's: `Equal`, after
+`use std::cmp::Ordering::Equal;` or `use std::cmp::Ordering::*;`."
   (let ((binding (and *crate* (stringp name) (not (folded-p name)) (scope-lookup name :value))))
-    (when (and binding (eq (binding-kind binding) :variant))
-      (let* ((adt (gethash (binding-key binding) (crate-types *crate*)))
-             (variant (and adt (find (binding-variant binding) (adt-variants adt)
-                                     :key #'variant-name :test #'string=))))
-        (and variant (values adt variant))))))
+    (cond ((and binding (eq (binding-kind binding) :variant))
+           (let* ((adt (gethash (binding-key binding) (crate-types *crate*)))
+                  (variant (and adt (find (binding-variant binding) (adt-variants adt)
+                                          :key #'variant-name :test #'string=))))
+             (and variant (values adt variant))))
+          ((and *crate* (stringp name) (not (folded-p name))
+                (or (null binding) (eq (binding-kind binding) :library)))
+           (dolist (full (import-expansions (list name)))
+             (let* ((adt (and (cddr full) (library-type-at (butlast full))))
+                    (variant (and adt (eq (adt-kind adt) :enum)
+                                  (find (car (last full)) (adt-variants adt)
+                                        :key #'variant-name :test #'string=))))
+               (when variant (return (values adt variant)))))))))
 
 (defun import-expansions (segs)
   "The paths in the standard library that SEGS, as written, may stand for by
@@ -764,7 +803,7 @@ often as you like, for calling a copy of it uses up the copy."
 (defun declare-adt-shell (item)
   "Phase 1: make the type's name known, so types can mention each other."
   (let* ((name (getf (cdr item) :name)) ; its key: see modules.lisp
-         (sym (claim (global-symbol (lisp-name (shown-name name))) :type name item))
+         (sym (claim (global-symbol (lisp-name (key-name name))) :type name item))
          (params (mapcar #'first (getf (cdr item) :generics)))
          (old (gethash name (crate-types *crate*))))
     ;; an earlier compilation made this the name of a trait
@@ -790,14 +829,16 @@ generic one that is its definition, over its type parameters; INSTANCE-OF,
 which are what the parameters mean in *TYPE-ENV*."
   (let* ((plist (cdr item))
          (name (shown-name (getf plist :name)))
-         (lname (if instance-of (type-own-name (cons :adt instance-of)) (lisp-name name)))
+         (lname (if instance-of
+                    (type-own-name (cons :adt instance-of))
+                    (lisp-name (key-name (getf plist :name)))))
          (sym (global-symbol lname))
+         (phantom (and (eq *crate* *std-crate*) (string= name "PhantomData")))
          ;; (the standard library's PhantomData<T> is Copy whatever T is)
          (copy (and (derives-p item "Copy")
-                    (or (eq *crate* *std-crate*)
-                        (every #'copy-type-p (rest instance-of)))))
+                    (or phantom (every #'copy-type-p (rest instance-of)))))
          ;; ... and prints as `PhantomData<f32>`
-         (shown (if (and instance-of (eq *crate* *std-crate*))
+         (shown (if (and instance-of phantom)
                     (type-string (cons :adt instance-of))
                     name))
          (generic (cond (instance-of (list :instance-of instance-of))
@@ -984,7 +1025,7 @@ or at the head of a path, as in `T::default()`. NIL if it names none."
     (ecase (car item)
       (:fn
        (let* ((name (getf plist :name)) ; its key: see modules.lisp
-              (lisp (lisp-name (shown-name name)))
+              (lisp (lisp-name (key-name name)))
               (old (gethash name (crate-fns *crate*))))
          (multiple-value-bind (env type-params bounds) (generic-scope item)
            (declare (ignore env))
@@ -1024,7 +1065,7 @@ or at the head of a path, as in `T::default()`. NIL if it names none."
                                            to give it methods, implement a trait for it"
                                      (type-string self-type))))
                 ;; impl Pair<i32> {..} names its functions after that one struct
-                (prefix (if (adt-params adt) (type-own-name self-type) (lisp-name (adt-name adt))))
+                (prefix (if (adt-params adt) (type-own-name self-type) (symbol-name (adt-sym adt))))
                 ;; (and they are named where the type is, whatever module the impl is in)
                 (package (symbol-package (adt-sym adt))))
            (setf (info item :adt) adt
@@ -1074,7 +1115,7 @@ or at the head of a path, as in `T::default()`. NIL if it names none."
                                     mname named))))
                   (let* ((*self-type* self-type)
                          (gvar (make-gvar :name path :kind :const
-                                          :sym (global-symbol (format nil "+~A.~A+" (lisp-name (adt-name adt))
+                                          :sym (global-symbol (format nil "+~A.~A+" (symbol-name (adt-sym adt))
                                                                       (lisp-name mname))
                                                               package)
                                           :type (resolve (resolve-type (getf (cdr member) :type)))
@@ -1086,7 +1127,7 @@ or at the head of a path, as in `T::default()`. NIL if it names none."
          (let* ((name (getf (cdr f) :name))
                 (attr (or (attr-named (getf (cdr f) :attrs) "link_name")
                           (attr-named (getf (cdr f) :attrs) "lisp")))
-                (sym (lisp-function-symbol (if attr (second attr) (lisp-name (shown-name name))))))
+                (sym (lisp-function-symbol (if attr (second attr) (lisp-name (key-name name))))))
            (set-table (crate-fns *crate*) name (make-signature f name sym :extern t)))))
       ((:const :static)
        (let ((name (getf plist :name)))
@@ -1095,7 +1136,7 @@ or at the head of a path, as in `T::default()`. NIL if it names none."
                           (local (getf plist :thread-local)))
                       (make-gvar :name name :kind (car item) :mutable (getf plist :mut)
                                  :sym (global-symbol (format nil (if (eq (car item) :const) "+~A+" "*~A*")
-                                                             (lisp-name (shown-name name))))
+                                                             (lisp-name (key-name name))))
                                  ;; (what a `thread_local!` declares is the key to a thread's own)
                                  :type (if local (list :std 'local-key ty) ty)
                                  :local local
@@ -1155,7 +1196,31 @@ functions (see FLATTEN-MODULES)."
 ;;; ------------------------------------------------------------------
 ;;; Finishing a body: default the literals, run the deferred checks
 
+(defun settle-before-defaults ()
+  "Call what BEFORE-DEFAULTS has kept: all of them, time after time, while
+any of them finishes; then the first that is left has its last call, and the
+rest are gone through again, since what it settled may be what they wanted."
+  (let ((pending '()))
+    (loop
+      (setf pending (append pending (reverse *before-defaults*))
+            *before-defaults* nil)
+      (when (null pending) (return))
+      (loop
+        (let ((left '()))
+          (dolist (attempt pending)
+            (unless (funcall attempt nil) (push attempt left)))
+          (setf left (nreverse left))
+          (when (and (= (length left) (length pending)) (null *before-defaults*))
+            (return))
+          (setf pending (append left (reverse *before-defaults*))
+                *before-defaults* nil)))
+      (when pending (funcall (pop pending) t)))))
+
 (defun finish-inference ()
+  ;; `n.into()`, where n is a number and a Knot is wanted: a Knot is made From
+  ;; a u32, so that is what n is. And `collect()`, of which what it is to
+  ;; make was said afterwards
+  (settle-before-defaults)
   (dolist (v *tvs*)
     (unless (tv-ref v)
       (case (tv-kind v)
@@ -1178,7 +1243,8 @@ functions (see FLATTEN-MODULES)."
                                      (1+ (int-max ty))
                                      (int-max ty))))
                (rust-error node "literal out of range for `~A`" (type-string ty)))))
-  (setf *tvs* nil *deferred* nil *int-literals* nil *uses* nil *view-infos* nil))
+  (setf *tvs* nil *deferred* nil *before-defaults* nil *int-literals* nil *uses* nil
+        *view-infos* nil))
 
 (defun known-type (node &optional (ty (ty-of node)))
   "NODE's fully resolved type; an error if inference never pinned it down."
@@ -1228,12 +1294,16 @@ the fields of what is returned have the types that go with them."
                        ;; a variant that `use` brought into scope
                        (imported-variant (first segs)))))
                 (t
-                 (let* ((adt (or (library-type (butlast segs))
-                                 (type-named (nth (- n 2) segs))))
-                        (variant (and adt (eq (adt-kind adt) :enum)
-                                      (find (car (last segs)) (adt-variants adt)
-                                            :key #'variant-name :test #'string=))))
-                   (and variant (values adt variant))))))
+                 (let ((whole (library-type segs)))
+                   (if (and whole (eq (adt-kind whole) :struct))
+                       ;; std::cmp::Reverse, a struct of the library's by its full name
+                       (values whole nil)
+                       (let* ((adt (or (library-type (butlast segs))
+                                       (type-named (nth (- n 2) segs))))
+                              (variant (and adt (eq (adt-kind adt) :enum)
+                                            (find (car (last segs)) (adt-variants adt)
+                                                  :key #'variant-name :test #'string=))))
+                         (and variant (values adt variant))))))))
       (and adt (located adt variant)))))
 
 (defun builtin-variant (segs)

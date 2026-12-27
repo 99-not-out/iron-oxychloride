@@ -1,0 +1,20 @@
+true false
+false false
+true false
+true true
+true true
+Less Greater Equal
+Greater Less
+true true false false
+false true false true
+true false
+Some(Less) Some(Greater)
+None None
+false false false
+Some(Greater)
+true false
+true true
+Greater
+true
+low
+exit: 0

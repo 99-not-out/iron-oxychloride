@@ -100,6 +100,15 @@ first, and then what the thread held is dropped on the way out."
       (ok (unwind-protect (funcall function)
             (drop-value function))))))
 
+(defun catch-unwind (function)
+  "std::panic::catch_unwind(f): call FUNCTION, and drop it. => what
+THREAD-OUTCOME gives, for the thread is on its way out with a panic only as
+far as here: what was held on the way to the panic is dropped as that of a
+panicking thread is, and then the thread is what it was before."
+  (let ((before *panicking*))
+    (unwind-protect (thread-outcome function)
+      (setf *panicking* before))))
+
 (defun thread-finish (thread outcome)
   "THREAD is done, with OUTCOME. Whoever is waiting for it is told."
   (yield-output)

@@ -1,0 +1,22 @@
+["cooper", "miller", "smith"] 40
+[('x', 1), ('y', 2)]
+32 1
+true 200
+Some(3) 2
+[6, 18, 8]
+16 Some(9) Some(3)
+[4, 9, 3]
+Some(4) 2
+[(3, 'a'), (9, 'b'), (4, 'c')]
+Hive { frames: 10, honey: 18.5 } true
+Some(Less)
+Less 8 comb
+42 4
+drone 7 queen
+[] 0
+[1, 2, 3, 4]
+['b', 'e', 'e'] eeb
+Ok(612)
+5 -4.5
+5
+exit: 0

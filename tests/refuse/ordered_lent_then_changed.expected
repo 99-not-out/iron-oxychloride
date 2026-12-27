@@ -1,0 +1,10 @@
+E0502 11:5 cannot borrow `tides` as mutable because it is also borrowed as immutable
+E0502 15:5 cannot borrow `tides` as mutable because it is also borrowed as immutable
+E0502 19:5 cannot borrow `tides` as mutable because it is also borrowed as immutable
+E0382 24:20 borrow of moved value: `slack`
+E0499 28:17 cannot borrow `eddies` as mutable more than once at a time
+E0382 35:20 borrow of moved value: `buoy`
+E0502 38:5 cannot borrow `marks` as mutable because it is also borrowed as immutable
+E0502 43:5 cannot borrow `others` as mutable because it is also borrowed as immutable
+E0502 49:5 cannot borrow `tides` as mutable because it is also borrowed as immutable
+E0502 54:5 cannot borrow `tides` as mutable because it is also borrowed as immutable

@@ -410,9 +410,12 @@ then padded to the width."
         ;; a BufReader<File>, say: see rt-io.lisp
         (:std (funcall (get (second type) 'debug-writer) value type stream indent))
         (:adt
-         (let ((adt (type-adt type))
-               (custom (type-impl type :debug))
-               (writer (get (second type) 'debug-writer)))
+         (let* ((adt (type-adt type))
+                (custom (type-impl type :debug))
+                ;; (said of the definition; Lisp's printer knows a struct made
+                ;; from it by its own name, `RANGE<USIZE>`)
+                (writer (or (get (second type) 'debug-writer)
+                            (and adt (get (first (adt-instance-of adt)) 'debug-writer)))))
            (cond (writer              ; a struct of the library's that shows itself its own way
                   (funcall writer value type stream indent))
                  (custom              ; an `impl Debug` of yours sees what was asked for
@@ -434,6 +437,14 @@ then padded to the width."
                         (format stream "~S" value)))))))
         (:fn (write-string "<closure>" stream))
         (:iter (write-string "<iterator>" stream)))))
+
+(setf (get :try-from-slice-error 'debug-writer)
+      (lambda (kind stream indent)
+        (declare (ignore kind))
+        (write-items stream indent "TryFromSliceError(" ")"
+                     (list (cons nil (lambda (stream indent)
+                                       (declare (ignore indent))
+                                       (write-string "()" stream)))))))
 
 (setf (get :try-from-int-error 'debug-writer)
       (lambda (kind stream indent)

@@ -1,0 +1,23 @@
+false true false true
+Greater Some(Less)
+Reverse(3) Reverse("spar") 11
+Reverse(3) Reverse(8)
+8 Reverse(3) Reverse(3)
+[27, 14, 9, 3]
+["mizzen", "fore", "main"]
+[("Skua", 52), ("Gannet", 44), ("Fulmar", 31), ("Petrel", 31)]
+Some(Reverse(3))
+Some(Reverse(27))
+Some(27)
+{Reverse(9), Reverse(6), Reverse(4), Reverse(1)}
+Some(Reverse(9)) [9, 6, 4, 1]
+{Reverse("windlass"): 1, Reverse("capstan"): 5, Reverse("anchor"): 2}
+Some(5)
+2 true
+true Reverse(Reverse(4))
+false true
+Reverse(0) true
+Reverse("leeward") 7
+[Lot { bid: Reverse(75), number: 1 }, Lot { bid: Reverse(40), number: 1 }, Lot { bid: Reverse(40), number: 2 }]
+Some(2)
+exit: 0

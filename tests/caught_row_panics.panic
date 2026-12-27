@@ -1,0 +1,19 @@
+range end index 9 out of range for slice of length 3
+range start index 7 out of range for slice of length 3
+range end index 6 out of range for slice of length 3
+slice index starts at 2 but ends at 1
+range end index 8 out of range for slice of length 3
+range end index 3 out of range for slice of length 3
+range start index 5 out of range for slice of length 3
+slice index starts at 3 but ends at 2
+range start index 4 out of range for slice of length 3
+range end index 4 out of range for slice of length 3
+range start index 14 out of range for slice of length 3
+range end index 6 out of range for slice of length 6
+range end index 9 out of range for slice of length 4
+range start index 5 out of range for slice of length 4
+range end index 19 out of range for slice of length 4
+slice index starts at 4 but ends at 1
+range end index 4 out of range for slice of length 4
+range end index 7 out of range for slice of length 4
+range end index 14 out of range for slice of length 4

@@ -933,9 +933,11 @@ all. => what a value made of them holds."
            (and value (cons nil (all-held value)))))))
 
 (deflower (:range lo hi inclusive)
-  (when lo (lower lo))
-  (when hi (lower hi))
-  nil)
+  (cond ((info node :adt)               ; a value of its own, that holds its ends
+         (lower-parts (list lo hi) node))
+        (t (when lo (lower lo))
+           (when hi (lower hi))
+           nil)))
 
 (deflower (:struct-lit segs fields base &optional targs)
   (let ((temps (loop for (nil value) in fields collect (lower-operand value))))
@@ -1544,8 +1546,9 @@ goes? It has if that owns what it gives out: `for x in v`, `v.into_iter()`,
 
 (defparameter *views*
   '((:row "first" "last" "get" "iter" "first_mut" "last_mut" "get_mut" "iter_mut" "as_slice"
-     "chunks" "windows" "split_at" "split_first" "split_last")
-    (:text "as_str" "as_bytes" "as_ref" "borrow" "trim" "trim_start" "trim_end" "trim_matches"
+     "chunks" "chunks_exact" "rchunks" "chunks_mut" "chunks_exact_mut" "windows"
+     "split_at" "split_at_mut" "split_first" "split_last" "deref" "deref_mut")
+    (:text "as_str" "as_bytes" "as_ref" "borrow" "deref" "deref_mut" "trim" "trim_start" "trim_end" "trim_matches"
      "trim_start_matches" "trim_end_matches" "strip_prefix" "strip_suffix" "split_once"
      "rsplit_once" "split_at" "splitn" "rsplit" "matches" "chars" "bytes" "char_indices" "split"
      "split_whitespace" "lines")
@@ -1555,6 +1558,14 @@ goes? It has if that owns what it gives out: `for x in v`, `v.into_iter()`,
     (hash-map "get" "get_mut" "get_key_value" "keys" "values" "values_mut" "iter" "iter_mut" "entry")
     (map-entry "key")
     (hash-set "get" "iter" "union" "intersection" "difference" "symmetric_difference")
+    (btree-map "get" "get_mut" "get_key_value" "keys" "values" "values_mut" "iter" "iter_mut" "entry"
+     "first_key_value" "last_key_value" "range" "range_mut")
+    (btree-set "get" "iter" "union" "intersection" "difference" "symmetric_difference"
+     "first" "last" "range")
+    (vec-deque "front" "back" "get" "iter" "front_mut" "back_mut" "get_mut" "iter_mut"
+     "make_contiguous" "as_slices" "as_mut_slices" "range" "range_mut")
+    (binary-heap "peek" "iter" "as_slice")
+    (linked-list "front" "back" "iter" "front_mut" "back_mut" "iter_mut")
     (ref-cell "borrow" "borrow_mut" "try_borrow" "try_borrow_mut" "get_mut")
     (cell "get_mut")
     (mutex "lock" "try_lock" "get_mut")
@@ -1563,7 +1574,7 @@ goes? It has if that owns what it gives out: `for x in v`, `v.into_iter()`,
     (once-cell "get" "get_mut" "get_or_init")
     (rc "as_ref")
     (arc "as_ref")
-    (:box "as_ref" "as_mut")
+    (:box "as_ref" "as_mut" "deref" "deref_mut")
     (:path "parent" "file_name" "extension" "file_stem" "to_str" "as_os_str" "iter" "ancestors"
      "strip_prefix")
     (:path-buf "parent" "file_name" "extension" "file_stem" "to_str" "as_os_str" "as_path" "iter"
@@ -1574,7 +1585,8 @@ goes? It has if that owns what it gives out: `for x in v`, `v.into_iter()`,
 a reference into what they were lent, or something that holds one. In Rust
 each is declared so that what comes back has the lifetime of the loan.")
 
-(defparameter *lent-to-empty* '((:row "drain") (hash-map "drain") (hash-set "drain"))
+(defparameter *lent-to-empty*
+  '((:row "drain") (hash-map "drain") (hash-set "drain") (vec-deque "drain") (binary-heap "drain"))
   "The same, where what comes back is an iterator that holds the loan, and
 gives values and not references.")
 
@@ -1586,6 +1598,11 @@ gives values and not references.")
     (:row "pop" "remove" "swap_remove" "split_off" "to_vec")
     (hash-map "insert" "remove" "remove_entry")
     (hash-set "take" "replace")
+    (btree-map "insert" "remove" "remove_entry" "pop_first" "pop_last" "split_off")
+    (btree-set "take" "replace" "pop_first" "pop_last" "split_off")
+    (vec-deque "pop_front" "pop_back" "remove" "swap_remove_back" "swap_remove_front" "split_off")
+    (binary-heap "pop" "into_vec" "into_sorted_vec")
+    (linked-list "pop_front" "pop_back" "split_off")
     (map-entry "or_insert" "or_insert_with" "or_default" "and_modify")
     (ref-cell "into_inner" "take" "replace")
     (cell "get" "take" "replace" "into_inner")
@@ -1603,6 +1620,11 @@ is said only where both have one lifetime, which is then the same one.)")
     (:option "insert" "replace" "get_or_insert")
     (hash-map "insert" "entry")
     (hash-set "insert" "replace")
+    (btree-map "insert" "entry")
+    (btree-set "insert" "replace")
+    (vec-deque "push_back" "push_front" "insert" "resize")
+    (binary-heap "push")
+    (linked-list "push_back" "push_front")
     (once-lock "set")
     (once-cell "set"))
   "(family name ...): methods that take `&mut self`, and put what they are
@@ -1613,9 +1635,20 @@ value does from then on.)")
 (defparameter *poured-in*
   '((:row "extend" "append" "extend_from_slice")
     (hash-map "extend")
-    (hash-set "extend"))
+    (hash-set "extend")
+    (btree-map "extend" "append")
+    (btree-set "extend" "append")
+    (vec-deque "extend" "append")
+    (binary-heap "extend" "append")
+    (linked-list "extend" "append"))
   "The same, where what they are given is a collection or an iterator, and
 the things in it are what is put in the value.")
+
+(defparameter *views-of-both*
+  '((hash-set "union" "intersection" "difference" "symmetric_difference")
+    (btree-set "union" "intersection" "difference" "symmetric_difference"))
+  "Methods that hand back a view of two things: of what the method was lent,
+and of what its argument is a reference to.")
 
 (defparameter *with-arguments* '("unwrap_or" "or" "xor" "max" "min")
   "Methods that hand back the value they were called on or one of their
@@ -1650,7 +1683,9 @@ made of, and nothing else?"
   (let ((ty (prune ty)))
     (and (consp ty)
          (or (member (car ty) '(:vec :array :option :result :box :tuple))
-             (and (eq (car ty) :std) (member (second ty) '(hash-map hash-set)))))))
+             (and (eq (car ty) :std)
+                  (member (second ty) '(hash-map hash-set btree-map btree-set
+                                        vec-deque linked-list binary-heap)))))))
 
 (defun iterator-result (node name how temp spot temps)
   "What the method NAME of an iterator hands back holds: see METHOD-RESULT."
@@ -1704,8 +1739,15 @@ lent where it was lent something; TEMPS is where its arguments wait."
     (cond ((not (bm-p (info node :callee))) nil)
           ((eq family :iter) (iterator-result node name how temp spot temps))
           ((null temp) nil)
-          ;; a view of what the method was lent
-          ((and lent (listed-p *views* family name)) (held-by temp))
+          ;; a view of what the method was lent; and of the other set as well,
+          ;; where it goes over two
+          ((and lent (listed-p *views* family name))
+           (let ((mine (held-by temp))
+                 (other (and (listed-p *views-of-both* family name) (first temps))))
+             (if other
+                 (let ((theirs (held-by other)))
+                   (cons (append (car mine) (car theirs)) (append (cdr mine) (cdr theirs))))
+                 mine)))
           ((and lent (listed-p *lent-to-empty* family name))
            (cons nil (all-held (held-by temp))))
           ;; what the value held
@@ -1883,7 +1925,7 @@ that the place is a part of holds from then on what they hold."
          (setf *bblock* passed))
        nil)
       ("vec" (lower-parts args node))
-      ("dbg" (lower (first args)))
+      ("dbg" (lower (or (info node :expansion) (first args))))
       ("lisp" nil)
       (t (lower (info node :expansion))))))
 

@@ -2551,33 +2551,119 @@ mod south { pub struct Gate; impl crate::Swing for Gate { fn creak(&self) -> u32
                  (funcall (find-symbol "REVERSE" "RIGGING") 5))))
        '(t nil nil 9 250))
 
-;;; An item that a function declares is kept in the module around the function, and
-;;; not in its block. Where that would make one name two things, the program is
-;;; refused, though Rust would have it: it is not given the wrong one.
-(defparameter *twice-over*
-  "error: `~A` is declared more than once in this module, counting what its functions declare: here an item of a function is kept in the module around it, where a name is one thing")
-(check "a function's own item is not taken for the module's of that name"
-       (compile-error "fn lead() -> u8 { 1 }
-                       fn sound() -> u8 { fn lead() -> u8 { 2 } lead() }")
-       (format nil *twice-over* "lead"))
+;;; An item that a block declares is the block's own: its name means it in the
+;;; block, and outside the block whatever else the name means there. It is kept in
+;;; the module around the function all the same, under a name that says whose it is.
+(check "a function's own item is not the module's of that name"
+       (rust:eval "fn lead() -> u8 { 1 }
+                   fn sound() -> u8 { fn lead() -> u8 { 2 } lead() }
+                   lead() * 10 + sound()"
+                  :package "OWN-ITEMS")
+       12)
 (check "whichever of the two comes first"
-       (compile-error "fn sound() -> u8 { fn lead() -> u8 { 2 } lead() }
-                       fn lead() -> u8 { 1 }")
-       (format nil *twice-over* "lead"))
-(check "nor for the one that another function declares"
-       (compile-error "fn port() -> u8 { const LIMIT: u8 = 3; LIMIT }
-                       fn starboard() -> u8 { const LIMIT: u8 = 30; LIMIT }")
-       (format nil *twice-over* "LIMIT"))
-(check "nor a type for the type of another block"
-       (compile-error "fn lamps() -> u8 {
-                           let one = { struct Lamp(u8); Lamp(1).0 };
-                           let two = { struct Lamp(u8, u8); Lamp(1, 2).1 };
-                           one + two
-                       }")
-       (format nil *twice-over* "Lamp"))
+       (rust:eval "fn sound() -> u8 { fn lead() -> u8 { 2 } lead() }
+                   fn lead() -> u8 { 1 }
+                   lead() * 10 + sound()"
+                  :package "OWN-ITEMS-FIRST")
+       12)
+(check "nor is it the one that another function declares"
+       (rust:eval "fn port() -> u8 { const LIMIT: u8 = 3; LIMIT }
+                   fn starboard() -> u8 { const LIMIT: u8 = 30; LIMIT }
+                   port() + starboard()"
+                  :package "OWN-ITEMS-EACH")
+       33)
+(check "nor is a type the type of another block"
+       (rust:eval "fn lamps() -> u8 {
+                       let one = { struct Lamp(u8); Lamp(1).0 };
+                       let two = { struct Lamp(u8, u8); Lamp(1, 2).1 };
+                       one + two
+                   }
+                   lamps()"
+                  :package "OWN-ITEMS-BLOCKS")
+       3)
+(check "Lisp knows each by its name and what it is in"
+       (progn
+         (rust:eval "struct Kettle;
+                     impl Kettle { fn boil(&self) -> u32 { const HEAT: u32 = 100; fn steam() -> u32 { HEAT / 4 } steam() } }
+                     trait Pour { fn pour(&self) -> u32; }
+                     impl Pour for Kettle { fn pour(&self) -> u32 { fn steam() -> u32 { 7 } steam() } }
+                     fn lamps() -> u8 {
+                         let one = { fn lit() -> u8 { 1 } lit() };
+                         let two = { fn lit() -> u8 { 2 } lit() };
+                         one + two
+                     }"
+                    :package "OWN-ITEMS-NAMED")
+         (flet ((there (name) (find-symbol name "OWN-ITEMS-NAMED")))
+           (list (funcall (there "STEAM#KETTLE.BOIL"))
+                 (symbol-value (there "+HEAT#KETTLE.BOIL+"))
+                 (funcall (there "STEAM#KETTLE~POUR.POUR"))
+                 (funcall (there "LIT#LAMPS"))
+                 (funcall (there "LIT#LAMPS#2"))
+                 (there "STEAM")
+                 (there "LIT"))))
+       '(25 100 7 1 2 nil nil))
+(check "a function compiled again has its own items again, and another function's are as they were"
+       (progn
+         (rust:eval "fn port() -> u8 { const LIMIT: u8 = 3; fn half(n: u8) -> u8 { n / 2 } LIMIT + half(LIMIT) }"
+                    :package "OWN-ITEMS-AGAIN")
+         (rust:eval "fn starboard() -> u8 { const LIMIT: u8 = 30; fn half(n: u8) -> u8 { n / 3 } LIMIT + half(LIMIT) }"
+                    :package "OWN-ITEMS-AGAIN")
+         (let ((before (rust:eval "(port(), starboard())" :package "OWN-ITEMS-AGAIN")))
+           (rust:eval "fn port() -> u8 { const LIMIT: u8 = 8; fn half(n: u8) -> u8 { n / 4 } LIMIT + half(LIMIT) }"
+                      :package "OWN-ITEMS-AGAIN")
+           (list before (rust:eval "(port(), starboard())" :package "OWN-ITEMS-AGAIN"))))
+       '(#(4 40) #(10 40)))
+(check "what a block declares is not known outside the block"
+       (list (compile-error "fn port() -> u8 { const LIMIT: u8 = 3; LIMIT }
+                             fn starboard() -> u8 { LIMIT }")
+             (compile-error "fn lamps() -> u8 { let one = { const LIMIT: u8 = 3; LIMIT }; one + LIMIT }")
+             (compile-error "fn lamps() -> u8 { let one = { struct Lamp(u8); Lamp(1).0 }; one + Lamp(2).0 }")
+             (compile-error "fn sound() -> u8 { fn lead() -> u8 { 2 } lead() }
+                             fn echo() -> u8 { lead() }"))
+       '("error[E0425]: cannot find value `LIMIT` in this scope"
+         "error[E0425]: cannot find value `LIMIT` in this scope"
+         "error[E0425]: cannot find function `Lamp` in this scope"
+         "error[E0425]: cannot find function `lead` in this scope"))
+(check "and it is what the name means there, whatever the module has of that name"
+       (list (compile-error "const LIMIT: u8 = 3;
+                             fn port() -> u8 { const LIMIT: u16 = 300; let small: u8 = LIMIT; small }")
+             (compile-error "fn dimmed() -> u8 { struct Lamp(u8); Lamp(1).0 }
+                             fn lamps() -> u8 { struct Lamp { lit: bool } Lamp(1).0 }")
+             (compile-error "fn lead(n: u8) -> u8 { n }
+                             fn sound() -> u8 { fn lead() -> u8 { 2 } lead(1) }"))
+       '("error: mismatched types: expected `u8`, found `u16`"
+         "error: `Lamp` is not a tuple struct; build it with `Lamp { .. }`"
+         "error: function `lead` takes 0 arguments but 1 was supplied"))
+(check "a block declares a name once"
+       (list (compile-error "fn port() -> u8 { const LIMIT: u8 = 3; const LIMIT: u8 = 4; LIMIT }")
+             (compile-error "fn port() -> u8 { const LIMIT: u8 = 3; static LIMIT: u8 = 4; LIMIT }")
+             (compile-error "fn lamps() -> u8 { struct Lamp(u8); fn Lamp(n: u8) -> u8 { n } 1 }")
+             (compile-error "fn lamps() -> u8 { struct Lamp; enum Lamp { Lit } 1 }"))
+       '("error: the name `LIMIT` is defined multiple times"
+         "error: the name `LIMIT` is defined multiple times"
+         "error: the name `Lamp` is defined multiple times"
+         "error: the name `Lamp` is defined multiple times"))
+(check "a struct with named fields and a constant of its name are two things, as a type and a value are"
+       (rust:eval "fn lamps() -> u8 { struct Lamp { lit: u8 } const Lamp: u8 = 2; Lamp { lit: 5 }.lit + Lamp }
+                   lamps()"
+                  :package "OWN-ITEMS-SPACES")
+       7)
+(check "a function's own item cannot use what the function has at run time"
+       (compile-error "fn sound(pitch: u8) -> u8 { fn lead() -> u8 { pitch } lead() }")
+       "error[E0425]: cannot find value `pitch` in this scope")
+
+;;; A module that a function declares is kept in the module around the function by
+;;; the name that it was written with. Where that would make one name two things, the
+;;; program is refused, though Rust would have it: it is not given the wrong one.
+(defparameter *twice-over*
+  "error: `~A` is declared more than once in this module, counting what the modules of its functions declare: here a module that a function declares is kept in the module around the function, where a name is one thing")
+(check "the modules of two functions are one module where they have one name"
+       (compile-error "fn port() -> u8 { mod lamps { pub const LIT: u8 = 1; } lamps::LIT }
+                       fn starboard() -> u8 { mod lamps { pub const LIT: u8 = 2; } lamps::LIT }")
+       (format nil *twice-over* "LIT"))
 (check "where each declares the same thing, it is that"
-       (rust:eval "fn fore() -> u8 { fn lights() -> u8 { 2 } const MAST: u8 = 1; lights() + MAST }
-                   fn aft() -> u8 { fn lights() -> u8 { 2 } const MAST: u8 = 1; lights() * 4 + MAST }
+       (rust:eval "fn fore() -> u8 { mod lights { pub fn lit() -> u8 { 2 } pub const MAST: u8 = 1; } lights::lit() + lights::MAST }
+                   fn aft() -> u8 { mod lights { pub fn lit() -> u8 { 2 } pub const MAST: u8 = 1; } lights::lit() * 4 + lights::MAST }
                    fore() * 10 + aft()"
                   :package "LIT-TWICE")
        39)
@@ -3714,6 +3800,532 @@ fn aground(depth: f64) -> f64 {
 (check "a panic on the way out of a Rust function leaves Lisp's floats as they were"
        (list (panic-message (aground 3d0)) (lisp-traps))
        '("aground at 3" :trapped))
+
+;;; ------------------------------------------------------------------
+;;; A BTreeMap is a row kept in order, and a VecDeque is a vector
+
+(rust:rust "
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, LinkedList, VecDeque};
+
+fn soundings() -> BTreeMap<String, u32> {
+    BTreeMap::from([(String::from(\"spit\"), 4), (String::from(\"bar\"), 2), (String::from(\"reach\"), 9)])
+}
+
+fn deepen(chart: &mut BTreeMap<String, u32>, place: &str, by: u32) -> u32 {
+    let depth = chart.entry(place.to_string()).or_insert(0);
+    *depth += by;
+    *depth
+}
+
+fn charted(chart: &BTreeMap<String, u32>) -> Vec<String> { chart.keys().cloned().collect() }
+
+fn fathoms() -> BTreeSet<u32> { [7, 3, 5].into_iter().collect() }
+
+fn least(marks: &BTreeSet<u32>) -> Option<u32> { marks.first().copied() }
+
+fn waiting() -> VecDeque<u32> { VecDeque::from([2, 3]) }
+
+fn jump(line: &mut VecDeque<u32>, n: u32) -> usize { line.push_front(n); line.len() }
+
+fn at_anchor() -> VecDeque<u32> {
+    let mut line: VecDeque<u32> = lisp!(\"(list 4 5 6)\");
+    line.push_front(3);
+    line.push_back(7);
+    line
+}
+
+fn links() -> LinkedList<char> {
+    let mut chain: LinkedList<char> = lisp!(\"(vector #\\\\b #\\\\c)\");
+    chain.push_front('a');
+    chain
+}
+
+fn stacked() -> BinaryHeap<u32> { BinaryHeap::from(vec![3, 9, 4]) }
+
+fn heaviest(stack: &mut BinaryHeap<u32>) -> Option<u32> { stack.pop() }
+
+fn heaped() -> BinaryHeap<u32> {
+    let mut stack: BinaryHeap<u32> = lisp!(\"(list 2 7 5 9)\");
+    stack.push(8);
+    stack
+}
+
+fn turned(n: u32) -> Reverse<u32> { Reverse(n) }
+
+fn inside(turned: Reverse<u32>) -> u32 { turned.0 }
+
+fn before(a: &Reverse<u32>, b: &Reverse<u32>) -> bool { a < b }
+")
+
+(check "a BTreeMap comes back as a row in order, which SORTED-GET reads with a Lisp string"
+       (let ((chart (soundings)))
+         (list (rust:sorted-map-p chart) (rust:sorted-count chart)
+               (rust:sorted-get "bar" chart) (rust:sorted-get "reach" chart)
+               (multiple-value-list (rust:sorted-get "spit" chart))
+               (multiple-value-list (rust:sorted-get "shoal" chart))))
+       '(t 3 2 9 (4 t) (nil nil)))
+(check "DO-SORTED walks one, in the order of its keys"
+       (let ((seen '()))
+         (rust:do-sorted (place depth (soundings)) (push (cons place depth) seen))
+         (nreverse seen))
+       '(("bar" . 2) ("reach" . 9) ("spit" . 4)))
+(check "Lisp makes one for Rust to change"
+       (let ((chart (rust:make-btree-map)))
+         (setf (rust:sorted-get "spit" chart) 5
+               (rust:sorted-get "bar" chart) 1)
+         (list (deepen chart "spit" 2) (deepen chart "narrows" 30)
+               (rust:sorted-get "spit" chart) (charted chart)))
+       '(7 30 7 #("bar" "narrows" "spit")))
+(check "and gives a key a new value, or takes it out"
+       (let ((chart (soundings)))
+         (setf (rust:sorted-get "bar" chart) 12)
+         (list (rust:sorted-remove "reach" chart) (rust:sorted-remove "reach" chart)
+               (rust:sorted-get "bar" chart) (charted chart)))
+       '(t nil 12 #("bar" "spit")))
+(check "a BTreeSet is one with no values: what it has under an element is the element"
+       (let ((marks (fathoms)) (seen '()))
+         (rust:do-sorted (mark same marks) (push (list mark same) seen))
+         (list (nreverse seen) (least marks) (rust:sorted-get 5 marks)))
+       (list '((3 3) (5 5) (7 7)) (rust:some 3) 5))
+(check "Lisp makes a set, and Rust finds the least in it"
+       (let ((marks (rust:make-btree-set)))
+         (dolist (n '(9 2 6 2)) (setf (rust:sorted-get n marks) t))
+         (list (rust:sorted-count marks) (least marks)))
+       (list 3 (rust:some 2)))
+(check "a VecDeque comes back as a vector" (waiting) #(2 3))
+(check "which Rust can put something at the front of"
+       (let ((line (waiting))) (list (jump line 1) line))
+       '(3 #(1 2 3)))
+(check "what Lisp hands back for a VecDeque is made into one that can grow" (at-anchor) #(3 4 5 6 7))
+(check "and what it hands back for a LinkedList" (links) #(#\a #\b #\c))
+(check "a BinaryHeap comes back as a vector, the greatest first" (stacked) #(9 3 4))
+(check "which Rust takes the greatest from, time after time"
+       (let ((stack (stacked))) (list (heaviest stack) (heaviest stack) stack))
+       (list (rust:some 9) (rust:some 4) #(3)))
+(check "what Lisp hands back for a BinaryHeap is made a heap of, whatever order it was in"
+       (heaped)
+       #(9 8 5 2 7))
+(check "a Reverse is a struct with one thing in it, and the lesser of two is the one with more"
+       (list (inside (turned 5)) (before (turned 5) (turned 7)) (before (turned 7) (turned 5))
+             (princ-to-string (turned 5)))
+       '(5 nil t "#<Reverse(5)>"))
+
+;;; ------------------------------------------------------------------
+;;; The collections: what each is not, said in this compiler's own words
+;;; (rustc refuses every one of these programs too)
+
+(defun in-main (&rest lines)
+  "A program whose `main` is LINES, with the collections brought in."
+  (format nil "use std::collections::*;~%fn main() {~%~{    ~A~%~}}~%" lines))
+
+(check "a VecDeque is not a Vec: it has no `push`"
+       (compile-error (in-main "let mut line: VecDeque<u8> = VecDeque::new();" "line.push(1);"))
+       "error: no method named `push` found for type `VecDeque<u8>`")
+(check "nor can it be sorted where it stands"
+       (compile-error (in-main "let mut line: VecDeque<u8> = VecDeque::new();" "line.sort();"))
+       "error: no method named `sort` found for type `VecDeque<u8>`")
+(check "nor does it stand where a Vec is wanted"
+       (compile-error (in-main "let line: VecDeque<u8> = VecDeque::new();" "let row: Vec<u8> = line;"))
+       "error: mismatched types: expected `Vec<u8>`, found `VecDeque<u8>`")
+(check "nor is a reference to it a slice"
+       (compile-error (in-main "let line: VecDeque<u8> = VecDeque::new();" "let part: &[u8] = &line;"))
+       "error: mismatched types: expected `&[u8]`, found `&VecDeque<u8>`")
+(check "nor is a range of it one"
+       (compile-error (in-main "let line: VecDeque<u8> = VecDeque::new();" "let part = &line[0..1];"))
+       "error: cannot slice a value of type `VecDeque<u8>`")
+(check "a VecDeque of one thing is not a VecDeque of another"
+       (compile-error (in-main "let line: VecDeque<u8> = VecDeque::new();" "let wide: VecDeque<u16> = line;"))
+       "error: mismatched types: expected `VecDeque<u16>`, found `VecDeque<u8>`")
+(check "what is put in one is of its element type"
+       (compile-error (in-main "let mut line: VecDeque<u8> = VecDeque::new();" "line.push_back(\"one\");"))
+       "error: mismatched types: expected `u8`, found `&str`")
+(check "a Vec is compared with a VecDeque only from the VecDeque's side"
+       (compile-error (in-main "let line: VecDeque<u8> = VecDeque::new();" "let row = vec![1u8];"
+                               "println!(\"{}\", row == line);"))
+       "error: mismatched types: cannot compare `Vec<u8>` with `VecDeque<u8>`")
+(check "and only for being equal"
+       (compile-error (in-main "let line: VecDeque<u8> = VecDeque::new();" "let row = vec![1u8];"
+                               "println!(\"{}\", line < row);"))
+       "error: mismatched types: cannot compare `VecDeque<u8>` with `Vec<u8>`")
+(check "a VecDeque is not compared with a LinkedList"
+       (compile-error (in-main "let line: VecDeque<u8> = VecDeque::new();"
+                               "let chain: LinkedList<u8> = LinkedList::new();"
+                               "println!(\"{}\", line == chain);"))
+       "error: mismatched types: cannot compare `VecDeque<u8>` with `LinkedList<u8>`")
+(check "a LinkedList has no places to index"
+       (compile-error (in-main "let chain: LinkedList<u8> = LinkedList::new();" "let first = chain[0];"))
+       "error: cannot index into a value of type `LinkedList<u8>`")
+(check "nor to ask for"
+       (compile-error (in-main "let chain: LinkedList<u8> = LinkedList::new();" "let second = chain.get(1);"))
+       "error: no method named `get` found for type `LinkedList<u8>`")
+(check "nor to put something in at"
+       (compile-error (in-main "let mut chain: LinkedList<u8> = LinkedList::new();" "chain.insert(0, 4);"))
+       "error: no method named `insert` found for type `LinkedList<u8>`")
+(check "nor room to be made with"
+       (compile-error (in-main "let chain: LinkedList<u8> = LinkedList::with_capacity(3);"))
+       "error: cannot find function `LinkedList::with_capacity` in this scope")
+(check "a queue that was not declared `mut` is not added to"
+       (compile-error (in-main "let fixed: VecDeque<u8> = VecDeque::new();" "fixed.push_back(1);"))
+       "error: cannot call `.push_back()`, which needs `&mut self`: `fixed` is not declared as mutable (write `let mut fixed`)")
+(check "a BTreeMap is not a HashMap: it is not made with room"
+       (compile-error (in-main "let chart: BTreeMap<u8, u8> = BTreeMap::with_capacity(4);"))
+       "error: cannot find function `BTreeMap::with_capacity` in this scope")
+(check "nor asked to make room"
+       (compile-error (in-main "let mut chart: BTreeMap<u8, u8> = BTreeMap::new();" "chart.reserve(3);"))
+       "error: no method named `reserve` found for type `BTreeMap<u8, u8>`")
+(check "nor drained"
+       (compile-error (in-main "let mut chart: BTreeMap<u8, u8> = BTreeMap::new();" "let all = chart.drain();"))
+       "error: no method named `drain` found for type `BTreeMap<u8, u8>`")
+(check "nor does it stand where a HashMap is wanted"
+       (compile-error (in-main "let chart: BTreeMap<u8, u8> = BTreeMap::new();" "let table: HashMap<u8, u8> = chart;"))
+       "error: mismatched types: expected `HashMap<u8, u8>`, found `BTreeMap<u8, u8>`")
+(check "nor is it compared with one"
+       (compile-error (in-main "let chart: BTreeMap<u8, u8> = BTreeMap::new();"
+                               "let table: HashMap<u8, u8> = HashMap::new();"
+                               "println!(\"{}\", chart == table);"))
+       "error: mismatched types: cannot compare `BTreeMap<u8, u8>` with `HashMap<u8, u8>`")
+(check "a HashMap has no first key"
+       (compile-error (in-main "let mut table: HashMap<u8, u8> = HashMap::new();" "let low = table.pop_first();"))
+       "error: no method named `pop_first` found for type `HashMap<u8, u8>`")
+(check "nor an order, to be less than another by"
+       (compile-error (in-main "let table: HashMap<u8, u8> = HashMap::new();"
+                               "let other: HashMap<u8, u8> = HashMap::new();"
+                               "println!(\"{}\", table < other);"))
+       "error: binary operation `<` cannot be applied to type `HashMap<u8, u8>`")
+(check "the first of a BTreeMap is asked for as a key and its value"
+       (compile-error (in-main "let chart: BTreeMap<u8, u8> = BTreeMap::new();" "let low = chart.first();"))
+       "error: no method named `first` found for type `BTreeMap<u8, u8>`")
+(check "and of a BTreeSet, as itself"
+       (compile-error (in-main "let marks: BTreeSet<u8> = BTreeSet::new();" "let low = marks.first_key_value();"))
+       "error: no method named `first_key_value` found for type `BTreeSet<u8>`")
+(check "a range of a BTreeMap is a range of its keys"
+       (compile-error (in-main "let chart: BTreeMap<char, u8> = BTreeMap::new();" "let some = chart.range(1..3);"))
+       "error: mismatched types: expected `char`, found `{integer}`")
+(check "a BTreeSet has no places to index"
+       (compile-error (in-main "let marks: BTreeSet<u8> = BTreeSet::new();" "let low = marks[0];"))
+       "error: cannot index into a value of type `BTreeSet<u8>`")
+(check "nor an end to push onto"
+       (compile-error (in-main "let mut marks: BTreeSet<u8> = BTreeSet::new();" "marks.push(3);"))
+       "error: no method named `push` found for type `BTreeSet<u8>`")
+(check "a BTreeSet of one thing is not compared with a BTreeSet of another"
+       (compile-error (in-main "let marks: BTreeSet<u8> = BTreeSet::new();" "let wide: BTreeSet<u16> = BTreeSet::new();"
+                               "println!(\"{}\", marks == wide);"))
+       "error: mismatched types: cannot compare `BTreeSet<u8>` with `BTreeSet<u16>`")
+(check "two maps are not joined as two sets are"
+       (compile-error (in-main "let chart: BTreeMap<u8, u8> = BTreeMap::new();" "let other: BTreeMap<u8, u8> = BTreeMap::new();"
+                               "let both = &chart | &other;"))
+       "error: binary operation `|` cannot be applied to type `BTreeMap<u8, u8>`")
+(check "nor a set of one kind with a set of the other"
+       (compile-error (in-main "let marks: BTreeSet<u8> = BTreeSet::new();" "let seen: HashSet<u8> = HashSet::new();"
+                               "let both = &seen | &marks;"))
+       "error: mismatched types: expected `HashSet<u8>`, found `BTreeSet<u8>`")
+(check "a map that was not declared `mut` is not added to"
+       (compile-error (in-main "let chart = BTreeMap::new();" "chart.insert(1, 2);"))
+       "error: cannot call `.insert()`, which needs `&mut self`: `chart` is not declared as mutable (write `let mut chart`)")
+(check "a BinaryHeap is not equal to another: it has no `==`"
+       (compile-error (in-main "let stack: BinaryHeap<u8> = BinaryHeap::new();" "let other = stack.clone();"
+                               "println!(\"{}\", stack == other);"))
+       "error: binary operation `==` cannot be applied to type `BinaryHeap<u8>`")
+(check "nor less than another"
+       (compile-error (in-main "let stack: BinaryHeap<u8> = BinaryHeap::new();" "let other = stack.clone();"
+                               "println!(\"{}\", stack < other);"))
+       "error: binary operation `<` cannot be applied to type `BinaryHeap<u8>`")
+(check "it has no places to index"
+       (compile-error (in-main "let stack: BinaryHeap<u8> = BinaryHeap::from([1]);" "let top = stack[0];"))
+       "error: cannot index into a value of type `BinaryHeap<u8>`")
+(check "nor a first: the greatest is asked for with `peek`"
+       (compile-error (in-main "let stack: BinaryHeap<u8> = BinaryHeap::from([1]);" "let top = stack.first();"))
+       "error: no method named `first` found for type `BinaryHeap<u8>`")
+(check "it is not sorted where it stands"
+       (compile-error (in-main "let mut stack: BinaryHeap<u8> = BinaryHeap::from([1]);" "stack.sort();"))
+       "error: no method named `sort` found for type `BinaryHeap<u8>`")
+(check "nor asked whether it has something"
+       (compile-error (in-main "let stack: BinaryHeap<u8> = BinaryHeap::from([1]);" "let has = stack.contains(&1);"))
+       "error: no method named `contains` found for type `BinaryHeap<u8>`")
+(check "what is in it is not changed where it lies"
+       (compile-error (in-main "let mut stack: BinaryHeap<u8> = BinaryHeap::from([1]);"
+                               "for n in stack.iter_mut() { *n += 1; }"))
+       "error: no method named `iter_mut` found for type `BinaryHeap<u8>`")
+(check "nor by looping over a `&mut` to it"
+       (compile-error (in-main "let mut stack: BinaryHeap<u8> = BinaryHeap::from([1]);"
+                               "for n in &mut stack { *n += 1; }"))
+       "error: `&mut BinaryHeap<u8>` is not an iterator")
+(check "a BinaryHeap does not stand where a Vec is wanted"
+       (compile-error (in-main "let stack: BinaryHeap<u8> = BinaryHeap::from([1]);" "let row: Vec<u8> = stack;"))
+       "error: mismatched types: expected `Vec<u8>`, found `BinaryHeap<u8>`")
+(check "what is pushed onto one is of its element type"
+       (compile-error (in-main "let mut stack: BinaryHeap<u8> = BinaryHeap::new();" "stack.push(\"one\");"))
+       "error: mismatched types: expected `u8`, found `&str`")
+(check "a Reverse is not what is in it"
+       (compile-error (in-main "let turned = std::cmp::Reverse(4u8);" "let n: u8 = turned;"))
+       "error: mismatched types: expected `u8`, found `Reverse<u8>`")
+(check "nor compared with it"
+       (compile-error (in-main "println!(\"{}\", std::cmp::Reverse(1) < 2);"))
+       "error: mismatched types: cannot compare `Reverse<{integer}>` with `{integer}`")
+(check "and holds one thing"
+       (compile-error (in-main "let turned = std::cmp::Reverse(1, 2);"))
+       "error: struct `Reverse` takes 1 argument but 2 were supplied")
+
+;;; ------------------------------------------------------------------
+;;; What rustc refuses of impls for references, of defaults, of what is
+;;; collected and compared, and of the clock: refused here too
+
+(defun with-grid (&rest lines)
+  "A program with a Grid that can be added to another by value, a trait that
+is implemented for a reference to one, and a `main` that is LINES."
+  (format nil "use std::ops::{Add, AddAssign, Neg};
+#[derive(Debug, Clone)] struct Grid { cells: Vec<i32> }
+impl Add for Grid { type Output = Grid; fn add(mut self, o: Grid) -> Grid { self.cells.extend(o.cells); self } }
+impl Neg for Grid { type Output = Grid; fn neg(self) -> Grid { self } }
+impl AddAssign for Grid { fn add_assign(&mut self, o: Grid) { self.cells.extend(o.cells); } }
+trait Tally { fn tally(self) -> i32; }
+impl Tally for &Grid { fn tally(self) -> i32 { self.cells.len() as i32 } }
+trait Loud { fn loud(&self) -> String; }
+impl Loud for &str { fn loud(&self) -> String { self.to_uppercase() } }
+fn total<T: Tally>(of: T) -> i32 { of.tally() }
+fn grid() -> Grid { Grid { cells: vec![1] } }
+fn main() {~%~{    ~A~%~}}~%" lines))
+
+(check "`Grid + Grid` is not `&Grid + &Grid`"
+       (compile-error (with-grid "let (a, b) = (grid(), grid());" "let c = &a + &b;"))
+       "error: no implementation for `&Grid + &Grid`")
+(check "nor `-Grid` what `-&Grid` is"
+       (compile-error (with-grid "let a = grid();" "let c = -&a;"))
+       "error: cannot apply unary operator `-` to type `&Grid`")
+(check "nor `Grid += Grid` what `Grid += &Grid` is"
+       (compile-error (with-grid "let (mut a, b) = (grid(), grid());" "a += &b;"))
+       "error: no implementation for `Grid += &Grid`")
+(check "a trait that a reference implements is not one that the value does"
+       (compile-error (with-grid "let a = grid();" "println!(\"{}\", total(a));"))
+       "error: the trait bound `Grid: Tally` is not satisfied; `total` requires it")
+(check "a method of the impl for `&str` that takes `&self` is not a String's"
+       (compile-error (with-grid "let s = String::from(\"x\");" "println!(\"{}\", s.loud());"))
+       "error: no method named `loud` found for type `String`")
+(check "no trait is implemented for a `&mut` here"
+       (compile-error (with-grid "impl Tally for &mut Grid { fn tally(self) -> i32 { 1 } }"))
+       "error: implementing a trait for `&mut Grid` is not supported")
+(check "nor one of the library's that is no operator's for a reference"
+       (compile-error (with-grid "impl Default for &Grid { fn default() -> Self { panic!() } }"))
+       "error: implementing `Default` for `&Grid` is not supported")
+(check "nor does a method of an impl for a reference take `&mut self`"
+       (first (compile-errors "trait Bump { fn bump(&mut self); }
+impl Bump for &str { fn bump(&mut self) { } }
+fn main() { }"))
+       "error: a method that takes `&mut self` in an impl for a reference, `&str`, is not supported: it would change which str the reference is to")
+(defun with-rack (&rest lines)
+  "A program with a Rack that is shifted to the left by a `usize`, by value
+and no other way, and a `main` that is LINES."
+  (format nil "use std::ops::Shl;
+#[derive(Debug, Clone)] struct Rack { pegs: Vec<u8> }
+impl Shl<usize> for Rack { type Output = Rack; fn shl(self, by: usize) -> Rack { Rack { pegs: self.pegs[by..].to_vec() } } }
+fn main() {
+    let rack = Rack { pegs: vec![1, 2, 3] };~%~{    ~A~%~}}~%" lines))
+
+(check "a shift is of what its impl is for, by what the impl names, and the way it goes"
+       (list (compile-error (with-rack "println!(\"{:?}\", &rack << 1);"))
+             (compile-error (with-rack "println!(\"{:?}\", rack << \"two\");"))
+             (compile-error (with-rack "println!(\"{:?}\", rack << 1u8);"))
+             (compile-error (with-rack "println!(\"{:?}\", rack >> 1);"))
+             (compile-error (with-rack "let mut r = rack;" "r <<= 1;"))
+             (compile-error (with-rack "let n: u32 = 1 << rack;"))
+             (compile-error (with-rack "println!(\"{:?}\", 1.5 << 2);")))
+       '("error: no implementation for `&Rack << usize`"
+         "error: no implementation for `Rack << &str`"
+         "error: no implementation for `Rack << u8`"
+         "error: no implementation for `Rack >> i32`"
+         "error: binary assignment operation `<<=` cannot be applied to type `Rack`"
+         "error: no implementation for `u32 << Rack`"
+         "error: no implementation for `f64 << i32`"))
+(check "and what is shifted by value is moved"
+       (compile-error (with-rack "let moved = rack << 1;" "println!(\"{:?} {:?}\", moved, rack);"))
+       "error[E0382]: borrow of moved value: `rack`")
+(check "what a trait asks of its implementors, a String does not have"
+       (compile-error "use std::ops::Add;
+trait Element: Add<Output = Self> + Copy {}
+impl Element for String {}
+fn main() { }")
+       "error: the trait bound `String: Add` is not satisfied: `Element` requires it")
+(check "nor is every number made from every other"
+       (compile-error "trait Element: From<u8> {}
+impl Element for i8 {}
+fn main() { }")
+       "error: the trait bound `i8: From<u8>` is not satisfied: `Element` requires it")
+(check "an impl's own `T` is not the trait's: what it says of it is held to that"
+       (compile-error "struct Stack<T> { items: Vec<T> }
+impl<T> From<Vec<T>> for Stack<T> { fn from(items: Vec<Vec<T>>) -> Self { Stack { items: Vec::new() } } }
+fn main() { }")
+       "error: method `from` has an incompatible type for the trait")
+
+(check "a SystemTime is not taken from another"
+       (compile-error (in-main "use std::time::SystemTime;" "let d = SystemTime::now() - SystemTime::now();"))
+       "error: binary operation `-` cannot be applied to type `SystemTime`")
+(check "nor a number added to one"
+       (compile-error (in-main "use std::time::UNIX_EPOCH;" "let t = UNIX_EPOCH + 5;"))
+       "error: mismatched types: cannot apply `+` to `SystemTime` and `{integer}`")
+(check "nor is it an Instant"
+       (compile-error (in-main "use std::time::{Instant, SystemTime};"
+                               "let d = SystemTime::now().duration_since(Instant::now());"))
+       "error: mismatched types: expected `SystemTime`, found `Instant`")
+(check "and how long it is since another is a Result"
+       (compile-error (in-main "use std::time::{Duration, UNIX_EPOCH};"
+                               "let d: Duration = UNIX_EPOCH.duration_since(UNIX_EPOCH);"))
+       "error: mismatched types: expected `Duration`, found `Result<Duration, SystemTimeError>`")
+(check "`catch_unwind` calls a closure that takes nothing"
+       (compile-error (in-main "let r = std::panic::catch_unwind(|x: i32| x);"))
+       "error: mismatched types: expected `fn() -> _`, found `fn(i32) -> i32`")
+(check "and its Err is what was panicked with, not a String"
+       (compile-error (in-main "let r: Result<u8, String> = std::panic::catch_unwind(|| 1u8);"))
+       "error: mismatched types: expected `Result<u8, String>`, found `Result<u8, Box<dyn Any + Send>>`")
+
+(check "`#[derive(Default)]` asks a default of every field"
+       (compile-error "struct Lamp;
+#[derive(Default)] struct Post { lamp: Lamp, n: u8 }
+fn main() { let p = Post::default(); }")
+       "error: the trait bound `Lamp: Default` is not satisfied: `#[derive(Default)]` on `Post` asks it of the field `lamp`")
+(check "an Rc has a default if what is in it has"
+       (compile-error "struct Lamp;
+fn main() { let a: std::rc::Rc<Lamp> = std::rc::Rc::default(); }")
+       "error: the trait bound `Lamp: Default` is not satisfied")
+(check "and has to be an Rc of something"
+       (compile-error (in-main "let a = std::rc::Rc::default();"))
+       "error: type annotations needed for `Rc<_>`")
+(check "a String is not collected from numbers"
+       (compile-error (in-main "let s: String = (1..3).collect();"))
+       "error: a value of type `String` cannot be built from an iterator over elements of type `{integer}`")
+(check "nor a Vec of Strings"
+       (compile-error (in-main "let v: Vec<String> = vec![1, 2].into_iter().collect();"))
+       "error: mismatched types: expected `Vec<String>`, found `Vec<{integer}>`")
+(check "nor a number from anything"
+       (compile-error (in-main "let n: u8 = vec![1u8, 2].into_iter().collect();"))
+       "error: mismatched types: expected `u8`, found `Vec<u8>`")
+(check "nor does `from_iter` make a Vec of other things than it is given"
+       (compile-error (in-main "let v: Vec<u8> = Vec::from_iter(vec![\"a\"]);"))
+       "error: mismatched types: expected `Vec<u8>`, found `Vec<&str>`")
+(check "a Vec of Strings is compared with a Vec of `&str`, but not with a Vec of numbers"
+       (compile-error (in-main "let v = vec![String::from(\"a\")];" "let w = vec![1];" "println!(\"{}\", v == w);"))
+       "error: mismatched types: cannot compare `Vec<String>` with `Vec<{integer}>`")
+(check "arrays of different lengths are not compared"
+       (compile-error (in-main "let a = [1, 2, 3];" "let b = [1, 2];" "println!(\"{}\", a == b);"))
+       "error: mismatched types: cannot compare `[{integer}; 3]` with `[{integer}; 2]`")
+(check "an Option of a String is not compared with an Option of a `&str`"
+       (compile-error (in-main "let o = Some(String::from(\"x\"));" "println!(\"{}\", o == Some(\"x\"));"))
+       "error: mismatched types: expected `String`, found `&str`")
+(check "a Vec is not made from a number"
+       (compile-error (in-main "let v = Vec::from(5);"))
+       "error: the trait bound `Vec<_>: From<{integer}>` is not satisfied")
+(check "a slice of what is not Copy is not repeated"
+       (compile-error (in-main "let v = vec![String::from(\"a\")];" "let w = v.repeat(2);"))
+       "error: the trait bound `String: Copy` is not satisfied")
+
+;;; ------------------------------------------------------------------
+;;; A range that is kept is a value of its own: a struct of the library's,
+;;; one for each type that its ends are of.
+
+(check "a range that Rust gives to Lisp is a struct with its ends in it, and shows itself as Rust writes it"
+       (progn
+         (rust:eval "use std::ops::{Range, RangeInclusive};
+                     fn beds() -> Range<usize> { 2..9 }
+                     fn weeks() -> RangeInclusive<u8> { 1..=4 }
+                     fn width(of: Range<usize>) -> usize { of.end - of.start }
+                     fn first_of(rest: &mut Range<usize>) -> Option<usize> { rest.next() }
+                     fn spent() -> RangeInclusive<u8> { let mut w = weeks(); w.find(|_| false); w }"
+                    :package "RANGES")
+         (flet ((there (name &rest arguments) (apply (find-symbol name "RANGES") arguments)))
+           (let ((beds (there "BEDS")))
+             (list (prin1-to-string beds)
+                   (prin1-to-string (there "WEEKS"))
+                   (prin1-to-string (there "SPENT"))
+                   (string (type-of beds))
+                   (clrust-std::range<usize>-start beds)
+                   (there "WIDTH" beds)
+                   ;; a `&mut Range` is the range itself
+                   (there "FIRST-OF" beds)
+                   (progn (setf (clrust-std::range<usize>-end beds) 12)
+                          (prin1-to-string beds))
+                   (there "WIDTH" (clrust-std::make-range<usize> :start 4 :end 10))))))
+       (list "#<2..9>" "#<1..=4>" "#<4..=4 (exhausted)>" "RANGE<USIZE>" 2 7 (rust:some 2) "#<3..12>" 6))
+(check "one that is written at the prompt is that value; one that is gone through there is an iterator"
+       (list (prin1-to-string (rust:eval "let n = 5; 0..n"))
+             (prin1-to-string (rust:eval "'a'..='e'"))
+             (rust:eval "(0..5).rev().collect::<Vec<_>>()")
+             (type-of (rust:eval "(0..5).rev()")))
+       (list "#<0..5>" "#<'a'..='e'>" #(4 3 2 1 0) 'clrust::iter))
+(check "what a RangeInclusive keeps to itself is not named"
+       (list (compile-error (in-main "let weeks = 1..=4;" "println!(\"{}\", weeks.start);"))
+             (compile-error (in-main "let weeks = std::ops::RangeInclusive { start: 1, end: 4, exhausted: false };")))
+       '("error[E0616]: field `start` of struct `RangeInclusive` is private"
+         "error[E0451]: field `start` of struct `RangeInclusive` is private"))
+(check "a range of one kind is not taken for another"
+       (list (compile-error (in-main "let beds: std::ops::Range<usize> = ..5;"))
+             (compile-error (in-main "let beds: std::ops::Range<usize> = 0..=5;"))
+             (compile-error (in-main "let beds: std::ops::RangeInclusive<usize> = 0..5;"))
+             (compile-error (in-main "let beds = 0..3u8;" "let wider: std::ops::Range<u16> = beds;"))
+             (compile-error (in-main "let n: i32 = 0..3;")))
+       '("error: mismatched types: expected `Range<usize>`, found `RangeTo<{integer}>`"
+         "error: mismatched types: expected `Range<usize>`, found `RangeInclusive<{integer}>`"
+         "error: mismatched types: expected `RangeInclusive<usize>`, found `Range<{integer}>`"
+         "error: mismatched types: expected `Range<u16>`, found `Range<u8>`"
+         "error: mismatched types: expected `i32`, found `Range<{integer}>`"))
+(check "a range is gone through by value: not behind a `&`, and not when it is of what cannot be counted"
+       (list (compile-error (in-main "let beds = 0..5;" "for bed in &beds { println!(\"{bed}\"); }"))
+             (compile-error (in-main "let span = 0.5..2.5;" "for x in span { println!(\"{x}\"); }"))
+             (compile-error (in-main "let span = 0.5..2.5;" "let v: Vec<f64> = span.map(|x| x * 2.0).collect();")))
+       '("error: `&Range<{integer}>` is not an iterator"
+         "error: `Range<{float}>` is not an iterator"
+         "error: no method named `map` found for type `Range<{float}>`"))
+(check "nor is a range of floats that is said to be one"
+       (list (compile-error (in-main "let span: std::ops::Range<f64> = 0.5..2.5;" "for x in span { println!(\"{x}\"); }"))
+             (compile-error (in-main "let span: std::ops::Range<f64> = 0.5..2.5;" "let v: Vec<f64> = span.map(|x| x * 2.0).collect();")))
+       '("error: `Range<f64>` is not an iterator"
+         "error: no method named `map` found for type `Range<f64>`"))
+(check "a search moves the range along: so it has to be `mut`, whichever search it is"
+       (list (compile-error (in-main "let beds = 0..3;" "println!(\"{:?}\", beds.find(|n| *n > 1));"))
+             (compile-error (in-main "let beds = 0..3;" "println!(\"{:?}\", beds.rfind(|n| *n > 1));"))
+             (compile-error (in-main "let beds = 1..=3;" "println!(\"{}\", beds.any(|n| n > 1));")))
+       '("error: cannot call `.find()`, which needs `&mut self`: `beds` is not declared as mutable (write `let mut beds`)"
+         "error: cannot call `.rfind()`, which needs `&mut self`: `beds` is not declared as mutable (write `let mut beds`)"
+         "error: cannot call `.any()`, which needs `&mut self`: `beds` is not declared as mutable (write `let mut beds`)"))
+(check "a range that is gone through where it is written is no struct; one that is handed on is"
+       (let ((rust:*crate-package* (find-package :clrust-interop-test)))
+         (flet ((lisp-of (source)
+                  (string-upcase (with-output-to-string (out) (rust:expand source :stream out)))))
+           (list (search "RANGE<U32>" (lisp-of "fn doubled(n: u32) -> u32 { (0..n).map(|i| i * 2).sum() }"))
+                 (search "RANGE<U32>" (lisp-of "fn longest(n: u32) -> Option<u32> { (1..=n).rev().find(|i| i % 7 == 0) }"))
+                 (and (search "RANGE<U32>" (lisp-of "fn kept(n: u32) -> std::ops::Range<u32> { 0..n }")) t))))
+       '(nil nil t))
+(check "going through it uses it up, and changes it"
+       (list (compile-error (in-main "let beds = 0..3;" "for bed in beds { print!(\"{bed}\"); }" "println!(\"{}\", beds.start);"))
+             (compile-error (in-main "let beds = 0..3;" "let other = beds;" "println!(\"{:?} {:?}\", beds, other);"))
+             (compile-error (in-main "let beds = 0..3;" "println!(\"{:?}\", beds.next());")))
+       '("error[E0382]: borrow of moved value: `beds`"
+         "error[E0382]: borrow of moved value: `beds`"
+         "error: cannot call `.next()`, which needs `&mut self`: `beds` is not declared as mutable (write `let mut beds`)"))
+(check "it is held to what its ends are lent"
+       (compile-error (in-main "let mut low = 1;" "let span = &low..&9;" "low = 5;" "println!(\"{:?}\", span);"))
+       "error[E0506]: cannot assign to `low` because it is borrowed")
+(check "a range has no order, is not shown by `{}`, and is an index only of `usize`s"
+       (list (compile-error (in-main "let a = 1..3;" "let b = 1..4;" "println!(\"{}\", a < b);"))
+             (compile-error (in-main "let a = 1..3;" "println!(\"{}\", a);"))
+             (compile-error (in-main "let a: std::ops::Range<i32> = 0..3;" "let v = vec![1, 2, 3, 4];" "println!(\"{:?}\", &v[a]);"))
+             (compile-error (in-main "let a = 0..3;" "let b = 'a'..'c';" "println!(\"{}\", a == b);")))
+       '("error: binary operation `<` cannot be applied to type `Range<i32>`"
+         "error: `Range<i32>` doesn't implement `Display`; try `{:?}` instead"
+         "error: mismatched types: expected `usize`, found `i32`"
+         "error: mismatched types: cannot compare `Range<{integer}>` with `Range<char>`"))
+(check "`eq` asks a range that is an iterator as one: it takes it, and takes no `&` of another"
+       (list (compile-error (in-main "let a = 0..4;" "let same = a.eq(0..4);" "println!(\"{} {}\", same, a.start);"))
+             (compile-error (in-main "let a = 0..4;" "let b = 0..4;" "println!(\"{}\", a.eq(&b));")))
+       '("error[E0382]: borrow of moved value: `a`"
+         "error: `&Range<{integer}>` is not an iterator"))
+
+(check "an array is mapped as it stands; a Vec and a slice are not"
+       (list (rust:eval "[1, 2, 3].map(|n| n * 10)")
+             (compile-error (in-main "let v = vec![1, 2];" "let w = v.map(|n| n + 1);"))
+             (compile-error (in-main "let a = [1, 2];" "let s = &a[..];" "let w = s.map(|n| n + 1);")))
+       '(#(10 20 30)
+         "error: no method named `map` found for type `Vec<{integer}>`"
+         "error: no method named `map` found for type `&[{integer}]`"))
 
 ;;; ------------------------------------------------------------------
 ;;; (This one is the last: from here on `list` is Rust's, in this package.)

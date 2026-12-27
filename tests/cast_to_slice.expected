@@ -1,0 +1,19 @@
+none: None true
+one: Some(0) true
+some: Some(1) true
+0 -3
+0
+3 [4, 10, 15]
+[97] 1
+([], []) true
+1.5+2.5
+[] true
+3+5+8 Some(3)
+cymbal 6
+["tenor", "treble bell"]
+bong bong bong
+bong
+pheep
+3
+8
+exit: 0

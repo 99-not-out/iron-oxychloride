@@ -1,0 +1,11 @@
+63 20
+125 200 1 2
+1 42 2 44
+small's Tile { side: 2 }
+large's Marked(7) 7 false
+4 110
+28
+3 18
+50 90
+10 the module's Tile(1)
+exit: 0

@@ -1,0 +1,3 @@
+# date	clrust commit (+: with changes not yet committed)	identical	files	note
+2026-12-27	80a93cf	217	310	First measurement
+2026-12-27	80a93cf+	305	310	The other collections, ranges that are values, what a block declares, impls for references, and the library's smaller corners

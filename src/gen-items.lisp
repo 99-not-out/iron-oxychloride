@@ -138,9 +138,13 @@ where the argument forms alone would not do that, BINDINGS does."
                       (push argument args))))))
           (values (get-output-stream-string control)
                   (nreverse args)
-                  (loop for (expr) in written   ; in the order they are written
-                        for temp = (assoc expr temps)
-                        when temp collect (rest temp))
+                  (append (loop for (expr) in written   ; in the order they are written
+                                for temp = (assoc expr temps)
+                                when temp collect (rest temp))
+                          ;; and after them what the string names itself, `{LIMIT}`, as it
+                          ;; first comes to each
+                          (loop for temp in (reverse temps)
+                                unless (assoc (first temp) written) collect (rest temp)))
                   (and (every #'stringp pieces) (apply #'concatenate 'string pieces))))))))
 
 (defun with-bindings (bindings form)
@@ -228,12 +232,15 @@ where the argument forms alone would not do that, BINDINGS does."
                                        (list (gen (info node :message))))))))))))
     ("vec" (if args `(vec ,@(mapcar #'gen-value args)) '(make-vec)))
     ("dbg"
-     (let ((value (gensym "VALUE")) (arg (first args)))
-       `(let ((,value ,(gen-value arg)))
-          (format *error-output* "[~A] ~A = ~A~%"
-                  ,(location-string node) ,(or (first texts) "value")
-                  (debug-string ,value ',(resolve (ty-of arg)) t))
-          ,value)))
+     (cond ((null args)                 ; where it is, and no more
+            `(progn (format *error-output* "[~A]~%" ,(location-string node)) nil))
+           ((info node :expansion) (gen-forward (info node :expansion)))
+           (t (let ((value (gensym "VALUE")) (arg (first args)))
+                `(let ((,value ,(gen-value arg)))
+                   (format *error-output* "[~A] ~A = ~A~%"
+                           ,(location-string node) ,(or (first texts) "value")
+                           (debug-string ,value ',(resolve (ty-of arg)) t))
+                   ,value)))))
     ("lisp"
      (setf *uses-lisp* t)
      (from-lisp (read-lisp node (second (first args))) (ty-of node)))
@@ -301,6 +308,16 @@ positional."
          (not (member sym fields :key #'field-accessor))
          sym)))
 
+(defun reversed-order-form (adt)
+  "For a struct made from the library's `Reverse<T>`: the form that gives it
+its order, which is the order of what is in it, turned round. Whatever
+compares two values at run time asks a struct for an order of its own first."
+  (let ((definition (gethash "Reverse" *builtin-types*)))
+    (when (and definition (eq (first (adt-instance-of adt)) (adt-sym definition)))
+      (let ((inside (field-accessor (first (adt-fields adt)))))
+        `(register-impl ',(adt-sym adt) :cmp
+                        (lambda (a b) (ordering-of (rust-compare (,inside b) (,inside a)))))))))
+
 (defun gen-adt (adt)
   "The forms defining the struct or enum ADT."
   (progn
@@ -312,7 +329,8 @@ positional."
                      (and (drops-in-use-p) (drop-plan-form (adt-sym adt) (adt-fields adt)))
                      (clone-plan-form (adt-sym adt) (adt-fields adt))
                      (simplify-key-parameters
-                      (constructor-form (adt-style adt) (adt-fields adt) (adt-ctor adt))))))
+                      (constructor-form (adt-style adt) (adt-fields adt) (adt-ctor adt)))
+                     (reversed-order-form adt))))
       (:enum
        (let ((keywords (remove nil (mapcar #'variant-keyword (adt-variants adt))))
              (records (remove nil (mapcar #'variant-sym (adt-variants adt)))))
