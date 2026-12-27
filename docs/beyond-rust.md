@@ -92,9 +92,12 @@ it, and `dial` added its 8000 as if nothing had gone wrong.
 | any of them, at the prompt | `ABORT`: back to the prompt |
 
 A value that is supplied has to be of the type that Rust expects there. One
-that is not is turned down and the question is asked again, as Lisp's own
-`check-type` does. So a handler in a program has to answer with the right
-type: one that gives the same wrong answer every time never returns.
+that is not is an error of its own, a Lisp `TYPE-ERROR`, and not the panic
+over again. Where the value was for an `unwrap` or an `expect`, a division
+by zero, an index or what Lisp returned, that error offers `USE-VALUE` in
+its turn, so a person at the debugger has another try. A handler in a
+program is asked once: its wrong answer goes on as a type error, to whoever
+handles those.
 
 A program can do what the person did. From Lisp, a handler chooses the
 restart, and the Rust code carries on from where it stopped:

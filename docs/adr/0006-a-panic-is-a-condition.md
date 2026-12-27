@@ -27,7 +27,9 @@ and exits with 101, and a thread that panics ends.
 - The message has to be rustc's, word for word, since the tests compare it.
   It has no `file:line:col`, which rustc's has.
 - A value that a restart supplies is checked against the type that Rust
-  expects, and asked for again if it is wrong.
+  expects. One of the wrong type is a Lisp `type-error`, with a restart of
+  its own, and not the panic over again: a handler that answers a panic is
+  asked once.
 - Rust code can be made to carry on after a panic that Rust would treat as
   final. That is a power of the Lisp side, and not one that Rust's rules know
   of.

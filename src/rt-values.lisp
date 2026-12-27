@@ -978,13 +978,15 @@ given back is this. Nothing in it is cloned."
 
 (defun lisp-value (value type type-name)
   "Check a value coming back from Lisp against the type Rust was promised."
-  (loop
-    (when (typep value type) (return value))
-    (setf value
-          (restart-case
-              (error 'rust-panic
-                     :message (format nil "Lisp returned ~S, but Rust was promised `~A`" value type-name))
-            (use-value (v)
-              :report (lambda (s) (format s "Supply a value of type `~A` instead." type-name))
-              :interactive read-value
-              v)))))
+  (if (typep value type)
+      value
+      (flet ((report (s) (format s "Supply a value of type `~A` instead." type-name)))
+        (supplied (restart-case
+                      (error 'rust-panic
+                             :message (format nil "Lisp returned ~S, but Rust was promised `~A`"
+                                              value type-name))
+                    (use-value (v)
+                      :report report
+                      :interactive read-value
+                      v))
+                  type #'report))))

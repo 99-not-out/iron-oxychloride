@@ -345,10 +345,22 @@ fn berth(quay: &[u32], at: usize) -> u32 { quay[at] }
 ;; => "index out of bounds: the len is 3 but the index is 5"
 ```
 
-A value that `use-value` is given has to be of the type that Rust expects
-there. One that is not is turned down, and the restart is offered again, as
-Lisp's own `check-type` does it. So a handler has to answer with the right
-type: one that gives the same wrong answer every time never returns.
+A value that a restart is given has to be of the type that Rust expects
+there. One that is not is a `type-error`, and no panic, so the handler that
+answered the panic is not asked again:
+
+```lisp
+(handler-case
+    (handler-bind ((rust:rust-panic (lambda (c) (declare (ignore c)) (use-value "eighty"))))
+      (+ 8000 (parse-port "http")))
+  (type-error (e) (list (type-error-datum e) (type-error-expected-type e))))
+;; => ("eighty" (UNSIGNED-BYTE 16))
+```
+
+Where the value was for an `unwrap` or an `expect`, a division by zero, an
+index or what Lisp returned, the type error offers `use-value` in its turn,
+as Lisp's own `check-type` offers `store-value`: a handler of type errors,
+or a person at the debugger, can give a better one.
 
 A panic in a thread that Rust started ends that thread, as it does in Rust,
 and is what `join` hands back. One that Lisp handles, in a thread of

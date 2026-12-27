@@ -343,6 +343,10 @@ here](lisp-interop.md#what-rust-cannot-promise-here) is the longer account.
   `fn describe`, takes over that name in the crate's package; the compiler
   warns, and `cl:describe` still reaches the original. In the package of a
   module it does the same, and nothing is said: Lisp is not read there.
+- The restarts of an index that is out of range are for an element that is
+  being read. Where it is being assigned to, as in `v[9] = 5`, both leave the
+  assignment out and carry on: `USE-INDEX` does not assign at the index it is
+  given, and what `USE-VALUE` is given goes nowhere.
 
 ---
 

@@ -34,16 +34,29 @@
       :interactive read-value
       value)))
 
+(defun supplied (value type report)
+  "VALUE, which a restart was given in answer to a panic, if it is of the Lisp
+type TYPE. One that is not is a TYPE-ERROR, and not the panic over again: a
+handler that answered the panic is not asked the same thing twice, and what
+it gave is an error of its own. That error offers USE-VALUE in its turn, as
+the function REPORT describes it, so a person at the debugger can try again."
+  (loop
+    (when (typep value type) (return value))
+    (setf value (restart-case (error 'type-error :datum value :expected-type type)
+                  (use-value (value)
+                    :report (lambda (s) (funcall report s))
+                    :interactive read-value
+                    value)))))
+
 (defun recoverable-panic (message type what)
   "Panic, offering to continue with a user-supplied value of Lisp type TYPE."
-  (loop
-    (let ((value (restart-case (error 'rust-panic :message message)
-                   (use-value (value)
-                     :report (lambda (s) (format s "Supply a value to use instead~@[ (~A)~]." what))
-                     :interactive read-value
-                     value))))
-      (when (typep value type) (return value))
-      (format *query-io* "~&~S is not of type ~S. Try again.~%" value type))))
+  (flet ((report (s) (format s "Supply a value to use instead~@[ (~A)~]." what)))
+    (supplied (restart-case (error 'rust-panic :message message)
+                (use-value (value)
+                  :report report
+                  :interactive read-value
+                  value))
+              type #'report)))
 
 ;;; ------------------------------------------------------------------
 ;;; Option and Result.  None is the keyword :NONE.
@@ -883,7 +896,8 @@ HOW: how one of them is cloned. See CLONE-AS."
     (use-index (index)
       :report "Supply a different index."
       :interactive read-value
-      (vref v index))))
+      (vref v (supplied index `(integer 0 (,(length v)))
+                        (lambda (s) (write-string "Supply a different index." s)))))))
 
 ;;; What is in an array or a tuple is in a simple vector; what is in a Vec is
 ;;; in the simple vector that the Vec has for now. Lisp gets at either with

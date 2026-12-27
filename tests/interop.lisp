@@ -158,6 +158,66 @@ fn divide(a: i32, b: i32) -> i32 { a / b }
                                          (invoke-restart 'rust:use-index 0))))
          (third-of (make-array 2 :initial-contents '(7 8) :adjustable t :fill-pointer t)))
        7)
+;; A handler that answers a panic with what will not do is not asked the same
+;; thing over again: what it gave is a TYPE-ERROR, which is no panic. (Each
+;; handler here gives up the second time it is asked, so a runtime that does
+;; ask again fails these checks, and does not hang them.)
+(defmacro asked-once (answer form)
+  "What FORM comes to where a panic in it is answered by the form ANSWER: its
+value, or (:type-error datum expected-type) where it ends in a type error; and
+how many times there was a panic to answer."
+  `(block answered
+     (let ((asked 0))
+       (list (handler-case
+                 (handler-bind ((rust:rust-panic
+                                  (lambda (c)
+                                    (declare (ignore c))
+                                    (when (> (incf asked) 1) (return-from answered :asked-again))
+                                    ,answer)))
+                   ,form)
+               (type-error (e)
+                 (list :type-error (type-error-datum e) (type-error-expected-type e))))
+             asked))))
+
+(defun two-of-them () (make-array 2 :initial-contents '(7 8) :adjustable t :fill-pointer t))
+
+(check "a value of the wrong type from USE-VALUE is a type error: the panic is not signalled again"
+       (asked-once (use-value "forty-one") (must :none))
+       '((:type-error "forty-one" (signed-byte 32)) 1))
+(check "so it is where a division by zero is given what is no number"
+       (asked-once (use-value :nothing) (divide 1 0))
+       '((:type-error :nothing integer) 1))
+(check "an index from USE-INDEX that is out of range as well is a type error"
+       (asked-once (invoke-restart 'rust:use-index 9) (third-of (two-of-them)))
+       '((:type-error 9 (integer 0 (2))) 1))
+(check "and so is one that is no index at all"
+       (asked-once (invoke-restart 'rust:use-index "first") (third-of (two-of-them)))
+       '((:type-error "first" (integer 0 (2))) 1))
+(check "where Lisp returned the wrong type, and the handler gives another of the wrong type: a type error"
+       (asked-once (use-value 4) (lying))
+       '((:type-error 4 string) 1))
+(check "that type error offers USE-VALUE in its turn, and a value that fits carries on"
+       (block answered
+         (let ((asked 0))
+           (handler-bind ((rust:rust-panic
+                            (lambda (c)
+                              (declare (ignore c))
+                              (when (> (incf asked) 1) (return-from answered :asked-again))
+                              (use-value "forty-one")))
+                          (type-error (lambda (c) (declare (ignore c)) (use-value 41))))
+             (must :none))))
+       42)
+(check "an index that fits, given to that type error, is the one that is read"
+       (block answered
+         (let ((asked 0))
+           (handler-bind ((rust:rust-panic
+                            (lambda (c)
+                              (declare (ignore c))
+                              (when (> (incf asked) 1) (return-from answered :asked-again))
+                              (invoke-restart 'rust:use-index 9)))
+                          (type-error (lambda (c) (declare (ignore c)) (use-value 1))))
+             (third-of (two-of-them)))))
+       8)
 (check "the restarts that a Lisp program asks for by name are the package's to give"
        (mapcar (lambda (name) (nth-value 1 (find-symbol name :rust)))
                '("USE-VALUE" "WRAP" "USE-INDEX"))
