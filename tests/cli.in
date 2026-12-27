@@ -1,0 +1,18 @@
+nosuch.rs
+nosuch.rs 1 2
+--release nosuch.rs
+below/nosuch.rs
+./nosuch
+run nosuch.rs
+test nosuch.rs
+expand nosuch.rs
+build nosuch.rs
+repl nosuch.rs
+berth
+run berth
+a*.rs
+run
+expand
+nosuch
+tset nosuch.rs
+?

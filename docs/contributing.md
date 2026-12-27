@@ -150,7 +150,7 @@ the pipeline in its order, and the command line last.
 ## The test suite
 
 ```sh
-tests/run.sh             # 340 checks
+tests/run.sh             # 341 checks
 tests/run.sh NAME        # one Rust program, by its name
 tests/run.sh --rustc     # first write the expected output again, with rustc
 tests/run.sh --rustc NAME
@@ -213,7 +213,9 @@ modules and what they export, a program in several files, tests run from
 Lisp, the types that the generated Lisp declares its numbers to be, loops
 that have to allocate nothing, the arithmetic of each integer type at its
 edges, and what `rust:*cfg*` and `rust:*args*` decide.
-`tests/repl.in` is a transcript of the prompt. `tests/compiled.lisp` is Rust
+`tests/repl.in` is a transcript of the prompt. `tests/cli.in` has command
+lines that clrust has something of its own to say about: a file that is not
+there, a directory, a word that is no command. `tests/compiled.lisp` is Rust
 inside a Lisp file, which is compiled to a fasl in one Lisp and loaded into
 another. `examples/crew.rs` is built into a standalone executable as well,
 which has to print what it prints when it is run from its source, threads

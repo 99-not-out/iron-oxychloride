@@ -88,10 +88,23 @@ so it can stand in a pipe. Its exit status is what Rust's would be:
 | Status | When |
 | --- | --- |
 | 0 | `main` returned |
-| 1 | the program was refused, or `main` returned an `Err`, which is printed as `Error: ...` |
+| 1 | the program was refused, or its file is not there, or `main` returned an `Err`, which is printed as `Error: ...` |
 | 101 | the program panicked, or a test failed |
 | what it asked for | `std::process::exit(n)` |
-| 2 | clrust did not know the command. A file that is not there, named without `run` before it, is taken for one |
+| 2 | clrust did not know the command |
+
+A file that is not there is turned down in rustc's words, whichever command
+was to read it:
+
+```
+$ bin/clrust nosuch.rs
+error: couldn't find file `nosuch.rs`
+```
+
+Where a command is looked for, a word is a file's name if there is a file
+of that name, or if it can be nothing else: it ends in `.rs`, or has a `/`
+in it. Any other word that is no command is an unknown one, and clrust
+prints how it is used.
 
 ## When a program is refused
 

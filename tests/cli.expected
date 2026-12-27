@@ -1,0 +1,54 @@
+$ clrust nosuch.rs
+error: couldn't find file `nosuch.rs`
+exit: 1
+$ clrust nosuch.rs 1 2
+error: couldn't find file `nosuch.rs`
+exit: 1
+$ clrust --release nosuch.rs
+error: couldn't find file `nosuch.rs`
+exit: 1
+$ clrust below/nosuch.rs
+error: couldn't find file `below/nosuch.rs`
+exit: 1
+$ clrust ./nosuch
+error: couldn't find file `./nosuch`
+exit: 1
+$ clrust run nosuch.rs
+error: couldn't find file `nosuch.rs`
+exit: 1
+$ clrust test nosuch.rs
+error: couldn't find file `nosuch.rs`
+exit: 1
+$ clrust expand nosuch.rs
+error: couldn't find file `nosuch.rs`
+exit: 1
+$ clrust build nosuch.rs
+error: couldn't find file `nosuch.rs`
+exit: 1
+$ clrust repl nosuch.rs
+error: couldn't find file `nosuch.rs`
+exit: 1
+$ clrust berth
+error: `berth` is a directory
+exit: 1
+$ clrust run berth
+error: `berth` is a directory
+exit: 1
+$ clrust a*.rs
+error: couldn't find file `a*.rs`
+exit: 1
+$ clrust run
+error: run: which file?
+exit: 1
+$ clrust expand
+error: expand: which file?
+exit: 1
+$ clrust nosuch
+clrust: unknown command `nosuch`
+exit: 2
+$ clrust tset nosuch.rs
+clrust: unknown command `tset`
+exit: 2
+$ clrust ?
+clrust: unknown command `?`
+exit: 2

@@ -22,7 +22,7 @@ bin/clrust test FILE.rs           # run its #[test] functions
 bin/clrust expand FILE.rs         # print the Lisp it compiles to
 bin/clrust eval 'RUST'            # one expression or some statements
 
-tests/run.sh                      # the whole suite: 340 checks, about half a minute
+tests/run.sh                      # the whole suite: 341 checks, about half a minute
 tests/run.sh NAME                 # one Rust program of the suite
 tests/run.sh --rustc NAME         # write NAME's expected output again, from rustc
 sbcl --noinform --non-interactive --load tests/interop.lisp    # the Lisp-side checks alone
@@ -44,7 +44,7 @@ After a build, `grep -a -c WARNING build/image.log` must print 0.
 | `src/builtins*.lisp` | the standard library's methods: signature and what to emit |
 | `src/runtime`, `rt-*` | what compiled code calls when it runs |
 | `src/driver`, `repl`, `cli`, `emacs` | loading, the prompt, the command line, the editor's entry points |
-| `tests/` | `*.rs` valid programs; `refuse/` programs that rustc refuses; `unit/` programs with tests; `interop.lisp`; `repl.in` |
+| `tests/` | `*.rs` valid programs; `refuse/` programs that rustc refuses; `unit/` programs with tests; `interop.lisp`; `repl.in`; `cli.in` |
 | `conformance/`, `bench/` | the two scorers and their reports; the benchmarks |
 | `docs/` | the guides, `docs/reference/` by subject, `docs/adr/` the decisions |
 | `build/` | everything made or fetched; not in git |

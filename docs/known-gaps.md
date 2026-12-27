@@ -322,9 +322,6 @@ programs, which is the most honest list of all.
   not there (E0599), a `match` that leaves a case out (E0004), and an
   assignment to what is not `mut` (E0384, E0596). What is moved or borrowed
   wrongly has rustc's number and rustc's words.
-- **A file that is not there, named with no command before it**, is taken
-  for a command: `clrust nosuch.rs` prints the usage and ends with 2, where
-  `clrust run nosuch.rs` says that the file does not exist and ends with 1.
 
 ## From Lisp
 

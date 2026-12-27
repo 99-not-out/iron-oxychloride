@@ -34,6 +34,9 @@
 # 4. tests/interop.lisp checks what rustc cannot: calls between Lisp and Rust,
 #    restarts, macros, redefinition.
 # 5. tests/repl.in is fed to the rust> prompt and compared with tests/repl.expected.
+#    tests/cli.in has command lines, one to a line. Each is run in a directory
+#    with nothing in it but a directory, `berth`, and the first line that it
+#    prints and its exit status are compared with tests/cli.expected.
 # 6. tests/compiled.lisp, Rust inside a Lisp file, is compiled to a fasl in one
 #    Lisp and loaded into another, which runs the checks at the end of the file.
 # 7. examples/crew.rs is built into a standalone executable, which has to print
@@ -348,6 +351,27 @@ if [ -z "$only" ]; then
     echo "ok   repl"; pass=$((pass + 1))
   else
     echo "FAIL repl"; head -40 "$tmp/repl.diff"; fail=$((fail + 1))
+  fi
+
+  # what the command line has to say for itself: of a file that is not there, of a
+  # directory, and of a word that is neither a file nor a command
+  mkdir -p "$tmp/cli.dir/berth"
+  while IFS= read -r line <&3; do
+    echo "\$ clrust $line"
+    # (the words of the line are the arguments: none has a space in it, and a
+    # star in one is a star)
+    (cd "$tmp/cli.dir" && set -f && limited "$tmp/cli.late" "$seconds" "$here/bin/clrust" $line) \
+      > "$tmp/cli.raw" 2>&1 < /dev/null
+    status=$?
+    head -1 "$tmp/cli.raw"
+    echo "exit: $status"
+  done 3< "$here/tests/cli.in" > "$tmp/cli.got"
+  if [ -f "$tmp/cli.late" ]; then
+    echo "FAIL command line (not over after $seconds seconds)"; tail -5 "$tmp/cli.got"; fail=$((fail + 1))
+  elif diff -u "$here/tests/cli.expected" "$tmp/cli.got" > "$tmp/cli.diff"; then
+    echo "ok   command line"; pass=$((pass + 1))
+  else
+    echo "FAIL command line"; head -60 "$tmp/cli.diff"; fail=$((fail + 1))
   fi
 
   # (the paths reach Lisp through the environment, whatever characters they hold)

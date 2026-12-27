@@ -26,9 +26,31 @@
   (let ((tail (member "--end-toplevel-options" sb-ext:*posix-argv* :test #'string=)))
     (if tail (rest tail) (rest sb-ext:*posix-argv*))))
 
+(defun named-there (name)
+  "What the file system has under NAME, a word of the command line: its true
+name, or NIL. (The name is the system's own, so a star in it is a star.)"
+  (ignore-errors (probe-file (sb-ext:parse-native-namestring name))))
+
+(defun file-name-p (word)
+  "Can WORD, where a command was looked for, be nothing but the name of a file?"
+  (let ((length (length word)))
+    (or (find #\/ word)
+        (and (>= length 3) (string= ".rs" word :start2 (- length 3))))))
+
+(defun source-file (command name)
+  "NAME, the file of Rust that COMMAND was given on the command line, where
+there is such a file to read. Of one that is not there, and of a directory,
+what rustc says is said."
+  (let ((there (and name (named-there name))))
+    (cond ((null name) (error "~A: which file?" command))
+          ((null there) (error "couldn't find file `~A`" name))
+          ((not (or (pathname-name there) (pathname-type there)))
+           (error "`~A` is a directory" name))
+          (t name))))
+
 (defun cli-run (file &optional arguments)
   (let ((*args* (cons file arguments)))
-    (call-with-exit-code (lambda () (run file)))))
+    (call-with-exit-code (lambda () (run (source-file "run" file))))))
 
 (defparameter *cli-flags* '("--release" "--compress"))
 (defparameter *cli-commands* '("repl" "run" "test" "build" "expand" "eval" "help" "-h" "--help"))
@@ -53,8 +75,7 @@ all; everything else is for clrust."
   (let* ((o (position "-o" args :test #'string=))
          (output (and o (nth (1+ o) args)))
          (args (if o (append (subseq args 0 o) (nthcdr (+ o 2) args)) args))
-         (file (first args)))
-    (unless file (error "build: which file?"))
+         (file (source-file "build" (first args))))
     (build-here file (namestring (merge-pathnames (or output (pathname-name file))))
                 :release release :compress compress)))
 
@@ -75,8 +96,7 @@ exit code, which is 101 if a test failed, as it is of Rust's own test runner."
              (return-from cli-test 101))
             ((null file) (setf file arg))
             (t (push arg filters))))
-    (unless file (error "test: which file?"))
-    (if (test file :filters (nreverse filters) :exact exact
+    (if (test (source-file "test" file) :filters (nreverse filters) :exact exact
                    :ignored ignored :include-ignored include-ignored)
         0
         101)))
@@ -100,7 +120,9 @@ exit code, which is 101 if a test failed, as it is of Rust's own test runner."
                 ;; person at the keyboard a panic should stop in it.
                 (if interactive (sb-ext:enable-debugger) (sb-ext:disable-debugger))
                 (let ((code (call-with-exit-code
-                             (lambda () (mapc #'load (rest args)) 0))))
+                             (lambda ()
+                               (dolist (file (rest args) 0)
+                                 (load (source-file "repl" file)))))))
                   (when (zerop code)
                     (repl :debugger interactive :banner interactive))
                   code)))
@@ -114,11 +136,15 @@ exit code, which is 101 if a test failed, as it is of Rust's own test runner."
                 ("test" (call-with-exit-code (lambda () (cli-test (rest args)))))
                 ("build" (call-with-exit-code (lambda () (cli-build (rest args) release compress))))
                 ("expand" (call-with-exit-code
-                           (lambda () (expand (read-file (second args)) :file (second args)) 0)
+                           (lambda ()
+                             (let ((file (source-file "expand" (second args))))
+                               (expand (read-file file) :file file)
+                               0))
                            :quiet-pipe t))
                 ("eval" (call-with-exit-code
                          (lambda () (repl-evaluate (format nil "~{~A~^ ~}" (rest args))) 0)))
-                (t (if (probe-file command)
+                ;; (a word that can only be a file is one, there or not)
+                (t (if (or (file-name-p command) (named-there command))
                        (cli-run command program-args)
                        (progn (format *error-output* "clrust: unknown command `~A`~%~%~A"
                                       command *usage*)
