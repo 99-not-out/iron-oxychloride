@@ -277,6 +277,11 @@ one that it cannot find:
 error[E0432]: unresolved import `rand`
 ```
 
+A crate that needs no other crate is such a program, and its library is the
+file to give: `bin/clrust test src/lib.rs` runs its unit tests. The `alloc`
+and `core` crates are there as well as `std`, for a library that is written
+to do without `std`.
+
 [A module is a package](reference/modules.md) has what is supported of
 paths, `pub` and `use`.
 
@@ -321,7 +326,9 @@ said it was, and SBCL compiles that to machine code.
 
 - **No Cargo and no crates.** A program is a file and the files of its
   modules, with the standard library. Most of what is on crates.io needs
-  more than that.
+  more than that. A crate that needs no other crate does not, and
+  [three of those](conformance.md#crates) are among what clrust is measured
+  against.
 - **The standard library is a subset.** The common methods of the common
   types are there. One that is missing is a compile error that names it:
   nothing is quietly different. [Known gaps](known-gaps.md#the-standard-library)

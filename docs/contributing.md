@@ -112,7 +112,7 @@ above as code. A few things are worth knowing before reading any one part:
 ```
 bin/clrust, bin/clrust-emacs    entry points
 bench/                          nine programs to time, and run.py, which times them as rustc builds them and as clrust does
-conformance/                    the scores: against Rust by Example, and against the tests of TheAlgorithms/Rust
+conformance/                    the scores: against Rust by Example, the tests of TheAlgorithms/Rust, and those of three crates
 src/lexer, parser, parse-expr   Rust source to s-expressions
 src/macros, macroexpand         macro_rules!: matching a call, writing its tokens; and showing them as Rust
 src/cfg                         what #[cfg] asks: rust:*cfg*, from Lisp's *features*
@@ -150,7 +150,7 @@ the pipeline in its order, and the command line last.
 ## The test suite
 
 ```sh
-tests/run.sh             # 341 checks
+tests/run.sh             # 350 checks
 tests/run.sh NAME        # one Rust program, by its name
 tests/run.sh --rustc     # first write the expected output again, with rustc
 tests/run.sh --rustc NAME
@@ -220,11 +220,13 @@ inside a Lisp file, which is compiled to a fasl in one Lisp and loaded into
 another. `examples/crew.rs` is built into a standalone executable as well,
 which has to print what it prints when it is run from its source, threads
 and all. `conformance/test_run.py` checks the first of
-[the two scorers](conformance.md): how it tells that a program prints in no
+[the three scorers](conformance.md): how it tells that a program prints in no
 one order, and how it compares what such a program printed.
 `conformance/test_algorithms.py` checks the second: which files it
-takes, and how it sets what two test runners said against each other. Both
-are run where there is a python3.
+takes, and how it sets what two test runners said against each other.
+`conformance/test_crates.py` checks the third: which file of a crate it will
+unpack, and what it reads in a manifest. All three are run where there is a
+python3.
 
 `tests/docs.py` follows every link between the pages of the documentation,
 and to a heading where a link names one, and `tests/test_docs.py` checks
@@ -289,9 +291,10 @@ Where rustc has a number for the mistake, give it rustc's number and first
 line, and point at the line and column that rustc points at: a test in
 `tests/refuse/` holds it to that.
 
-**A score that went down.** `conformance/run.py PART` or
-`conformance/algorithms.py PART` shows why each failing program of a part
-fails, and rewrites nothing. See [conformance](conformance.md).
+**A score that went down.** `conformance/run.py PART`,
+`conformance/algorithms.py PART` or `conformance/crates.py NAME` shows why
+each failing program of a part fails, and rewrites nothing. See
+[conformance](conformance.md).
 
 **Something slow.** `bench/run.py` times nine programs against rustc, and
 SBCL's profiler names the Rust functions that the time goes to:
@@ -305,9 +308,9 @@ SBCL's profiler names the Rust functions that the time goes to:
   The checks of moves and borrows must never refuse a program that rustc
   compiles: where they cannot be sure, they let it through.
 - **Tests and examples are written for this project.** clrust is in the
-  public domain. Rust's documentation, Rust by Example and TheAlgorithms/Rust
-  are not, so nothing of theirs is copied or adapted into `tests/`,
-  `examples/` or the documentation, however small. What is learnt from one
+  public domain. Rust's documentation, Rust by Example, TheAlgorithms/Rust
+  and the crates of crates.io are not, so nothing of theirs is copied or
+  adapted into `tests/`, `examples/` or the documentation, however small. What is learnt from one
   of their programs is tested with a program of our own.
 - **Nothing is vendored.** The scorers fetch what they measure against into
   `build/`, and it stays there.

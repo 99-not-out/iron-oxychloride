@@ -350,12 +350,13 @@ parentheses: whatever is around it has no say in how it is read."
             (prog1 (progn ,@body) (end-group)))))
 
 (defun library-path-ahead ()
-  "If the path of the standard library comes next, `std::` or `core::`, with
-`::` before it or without => how many tokens that is, and the library's name."
+  "If the path of the standard library comes next, `std::`, `core::` or
+`alloc::`, with `::` before it or without => how many tokens that is, and the
+library's name."
   (let* ((k (if (at-punct "::") 1 0))
          (name (la k)))
     (when (and (eq (tok-kind name) :ident)
-               (member (tok-val name) '("std" "core") :test #'string=)
+               (member (tok-val name) '("std" "core" "alloc") :test #'string=)
                (tok-is (la (1+ k)) :punct "::"))
       (values (+ k 2) (tok-val name)))))
 
@@ -1430,7 +1431,7 @@ MACRO-CALL-AHEAD. One by any other path cannot be made here.)"
             ((at-kw "static")
              (next)
              (parse-const-tail :static attrs pub (and (accept-kw "mut") t)))
-            ((at-kw "extern") (parse-extern))
+            ((at-kw "extern") (parse-extern pub))
             ((at-kw "use")
              (next)
              (accept-punct "::")
@@ -1874,8 +1875,32 @@ whose value is what makes a thread's own. See SPLICED-ITEMS."
         ((member (car item) '(:thread-locals :spliced)) (getf (cdr item) :items))
         (t (list item))))
 
-(defun parse-extern ()
-  (expect-kw "extern")
+(defun parse-extern-crate (extern pub)
+  "The cursor is past `extern crate`, and EXTERN is the token that `extern`
+was. The library's three crates are here without being asked for, so asking
+for one declares nothing: but `extern crate alloc as heap;` gives it another
+name, as `use alloc as heap;` would. No other crate is here."
+  (let* ((name-tok (cur))
+         (name (if (member (tok-kind name-tok) '(:ident :kw))
+                   (tok-val (next))
+                   (rust-error name-tok "expected the name of a crate, found ~A"
+                               (describe-tok name-tok))))
+         (alias (and (accept-kw "as")
+                     (if (at-ident "_") (progn (next) nil) (expect-ident)))))
+    (expect-punct ";")
+    (cond ((not (library-root-p name))
+           (error (token-error extern (format nil "can't find crate for `~A`" name)
+                               :code "E0463" :label "can't find crate")))
+          ((and alias (string/= alias name))
+           (list :use :imports (list (list (mark-segments (list name) (list name-tok)) alias nil))
+                      :pub pub))
+          (t (list :spliced :items '())))))
+
+(defun parse-extern (&optional pub)
+  (let ((extern (expect-kw "extern")))
+    (when (at-ident "crate")
+      (next)
+      (return-from parse-extern (parse-extern-crate extern pub))))
   (let ((abi-tok (cur)))
     (unless (and (tok-is abi-tok :str) (string-equal (tok-val abi-tok) "Lisp"))
       (rust-error abi-tok "only `extern \"Lisp\"` blocks are supported (there is no C here, only Lisp)"))

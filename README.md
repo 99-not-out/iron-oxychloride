@@ -142,6 +142,9 @@ what rustc does with the same source:
 - <!-- algorithms -->TheAlgorithms/Rust: the tests of 305 of 310 files run identically (98%)<!-- /algorithms -->.
   [TheAlgorithms/Rust](https://github.com/TheAlgorithms/Rust) is a collection
   of algorithms by many hands, none of it written with clrust in mind.
+- <!-- crates -->Crates: the unit tests of 3 of 3 crates run identically (231 of 231 tests)<!-- /crates -->.
+  These are three crates of [crates.io](https://crates.io) that need no
+  other crate, each as it was published: strsim, heck and version-compare.
 - clrust's own tests are more than two hundred Rust programs, each run by
   both compilers, and nearly a hundred more that are full of mistakes, which
   clrust has to refuse with the errors that rustc gives, at the same lines
@@ -168,7 +171,7 @@ time, and [known gaps](docs/known-gaps.md) lists what is not there.
 | [What clrust adds to Rust](docs/beyond-rust.md) | the prompt, restarts, live redefinition, looking inside, and the rest of what a Lisp brings |
 | [Lisp and Rust together](docs/lisp-interop.md) | calling Rust from Lisp and Lisp from Rust, and how each Rust thing looks from Lisp |
 | [Reference](docs/reference/README.md) | a page for each part of Rust: what it becomes, what Lisp sees of it, and what is left out |
-| [Conformance](docs/conformance.md) | the two scores against other people's Rust, and how they are measured |
+| [Conformance](docs/conformance.md) | the three scores against other people's Rust, and how they are measured |
 | [How fast it is](docs/performance.md) | benchmarks against rustc, and where the time goes |
 | [Known gaps](docs/known-gaps.md) | what is missing, and where clrust takes what rustc refuses |
 | [Contributing](docs/contributing.md) | how the compiler works, the layout of the source, the test suite |
@@ -218,7 +221,9 @@ project. Rust by Example, which the conformance score is measured against, is
 not included: `conformance/run.py` downloads it into `build/`, where it stays
 under its own licence (also MIT or Apache 2.0). Nor is TheAlgorithms/Rust,
 which `conformance/algorithms.py` downloads there in the same way, and which
-is under the MIT licence.
+is under the MIT licence. Nor are the three crates that
+`conformance/crates.py` downloads there, each under its own: MIT, or MIT or
+Apache 2.0.
 
 clrust is an independent project, not affiliated with or endorsed by the Rust
 Project or the Rust Foundation. "Rust" appears here only to name the language

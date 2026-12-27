@@ -1676,7 +1676,7 @@ a macro here: say so. => an expression to stand in place of the call."
     (keep-move-errors
      (list (token-error
             tok
-            (if (member (first segs) '("std" "core") :test #'string=)
+            (if (member (first segs) '("std" "core" "alloc") :test #'string=)
                 (format nil "the standard library's `~{~A~^::~}!` is not supported" segs)
                 (format nil "`~{~A~^::~}!` is not supported: a macro is called by its name, ~
                              or as `crate::~A!` if it is exported"

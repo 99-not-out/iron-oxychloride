@@ -40,7 +40,9 @@ programs, which is the most honest list of all.
   `UnwindSafe`: `AssertUnwindSafe(f)` is `f`. (What a panic was raised with
   comes back as the `Box<dyn Any + Send>` that it is in Rust, but cannot be
   downcast.) And a function can have the name of something that a `use`
-  brings in beside it: the name is then the function's.
+  brings in beside it: the name is then the function's. A path can start at
+  `alloc` with no `extern crate alloc;` to say that there is one, and a crate
+  that is `#![no_std]` can name `std` all the same.
 
 ## Generics and traits
 
@@ -60,16 +62,19 @@ programs, which is the most honest list of all.
   and `dyn Trait<T>` for a trait with type parameters. Lifetime parameters
   are parsed and ignored, and so is `for<'a>` in a bound.
 - **Traits stop short, too.** A trait of yours can be implemented for `&T`,
-  and so can an operator of the library's: `impl Add for &Grid` is what
-  `&a + &b` calls, and `Grid + Grid` is then another impl's. No other trait of
-  the library's can be, and none can for `&mut T`, for a `dyn` type or for a
-  closure; nor can a method of an impl for a reference take `&mut self`. An
+  and so can an operator of the library's, and `IntoIterator`:
+  `impl Add for &Grid` is what `&a + &b` calls, and `Grid + Grid` is then
+  another impl's. No other trait of the library's can be, and none can for
+  `&mut T` (so `for cell in &mut grid` is for the library's types alone), for
+  a `dyn` type or for a closure; nor can a method of an impl for a reference
+  take `&mut self`. An
   `impl` for `Box<T>` is never the one
   called: a `Box` is the value that it holds, and what `T` implements is what
   is found. A trait object is a `&dyn Trait`, a
   `Box<dyn Trait>` or an `impl Trait`: there is no `Rc<dyn Trait>`.
-  `Iterator` can be implemented by structs only, and `IntoIterator` not at
-  all: what `for` goes through is the library's, or an `Iterator` of yours.
+  `Iterator` can be implemented by structs only. A bound that names
+  `Borrow` or `IntoIterator` is held to for the library's types and for the
+  impls of the program; where neither says that it is met, it is taken to be.
   A trait's method is not a value: write `|s| s.volume()`, not
   `Solid::volume`. (A method of a built-in type is one under the type's name,
   `Result::is_ok` or `str::trim`. Under a trait's it can be called,
@@ -99,7 +104,9 @@ programs, which is the most honest list of all.
   the rest, though a `for` over a `Vec` does. An adaptor that throws items
   away (`filter`, `skip`, `step_by`, `count`, `last`, `nth`) does not drop
   them, nor does `into_keys` drop the values. A closure that owns something
-  and is handed to a lazy adaptor such as `map` is never dropped.
+  and is handed to a lazy adaptor such as `map` is never dropped. Nor are the
+  items of an iterator that was cloned, where they are not `Copy`: see
+  [the clone of an iterator](#the-standard-library) below.
 - **And of a few other things.** An `impl Drop` for an enum that has a
   variant without fields is refused: such a variant is a Lisp keyword, which
   does not know what enum it belongs to. A closure that moves a field out
@@ -172,8 +179,12 @@ programs, which is the most honest list of all.
 ## Modules, tests and `#[cfg]`
 
 - **[Modules](reference/modules.md) stop at the crate, and at the function.**
-  There is one crate: no `extern crate`, and a `use` of another crate's is an
-  unresolved import. What a block declares, a function or a constant, a
+  There is one crate, with the library's three, `std`, `core` and `alloc`.
+  An `extern crate` of any other is E0463, and a `use` of another crate's is
+  an unresolved import. A macro of the library's is called under one of
+  those three names or under none: after `extern crate alloc as heap;` it is
+  still `alloc::vec!`, and not `heap::vec!`. What a block declares, a
+  function or a constant, a
   struct or a trait, is known in that block alone, as in Rust; Lisp knows it
   by its name and what it is declared in, `HALF#PORT`. A module is the one
   thing that a function declares which is kept in the module around the
@@ -197,7 +208,9 @@ programs, which is the most honest list of all.
   for each: `--test-threads` is taken and ignored, and no other option of
   Rust's test runner is known but `--exact`, `--ignored` and
   `--include-ignored`; one that is not known ends the run with 101, as it
-  does Rust's. There are no benchmarks and no tests in doc comments.
+  does Rust's. There are no benchmarks and no tests in doc comments. A file
+  in a crate's `tests/` directory is a program that uses the crate as another
+  crate would, and there is one crate: such tests are not run.
   A `#[should_panic]` or an `#[ignore]` that is written wrongly is not said
   to be. The report does not say where a panic was.
 - **`#[cfg]` is honoured where it is usually written:** on an item, a member
@@ -264,6 +277,16 @@ programs, which is the most honest list of all.
   length (a `filter`), these are a panic when the program runs, where rustc
   refuses to compile it. And `text.split(' ').enumerate().rev()`, which rustc
   refuses because a `Split` does not know its length, runs here.
+- **An iterator and its clone fetch each item once.** Rust copies whatever
+  makes the items, a closure and what it captured with the rest, and each of
+  the two then makes its own. Here the two share what makes them, and what
+  one has had is kept for the other: the same items, in the same order, for
+  each. It shows where making an item does something else besides: a `map`
+  that prints, prints once for an item and not twice. Where the items are not
+  `Copy`, Rust clones those that are left when the iterator is cloned. Here
+  each of the two is handed a clone of an item when it comes to it: so a
+  `Clone` of yours is called for both, and later, and what they were cloned
+  from is never dropped.
 - `{:x?}`, `{:X?}` and `{:p}` are not there. Which characters `{:?}` shows by
   number, as it does `'\u{a0}'`, is asked of SBCL's Unicode tables. Those of
   SBCL 2.6.11 and rustc 1.100 give the same answer for every character; a

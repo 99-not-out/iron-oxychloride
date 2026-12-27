@@ -83,8 +83,10 @@ the first is what it makes when nothing says which is wanted."
       ((:path :path-buf) (list (cons :path #'same) (cons :os-str #'text)))
       ((:os-str :os-string) (list (cons :os-str #'same) (cons :path #'path))))))
 
-(defun view-method (ty expected)
-  "x.as_ref(), for a value of the type TY."
+(defun view-method (ty expected &optional itself)
+  "x.as_ref(), for a value of the type TY. With ITSELF, x.borrow(): then the
+value as it is is one of the things that it can be seen as, which a String is
+not to `as_ref()`."
   (let* ((views (views-of ty))
          (x (and expected (prune expected)))
          (wanted (and (ref-type-p x) (resolve (third x))))
@@ -92,8 +94,24 @@ the first is what it makes when nothing says which is wanted."
          (view (cond ((assoc wanted views :test #'equal) wanted)
                      ((assoc bound views :test #'equal) bound)
                      (t (car (first views))))))
-    (and views
-         (make-bm :ref nil (list :ref nil view) (cdr (assoc view views :test #'equal))))))
+    (cond ((and itself (equal ty (or bound wanted)))
+           (make-bm :ref nil (list :ref nil ty) (lambda (x) x)))
+          (views
+           (make-bm :ref nil (list :ref nil view) (cdr (assoc view views :test #'equal)))))))
+
+(defun lent-method (ty expected)
+  "x.borrow(), for a value of the type TY that has no `borrow` of its own:
+what `Borrow` lends of it. A bound says which Borrow that is, as in `fn
+total<V: Borrow<[u32]>>(v: V)` (see *VIEW-BOUNDS*), or else the type that is
+wanted; with neither it is the value as it is, which anything lends. A Vec
+and an array lend a slice as well, and what is in a Box or an Rc has been
+come to by the time this is asked."
+  (let* ((x (and expected (prune expected)))
+         (wanted (and (ref-type-p x) (resolve (third x))))
+         (view (or (cdr (assoc ty *view-bounds* :test #'equal)) wanted)))
+    (if (and (eq (type-head view) :slice) (member (type-head ty) '(:vec :array)))
+        (make-bm :ref nil (list :ref nil (list :slice (second ty))) (lambda (x) x))
+        (make-bm :ref nil (list :ref nil ty) (lambda (x) x)))))
 
 (defun view-parameter (syn)
   "For a parameter declared `impl AsRef<T>`: the syntax of T. The function
@@ -150,7 +168,8 @@ itself is handed a `&T`, made where it is called."
         ("clone" (if owned
                      (rt :ref nil :path-buf 'fs-path-from)
                      (builtin :ref nil path-ref (p) p)))
-        (("as_ref" "borrow") (view-method ty expected))
+        ("as_ref" (view-method ty expected))
+        ("borrow" (view-method ty expected t))
         ("as_path" (and owned (builtin :ref nil path-ref (p) p)))
         ("into_os_string" (and owned (builtin :value nil :os-string (p) `(to-string (os-text ,p)))))
         ("push" (and owned (rt :mut like :unit 'fs-path-push)))
@@ -174,7 +193,8 @@ itself is handed a `&T`, made where it is called."
       ("clone" (if owned
                    (rt :ref nil :os-string 'to-string)
                    (builtin :ref nil os-ref (s) s)))
-      (("as_ref" "borrow") (view-method ty expected))
+      ("as_ref" (view-method ty expected))
+      ("borrow" (view-method ty expected t))
       ("as_os_str" (and owned (builtin :ref nil os-ref (s) s)))
       ("into_string" (and owned (builtin :value nil (list :result :string :os-string) (s) `(ok ,s))))
       ("push" (and owned (builtin :mut (list '(:path-like)) :unit (s more) `(push-str ,s (os-text ,more)))))

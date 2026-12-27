@@ -84,7 +84,8 @@ descriptor TYPE has of its own: see REGISTER-IMPL."
   (next nil :type function)
   (back nil)
   (len nil)
-  (peek nil))                           ; set by .peekable()
+  (peek nil)                            ; set by .peekable()
+  (fork nil))                           ; set once it was cloned: makes another (see CLONE-ITER)
 
 (defmacro do-iter ((var iter-form &optional type) &body body)
   "Run BODY for each item of the Rust iterator. A NIL block surrounds the loop.
@@ -216,6 +217,120 @@ as it is handed out."
     (iter x)
     (vector (vec-iter x))
     (list (list-iter x))))
+
+;;; ------------------------------------------------------------------
+;;; The clone of an iterator.  There is no copying what a closure has closed
+;;; over, so there is no copying an iterator.  The first time one is cloned it
+;;; becomes a reader of the items it had left, and its clone another: each
+;;; item is fetched once, by the reader that comes to it first, and kept for
+;;; the others.  (Rust copies what makes the items, and then makes each item
+;;; once for each of the two.  That gives the same items, unless making one
+;;; does something else besides.)
+;;;
+;;; What was fetched from the front is a list, and a reader holds the cell it
+;;; has come to: so an item is kept for as long as a reader has yet to come to
+;;; it, and no longer.  What was fetched from the back is another such list.
+
+(defstruct (tee (:constructor make-tee (next back len how)) (:copier nil))
+  (next nil :type function)             ; the iterator's own three, as they were
+  (back nil)
+  (len nil)
+  (how t)                               ; how a reader is handed an item: see TEE-READER
+  (front (list nil) :type cons)         ; the cell of the last item fetched from the front
+  (rear (list nil) :type cons)          ; and of the last one fetched from the back
+  (fronts 0 :type fixnum)               ; how many were fetched from each end
+  (rears 0 :type fixnum)
+  (dry nil))                            ; true once there are no more to fetch
+
+(defun tee-reader (tee peeking &key (at (tee-front tee)) (bat (tee-rear tee)) (i 0) (j 0)
+                                 mine (lo 0) (hi 0) (held '%empty) into)
+  "An iterator over the items of TEE that are left for one of its readers.
+AT is the cell of the last item that the reader had from the front, and I how
+many it has had from there; BAT and J are the same for the back. Once there
+is nothing more to fetch and the reader has come to the end of either list,
+what is left for it is the items LO to HI of the vector MINE.
+
+Where the tee's HOW is :SHARE the reader is handed each item as it is;
+otherwise a clone of each, made as HOW says (see CLONE-AS), and the item
+itself is kept for the other readers, whatever this one does with its own.
+PEEKING: the reader can look at its next item without taking it, as what
+`.peekable()` makes can, and HELD is that item if it has. INTO is the
+iterator to make the reader of; without it, a new one."
+  (declare (type fixnum i j lo hi))
+  (let ((how (tee-how tee)))
+    (labels ((out (x) (if (or (eq how :share) (eq x '%done)) x (clone-as x how)))
+             (settle ()
+               ;; nothing more will be fetched: what is left is what the reader has not had
+               ;; of either list, and the lists are let go
+               (setf mine (concatenate 'simple-vector (cdr at) (reverse (cdr bat)))
+                     lo 0
+                     hi (length (the simple-vector mine))
+                     at nil
+                     bat nil))
+             (from-front ()
+               (loop
+                 (cond (mine (return (if (< lo hi) (prog1 (svref mine lo) (incf lo)) '%done)))
+                       ((cdr at) (setf at (cdr at)) (incf i) (return (car at)))
+                       ((tee-dry tee) (settle))
+                       (t (let ((x (funcall (tee-next tee))))
+                            (cond ((eq x '%done) (setf (tee-dry tee) t))
+                                  (t (setf (tee-front tee) (setf (cdr (tee-front tee)) (list x)))
+                                     (incf (tee-fronts tee)))))))))
+             (from-back ()
+               (loop
+                 (cond (mine (return (if (< lo hi) (svref mine (decf hi)) '%done)))
+                       ((cdr bat) (setf bat (cdr bat)) (incf j) (return (car bat)))
+                       ((tee-dry tee) (settle))
+                       (t (let ((x (funcall (the function (tee-back tee)))))
+                            (cond ((eq x '%done) (setf (tee-dry tee) t))
+                                  (t (setf (tee-rear tee) (setf (cdr (tee-rear tee)) (list x)))
+                                     (incf (tee-rears tee)))))))))
+             (left ()
+               (if mine
+                   (- hi lo)
+                   (+ (- (tee-fronts tee) i)
+                      (if (tee-dry tee) 0 (funcall (the function (tee-len tee))))
+                      (- (tee-rears tee) j))))
+             (another ()
+               ;; (what was looked at and not taken is the clone's next as well)
+               (tee-reader tee peeking :at at :bat bat :i i :j j :mine mine :lo lo :hi hi
+                                       :held (if (member held '(%empty %done)) held (out held)))))
+      (let ((reader (or into (make-iter #'from-front))))
+        (setf (iter-fork reader) #'another)
+        (cond (peeking
+               ;; (as ITER-PEEKABLE has it, which makes nothing that is taken from the back)
+               (setf (iter-next reader) (lambda ()
+                                          (case held
+                                            (%empty (out (from-front)))
+                                            (%done held)
+                                            (t (prog1 held (setf held '%empty)))))
+                     (iter-peek reader) (lambda ()
+                                          (when (eq held '%empty) (setf held (out (from-front))))
+                                          held)
+                     (iter-back reader) nil
+                     (iter-len reader) nil))
+              (t
+               (setf (iter-next reader) (lambda () (out (from-front)))
+                     (iter-back reader) (and (tee-back tee) (lambda () (out (from-back))))
+                     (iter-len reader) (and (tee-len tee) #'left))))
+        reader))))
+
+(defun clone-iter (it &optional (how t))
+  "A clone of the iterator IT: another one, with the items that IT has left,
+whatever is then done with IT. HOW says how an item is cloned (see CLONE-AS)
+where the two cannot share it, and is :SHARE where they can: an item that is
+`Copy`, or a reference."
+  (typecase it
+    (iter
+     (unless (iter-fork it)
+       (tee-reader (make-tee (iter-next it) (iter-back it) (iter-len it) how)
+                   (and (iter-peek it) t) :into it))
+     (funcall (the function (iter-fork it))))
+    ;; (a Vec or a list that stands for an iterator is gone through from its start by
+    ;; whatever takes it, and is left as it was)
+    (t (cond ((eq how :share) it)
+             ((listp it) (mapcar (lambda (item) (clone-as item how)) it))
+             (t (clone-as it (list :seq how)))))))
 
 (defmacro define-adaptor (name (it &rest args) &body body)
   "BODY is evaluated with (PULL) fetching the next upstream item, forwards;
@@ -787,7 +902,8 @@ at the same thing."
     (vector (let ((v (make-vec (length x))))
               (loop for e across x do (vector-push-extend (clone-value e) v))
               v))
-    ((or loc iter stream) x)
+    ((or loc stream) x)
+    (iter (clone-iter x))
     (function (clone-closure x))        ; see rt-rc.lisp
     (hash-table (clone-hash-table x))   ; a HashMap or a HashSet: see rt-hash.lisp
     (structure-object

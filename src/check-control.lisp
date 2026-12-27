@@ -482,6 +482,13 @@ generator, when the arms provably cover everything."
                       (setf (info iter :coerce) (list :iter impl))
                       (how :iter)
                       (iterator-item-type impl))))
+                (gone-into (ty)         ; a type of yours with `impl IntoIterator`
+                  (let ((impl (into-iterator-impl ty)))
+                    (when impl
+                      (unify (timpl-self-type impl) ty)
+                      (setf (info iter :coerce) (list :into-iter impl))
+                      (how :iter)
+                      (iterator-item-type impl))))
                 (ranged (ty)            ; a `Range<T>` that is a value of its own
                   (multiple-value-bind (kind item) (range-kind ty)
                     (when (and kind (stepped-type-p item))
@@ -506,9 +513,11 @@ generator, when the arms provably cover everything."
                        (list :ref (second ty) (second inner)))
                       ((eq (type-head inner) :iter) (how :iter) (second inner))
                       ((yours inner))
+                      ((gone-into ty))  ; impl IntoIterator for &Locker
                       ((and (second ty) (ranged inner))) ; for x in &mut range
                       (t (rust-error iter "`~A` is not an iterator" (type-string ty))))))
              (t (or (yours ty)
+                    (gone-into ty)
                     (ranged ty)
                     (rust-error iter "`~A` is not an iterator~:[~;; try `.chars()`~]"
                                 (type-string ty) (member (peel ty) '(:str :string))))))))))))

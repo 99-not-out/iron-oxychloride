@@ -1,0 +1,9 @@
+Hal
+[14, 12, 9]
+Pennant { hoists: 3, colours: ["red", "white", "blue"] } from 4 colours
+sta sta 6
+[12, 9, 7] [12, 9, 7]
+3
+[7, 6] lee 7
+leeward 3
+exit: 0

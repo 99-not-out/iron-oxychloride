@@ -23,7 +23,7 @@ Start with the [README](../README.md) for what clrust is and how to run it.
 
 | | |
 | --- | --- |
-| [Conformance](conformance.md) | the two scores against other people's Rust, and how they are measured |
+| [Conformance](conformance.md) | the three scores against other people's Rust, and how they are measured |
 | [How fast it is](performance.md) | nine benchmarks against rustc, and where the time goes |
 | [Known gaps](known-gaps.md) | what is missing, what is done differently, what is taken that rustc refuses |
 

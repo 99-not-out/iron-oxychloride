@@ -22,7 +22,7 @@ bin/clrust test FILE.rs           # run its #[test] functions
 bin/clrust expand FILE.rs         # print the Lisp it compiles to
 bin/clrust eval 'RUST'            # one expression or some statements
 
-tests/run.sh                      # the whole suite: 341 checks, about half a minute
+tests/run.sh                      # the whole suite: 350 checks, about half a minute
 tests/run.sh NAME                 # one Rust program of the suite
 tests/run.sh --rustc NAME         # write NAME's expected output again, from rustc
 sbcl --noinform --non-interactive --load tests/interop.lisp    # the Lisp-side checks alone
@@ -45,7 +45,7 @@ After a build, `grep -a -c WARNING build/image.log` must print 0.
 | `src/runtime`, `rt-*` | what compiled code calls when it runs |
 | `src/driver`, `repl`, `cli`, `emacs` | loading, the prompt, the command line, the editor's entry points |
 | `tests/` | `*.rs` valid programs; `refuse/` programs that rustc refuses; `unit/` programs with tests; `interop.lisp`; `repl.in`; `cli.in` |
-| `conformance/`, `bench/` | the two scorers and their reports; the benchmarks |
+| `conformance/`, `bench/` | the three scorers and their reports; the benchmarks |
 | `docs/` | the guides, `docs/reference/` by subject, `docs/adr/` the decisions |
 | `build/` | everything made or fetched; not in git |
 
@@ -76,8 +76,8 @@ Read the decision that covers a part before redesigning it.
   test pass by loosening a check for everything else.
 - **Everything in `tests/`, `examples/` and the documentation is original.**
   The project is in the public domain and Rust's documentation, Rust by
-  Example and TheAlgorithms/Rust are not. Never copy or adapt their code,
-  not even a short example. What is under `build/` is there to be measured
+  Example, TheAlgorithms/Rust and the crates of crates.io are not. Never
+  copy or adapt their code, not even a short example. What is under `build/` is there to be measured
   against and read, and for nothing else.
 - **No dependencies**: no Quicklisp, no Lisp library, nothing outside
   python3's standard library in the scripts.
@@ -90,8 +90,9 @@ Read the decision that covers a part before redesigning it.
 - **A scorer with no argument rewrites tracked files**: `README.md`,
   `docs/conformance.md`, its report and its `.tsv` files. To look into a
   failure, give it a part to run: `conformance/run.py trait/`,
-  `conformance/algorithms.py sorting/`. `conformance/run.py '#'` and
-  `conformance/algorithms.py ''` run everything and write nothing.
+  `conformance/algorithms.py sorting/`, `conformance/crates.py heck`.
+  `conformance/run.py '#'`, `conformance/algorithms.py ''` and
+  `conformance/crates.py ''` run everything and write nothing.
 - **Do not edit `src/` or `tests/` while the suite or a scorer is running**:
   the next `bin/clrust` that it starts rebuilds the image under it.
 - **Do not start several `bin/clrust` at once straight after editing

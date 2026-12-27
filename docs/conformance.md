@@ -2,16 +2,17 @@
 
 How much of other people's Rust runs under clrust as it does under rustc.
 
-Two scores are kept, each against a body of Rust that was not written with
-clrust in mind. rustc decides everything: which programs count, and what the
-right answer is. Neither body of code is in this repository. Each scorer
-fetches its own into `build/`, at a commit that the script pins, and nothing
-of it is kept anywhere else.
+Three scores are kept, each against Rust that was not written with clrust in
+mind. rustc decides everything: which programs count, and what the right
+answer is. None of that code is in this repository. Each scorer fetches its
+own into `build/`, at a commit or a checksum that the script pins, and
+nothing of it is kept anywhere else.
 
 | | What counts | The report |
 | --- | --- | --- |
 | [Rust by Example](https://github.com/rust-lang/rust-by-example), the book | a program: the same output, exit status and panic message | [conformance/README.md](../conformance/README.md) |
 | [TheAlgorithms/Rust](https://github.com/TheAlgorithms/Rust), a collection of algorithms | the unit tests of a file: the same tests, each coming out as it did, the same words from each that fails | [conformance/algorithms.md](../conformance/algorithms.md) |
+| three crates of [crates.io](https://crates.io) that need no other crate | the unit tests of a crate's library, set against rustc's in the same way | [conformance/crates.md](../conformance/crates.md) |
 
 The line that opens each part below is rewritten by its scorer, and so is the
 same line in the [README](../README.md).
@@ -82,6 +83,45 @@ of reading what stopped a file. What stops the last five is under
 `Wrapping`. The script needs rustc, git and python3, and fetches the
 repository into `build/` on its first run.
 
+## Crates
+
+<!-- crates -->Crates: the unit tests of 3 of 3 crates run identically (231 of 231 tests)<!-- /crates -->.
+
+```sh
+conformance/crates.py         # run every crate's tests, rewrite conformance/crates.md
+conformance/crates.py heck    # run one of them and show what went wrong
+conformance/test_crates.py    # check the scorer itself
+```
+
+The first two scores are of files that stand alone. A crate is the next
+thing up: a library of several files that other people's programs are built
+on, written with rustc and cargo in mind and nothing else. Three are
+measured, each of which needs no other crate:
+[strsim](https://crates.io/crates/strsim), which says how alike two strings
+are; [heck](https://crates.io/crates/heck), which turns a name into
+`snake_case`, `CamelCase` and the rest; and
+[version-compare](https://crates.io/crates/version-compare).
+
+Each is the file that crates.io has for one version, pinned in the scorer by
+its checksum and unpacked whole and unchanged. A crate counts when its
+manifest asks for no other crate and has no build script, so that rustc
+alone makes the tests of its library, with no cargo. It passes when
+`clrust test` reports the same of that library as rustc's tests do, which is
+decided as it is for a file of TheAlgorithms/Rust, and by the same code.
+
+Two kinds of test are not run, and are no part of the score: the files of a
+crate's `tests/` directory, each of which is a program that uses the crate
+as another crate would, and the examples in its documentation, which rustdoc
+makes tests of.
+
+[conformance/crates.md](../conformance/crates.md) has the verdict on each
+crate. None of the three compiled at first. What stopped them is there now:
+`extern crate` and the `alloc` crate, `ToOwned` and `Borrow`, and
+`IntoIterator` for a type of the program's. The tests of strsim then showed
+a fault that no test here had: the clone of an iterator was the iterator
+itself, so that going through one used up the other. The script needs rustc
+and python3, and fetches the crates into `build/` on its first run.
+
 ## What the scores do not say
 
 A score says that programs which rustc compiles run the same here. It says
@@ -105,18 +145,20 @@ fails, and rewrites nothing:
 ```sh
 conformance/run.py trait/            # the programs whose path contains "trait/"
 conformance/algorithms.py sorting/   # the files whose path contains "sorting/"
+conformance/crates.py heck           # the crates whose name contains "heck"
 ```
 
 With no argument a scorer runs everything and rewrites its report, its
-results (`results.tsv`, `algorithms.tsv`), the two marked lines, and, when
-the score has changed, a line of its history. `--note TEXT` labels that
-line. `conformance/run.py '#'` and `conformance/algorithms.py ''` run
-everything and rewrite nothing.
+results (`results.tsv`, `algorithms.tsv`, `crates.tsv`), its marked line
+here and in the README, and, for the first two, a line of its history when
+the score has changed. `--note TEXT` labels that line.
+`conformance/run.py '#'`, `conformance/algorithms.py ''` and
+`conformance/crates.py ''` run everything and rewrite nothing.
 
 What was learnt from a failing program goes into clrust as a test of its
-own, written for the purpose. A program of either corpus is never copied
-into `tests/` or `examples/`, in whole or in part: clrust is in the public
-domain, and they are not.
+own, written for the purpose. Nothing of the book, of the collection or of a
+crate is ever copied into `tests/` or `examples/`, in whole or in part:
+clrust is in the public domain, and they are not.
 
 ---
 

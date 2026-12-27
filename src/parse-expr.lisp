@@ -424,7 +424,7 @@ and it may be written as a type is, `Vec<u8>` for `Vec::<u8>`."
         ((and (at-punct "!")
               (or (null (cdr segs))
                   (and (null (cddr segs))
-                       (member (first segs) '("crate" "std" "core") :test #'string=)))
+                       (member (first segs) '("crate" "std" "core" "alloc") :test #'string=)))
               (null targs)
               (member (tok-val (la)) '("(" "[" "{") :test #'equal)
               (eq (tok-kind (la)) :punct))
@@ -541,13 +541,17 @@ expression is read?"
 
 (defun library-macro-p (name library)
   "Is NAME! one of those macros, and one that the standard library has by
-the path LIBRARY, \"std\" or \"core\"? `core` has none that prints, or that
-makes a String or a Vec; and `lisp!` is nobody's but ours."
+the path LIBRARY, \"std\", \"core\" or \"alloc\"? `core` has none that
+prints, or that makes a String or a Vec; `alloc` has the two that make those,
+and no other; and `lisp!` is nobody's but ours."
   (and (own-macro-p name)
        (string/= name "lisp")
-       (or (string= library "std")
-           (not (member name '("println" "print" "eprintln" "eprint" "format" "dbg" "vec")
-                        :test #'string=)))))
+       (let ((heap (member name '("format" "vec") :test #'string=)))
+         (cond ((string= library "std") t)
+               ((string= library "alloc") heap)
+               (t (not (or heap
+                           (member name '("println" "print" "eprintln" "eprint" "dbg")
+                                   :test #'string=))))))))
 
 (defun parse-macro-call (name tok &optional from (at tok))
   "A call of the macro NAME, where an expression is read: TOK is its name,

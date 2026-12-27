@@ -76,6 +76,7 @@ So a Rust trait is open to Lisp in ways it is not open to Rust:
 | `impl fmt::Display for Money` | function `MONEY.DISPLAY.FMT`, and what `princ` and `~A` print for a `Money` |
 | `impl Add for Money` | function `MONEY.ADD.ADD`, which `a + b` calls |
 | `impl From<i64> for Money` | function `MONEY.FROM<I64>.FROM`, which `Money::from(3)` and `3.into()` call |
+| `impl IntoIterator for Convoy`, and for `&Convoy` | functions `CONVOY.INTO-ITERATOR.INTO-ITER` and `&CONVOY.INTO-ITERATOR.INTO-ITER`, which a `for` loop calls |
 
 An object that does not implement the trait gets CLOS's own error, "There is
 no applicable method for the generic function", when Rust calls the method.
@@ -83,10 +84,109 @@ no applicable method for the generic function", when Rust calls the method.
 The standard library's traits that a program can implement are `Display`,
 `Debug`, `Clone`, `Default`, `PartialEq`, `PartialOrd`, `Ord`, the operators
 (`Add` to `Shr`, `Neg`, `Not`, `AddAssign` and the rest, `Index`,
-`IndexMut`), `From`, `Into`, `TryFrom`, `FromStr`, `Iterator`, `FromIterator`
-and `Error`.
+`IndexMut`), `From`, `Into`, `TryFrom`, `FromStr`, `Iterator`, `IntoIterator`,
+`FromIterator`, `ToOwned`, `Borrow` and `Error`.
 With `Error` come `Box<dyn Error>`, `?` converting an error through `From`,
 and `source()`. Printed with `~A`, a boxed error is its message.
+
+`IntoIterator` is what a `for` loop asks of a value. Implemented for a type
+of the program's, the loop takes the value; implemented for a reference to
+the type, the loop borrows it. What `into_iter` makes is one of the
+library's iterators or an `Iterator` of the program's.
+
+```rust
+struct Convoy {
+    ships: Vec<String>,
+}
+
+impl<'a> IntoIterator for &'a Convoy {
+    type Item = &'a String;
+    type IntoIter = std::slice::Iter<'a, String>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.ships.iter()
+    }
+}
+
+impl IntoIterator for Convoy {
+    type Item = String;
+    type IntoIter = std::vec::IntoIter<String>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.ships.into_iter()
+    }
+}
+
+fn longest<'a, C>(names: &'a C) -> usize
+where
+    &'a C: IntoIterator<Item = &'a String>,
+{
+    names.into_iter().map(|name| name.len()).max().unwrap_or(0)
+}
+
+fn main() {
+    let convoy = Convoy { ships: vec!["Ardent".to_string(), "Brisk".to_string()] };
+    for ship in &convoy {
+        println!("{ship}");
+    }
+    println!("{}", longest(&convoy));
+    for ship in convoy {
+        println!("{}", ship.to_uppercase());
+    }
+}
+```
+
+```
+$ bin/clrust convoy.rs
+Ardent
+Brisk
+6
+ARDENT
+BRISK
+```
+
+`longest` asks nothing of `C` itself. Its bound is on `&'a C`, a reference to
+whatever can be gone through for `&String`s, and a `&Vec<String>` would do as
+well as a `&Convoy`.
+
+`ToOwned` and `Borrow` are the two halves of one thing: what a borrowed value
+is when it is owned, and what an owned value lends. `T::Owned` is `String`
+for a `str`, `Vec<T>` for a `[T]`, and the type itself for anything else
+that can be cloned. `x.borrow()` lends what a bound says, `K: Borrow<str>`,
+or failing that what the type that is wanted says: a `String` lends a `str`,
+a `Vec<T>` or an array a `[T]`, a `Box<T>` or an `Rc<T>` a `T`, and anything
+lends itself.
+
+```rust
+use std::borrow::Borrow;
+
+/// How many of the names are the one that is wanted, whatever holds them.
+fn tally<K: Borrow<str>>(names: &[K], wanted: &str) -> usize {
+    names.iter().filter(|name| (*name).borrow() == wanted).count()
+}
+
+fn copied<T: ToOwned + ?Sized>(what: &T) -> (T::Owned, T::Owned) {
+    (what.to_owned(), what.to_owned())
+}
+
+fn main() {
+    println!("{}", tally(&["bosun", "cook", "bosun"], "bosun"));
+    println!("{}", tally(&[String::from("cook")], "cook"));
+    let (first, mut second) = copied("reef");
+    second.push_str(" knot");
+    println!("{first}, {second}");
+    let (ones, twos): (Vec<u8>, Vec<u8>) = copied(&[1, 2][..]);
+    println!("{ones:?} {twos:?}");
+}
+```
+
+```
+$ bin/clrust lent.rs
+2
+1
+reef, reef knot
+[1, 2] [1, 2]
+```
 
 ---
 

@@ -1,0 +1,10 @@
+P Q 7 
+3 flags, 2 of them letters
+PPQQ77
+5 5 5 
+Some(5)
+["zulu", "alpha", "bravo", "x-ray"]
+3 2 1 
+10 [(2, 'A'), (1, 'B')]
+[3, 2, 1]
+exit: 0

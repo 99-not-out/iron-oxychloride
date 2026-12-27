@@ -1,0 +1,6 @@
+# Crates of crates.io, against rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew). Written by conformance/crates.py.
+# crate, version, then pass: its library's tests report the same under clrust. fail: they do not. skip: rustc alone makes no tests of it that say one thing.
+# Then how many of its tests come out the same, how many it has, and what went wrong.
+strsim	0.11.1	pass	88	88	
+heck	0.5.0	pass	111	111	
+version-compare	0.2.2	pass	32	32	

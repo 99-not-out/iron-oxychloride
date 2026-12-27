@@ -1,0 +1,11 @@
+$ test 
+
+running 4 tests
+test tests::a_cask_is_shown ... ok
+test tests::core_and_alloc_are_named_in_full ... ok
+test tests::the_fullest_is_the_first_by_name ... ok
+test tests::the_stores_are_added_up ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in no time
+
+exit: 0

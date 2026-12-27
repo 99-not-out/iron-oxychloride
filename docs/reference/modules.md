@@ -112,6 +112,70 @@ an Emacs buffer that has a file. What is wrong in the file of a module is
 reported under that file's name. A file that is not there is E0583, and one
 that is there twice E0761.
 
+There are four crates: the program's own, and the library's `std`, `core`
+and `alloc`. A path may start at any of those three, and leads to what `std`
+has under that name: `alloc::vec::Vec` and `core::cmp::max` are
+`std::vec::Vec` and `std::cmp::max`, and `alloc::format!` is `format!`.
+`extern crate alloc;` is read, and brings nothing that was not there;
+`extern crate core as base;` gives the crate one more name, as a `use`
+would. `#![no_std]` is read and ignored. So a library that is written to do
+without `std` is compiled as it stands:
+
+```rust
+#![no_std]
+extern crate alloc;
+
+use alloc::{format, string::String, vec::Vec};
+use core::cmp::max;
+
+/// The heaviest of the stones, and what to chalk on it.
+pub fn heaviest(stones: &[u32]) -> String {
+    let most = stones.iter().fold(0, |most, &stone| max(most, stone));
+    format!("{most} lb")
+}
+
+pub fn stowed(stones: &[u32]) -> Vec<u32> {
+    let mut low = alloc::vec::Vec::from(stones);
+    low.sort_unstable_by(|a, b| b.cmp(a));
+    low
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_heaviest_is_chalked() {
+        assert_eq!(heaviest(&[56, 112, 28]), "112 lb");
+    }
+
+    #[test]
+    fn the_heaviest_goes_lowest() {
+        assert_eq!(stowed(&[56, 112, 28]), alloc::vec![112, 56, 28]);
+    }
+}
+```
+
+```
+$ bin/clrust test ballast.rs
+
+running 2 tests
+test tests::the_heaviest_goes_lowest ... ok
+test tests::the_heaviest_is_chalked ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+Any other crate is not there, and that is said as rustc says it:
+
+```
+error[E0463]: can't find crate for `rigging`
+  --> missing.rs:1:1
+   |
+ 1 | extern crate rigging;
+   | ^ can't find crate
+```
+
 A `mod` can be typed at the prompt, whose lines are written in the crate
 itself. The commands that take a name take a path through modules, and look
 past what is private: `:expand quarry::tare` shows a function that

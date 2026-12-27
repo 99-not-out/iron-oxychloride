@@ -197,6 +197,7 @@ same thing), or the parts of X, as for DROP-AS."
                                do (setf (svref copy i) (clone-as (svref x i) part)))
                          copy))
                (:option (if (some-p x) (some (clone-as (some-value x) part)) x))
+               (:iter (clone-iter x part))
                (:result (if (ok-p x)
                             (ok (clone-as (ok-value x) part))
                             (err (clone-as (err-value x) (third how)))))

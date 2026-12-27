@@ -47,7 +47,9 @@
 #    program printed. It needs python3, as the scorer does, and is left out
 #    where there is none. conformance/test_algorithms.py does the same for the
 #    scorer of conformance/algorithms.py: what it takes for a file's tests,
-#    and how it reads what a test run reported.
+#    and how it reads what a test run reported. And conformance/test_crates.py
+#    for the scorer of conformance/crates.py: which file of a crate it will
+#    unpack, and what it reads in a manifest.
 # 9. tests/docs.py follows every link between the project's pages (README.md,
 #    AGENTS.md, docs/, conformance/): each has to lead to a file that is there,
 #    and to a heading of it where it names one. tests/test_docs.py checks that
@@ -448,6 +450,12 @@ if [ -z "$only" ]; then
       pass=$((pass + 1))
     else
       echo "FAIL scorer of tests"; head -40 "$tmp/algorithms.out"; fail=$((fail + 1))
+    fi
+    if python3 "$here/conformance/test_crates.py" > "$tmp/crates.out" 2>&1; then
+      echo "ok   scorer of crates ($(sed -n 's/^Ran \([0-9]*\) tests.*/\1/p' "$tmp/crates.out") checks)"
+      pass=$((pass + 1))
+    else
+      echo "FAIL scorer of crates"; head -40 "$tmp/crates.out"; fail=$((fail + 1))
     fi
     if python3 "$here/tests/test_docs.py" > "$tmp/docs.out" 2>&1 &&
        python3 "$here/tests/docs.py" > "$tmp/docs.out" 2>&1; then

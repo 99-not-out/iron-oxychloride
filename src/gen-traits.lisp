@@ -17,6 +17,15 @@ one of the runtime's own iterators."
   (setf *calls-functions* t)
   `(user-iter #',(fsig-sym (gethash "next" (timpl-methods impl))) ,form))
 
+(defun into-iter-form (form impl)
+  "FORM is a value whose type has the IntoIterator impl IMPL: what its
+`into_iter` makes of it, as one of the runtime's own iterators. That is what
+it makes, unless it makes an iterator of the program's."
+  (setf *calls-functions* t)
+  (let ((made `(,(fsig-sym (gethash "into_iter" (timpl-methods impl))) ,form))
+        (theirs (iterator-impl (cdr (assoc "IntoIter" (timpl-assoc impl) :test #'string=)))))
+    (if theirs (user-iter-form made theirs) made)))
+
 (defun conversion-form (conversion form to)
   (ecase (first conversion)
     (:fn (setf *calls-functions* t) `(,(fsig-sym (second conversion)) ,form))

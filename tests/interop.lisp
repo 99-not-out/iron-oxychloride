@@ -4400,6 +4400,81 @@ fn main() { let a: std::rc::Rc<Lamp> = std::rc::Rc::default(); }")
          "error: no method named `map` found for type `&[{integer}]`"))
 
 ;;; ------------------------------------------------------------------
+;;; ------------------------------------------------------------------
+;;; The clone of an iterator (CLONE-ITER, in rt-values.lisp). What a program
+;;; sees of one is in tests/a_second_look.rs, where rustc says what is right.
+;;; Here is what rustc knows nothing of: that an iterator and its clones stay
+;;; each a queue of its own whatever is asked of them and in whatever order,
+;;; and that what all of them have had is not kept.
+
+(defun queues-agree (kind count steps how state)
+  "Clone an iterator over COUNT items and its clones, and take from them, at
+random for STEPS steps: each has to do what a list of its own would. KIND is
+:BOTH-ENDS, :FRONT or :PEEKABLE; HOW is what CLONE-ITER is told of the items.
+NIL if they agree, and otherwise what went wrong."
+  (let* ((items (loop for k below count collect (if (eq how :share) k (format nil "item ~D" k))))
+         (source (ecase kind
+                   (:both-ends (let ((v (coerce items 'simple-vector)))
+                                 (clrust::iter-map (clrust::range-iter 0 count) (lambda (k) (svref v k)))))
+                   (:front (clrust::list-iter (copy-list items)))
+                   (:peekable (clrust::iter-peekable (clrust::list-iter (copy-list items))))))
+         (readers (list (cons source (copy-list items)))))
+    (flet ((wrong (what got want)
+             (unless (equal got want)
+               (return-from queues-agree (list what got want kind count how)))))
+      (dotimes (step steps)
+        (let* ((reader (nth (random (length readers) state) readers))
+               (it (car reader))
+               (left (cdr reader)))
+          (case (random 10 state)
+            ((0 1) (when (clrust::iter-back it)
+                     (wrong :back (funcall (clrust::iter-back it)) (if left (car (last left)) 'clrust::%done))
+                     (setf (cdr reader) (butlast left))))
+            (2 (when (clrust::iter-len it)
+                 (wrong :len (funcall (clrust::iter-len it)) (length left))))
+            ((3 4) (when (clrust::iter-peek it)
+                     (wrong :peek (funcall (clrust::iter-peek it)) (if left (first left) 'clrust::%done))))
+            ((5 6) (push (cons (clrust::clone-iter it how) (copy-list left)) readers))
+            (t (wrong :next (funcall (clrust::iter-next it)) (if left (first left) 'clrust::%done))
+               (setf (cdr reader) (rest left))))))
+      (dolist (reader readers nil)
+        (wrong :rest (coerce (clrust::iter-collect (car reader)) 'list) (cdr reader))))))
+
+(check "an iterator and its clones are each a queue of their own, whatever is asked of them"
+       (let ((state (sb-ext:seed-random-state 1805)))
+         (block trials
+           (dolist (kind '(:both-ends :front :peekable))
+             (dolist (how '(:share t))
+               (dotimes (trial 300)
+                 (let ((wrong (queues-agree kind (random 9 state) (1+ (random 40 state)) how state)))
+                   (when wrong (return-from trials wrong))))))))
+       nil)
+
+(check "the clone of an iterator is another iterator, and an item that they cannot share is cloned"
+       (let* ((source (clrust::list-iter (list "fore" "aft")))
+              (clone (clrust::clone-iter source t))
+              (mine (funcall (clrust::iter-next source)))
+              (theirs (funcall (clrust::iter-next clone))))
+         (list (eq source clone) (string= mine theirs) (eq mine theirs)))
+       '(nil t nil))
+
+(check "what an iterator and its clone have both had is let go"
+       (let* ((made '())
+              (source (clrust::make-iter (lambda ()
+                                           (let ((item (make-array 16)))
+                                             (push (sb-ext:make-weak-pointer item) made)
+                                             item))))
+              (clone (clrust::clone-iter source :share)))
+         (dotimes (step 400)
+           (funcall (clrust::iter-next source))
+           (funcall (clrust::iter-next clone)))
+         (sb-ext:gc :full t)
+         ;; (both are in use until here, and so is what they share)
+         (funcall (clrust::iter-next source))
+         (funcall (clrust::iter-next clone))
+         (> (count nil made :key #'sb-ext:weak-pointer-value) 300))
+       t)
+
 ;;; (This one is the last: from here on `list` is Rust's, in this package.)
 
 (check "a Rust fn does not clobber the Lisp function of the same name"

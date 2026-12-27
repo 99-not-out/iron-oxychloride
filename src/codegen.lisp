@@ -87,6 +87,7 @@ asked for more: a trait object, an iterator, another type by way of Into."
           (:lent-fn (lent-fn-form (values (deref-all form (ty-of node))) (peel (ty-of node))))
           (:upcast form)
           (:iter (user-iter-form form (second coerce)))
+          (:into-iter (into-iter-form form (second coerce)))
           ;; a `Range<T>` that is a value of its own: see builtins-ranges.lisp
           (:range-iter (range-iter-form (values (deref-all form (ty-of node))) (second coerce)))
           (:range-bounds (range-bounds-form (values (deref-all form (ty-of node))) (second coerce)))

@@ -314,7 +314,21 @@ TRAIT is NIL) gives the associated type NAME."
                 (let ((entry (assoc name (timpl-assoc impl) :test #'string=)))
                   (when entry
                     (when (timpl-use impl) (unify (timpl-self-type impl) self-type))
-                    (return-from associated-type (cdr entry)))))))))))
+                    (return-from associated-type (cdr entry))))))))
+        (owned-type self-type name trait))))
+
+(defun owned-type (self-type name trait)
+  "What `ToOwned` has for its `Owned` of SELF-TYPE, if that is what NAME and
+TRAIT ask: a String of a str, a Vec of a slice, and of whatever else the type
+itself, which is Clone if it is ToOwned at all. (No impl block says so, and
+none of the program's can say otherwise: that is looked for first.)"
+  (when (and (string= name "Owned")
+             (or (null trait) (eq trait (std-trait "ToOwned"))))
+    (let ((self-type (prune self-type)))
+      (cond ((eq self-type :str) :string)
+            ((eq (type-head self-type) :slice) (list :vec (second self-type)))
+            ((tv-p self-type) nil)
+            (t self-type)))))
 
 (defun builtin-associated-type (self-type name trait)
   "The associated types that the built-in types have without an impl block:
@@ -322,6 +336,11 @@ the Item of an iterator, the Output of arithmetic on numbers."
   (let ((self-type (prune self-type)))
     (cond ((and (eq (type-head self-type) :iter) (string= name "Item"))
            (second self-type))
+          ;; what `IntoIterator` has of a Vec, a reference to one, a map
+          ((and trait (eq trait (std-trait "IntoIterator"))
+                (member name '("Item" "IntoIter") :test #'string=)
+                (let ((item (gone-through-item self-type)))
+                  (and item (if (string= name "Item") item (list :iter item))))))
           ((and (string= name "Output")
                 (or (null trait)
                     (and (trait-std trait) (getf *operator-traits* (operator-of-trait trait))))
@@ -404,11 +423,14 @@ here (the item then says which template it comes from)."
         (rust-error item "implementing a trait for `~A` is not supported" (type-string self-type)))
       ;; `impl Add for &Grid`, `impl Named for &str`: an operator's trait or one
       ;; of the program's own, for a reference that is not `&mut`. (What the
-      ;; library does with a value -- prints it, compares it, loops over it --
-      ;; it does by what the value is, and would never come here.)
+      ;; library does with a value -- prints it, compares it -- it does by what
+      ;; the value is, and would never come here.) And `impl IntoIterator for
+      ;; &Grid`, which is how a `for` loop goes through a `&Grid`.
       (when (and (eq (type-head self-type) :ref) (not template)
                  (or (second self-type)
-                     (and (trait-std trait) (not (operator-of-trait trait)))))
+                     (and (trait-std trait) (not (operator-of-trait trait))
+                          (not (and (eq trait (std-trait "IntoIterator"))
+                                    (eq (type-head (prune (third self-type))) :adt))))))
         (rust-error item "implementing ~:[a trait~;`~:*~A`~] for `~A` is not supported"
                     (and (not (second self-type)) (trait-name trait)) (type-string self-type)))
       (when (eq trait (std-trait "Hash"))
@@ -790,6 +812,9 @@ a built-in type, or by way of #[derive]?"
            (("PartialOrd" "Ord") (orderable-p ty))
            ("Default" (has-default-p ty))
            ("Iterator" (eq (type-head (prune ty)) :iter))
+           ("IntoIterator" (and (gone-through-item ty) t))
+           ;; (whatever is Clone: and a str and a slice, which are not)
+           ("ToOwned" t)
            ("Error" (and (member (prune ty) '(:parse-int-error :parse-float-error :fmt-error
                                              :strip-prefix-error :io-error :utf8-error
                                              :from-utf8-error :try-from-int-error
@@ -1018,6 +1043,30 @@ method that takes `self` in one of these ways, :VALUE, :REF or :MUT."
 
 (defun iterator-item-type (impl)
   (cdr (assoc "Item" (timpl-assoc impl) :test #'string=)))
+
+(defun into-iterator-impl (ty)
+  "The `impl IntoIterator for TY`, if TY is a type of yours that has one, or
+a reference to a type of yours that has one for the reference: which a `for`
+loop asks, and whatever else is given something to go through."
+  (let* ((ty (prune ty))
+         (inner (if (eq (type-head ty) :ref) (prune (third ty)) ty)))
+    (and (eq (type-head inner) :adt)
+         (let ((impls (trait-impls-for (std-trait "IntoIterator") ty)))
+           (and impls (null (cdr impls)) (first impls))))))
+
+(defun gone-through-item (ty)
+  "What going through a value of the type TY yields, where the library says
+how that is done and no impl block: an iterator, a Vec, a reference to a Vec,
+a map. NIL of what is not gone through, and of a type of yours."
+  (let ((ty (prune ty)))
+    (or (hash-iteration ty)
+        (case (type-head ty)
+          ((:iter :vec :array :option :result) (second ty))
+          (:ref (let ((inner (prune (third ty))))
+                  (and (member (type-head inner) '(:vec :array :slice :option :result))
+                       (list :ref (second ty) (second inner)))))
+          (:adt (multiple-value-bind (kind held) (range-kind ty)
+                  (and kind (stepped-type-p held) held)))))))
 
 (defun iterator-bridge (ty name targs expected)
   "map, filter, sum and the rest, for a type of yours that implements Iterator."
@@ -1737,6 +1786,9 @@ trait TryFrom<T> { type Error; fn try_from(value: T) -> Result<Self, Self::Error
 trait FromStr { type Err; fn from_str(s: &str) -> Result<Self, Self::Err>; }
 trait Iterator { type Item; fn next(&mut self) -> Option<Self::Item>; }
 trait FromIterator<A> { fn from_iter<I: IntoIterator<Item = A>>(iter: I) -> Self; }
+trait ToOwned { type Owned; fn to_owned(&self) -> Self::Owned; }
+trait Borrow<Borrowed> { fn borrow(&self) -> &Borrowed; }
+trait IntoIterator { type Item; type IntoIter; fn into_iter(self) -> Self::IntoIter; }
 "
   "The traits of the standard library that a program may implement, declared
 the way the standard library declares them.")

@@ -181,6 +181,13 @@ a reference, whose clone refers to the same thing. Otherwise by parts."
             (:option (of :option (clone-descriptor (second ty))))
             (:result (of :result (clone-descriptor (second ty)) (clone-descriptor (third ty))))
             (:tuple (apply #'of :tuple (mapcar #'clone-descriptor (cdr ty))))
+            ;; an iterator and its clone share each item where that does no harm: one
+            ;; that is `Copy` and is no heap object here, and a reference
+            (:iter (let ((item (second ty)))
+                     (of :iter (if (and (copy-type-p item) (not (needs-copy-p item))
+                                        (not (needs-drop-p item)))
+                                   :share
+                                   (clone-descriptor item)))))
             (:std (case (second ty)
                     ((hash-map btree-map)
                      (of :map (clone-descriptor (third ty)) (clone-descriptor (fourth ty))))

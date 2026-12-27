@@ -471,7 +471,8 @@ gives where it can give no number, which is what dividing nought by nought gives
                    (builtin :ref nil (str-ref) (s) s)))
       ("as_str" (builtin :ref nil (str-ref) (s) s))
       ;; a &str, unless a &Path, an &OsStr or a &[u8] is what is wanted
-      (("as_ref" "borrow") (view-method ty expected))
+      ("as_ref" (view-method ty expected))
+      ("borrow" (view-method ty expected t))
       ("into" (rt :ref nil :string 'to-string))
       ("to_uppercase" (builtin :ref nil :string (s) `(to-string (sb-unicode:uppercase ,s))))
       ("to_lowercase" (builtin :ref nil :string (s) `(to-string (sb-unicode:lowercase ,s))))
@@ -1144,10 +1145,13 @@ what they hold, that `{}` prints: each has a SHOWN-AS that says what as.")
   (let ((ty (prune ty)))
     (and (consp ty) (eq (car ty) :iter) (eq (prune (second ty)) :char))))
 
-(defun universal-method (ty name &optional by-ref)
+(defun universal-method (ty name &optional by-ref expected)
   "Methods every type has. BY-REF: the receiver is a reference to a TY, as in
-`a.max(b)` where both are `&T`: then nothing changes hands."
+`a.max(b)` where both are `&T`: then nothing changes hands. EXPECTED is the
+type that is wanted of the call, if that is known."
   (string-case name
+    ;; Borrow::borrow, of whatever has no `borrow` of its own
+    ("borrow" (lent-method ty expected))
     ;; (a closure may own what it took, for all that its type is one Rust copies)
     (("clone" "to_owned") (builtin :ref nil ty (x)
                             (cond ((maybe-owning-p ty) `(clone-value ,x))

@@ -62,7 +62,7 @@ associated types will turn out to be.")
 (defparameter *iterator-bounds* '("Iterator" "IntoIterator" "DoubleEndedIterator" "ExactSizeIterator"))
 
 (defparameter *unmodelled-bounds*
-  '("AsRef" "AsMut" "Borrow" "BorrowMut" "ToOwned" "Any" "IntoIterator" "DoubleEndedIterator"
+  '("AsRef" "AsMut" "BorrowMut" "ToOwned" "Any" "DoubleEndedIterator"
     "ExactSizeIterator" "FromIterator" "Extend" "Sum" "Product" "Deref" "DerefMut")
   "Standard traits a bound may name without anything here knowing what they ask for.")
 
@@ -259,6 +259,13 @@ is bound by, else the only trait with an associated type by that name."
                        collect (bound-trait bound))
                (remove-if-not (lambda (trait) (member name (trait-assoc-types trait) :test #'string=))
                               (all-traits))))))
+    ;; `Item` is `Iterator`'s for an iterator, and for anything else that is gone
+    ;; through `IntoIterator`'s: the two are one type wherever both are there
+    (let ((both (list (std-trait "Iterator") (std-trait "IntoIterator"))))
+      (when (and (cdr candidates) (null (set-difference candidates both)))
+        (setf candidates (list (if (eq (type-head (prune subject)) :iter)
+                                   (first both)
+                                   (second both))))))
     (when (cdr candidates)
       (rust-error where "ambiguous associated type `~A`: write `<~A as Trait>::~A`, with one of ~{`~A`~^, ~}"
                   name (type-string subject) name (mapcar #'trait-name candidates)))
@@ -800,11 +807,36 @@ Settles the associated types that follow from it."
                      ((string= name "Into") (and (find-conversion subject arg) t))
                      ((string= name "From") (and (find-conversion arg subject) t))
                      ((string= name "FromStr") (numeric-type-p subject))
+                     ((string= name "Borrow") (lends-p subject arg))
                      (t nil)))
       (loop for (assoc-name . ty) in (bound-assoc bound)
-            do (let ((theirs (builtin-associated-type subject assoc-name trait)))
+            do (let ((theirs (or (builtin-associated-type subject assoc-name trait)
+                                 (owned-type subject assoc-name trait))))
                  (when theirs (unify ty theirs))))
       t)))
+
+(defun lends-p (subject target)
+  "Does SUBJECT lend a TARGET, as `Borrow<TARGET>` has it of the library's
+types, and of any type for itself? Settles what follows for the two types:
+the numbers of a `Vec<{integer}>` that is to lend a `[u32]` are u32. NIL
+where nothing here says that it does, which is not to say that it does not."
+  (let ((subject (prune subject)) (target (prune target)))
+    (flet ((lend (from) (and (could-unify from target) (unify from target))))
+      (cond ((and (tv-p target) (eq (tv-kind target) :any)) nil) ; nothing says what is to be lent
+            ;; what owns a slice, or a text, lends it
+            ((and (eq (type-head target) :slice) (member (type-head subject) '(:vec :array)))
+             (lend (list :slice (second subject))))
+            ((member (cons subject target)
+                     '((:string . :str) (:path-buf . :path) (:os-string . :os-str))
+                     :test #'equal)
+             t)
+            ;; anything lends itself: and a reference, a Box and an Rc what they lead to
+            ((lend subject))
+            (t (let ((to (case (type-head subject)
+                           (:ref (third subject))
+                           (:box (second subject))
+                           (t (pointee subject)))))
+                 (and to (lend to))))))))
 
 (defun bound-string (bound)
   (format nil "~A: ~A~@[<~{~A~^, ~}>~]" (type-string (bound-subject bound))
@@ -859,6 +891,11 @@ about is not known well enough to say; an error if it is not met."
              ((and (eq (type-head subject) :dyn) (member trait (trait-closure (second subject)))) t)
              ((builtin-bound-p subject bound) t)
              ((and (tv-p subject) (not finally)) nil) ; a literal may yet be a type that fits
+             ;; `K: Borrow<Q>`: what Q is may yet be known, and then says more
+             ((and (not finally) (eq trait (std-trait "Borrow"))
+                   (let ((lent (prune (first (bound-args bound)))))
+                     (and (tv-p lent) (eq (tv-kind lent) :any))))
+              nil)
              ((trait-std trait)
               (if (member (trait-name trait) *decidable-traits* :test #'string=) (unmet) t))
              (t (unmet)))))))))

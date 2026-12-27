@@ -298,19 +298,33 @@ with items of the type ITEM."
     (case (type-head ty)
       ((:iter :vec :array :slice) (must-unify arg item (second ty)))
       (:ref (let ((inner (prune (third ty))))
-              (if (member (type-head inner) '(:vec :array :slice))
-                  (must-unify arg item (list :ref nil (second inner)))
-                  (rust-error arg "`~A` is not an iterator" (type-string ty)))))
+              (cond ((member (type-head inner) '(:vec :array :slice))
+                     (must-unify arg item (list :ref nil (second inner))))
+                    ((fit-gone-into arg ty item)) ; impl IntoIterator for &Locker
+                    (t (rust-error arg "`~A` is not an iterator" (type-string ty))))))
       (t (let ((impl (iterator-impl ty)))  ; a type of yours with `impl Iterator`
            (multiple-value-bind (kind held) (and (not impl) (range-kind ty))
              (cond (impl
                     (must-unify arg item (iterator-item-type impl))
                     (setf (info arg :coerce) (list :iter impl)))
+                   ((fit-gone-into arg ty item)) ; or with `impl IntoIterator`
                    ((and kind (stepped-type-p held)) ; a `Range<T>` that is a value of its own
                     (must-unify arg item held)
                     (note-range-struct ty)
                     (setf (info arg :coerce) (list :range-iter ty)))
                    (t (rust-error arg "`~A` is not an iterator" (type-string ty))))))))))
+
+(defun fit-gone-into (arg ty item)
+  "ARG, of type TY, stands where something to go through is wanted, with
+items of the type ITEM. If TY is a type of yours with an `impl IntoIterator`,
+or a reference with one, that is how: its `into_iter` is called where ARG
+stands. True if so."
+  (let ((impl (into-iterator-impl ty)))
+    (when impl
+      (unify (timpl-self-type impl) ty)
+      (must-unify arg item (iterator-item-type impl))
+      (setf (info arg :coerce) (list :into-iter impl))
+      t)))
 
 (defun fit-iterable-or-refs (arg ty item)
   "ARG, of type TY, stands where a Vec is given what to put in it: anything
@@ -812,7 +826,8 @@ receiver whichever way it takes `self`."
         (return-from lookup-method
           (values found view (ref-type-p (prune (fsig-self-type found)))))))
     (let ((universal (or (and (eq inner :string) (trait-method node :str name)) ; String derefs to str
-                         (universal-method inner name (and (cl:some #'ref-type-p chain) t)))))
+                         (universal-method inner name (and (cl:some #'ref-type-p chain) t)
+                                           expected))))
       (if universal
           (values universal (if (fsig-p universal) :str inner))
           (multiple-value-bind (heading bound)
