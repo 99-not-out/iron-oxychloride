@@ -57,7 +57,7 @@ rust> fn dial(s: &str) -> u16 { parse_port(s) + 8000 }
 ; fn dial(s: &str) -> u16  =>  #'RUST-USER::DIAL
 rust> dial("http")
 
-debugger invoked on a CLRUST:RUST-PANIC in thread ...:
+debugger invoked on a RUST:RUST-PANIC in thread ...:
   thread 'main' panicked:
 called `Result::unwrap()` on an `Err` value: ParseIntError { kind: InvalidDigit }
 
@@ -66,7 +66,7 @@ restarts (invokable by number or by possibly-abbreviated name):
   1: [ABORT    ] Return to the rust> prompt.
 
 0] backtrace 3
-0: (CLRUST::RECOVERABLE-PANIC "called `Result::unwrap()` on an `Err` value: ..." (UNSIGNED-BYTE 16) "in place of the Err")
+0: (CLRUST.RUNTIME::RECOVERABLE-PANIC "called `Result::unwrap()` on an `Err` value: ..." (UNSIGNED-BYTE 16) "in place of the Err")
 1: (PARSE-PORT "http")
 2: (DIAL "http")
 
@@ -293,15 +293,16 @@ fn watch(casts: u32) -> f64 {
            Self        Total        Cumul
   Nr  Count     %  Count     %  Count     %    Calls  Function
 ------------------------------------------------------------------------
-   1     45  39.1     94  81.7     45  39.1        -  (LAMBDA (A B) :IN WATCH)
-   2     19  16.5     19  16.5     64  55.7        -  foreign function __pthread_sigmask
-   3      8   7.0     25  21.7     72  62.6        -  CLRUST:SOME
-   4      5   4.3     99  86.1     77  67.0        -  (LAMBDA (CLRUST::A CLRUST::B) :IN CLRUST::VEC-SORT-BY)
+   1     41  38.3     90  84.1     41  38.3        -  (LAMBDA (A B) :IN WATCH)
+   2     21  19.6     21  19.6     62  57.9        -  foreign function __pthread_sigmask
+   3     11  10.3     30  28.0     73  68.2        -  RUST:SOME
+   4      7   6.5     17  15.9     80  74.8        -  CLRUST.RUNTIME:PARTIAL-ORDERING
    ...
 ```
 
 Two fifths of the samples are in the closure that `sort_by` was given, and
-another fifth in making the `Some` that `partial_cmp` returns for each pair.
+more than a quarter in making the `Some` that `partial_cmp` returns for each
+pair.
 Nobody had to build the program another way to find that out.
 
 **What a value is.** A struct is a Lisp struct, so `describe` and SLIME's
@@ -356,6 +357,10 @@ in:
 (rust:define-rust-macro square (x) `(:binary :mul ,x ,x))
 (rust:eval "square!(7) + 1")       ; => 50
 ```
+
+Every kind of node that such a tree is made of is in
+[the syntax tree](reference/syntax-tree.md), and a macro that returns one
+that does not fit is told which node is wrong, and how.
 
 And Lisp can write Rust as text. A `defmacro` that expands into `rust:rust`
 with a string it put together defines Rust functions from a table, a file

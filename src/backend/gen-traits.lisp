@@ -1,0 +1,202 @@
+;;;; gen-traits.lisp -- compiling traits and their implementations
+;;;;
+;;;; See traits.lisp for what a trait becomes. This file is the part that
+;;;; writes the Lisp: generic functions, methods, and the forms that turn a
+;;;; value into a trait object, an iterator, or another type.
+
+(in-package :clrust.compiler)
+
+(defun call-form (sig &rest arguments)
+  "A form calling the Rust function SIG with the ARGUMENTS forms."
+  (setf *calls-functions* t)
+  `(,(fsig-sym sig) ,@arguments))
+
+(defun user-iter-form (form impl)
+  "FORM is a value whose type has the Iterator impl IMPL: the same thing as
+one of the runtime's own iterators."
+  (setf *calls-functions* t)
+  `(user-iter #',(fsig-sym (gethash "next" (timpl-methods impl))) ,form))
+
+(defun into-iter-call (form impl)
+  "FORM is a value whose type has the IntoIterator impl IMPL: a form that
+calls its `into_iter` with it."
+  (setf *calls-functions* t)
+  `(,(fsig-sym (gethash "into_iter" (timpl-methods impl))) ,form))
+
+(defun into-iter-form (form impl)
+  "FORM is a value whose type has the IntoIterator impl IMPL: what its
+`into_iter` makes of it, as one of the runtime's own iterators. That is what
+it makes, unless it makes an iterator of the program's."
+  (let ((made (into-iter-call form impl))
+        (theirs (iterator-impl (cdr (assoc "IntoIter" (timpl-assoc impl) :test #'string=)))))
+    (if theirs (user-iter-form made theirs) made)))
+
+(defun conversion-form (conversion form to)
+  (ecase (first conversion)
+    (:fn (setf *calls-functions* t) `(,(fsig-sym (second conversion)) ,form))
+    (:identity form)
+    (:row `(vec-from ,form))            ; of an array: something that can grow
+    (:heap `(heap-from (vec-from ,form)))
+    (:to-vec `(to-vec ,form ,@(clone-how (second (prune to)))))
+    (:bytes `(vec-from (str-bytes ,form)))
+    (:to-string `(to-string ,form))
+    (:path-buf `(fs-path-from ,form))
+    (:error-kind `(io-error-of-kind ,form))
+    (:os-string `(to-string (os-text ,form)))
+    (:char-string `(to-string (string ,form)))
+    (:float `(float ,form ,(float-zero to)))
+    (:bool-int `(if ,form 1 0))
+    (:bool-float `(if ,form ,(float 1 (float-zero to)) ,(float-zero to)))
+    (:char-code `(char-code ,form))
+    (:code-char `(code-char ,form))
+    (:some `(some ,form))
+    (:dyn (dyn-form form (second conversion)))
+    ;; Box<dyn Error> from a message: an error that says it
+    (:string-error `(make-dyn-box ':string (to-string ,form) t))))
+
+(defun dyn-form (form actual &optional (owned t))
+  "FORM computes a value of the type ACTUAL (or a reference to one): the
+same as a trait object. OWNED says that the trait object is given the value
+to keep, as a Box<dyn Trait> is, and so is what drops it."
+  (let ((actual (resolve actual)))
+    (if (or (struct-type-p actual) (eq (type-head actual) :dyn))
+        form                            ; a struct is its own trait object
+        (let ((how (and owned (drop-descriptor actual))))
+          `(make-dyn-box ',actual ,form ,(and (container-type-p actual) t)
+                         ,@(when how `(',how)))))))
+
+(defgen (:qpath ty-syn trait-syn name &optional targs)
+  ;; <Scooter as Vehicle>::WHEELS, or a function of an impl, not being called
+  (if (info node :rewrite)
+      ;; <Grid>::UNIT, which is Grid::UNIT: a value of its own, as below
+      (gen-value (info node :rewrite))
+      (ecase (info node :kind)
+        ;; Each use of a constant is a value of its own, and this is no place
+        ;; that GEN-VALUE would copy it out of: so it is copied here.
+        (:global (let* ((g (info node :gvar))
+                        (form (global-form g)))
+                   (if (needs-copy-p (gvar-type g)) `(copy-value ,form) form)))
+        (:literal (float-constant-form (info node :value))) ; <f64>::INFINITY
+        (:fn `(function ,(fsig-sym (info node :fsig)))))))
+
+;;; ------------------------------------------------------------------
+;;; Generic functions and methods
+
+(defun stale-function-p (sym arity)
+  "Is SYM defined as something a DEFGENERIC with ARITY required arguments
+could not replace: another kind of function, or one with another arity?"
+  (and (fboundp sym)
+       (let ((function (fdefinition sym)))
+         (or (not (typep function 'generic-function))
+             (/= (length (sb-mop:generic-function-lambda-list function)) arity)))))
+
+(defun gen-trait-function (trait tm)
+  "The generic function for the trait method TM. Its one method of its own
+takes a DYN-BOX: a trait object that is not a struct."
+  (let* ((sym (tmethod-sym tm))
+         (self (local-symbol "self"))
+         (vars (loop for (pat nil) in (getf (cdr (tmethod-item tm)) :params)
+                     for i from 0
+                     collect (if (eq (car pat) :p-bind)
+                                 (local-symbol (second pat))
+                                 (make-symbol (format nil "ARG~D" i)))))
+         (doc (trait-signature-string trait tm)))
+    (append
+     (when (stale-function-p sym (1+ (length vars)))
+       `((fmakunbound ',sym)))
+     `((defgeneric ,sym (,self ,@vars)
+         (:documentation ,doc)
+         (:method ((,self dyn-box) ,@vars)
+           (funcall (dyn-impl ',sym ,self)
+                    (dyn-receiver ,self ,(eq (tmethod-self-kind tm) :mut))
+                    ,@vars)))))))
+
+(defun trait-methods-in-order (trait)
+  (loop for member in (getf (cdr (trait-item trait)) :items)
+        when (eq (car member) :fn)
+          collect (gethash (getf (cdr member) :name) (trait-methods trait))))
+
+(defun gen-trait (trait)
+  "=> the DEFGENERICs of TRAIT"
+  (loop for tm in (trait-methods-in-order trait)
+        when (tmethod-sym tm)
+          append (gen-trait-function trait tm)))
+
+(defun gen-method (item sig specializer)
+  "=> a DEFMETHOD on a trait's generic function for the checked fn ITEM, for
+receivers of the class SPECIALIZER."
+  (with-codegen-state
+    (let ((plist (cdr item))
+          (name (fsig-sym sig))
+          (self (var-sym (info item :self-var)))
+          (vars '()) (wrappers '()) (ignored '()))
+      (setf *fn-block* name)            ; DEFMETHOD's own block serves `return`
+      (loop for (pat nil) in (getf plist :params)
+            do (multiple-value-bind (var wrap ignore) (gen-parameter pat)
+                 (push var vars)
+                 (push wrap wrappers)
+                 (when ignore (push var ignored))))
+      (setf vars (nreverse vars))
+      (let ((forms (or (call-with-temps (lambda () (block-forms (getf plist :body)))) (list nil))))
+        (dolist (wrap wrappers) (setf forms (funcall wrap forms)))
+        (setf forms (own-self-forms sig self forms))
+        ;; (a parameter with a class to its name counts as used; a bare one does not)
+        (when (and (eq specializer t) (not (mentions-symbol-p self forms)))
+          (push self ignored))
+        (list `(defmethod ,name (,(if (eq specializer t) self (list self specializer)) ,@vars)
+                 ,(fsig-string sig)
+                 ,@(type-declarations vars (fsig-params sig))
+                 ,@(when ignored `((declare (ignore ,@ignored))))
+                 ,@(float-safe forms)))))))
+
+(defun gen-trait-defaults (trait)
+  "=> the default methods of TRAIT that work for any receiver"
+  (loop for tm in (trait-methods-in-order trait)
+        for default = (tmethod-default tm)
+        when default
+          append (handler-case (gen-method (car default) (cdr default) t)
+                   (rust-compile-error () nil))))
+
+(defun registry-key (impl method)
+  "If the runtime's own equality, ordering, cloning or formatting should call
+METHOD of IMPL: the key to register it under."
+  (let ((trait (timpl-trait impl)) (self (timpl-self-type impl)))
+    (and (trait-std trait)
+         (adt-of self)
+         (flet ((is (name) (eq trait (std-trait name)))
+                (same-rhs () (equal (first (timpl-args impl)) self)))
+           (cond ((and (is "PartialEq") (string= method "eq") (same-rhs)) :eq)
+                 ((and (is "PartialOrd") (string= method "partial_cmp") (same-rhs)) :partial-cmp)
+                 ((and (is "Ord") (string= method "cmp")) :cmp)
+                 ((and (is "Clone") (string= method "clone")) :clone)
+                 ((and (is "Display") (string= method "fmt")) :display)
+                 ((and (is "Debug") (string= method "fmt")) :debug)
+                 ((and (is "Error") (string= method "source")) :source)
+                 ((and (is "Drop") (string= method "drop")) :drop) ; DROP-VALUE calls it
+                 ;; rt-io.lisp reads and writes through these
+                 ((and (is "Read") (string= method "read")) :io-read)
+                 ((and (is "Write") (string= method "write")) :io-write)
+                 ((and (is "Write") (string= method "flush")) :io-flush))))))
+
+(defun gen-impl-fn (impl item sig tm)
+  "=> the forms for one function of a trait implementation"
+  (let ((self-type (timpl-self-type impl)))
+    (if (and (tmethod-sym tm) (eq (fsig-sym sig) (tmethod-sym tm)))
+        (gen-method item sig (adt-sym (adt-of self-type)))
+        (append (gen-fn item sig)
+                ;; a trait of yours, for a type that is not a struct
+                (when (tmethod-sym tm)
+                  `((register-dyn-impl ',(tmethod-sym tm) ',self-type ',(fsig-sym sig))))
+                (let ((key (registry-key impl (tmethod-name tm))))
+                  (when key
+                    `((register-impl ',(adt-sym (adt-of self-type)) ,key ',(fsig-sym sig)))))))))
+
+(defun gen-inherited-default (impl sig)
+  "IMPL takes the trait's default for the method SIG, and its type is a
+struct: it inherits the generic function's method for any receiver, and there
+is nothing to compile. But an earlier version of the impl may have had a
+method of its own, which then has to go: OWN-METHOD and FORGET-METHOD are
+the runtime's, since compiled code calls the second."
+  (let ((class (adt-sym (adt-of (timpl-self-type impl)))))
+    (when (own-method (fsig-sym sig) class)
+      `((forget-method ',(fsig-sym sig) ',class)))))

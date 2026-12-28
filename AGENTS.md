@@ -9,7 +9,7 @@ which this page condenses.
 clrust compiles Rust to Common Lisp. Each Rust `fn` becomes an ordinary Lisp
 function, which SBCL compiles to machine code. The compiler is written in
 Common Lisp, runs on SBCL only, and has no dependencies. `src/` is about
-44,000 lines.
+45,000 lines.
 
 rustc is the judge of everything. A Rust program in the tests is run by
 rustc and by clrust, and the two have to agree.
@@ -22,7 +22,7 @@ bin/clrust test FILE.rs           # run its #[test] functions
 bin/clrust expand FILE.rs         # print the Lisp it compiles to
 bin/clrust eval 'RUST'            # one expression or some statements
 
-tests/run.sh                      # the whole suite: 459 checks, about forty seconds
+tests/run.sh                      # the whole suite: 465 checks, about forty seconds
 tests/run.sh NAME                 # one Rust program of the suite
 tests/run.sh --rustc NAME         # write NAME's expected output again, from rustc
 sbcl --noinform --non-interactive --load tests/interop.lisp    # the Lisp-side checks alone
@@ -37,13 +37,14 @@ After a build, `grep -a -c WARNING build/image.log` must print 0.
 
 | | |
 | --- | --- |
-| `src/lexer`, `parser`, `parse-expr`, `macros`, `cfg` | Rust source to a tree of s-expressions; `macro_rules!` and `#[cfg]` are dealt with here |
-| `src/types`, `typeck`, `check-*`, `traits`, `generics`, `modules` | type inference and checking |
-| `src/moves`, `lifetimes`, `borrows`, `drops` | ownership: what is refused, and where a value is dropped |
-| `src/codegen`, `gen-*` | the tree to Lisp forms |
-| `src/builtins*.lisp` | the standard library's methods: signature and what to emit |
-| `src/runtime`, `rt-*` | what compiled code calls when it runs |
-| `src/driver`, `repl`, `cli`, `emacs` | loading, the prompt, the command line, the editor's entry points |
+| `src/syntax/`: `nodes`, `lexer`, `parser`, `parse-expr`, `macros`, `cfg` | Rust source to a tree of s-expressions; `nodes` declares every kind of node that the tree has; `macro_rules!` and `#[cfg]` are dealt with here |
+| `src/check/`: `types`, `names`, `typeck`, `check-*`, `traits`, `generics`, `modules` | type inference and checking; `names` is what each thing of Rust is called in Lisp |
+| `src/ownership/`: `moves`, `lifetimes`, `borrows`, `drops` | ownership: what is refused, and where a value is dropped |
+| `src/backend/`: `codegen`, `gen-*` | the tree to Lisp forms |
+| `src/library/`: `builtins*.lisp` | the standard library's methods: signature and what to emit |
+| `src/runtime/`: `runtime`, `rt-*` | what compiled code calls when it runs; it needs nothing of the compiler |
+| `src/tools/`: `driver`, `repl`, `cli`, `emacs`, `macroexpand` | loading, the prompt, the command line, the editor's entry points |
+| `src/runtime/package.lisp`, `src/package.lisp` | the three packages: `RUST`, the 55 names that a Lisp program uses; `CLRUST.RUNTIME`, whose exports are what compiled code may use; `CLRUST.COMPILER`, also called `CLRUST`, the rest |
 | `tests/` | `*.rs` valid programs; `refuse/` programs that rustc refuses; `unit/` programs with tests; `interop.lisp`; `repl.in`; `cli.in` |
 | `conformance/`, `bench/` | the three scorers and their reports; the benchmarks |
 | `docs/` | the guides, `docs/reference/` by subject, `docs/adr/` the decisions |
@@ -99,7 +100,8 @@ Read the decision that covers a part before redesigning it.
   `src/`**: each would try to build the image. Run one first.
 - **A source file that was changed and put back can leave a stale compiled
   file**, since file times are compared to the second. If a result makes no
-  sense after an edit was undone, `touch src/package.lisp` and build again.
+  sense after an edit was undone, `touch src/runtime/package.lisp` and build
+  again.
 - **Try a deliberately broken compiler on a copy** of the repository, never
   in the working tree: mutation testing, or seeing what a check catches.
 - **Names of test programs are shared** by `tests/`, `tests/files/`,
@@ -108,13 +110,35 @@ Read the decision that covers a part before redesigning it.
   test's own package**, which uses `CL`. A function named after one of
   Common Lisp's takes that name over.
 - **Inside `src/`, `eval`, `load`, `some`, `macroexpand` and `macroexpand-1`
-  are clrust's own.** The package shadows them: write `cl:eval` for Lisp's.
+  are clrust's own.** Both packages take them from `RUST`: write `cl:eval`
+  for Lisp's.
+- **A function of the runtime that compiled code is to call has to be
+  exported** from `CLRUST.RUNTIME`, in `src/runtime/package.lisp`. The
+  compiler's package uses the runtime's, so a name that is not exported there
+  is a new symbol of the compiler's, and the call is to nothing. The suite
+  says so (`tests/contract.lisp`), and also when compiled code names
+  something that the compiler defines: a variable in a template of the
+  compiler that has the name of one of its functions counts, and is to be
+  called something else.
+- **Nothing in `src/runtime/` may call the compiler.** The runtime is loaded
+  by itself in the suite (`tests/runtime-alone.lisp`), and a function that is
+  not there is a warning, which fails it.
 - **The `rust>` prompt checks each line when it is entered**, so a test of
   the prompt cannot lean on a later line to settle a type.
 - **A table that is keyed on a node of the syntax tree is made with
-  `define-node-table`** (`src/parser.lisp`). Generic code is checked on
+  `define-node-table`** (`src/syntax/parser.lisp`). Generic code is checked on
   copies of its tree, and a table made with a plain `defvar` knows nothing
   of a copy.
+- **A kind of node, and each of its fields, is declared in
+  `src/syntax/nodes.lisp`.** A node that the parser makes and no declaration
+  covers fails the suite (`tests/nodes.lisp`), and so does a kind that is
+  declared and that no test program makes. What the compiler writes in an
+  item after it is read is declared there as well (`defplaced`), and a
+  macro written in Lisp is handed items with that in them. A `defcheck` or
+  `defgen` whose fields are not those of the declaration stops the build.
+  After a declaration has changed, `docs/reference/syntax-tree.md` is
+  written again:
+  `CLRUST_NODES_PAGE=write sbcl --noinform --non-interactive --load tests/nodes.lisp`.
 - **`tests/syn_text_crlf.rs` and `tests/files/syn_ledger/mod.rs` begin with
   a byte-order mark and end their lines with CR LF on purpose.** Do not
   write them again with a tool that tidies either.

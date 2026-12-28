@@ -45,7 +45,9 @@ Lisp will do, since the code it writes leans on SBCL's own machinery.
 `rust:rust` is a macro, so a Lisp file containing it can be compiled with
 `compile-file` and its fasl loaded into a fresh image. The fasl carries the
 functions and structs made for the types its generic code is used with, and
-what the compiler has to know to make more.
+what the compiler has to know to make more: among that, the Lisp name of
+each thing where the file was compiled, which is its name where the file is
+loaded.
 
 | | |
 | --- | --- |
@@ -141,10 +143,10 @@ An `Option` is `:none` or a `rust:some`, and a `Result` is a `rust:ok` or a
 `rust:err`:
 
 ```lisp
-(shallowest #(18 42 30))                    ; => #S(CLRUST:SOME :VALUE 18)
+(shallowest #(18 42 30))                    ; => #S(RUST:SOME :VALUE 18)
 (rust:some-value (shallowest #(18 42 30)))  ; => 18
 (shallowest #())                            ; => :NONE
-(sound " 42 ")                              ; => #S(CLRUST:OK :VALUE 42)
+(sound " 42 ")                              ; => #S(RUST:OK :VALUE 42)
 (rust:err-value (sound "deep"))             ; => "\"deep\": invalid digit found in string"
 ```
 
@@ -223,10 +225,60 @@ Rust functions declare their parameter types, so a Lisp caller that passes
 the wrong thing gets SBCL's type error at the call.
 
 A Lisp symbol has one case, so two Rust names can come to one Lisp name:
-`tide_table` and `TideTable` are both `TIDE-TABLE`. The second of two such
-functions is refused, and so it is with types, fields, methods and
-constants: ``error: `tide_table` and `TideTable` both map to the Lisp name
-TIDE-TABLE; rename one of them``.
+`tide_table` and `tideTable` are both `TIDE-TABLE`, and so are a field and a
+function, `Berth.x` and `fn berth_x`. They are two things to Rust, and they
+stay two here. One has the name, the other has it with `~2` after it, and a
+note says which:
+
+```lisp
+(rust:rust "
+struct Berth { x: i32 }
+
+fn berth_x(b: &Berth) -> i32 {
+    b.x * 10
+}
+")
+```
+
+```
+note: `berth_x` and `Berth.x` would both be BERTH-X in Lisp; `berth_x` is, and `Berth.x` is BERTH-X~2
+  --> 2:1
+```
+
+```lisp
+(berth-x (make-berth :x 4))        ; => 40
+(berth-x~2 (make-berth :x 4))      ; => 4
+```
+
+What the program wrote has the plain name, and what was made for it moves
+aside: a function comes before the accessor of a field, and a type before
+the struct that is made for a variant of an enum. Of two that the program
+wrote, two types or two constants or two functions, the first has it. Rust
+is compiled to call each by the name that it has, so it makes no difference
+to a program which that is.
+
+A name that is given stays given for as long as the Lisp runs. At the
+prompt, a function that comes later for the name of an accessor is the one
+that moves aside, since what is compiled already calls the accessor by that
+name. The constructor and the predicate are the exception. Nothing that is
+compiled calls `make-berth` or `berth-p`, so a `fn make_berth` has the name
+whenever it comes, and the constructor is `make-berth~2` from the next time
+the struct is compiled.
+
+Two fields of one struct that differ only by their case have an accessor
+each in the same way, and a keyword each in the constructor: `:fathoms` and
+`:fathoms~2`. A struct with type parameters has no accessors itself. Each
+struct that is made from it has its own, `hatch<u8>-cover`, so a
+`fn hatch_cover` beside a `struct Hatch<T>` is `hatch-cover` and nothing is
+said.
+
+These notes are for whoever calls from Lisp, and so is the warning that a
+function took over a name of Common Lisp's. They are given at the prompt, in
+Emacs, by `rust:rust`, `rust:eval` and `rust:load`, and by `clrust eval`.
+`clrust run`, `clrust test` and `clrust build` say nothing, as rustc says
+nothing, and neither do `rust:expand` and `clrust expand`, which show the
+Lisp with the names as they are.
+[Decision 0019](adr/0019-a-lisp-name-comes-from-one-table.md) has why.
 
 The ordered collections are clrust's own, so they have functions of their
 own. A `BTreeMap` that Lisp made is one that Rust can fill and read:
@@ -394,6 +446,31 @@ returns one. (Rust's own, `macro_rules!`, are
 (rust:parse "feet / 6")
 ;; => ((:BINARY :DIV (:PATH ("feet") NIL) (:LIT-INT 6 NIL)))
 ```
+
+[The syntax tree](reference/syntax-tree.md) has every kind of node, with its
+fields. What a macro returns is checked against it before it is used, and a
+tree that does not fit is refused where the macro was called, with the node
+that is wrong and how:
+
+```lisp
+(rust:define-rust-macro half (x) `(:binary :div ,x))
+(rust:eval "half!(6)")
+```
+
+```
+error: macro `half!` returned what is no syntax tree: (:BINARY :DIV (:LIT-INT 6 NIL)) has 2 fields, where a :BINARY has 3: OP, LHS and RHS
+  --> 1:1
+   |
+ 1 | half!(6)
+   | ^
+```
+
+A node has all of its fields, as `rust:parse` shows it: one that is cut
+short where its last fields would be `NIL` is refused too. An item that a
+macro is handed has more in it than `rust:parse` shows. The compiler has
+placed it in its module by then, and has written in it where it is:
+[the page](reference/syntax-tree.md#items) says what. A macro hands such an
+item back as it found it.
 
 So a Lisp macro can do what a procedural macro does in Rust, with the whole
 of Lisp to do it in and nothing to build first. `examples/macros.lisp` has

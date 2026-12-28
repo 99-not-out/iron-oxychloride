@@ -1,62 +1,45 @@
-;;;; package.lisp
+;;;; package.lisp -- the compiler's package
+;;;;
+;;;; The compiler, the prompt, the command line and the editor's entry points
+;;;; are in one package: they use each other's internals throughout. CLRUST is
+;;;; another name for it, which is what the one package of clrust was called
+;;;; before: so `clrust::name` still reads for whatever the compiler defines
+;;;; or takes from the runtime (the rest of the runtime's is
+;;;; `clrust.runtime::name`), and `clrust:name` for the names of the
+;;;; interface, which are exported from here as they are from RUST.
+;;;;
+;;;; It uses the runtime's package: what the runtime promises to compiled
+;;;; code, which is its exports in src/runtime/package.lisp, is what the
+;;;; compiler may write into compiled code. See docs/adr/0018.
 
-(defpackage :clrust
-  (:nicknames :rust)
-  (:use :cl)
-  ;; We define our own SOME (Option::Some), a Rust-flavoured LOAD and EVAL,
-  ;; and MACROEXPAND and MACROEXPAND-1 for the macros of Rust.
-  (:shadow #:some #:load #:eval #:macroexpand #:macroexpand-1)
-  (:export
-   ;; --- driver API
-   #:rust                               ; macro: (rust "fn add(a: u32, b: u32) -> u32 { a + b }")
-   #:load                               ; (rust:load "demo.rs")
-   #:run                                ; (rust:run "demo.rs")  => load, then call main
-   #:eval                               ; (rust:eval "add(1, 2)") => 3
-   #:expand                             ; (rust:expand "fn ...") => prints the generated Lisp
-   #:parse                              ; (rust:parse "fn ...")  => the s-expression AST
-   #:repl                               ; (rust:repl)            => rust> prompt
-   #:build                              ; (rust:build "demo.rs" "demo") => executable
-   #:test                               ; (rust:test "tides.rs") => compile with its #[test]s, run them
-   #:run-tests                          ; (rust:run-tests)       => run the #[test]s compiled so far
-   #:define-rust-macro                  ; defmacro as a proc-macro system
-   #:macroexpand-1                      ; (rust:macroexpand-1 "twice!(a + 1)") => what the macro writes
-   #:macroexpand                        ; ... and again, while that is a macro call itself
-   #:*crate-package*
-   #:*overflow-checks*
-   #:*cfg*                              ; what #[cfg(...)] is asked of: this machine, to begin with
-   #:*args*                             ; what std::env::args() yields
-   #:*debug-codegen*
-   ;; --- conditions
-   #:rust-panic
-   #:panic-message
-   #:rust-compile-error
-   ;; --- runtime values that Lisp code may want to build or take apart
-   #:some #:some-p #:some-value
-   #:ok #:ok-p #:ok-value
-   #:err #:err-p #:err-value
-   #:panic
-   #:debug-string
-   #:display-string
-   #:locative #:loc-value
-   #:make-hash-map                      ; a HashMap: a hash table under Rust's `==`
-   #:make-hash-set                      ; a HashSet: one that holds each element under itself
-   #:make-btree-map                     ; a BTreeMap: a row of keys in order, with their values
-   #:make-btree-set                     ; a BTreeSet: such a row, with no values
-   #:sorted-map-p                       ; is it either?
-   #:sorted-get                         ; GETHASH for those: (sorted-get key map), and SETF of it
-   #:sorted-remove                      ; REMHASH
-   #:sorted-count                       ; HASH-TABLE-COUNT
-   #:do-sorted                          ; (do-sorted (key value map) ...), in the order of the keys
-   #:make-rc #:rc-value #:rc-strong-count ; an Rc: (make-rc value) has one owner, the caller
-   #:make-ref-cell #:ref-cell-value     ; a RefCell or a Cell; a OnceLock, when something is in it
-   #:lazy-value                         ; what a LazyLock holds, which is made if nothing looked before
-   #:local-key-value                    ; the calling thread's own of what `thread_local!` declares
-   #:drop-value                         ; what an owner does when it is done with a value
-   ;; --- the restarts of a panic, for INVOKE-RESTART: see docs/beyond-rust.md
-   #:use-value #:wrap #:use-index))
-
-;;; The default "crate": where Rust definitions land unless told otherwise.
-;;; It uses CL so that a Lisp programmer can (in-package :rust-user) and call
-;;; Rust functions unqualified, and so that lisp!("...") reads naturally.
-(defpackage :rust-user
-  (:use :cl))
+(defpackage :clrust.compiler
+  (:nicknames :clrust)
+  (:use :cl :rust :clrust.runtime)
+  ;; (RUST's SOME, LOAD, EVAL, MACROEXPAND and MACROEXPAND-1, not Lisp's:
+  ;; write cl:eval for Lisp's)
+  (:shadowing-import-from :rust #:some #:load #:eval #:macroexpand #:macroexpand-1)
+  ;; What the compiler takes of the runtime's that is no promise to compiled
+  ;; code. It is what the two keep between them: the table of structs and
+  ;; enums, which the compiler fills and the runtime prints values by; the
+  ;; variables that say which thread is running and whether it is panicking,
+  ;; which the compiler binds around a program; and a few helpers that both
+  ;; have a use for. A name that is missing here is a warning when the
+  ;; compiler is built, of a function or a variable that is not defined.
+  (:import-from :clrust.runtime
+   #:**main-thread** #:**program-owns-process** #:*error-kinds* #:*panicking* #:*this-thread*
+   #:*thread-locals* #:*type-writer* #:+duration-max+ #:adt #:adt-consts #:adt-copy-p #:adt-ctor
+   #:adt-derives #:adt-fields #:adt-instance-of #:adt-instances #:adt-kind #:adt-methods
+   #:adt-name #:adt-params #:adt-repr #:adt-shape #:adt-style #:adt-sym #:adt-variants #:adt-view
+   #:char-rank #:condvar #:copy-adt #:copy-field #:copy-variant #:debug-writer
+   #:drop-thread-locals #:end-on-exhaustion #:exhaustion-words #:field #:field-accessor
+   #:field-index #:field-name #:field-type #:field-view #:find-adt #:float-constant-form
+   #:int-symbol #:lacking #:lazy #:lent #:make-adt #:once #:own-method #:panic-in-cleanup
+   #:settle-stack
+   #:utf8-length #:variant #:variant-ctor #:variant-default #:variant-disc #:variant-fields
+   #:variant-index #:variant-keyword #:variant-name #:variant-of #:variant-style #:variant-sym
+   #:variant-view #:write-debug #:write-escaped)
+  ;; `clrust:eval` is `rust:eval`: the one symbol, still read by the old
+  ;; name. (The names are RUST's own list, read when this file is.)
+  (:export . #.(let ((names '()))
+                 (do-external-symbols (symbol :rust (sort names #'string<))
+                   (push (symbol-name symbol) names)))))

@@ -27,6 +27,9 @@ it.
 | [0015](0015-an-executable-is-a-saved-image.md) | An executable is a saved image | 2026-12-23 |
 | [0016](0016-public-domain-as-sbcl-is.md) | Public domain, as SBCL is | 2026-12-23 |
 | [0017](0017-emacs-through-slime.md) | Emacs through SLIME, in a configuration of its own | 2026-12-23 |
+| [0018](0018-the-runtime-is-a-package-and-a-system-of-its-own.md) | The runtime is a package and a system of its own, and what it exports is what compiled code may call | 2026-12-28 |
+| [0019](0019-a-lisp-name-comes-from-one-table.md) | A Lisp name comes from one table, and two Rust names never share one | 2026-12-28 |
+| [0020](0020-the-kinds-of-node-are-declared.md) | The kinds of node in the syntax tree are declared, and every tree is checked against them | 2026-12-28 |
 
 ## Writing one
 

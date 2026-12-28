@@ -223,7 +223,7 @@ everything still in place. The debugger lists what can be done about it:
 rust> fn parse_port(s: &str) -> u16 { s.parse::<u16>().unwrap() }
 ; fn parse_port(s: &str) -> u16  =>  #'RUST-USER::PARSE-PORT
 rust> parse_port("http") + 8000
-debugger invoked on a CLRUST:RUST-PANIC in thread ...:
+debugger invoked on a RUST:RUST-PANIC in thread ...:
   thread 'main' panicked:
 called `Result::unwrap()` on an `Err` value: ParseIntError { kind: InvalidDigit }
 
@@ -330,6 +330,8 @@ rust> :ast feet / 6
 
 `:ast` shows the syntax tree that the compiler works on, which is also what
 [a macro written in Lisp](lisp-interop.md#macros-written-in-lisp) is handed.
+[The syntax tree](reference/syntax-tree.md) has every kind of node that
+there is.
 
 ## Other ways to the prompt
 

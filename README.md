@@ -73,7 +73,7 @@ Lisp program has. These are not in rustc:
   rust> fn parse_port(s: &str) -> u16 { s.parse::<u16>().unwrap() }
   ; fn parse_port(s: &str) -> u16  =>  #'RUST-USER::PARSE-PORT
   rust> parse_port("http") + 8000
-  debugger invoked on a CLRUST:RUST-PANIC in thread ...:
+  debugger invoked on a RUST:RUST-PANIC in thread ...:
     thread 'main' panicked:
   called `Result::unwrap()` on an `Err` value: ParseIntError { kind: InvalidDigit }
 

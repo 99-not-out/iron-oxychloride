@@ -1,0 +1,587 @@
+;;;; rt-rc.lisp -- Rc, Arc and Weak at run time, and what it is to drop a value
+;;;;
+;;;; An `Rc<T>` is a cell: the value, and how many owners it has. Every clone
+;;;; is that same cell with one more on its count, so EQ is `Rc::ptr_eq`.
+;;;; A `Weak<T>` is a pointer to the cell that does not count as an owner.
+;;;; An `Arc<T>` is the same cell. What makes it an Arc is that its owners may
+;;;; be in different threads; so the counts are only ever changed in one step
+;;;; that no other thread can get into the middle of. See COUNT-ADD.
+;;;;
+;;;; Lisp frees memory by itself, some time after the last reference is gone.
+;;;; What Rust promises is more than that: a count that goes down, and a
+;;;; `Drop::drop` that runs, at the moment an owner goes out of scope. So the
+;;;; compiler says when that is (drops.lisp), and DROP-VALUE does it.
+
+(in-package :clrust.runtime)
+
+(defstruct (rc-cell (:constructor make-rc (value)) (:copier nil))
+  value
+  (strong 1 :type fixnum)               ; owners: Rc::strong_count
+  (weak 0 :type fixnum))                ; Rc::weak_count
+
+(defstruct (weak-ref (:constructor make-weak-ref (&optional cell)) (:copier nil))
+  cell)                                 ; NIL for Weak::new(), which points at nothing
+
+;;; A RefCell or a Cell: a value that can be changed through a `&`. A RefCell
+;;; counts who has borrowed it meanwhile; nothing borrows what a Cell holds.
+(defstruct (ref-cell (:constructor make-ref-cell (value)) (:copier nil))
+  value
+  (borrows 0 :type fixnum))             ; how many are reading it; -1 while one may write
+
+;;; What `borrow()` and `borrow_mut()` give, a Ref or a RefMut: the borrow
+;;; lasts until this is dropped.
+(defstruct (cell-guard (:constructor make-cell-guard (cell)) (:copier nil))
+  cell)
+
+;;; A Mutex or an RwLock is a RefCell that waits: whoever asks for what is
+;;; lent out is not turned away with a panic, but kept until it is given
+;;; back. BORROWS means what it does in a RefCell, and the guards are used as
+;;; a RefCell's are. See rt-sync.lisp.
+(defstruct (lock-cell (:include ref-cell) (:constructor make-lock-cell (value)) (:copier nil))
+  (monitor (sb-thread:make-mutex :name "lock") :read-only t) ; had while BORROWS is looked at
+  (given-back (sb-thread:make-waitqueue) :read-only t)       ; where they wait who want it
+  (owner nil)                           ; the thread that has it to write
+  (poisoned nil))                       ; a thread panicked while it had it to write
+
+;;; An error with something in it that goes back to whoever was refused: the
+;;; guard of a poisoned Mutex, or what could not be sent. (DROP-AS, below,
+;;; drops what is in one.)
+(defstruct (held-error (:constructor nil) (:copier nil))
+  value)
+
+;;; A MutexGuard, or one of an RwLock's.
+(defstruct (lock-guard (:include cell-guard) (:constructor make-lock-guard (cell)) (:copier nil)))
+
+(declaim (inline guard-value (setf guard-value)))
+(defun guard-value (guard)
+  "What GUARD, a Ref or a RefMut, has borrowed."
+  (ref-cell-value (cell-guard-cell guard)))
+(defun (setf guard-value) (value guard)
+  (setf (ref-cell-value (cell-guard-cell guard)) value))
+
+(defmacro count-add (place delta)
+  "Add DELTA to the count in PLACE, a slot of an RC-CELL, in one step: another
+thread that changes it meanwhile has its change kept, and this one is made
+again. => the new count"
+  (let ((old (gensym "OLD")) (new (gensym "NEW")))
+    `(loop
+       (let* ((,old ,place)
+              (,new (+ ,old ,delta)))
+         (when (eq (sb-ext:cas ,place ,old ,new) ,old)
+           (return ,new))))))
+
+(defun rc-clone (cell)
+  "Rc::clone, and Arc::clone: one more owner of the same value."
+  (count-add (rc-cell-strong cell) 1)
+  cell)
+
+;;; For Lisp code that is handed an Rc, with MAKE-RC and DROP-VALUE
+(defun rc-value (rc)
+  "What the `Rc` RC points to."
+  (rc-cell-value rc))
+
+(defun rc-strong-count (rc)
+  "How many owners the `Rc` RC has: `Rc::strong_count`."
+  (rc-cell-strong rc))
+
+;;; A closure that took something by value which has to be dropped owns it.
+;;; A Lisp function cannot be asked what it closed over, so such a closure is
+;;; made with two more functions: one drops what the first holds, and one
+;;; makes another like it, with clones of what it holds.
+
+(sb-ext:defglobal **closure-drops** (make-hash-table :test 'eq :weakness :key :synchronized t)
+  "Closure -> (the function that drops what it owns . the function that clones it).")
+
+(defun owning-closure (function drop clone)
+  "FUNCTION, a closure that owns what it captured: DROP lets go of that, and
+CLONE returns a closure like it that owns clones of it."
+  (setf (gethash function **closure-drops**) (cons drop clone))
+  function)
+
+(defun clone-closure (function)
+  "`.clone()` of a closure. One that owns nothing is its own clone: see docs/known-gaps.md."
+  (let ((entry (gethash function **closure-drops**)))
+    (if entry
+        (funcall (the function (cdr entry)))
+        function)))
+
+(defun owns-p (x)
+  "Does X, a closure or something small that Rust would copy, own anything?"
+  (typecase x
+    (function (and (gethash x **closure-drops**) t))
+    (simple-vector (cl:some #'owns-p x))
+    (some (owns-p (some-value x)))
+    (ok (owns-p (ok-value x)))
+    (err (owns-p (err-value x)))
+    (t nil)))
+
+(defmacro take-if-owning (place &optional copy &environment env)
+  "The value of PLACE, of a type that Rust copies: `fn(i32) -> i32`, say. A
+closure may be there that owns something, which Rust would not copy but move:
+then PLACE is left with nothing to drop. With COPY, what Rust copies is a heap
+object here, and a copy of it is made."
+  (multiple-value-bind (vars vals stores setter getter) (get-setf-expansion place env)
+    (let ((value (gensym "VALUE")))
+      `(let* (,@(mapcar #'list vars vals)
+              (,value ,getter))
+         (cond ((owns-p ,value)
+                (let ((,(first stores) '%moved)) ,setter)
+                ,value)
+               (t ,(if copy `(copy-value ,value) value)))))))
+
+;;; A reference to a value is that value: nothing in a Lisp object says
+;;; whether the tuple that holds it owns it, or has only borrowed it. The type
+;;; does. So the compiler says, wherever a value is dropped, what in a value of
+;;; that type is owned (DROP-DESCRIPTOR, in drops.lisp), and DROP-AS follows
+;;; that. A struct is described where it is defined, by its DROP-PLAN.
+
+(defun drop-as (x how)
+  "Drop X as the compiler said to. HOW is NIL (nothing in it is owned that
+needs dropping), T (X knows: it is a struct, a trait object or a closure), or
+  (:rc how)          an Rc, to a value that is dropped as HOW
+  :weak              a Weak
+  (:seq how)         a Vec, an array or a slice of such
+  (:tuple how ...)   a tuple, part by part
+  (:option how)      (:result how how)
+  (:map how how)     a HashMap, by key and by value; a HashSet has no values
+  (:cell how)        a RefCell or a Cell
+  :guard             a Ref or a RefMut
+  (:lazy how)        a LazyLock, which makes a value that is dropped as HOW
+  (:handle how)      a JoinHandle, to a thread that hands back a value dropped as HOW
+  (:receiver how)    a Receiver, of values that are dropped as HOW
+  (:held how)        an error that holds what could not be sent, or a guard
+What was moved out of a place left the symbol %MOVED there, which nothing is
+done to."
+  (cond ((or (null how) (symbolp x)) nil)
+        ((eq how t) (drop-value x))
+        ((eq how :weak) (let ((cell (weak-ref-cell x)))
+                          (when cell (count-add (rc-cell-weak cell) -1))))
+        ((eq how :guard) (guard-release x))
+        (t (let ((part (second how)))
+             (ecase (first how)
+               (:rc (rc-release x part))
+               (:seq (when part (loop for item across x do (drop-as item part))))
+               (:tuple (loop for part in (rest how)
+                             for i from 0
+                             do (when part (drop-as (svref x i) part))))
+               (:option (when (some-p x) (drop-as (some-value x) part)))
+               (:result (if (ok-p x)
+                            (drop-as (ok-value x) part)
+                            (drop-as (err-value x) (third how))))
+               (:map (let ((value (third how)))
+                       (do-table (k v x) (drop-as k part) (drop-as v value))))
+               (:cell (drop-as (ref-cell-value x) part))
+               (:lazy (lazy-release x part))
+               (:handle (join-handle-release x part))
+               (:receiver (receiver-release x part))
+               (:held (drop-as (held-error-value x) part))))))
+  nil)
+
+(defun clone-as (x how)
+  "A clone of X, made as the compiler said to (CLONE-DESCRIPTOR, in
+drops.lisp). HOW is T (as CLONE-VALUE would: there is no reference in X to
+tell from a value), :SHARE (X is a reference, and its clone refers to the
+same thing), or the parts of X, as for DROP-AS."
+  (cond ((eq how t) (clone-value x))
+        ((or (eq how :share) (symbolp x)) x)
+        (t (let ((part (second how)))
+             (ecase (first how)
+               (:seq (if (simple-vector-p x)
+                         (map 'simple-vector (lambda (item) (clone-as item part)) x)
+                         (let ((v (make-vec (length x))))
+                           (loop for item across x do (vector-push-extend (clone-as item part) v))
+                           v)))
+               (:tuple (let ((copy (copy-seq x)))
+                         (loop for part in (rest how)
+                               for i from 0
+                               do (setf (svref copy i) (clone-as (svref x i) part)))
+                         copy))
+               (:option (if (some-p x) (some (clone-as (some-value x) part)) x))
+               (:iter (clone-iter x part))
+               (:result (if (ok-p x)
+                            (ok (clone-as (ok-value x) part))
+                            (err (clone-as (err-value x) (third how)))))
+               (:map (let ((value-how (third how)))
+                       (if (hash-table-p x)
+                           (let ((copy (make-table-like x))
+                                 (set (hash-set-p x)))
+                             (maphash (lambda (k v)
+                                        ;; (a set's element is its own value: one clone serves as both)
+                                        (let ((k* (clone-as k part)))
+                                          (setf (gethash k* copy)
+                                                (if set k* (clone-as v value-how)))))
+                                      x)
+                             copy)
+                           ;; a BTreeMap or a BTreeSet: its rows, clone by clone
+                           (sorted-map-copy x
+                                            (lambda (k) (clone-as k part))
+                                            (lambda (v) (clone-as v value-how))))))
+               (:cell (make-ref-cell (clone-as (cell-read x) part))))))))
+
+(defun drop-value (x)
+  "X's owner is done with it, and nothing was said about its type: Lisp code
+is dropping it, or it is what a trait object or a closure holds. The Rcs in it
+have an owner fewer, and a value with an `impl Drop` is told, before its
+fields are. All that is in X is taken to be X's own."
+  (typecase x
+    ((or number character symbol string) nil)
+    (function (let ((entry (gethash x **closure-drops**)))
+                (when entry
+                  (remhash x **closure-drops**)
+                  (funcall (the function (car entry))))))
+    (rc-cell (rc-release x))
+    (weak-ref (let ((cell (weak-ref-cell x)))
+                (when cell (count-add (rc-cell-weak cell) -1))))
+    (vector (loop for item across x do (drop-value item)))
+    (hash-table (let ((set (hash-set-p x))) ; (whose element is key and value: one thing)
+                  (maphash (lambda (key value)
+                             (drop-value key)
+                             (unless set (drop-value value)))
+                           x)))
+    (some (drop-value (some-value x)))
+    (ok (drop-value (ok-value x)))
+    (err (drop-value (err-value x)))
+    (dyn-box (drop-as (dyn-box-value x) (dyn-box-drop x))) ; (by the type it was made from)
+    (ref-cell (drop-value (ref-cell-value x)))
+    (cell-guard (guard-release x))
+    (buffered (drop-value (buffered-inner x))) ; a BufReader around a reader of your own
+    (rust-object
+     (let ((own (impl-of x :drop)))     ; your `impl Drop`: the value first, then its fields
+       (cond ((null own))
+             ;; `&mut self`, for an enum, is a locative to where it is kept
+             ((get (type-of x) 'variant-of) (let ((self x)) (funcall own (locative self))))
+             (t (funcall own x))))
+     (let ((plan (get (type-of x) 'drop-plan '%none)))
+       (if (eq plan '%none)
+           ;; (defined before anything in the crate needed dropping)
+           (dolist (name (struct-slot-names x))
+             (drop-value (slot-value x name)))
+           (loop for (reader . how) in plan
+                 do (drop-as (funcall reader x) how)))))
+    ;; this program's end of a pipe to one it started: see rt-process.lisp.
+    ;; Or a File that Rust opened: see rt-io.lisp.
+    (sb-sys:fd-stream (cond ((child-pipe-p x) (shut-pipe x))
+                            ((opened-file-p x) (shut-file x))))
+    ;; something of the library's that is not just memory: see rt-threads.lisp
+    (structure-object (let ((drop (get (type-of x) 'dropped-by)))
+                        (when drop (funcall (the function drop) x)))))
+  nil)
+
+(defun rc-release (cell &optional (how t))
+  "An owner of CELL is gone. The last one takes the value with it, which is
+dropped as HOW says."
+  (when (zerop (count-add (rc-cell-strong cell) -1))
+    (drop-as (shiftf (rc-cell-value cell) '%dropped) how))
+  nil)
+
+(defmacro note-temp (form temporaries how)
+  "FORM's value, which is also put on the list in the variable TEMPORARIES:
+a value that nothing owns, to be dropped as HOW says when its statement is over."
+  (let ((value (gensym "TEMP")))
+    `(let ((,value ,form))
+       (push (cons ,value ',how) ,temporaries)
+       ,value)))
+
+(defun drop-all (temporaries)
+  "Drop the temporaries of a statement, the newest first: ((value . how) ...)."
+  (loop for (value . how) in temporaries do (drop-as value how)))
+
+;;; What the library throws away, it drops. The checker asks for these in
+;;; place of the plain functions where the values are of a type that needs
+;;; it, and says how such a value is dropped: the last argument of each.
+
+(defun vec-clear-dropping (v how)
+  (loop for item across v do (drop-as item how))
+  (vec-clear v))
+
+(defun vec-truncate-dropping (v n how)
+  (loop for i from n below (length v) do (drop-as (aref v i) how))
+  (vec-truncate v n))
+
+(defun vec-dedup-dropping (v how) (vec-dedup v how))
+
+(defun dropping-unless (keep how)
+  "A function that says what KEEP says of a value, and drops the value if that is no."
+  (declare (type function keep))
+  (lambda (value)
+    (or (funcall keep value)
+        (progn (drop-as value how) nil))))
+
+(defun unwrap-or-dropping (option default how)
+  (cond ((some-p option) (drop-as default how) (some-value option))
+        (t default)))
+
+(defun hash-map-clear-dropping (map how)
+  "HOW: how the map, or the set, is dropped."
+  (drop-as map how)
+  (hash-map-clear map))
+
+(defun hash-set-insert-dropping (set item how)
+  (or (hash-set-insert set item)
+      (progn (drop-as item how) nil)))
+
+(defun hash-map-insert-dropping (map key value how)
+  "HashMap::insert, where a key is something that is dropped: the map keeps
+the key it has, and the one it was given goes."
+  (multiple-value-bind (old found) (table-get key map)
+    (declare (ignore old))
+    (prog1 (hash-map-insert map key value)
+      (when found (drop-as key how)))))
+
+(defun hash-map-remove-dropping (map key how)
+  (let ((mine (stored-key map key)))
+    (prog1 (hash-map-remove map key)
+      (drop-as mine how))))
+
+(defun hash-set-remove-dropping (set item how)
+  (let ((old (hash-map-remove set item)))
+    (and (some-p old)
+         (progn (drop-as (some-value old) how) t))))
+
+;;; ------------------------------------------------------------------
+;;; Rc<T>
+
+(defun rc-try-unwrap (cell)
+  "Rc::try_unwrap => Ok(the value) for the only owner, who is an owner no more."
+  (cond ((eql (sb-ext:cas (rc-cell-strong cell) 1 0) 1)
+         (ok (shiftf (rc-cell-value cell) '%dropped)))
+        (t (err cell))))
+
+(defun rc-into-inner (cell)
+  "Rc::into_inner => Some(the value) for the last owner; any other just goes."
+  (if (zerop (count-add (rc-cell-strong cell) -1))
+      (some (shiftf (rc-cell-value cell) '%dropped))
+      :none))
+
+(defun rc-unwrap-or-clone (cell &optional (how t))
+  "HOW: how the value is cloned, if it has to be. See CLONE-AS."
+  (cond ((eql (sb-ext:cas (rc-cell-strong cell) 1 0) 1)
+         (shiftf (rc-cell-value cell) '%dropped))
+        ;; (cloned while this owner still has it; then this owner goes)
+        (t (prog1 (clone-as (rc-cell-value cell) how)
+             (rc-release cell)))))
+
+(defun rc-inner-mut (cell by-locative)
+  "The `&mut T` into CELL."
+  (if by-locative (locative (rc-cell-value cell)) (rc-cell-value cell)))
+
+(defun rc-get-mut (place by-locative)
+  "Rc::get_mut(&mut rc) => Some(&mut T) when nothing else points at the value."
+  (let ((cell (loc-value place)))
+    (if (and (= (rc-cell-strong cell) 1) (zerop (rc-cell-weak cell)))
+        (some (rc-inner-mut cell by-locative))
+        :none)))
+
+(defun rc-make-mut (place by-locative &optional (how t))
+  "Rc::make_mut(&mut rc) => &mut T, to a value that is PLACE's alone: its
+own clone, if it was shared, made as HOW says."
+  (let ((cell (loc-value place)))
+    (cond ((> (rc-cell-strong cell) 1)
+           (let ((own (make-rc (clone-as (rc-cell-value cell) how))))
+             (rc-release cell)
+             (setf (loc-value place) own
+                   cell own)))
+          ((plusp (rc-cell-weak cell))
+           ;; the only owner, but Weak pointers watch: they are left behind
+           (let ((own (make-rc (shiftf (rc-cell-value cell) '%dropped))))
+             (setf (rc-cell-strong cell) 0
+                   (loc-value place) own
+                   cell own))))
+    (rc-inner-mut cell by-locative)))
+
+(defun rc-equal (a b)
+  (rust-equal (rc-cell-value a) (if (rc-cell-p b) (rc-cell-value b) b)))
+
+(defun rc-ordering (a b)
+  (ordering-of (rust-compare (rc-cell-value a) (if (rc-cell-p b) (rc-cell-value b) b))))
+
+(defun rc-hash (cell) (rust-hash (rc-cell-value cell)))
+
+;;; RUST-EQUAL, RUST-COMPARE, CLONE-VALUE and RUST-HASH ask a struct for its
+;;; own way first: an Rc is compared and hashed as what it holds
+(setf (get 'rc-cell 'rust-impls)
+      (list :eq 'rc-equal :cmp 'rc-ordering :clone 'rc-clone :hash 'rc-hash))
+
+;;; ------------------------------------------------------------------
+;;; Weak<T>
+
+(defun rc-downgrade (cell)
+  (count-add (rc-cell-weak cell) 1)
+  (make-weak-ref cell))
+
+(defun weak-clone (weak)
+  (let ((cell (weak-ref-cell weak)))
+    (when cell (count-add (rc-cell-weak cell) 1))
+    (make-weak-ref cell)))
+
+(defun weak-upgrade (weak)
+  "Weak::upgrade => Some(an Rc), while the value still has an owner. (One
+more owner, unless the last has gone meanwhile: in one step.)"
+  (let ((cell (weak-ref-cell weak)))
+    (if cell
+        (loop
+          (let ((owners (rc-cell-strong cell)))
+            (cond ((not (plusp owners)) (return :none))
+                  ((eq (sb-ext:cas (rc-cell-strong cell) owners (1+ owners)) owners)
+                   (return (some cell))))))
+        :none)))
+
+(defun weak-strong-count (weak)
+  (let ((cell (weak-ref-cell weak)))
+    (if cell (rc-cell-strong cell) 0)))
+
+(defun weak-weak-count (weak)
+  "Weak::weak_count: nought once the value has no owner."
+  (let ((cell (weak-ref-cell weak)))
+    (if (and cell (plusp (rc-cell-strong cell))) (rc-cell-weak cell) 0)))
+
+(defun weak-ptr-eq (a b)
+  (eq (weak-ref-cell a) (weak-ref-cell b)))
+
+(setf (get 'weak-ref 'rust-impls) (list :clone 'weak-clone))
+
+;;; ------------------------------------------------------------------
+;;; RefCell<T> and Cell<T>
+
+;;; A RefCell lends what it holds: to any number at once who will only read
+;;; it, or to one who may write. It panics when asked for more than that; so
+;;; it has to know when each borrow is over, and that is when the guard that
+;;; `borrow()` gave is dropped. See drops.lisp for when that is.
+
+(defun borrow-panic (message)
+  "The panic of a RefCell asked for a borrow that it cannot give. (Not one to
+carry on from: the count of its borrows would be wrong ever after.)"
+  (error 'rust-panic :message message))
+
+(defun cell-borrow (cell)
+  "RefCell::borrow => a Ref: one more is reading what CELL holds."
+  (when (minusp (ref-cell-borrows cell))
+    (borrow-panic "RefCell already mutably borrowed"))
+  (incf (ref-cell-borrows cell))
+  (make-cell-guard cell))
+
+(defun cell-borrow-mut (cell)
+  "RefCell::borrow_mut => a RefMut: what CELL holds is lent out to be written."
+  (unless (zerop (ref-cell-borrows cell))
+    (borrow-panic "RefCell already borrowed"))
+  (setf (ref-cell-borrows cell) -1)
+  (make-cell-guard cell))
+
+(defun cell-try-borrow (cell)
+  "RefCell::try_borrow => Ok(a Ref), or the error that `borrow` panics with."
+  (if (minusp (ref-cell-borrows cell))
+      (err :borrow-error)
+      (ok (cell-borrow cell))))
+
+(defun cell-try-borrow-mut (cell)
+  "RefCell::try_borrow_mut => Ok(a RefMut), or the error that `borrow_mut` panics with."
+  (if (zerop (ref-cell-borrows cell))
+      (ok (cell-borrow-mut cell))
+      (err :borrow-mut-error)))
+
+(defun guard-release (guard)
+  "GUARD is dropped, and its borrow is over. (While a cell is lent out to be
+written there is the one guard, so the cell knows which kind this is.)"
+  (let ((cell (cell-guard-cell guard)))
+    (cond ((lock-cell-p cell) (lock-release cell)) ; a Mutex or an RwLock: someone may be waiting
+          ((minusp (ref-cell-borrows cell)) (setf (ref-cell-borrows cell) 0))
+          (t (decf (ref-cell-borrows cell)))))
+  nil)
+
+(defun cell-read (cell)
+  "What CELL holds, to be read for a moment: cloned, or compared."
+  (when (minusp (ref-cell-borrows cell))
+    (borrow-panic "RefCell already mutably borrowed"))
+  (ref-cell-value cell))
+
+(defun ref-cell-replace (cell value)
+  "RefCell::replace => what CELL held, which holds VALUE now."
+  (unless (zerop (ref-cell-borrows cell))
+    (borrow-panic "RefCell already borrowed"))
+  (shiftf (ref-cell-value cell) value))
+
+(defun call-borrowing (function cell)
+  "LocalKey::with_borrow: call FUNCTION with what CELL, a RefCell, holds,
+which is borrowed meanwhile as by `borrow()`."
+  (when (minusp (ref-cell-borrows cell))
+    (borrow-panic "RefCell already mutably borrowed"))
+  (incf (ref-cell-borrows cell))
+  (unwind-protect (funcall function (ref-cell-value cell))
+    (decf (ref-cell-borrows cell))))
+
+(defun call-borrowing-mut (function cell by-locative)
+  "LocalKey::with_borrow_mut: the same, with what CELL holds borrowed to be
+written. BY-LOCATIVE: a `&mut` to a value of that type is a locative."
+  (unless (zerop (ref-cell-borrows cell))
+    (borrow-panic "RefCell already borrowed"))
+  (setf (ref-cell-borrows cell) -1)
+  (unwind-protect (funcall function (if by-locative
+                                        (locative (ref-cell-value cell))
+                                        (ref-cell-value cell)))
+    (setf (ref-cell-borrows cell) 0)))
+
+(defun ref-cell-swap (a b)
+  "RefCell::swap: A is borrowed to be written, and then B."
+  (unless (and (zerop (ref-cell-borrows a)) (zerop (ref-cell-borrows b)) (not (eq a b)))
+    (borrow-panic "RefCell already borrowed"))
+  (rotatef (ref-cell-value a) (ref-cell-value b))
+  nil)
+
+(defun ref-cell-clone (cell) (make-ref-cell (clone-value (cell-read cell))))
+
+(defun ref-cell-equal (a b)
+  (and (ref-cell-p b) (rust-equal (cell-read a) (cell-read b))))
+
+(defun ref-cell-ordering (a b)
+  (ordering-of (rust-compare (cell-read a) (cell-read b))))
+
+(setf (get 'ref-cell 'rust-impls)
+      (list :eq 'ref-cell-equal :cmp 'ref-cell-ordering :clone 'ref-cell-clone))
+
+;;; {} and {:?}
+
+(dolist (kind '(rc arc))
+  (setf (get kind 'shown-as)
+        (lambda (cell type) (values (rc-cell-value cell) (third type)))
+        (get kind 'debug-writer)
+        (lambda (cell type stream indent)
+          (write-debug (rc-cell-value cell) (third type) stream indent))))
+
+(dolist (kind '(weak sync-weak))
+  (setf (get kind 'debug-writer)
+        (lambda (weak type stream indent)
+          (declare (ignore weak type indent))
+          (write-string "(Weak)" stream))))
+
+;;; a guard shows as what it has borrowed
+(dolist (kind '(cell-ref cell-mut mutex-guard rw-read-guard rw-write-guard))
+  (setf (get kind 'shown-as)
+        (lambda (guard type) (values (guard-value guard) (third type)))
+        (get kind 'debug-writer)
+        (lambda (guard type stream indent)
+          (write-debug (guard-value guard) (third type) stream indent))))
+
+(setf (get :borrow-error 'display-text)
+      (lambda (e) (declare (ignore e)) "RefCell already mutably borrowed")
+      (get :borrow-mut-error 'display-text)
+      (lambda (e) (declare (ignore e)) "RefCell already borrowed")
+      (get :borrow-error 'debug-writer)
+      (lambda (e stream indent) (declare (ignore e indent)) (write-string "BorrowError" stream))
+      (get :borrow-mut-error 'debug-writer)
+      (lambda (e stream indent) (declare (ignore e indent)) (write-string "BorrowMutError" stream)))
+
+(setf (get 'ref-cell 'debug-writer)
+      (lambda (cell type stream indent)
+        (write-items stream indent "RefCell" "}"
+                     (list (if (minusp (ref-cell-borrows cell))
+                               ;; (lent out to be written: it is not looked at)
+                               (cons "value" (lambda (stream indent)
+                                               (declare (ignore indent))
+                                               (write-string "<borrowed>" stream)))
+                               (debug-item (ref-cell-value cell) (third type) "value")))
+                     :braces t))
+      (get 'cell 'debug-writer)
+      (lambda (cell type stream indent)
+        (write-items stream indent "Cell" "}"
+                     (list (debug-item (ref-cell-value cell) (third type) "value"))
+                     :braces t)))

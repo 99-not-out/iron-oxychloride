@@ -53,14 +53,6 @@ programs, which is the most honest list of all.
 - **A method takes `self`, `&self` or `&mut self`**, which may be written
   `self: Self`, `self: &Self` and `self: &mut Self`. A `self` of another
   type, `self: Box<Self>` or `self: &Rc<Self>`, is refused by name.
-- **Two names that Lisp would write alike are refused.** A Rust name becomes
-  a Lisp symbol, which has one case, and hyphens where the name has
-  underscores: `tide_rip` and `Tide_Rip` are both `TIDE-RIP`. Two functions,
-  two types, two fields or two methods of one type, two constants or
-  statics, and two variants of one enum that have no fields are refused
-  where their names come out alike: ``error: `Size::Mb` and `Size::MB` both
-  map to the Lisp name :MB; rename one of them``. Variables and parameters
-  are not: `depth` and `Depth` in one function are two.
 - **A number that does not fit its type is refused as rustc's lint refuses
   it**, ``literal out of range for `u8` ``, and let through by
   `#[allow(overflowing_literals)]` as it is there. One such number is said
@@ -140,6 +132,10 @@ programs, which is the most honest list of all.
   `Low` and `High` in each, one enum's order is used for both, so one of the
   two is sorted wrongly. Until this is put right, declare such variants in
   the same order, or compare `rank as u8`.
+- **A trait with an associated constant can be made a trait object.** rustc
+  refuses `&dyn Rated` for such a trait, ``error[E0038]: the trait `Rated`
+  is not dyn compatible``. clrust makes the object, and a method that reads
+  the constant has the one of the type that the object holds.
 - **Generics stop short of** const generics (`const N: usize`, and so a
   number in angle brackets where a method is called, `as_chunks::<64>()`),
   generic associated types, an associated constant that depends on a type
@@ -263,6 +259,16 @@ programs, which is the most honest list of all.
 
 ## Macros
 
+- **A macro that is written in Lisp is called where an expression is, and
+  returns one.** It cannot make an item: one that it returns is refused,
+  as a tree with `stands where an expression is to be` and as text with
+  ``expected expression, found keyword `fn` ``. An item that is written in
+  its argument is found where the call is inside a function, and not among
+  the statements of the prompt. Items are made from Lisp by a `defmacro`
+  around `rust:rust`, as `examples/macros.lisp` does. And such a macro that
+  writes a call of itself without end is not stopped as a `macro_rules!`
+  one is, by the recursion limit: it ends as an internal error, `the
+  compiler ran out of stack`.
 - **[Macros](reference/macros.md) are called by
   name.** A macro is not an item here: a `use` of one is refused, and so is a
   path to one through a module, `util::helper!`. The paths that there are
@@ -570,9 +576,28 @@ here](lisp-interop.md#what-rust-cannot-promise-here) is the longer account.
 - An `:around` method on a struct's class does not reach the impls for
   types that are not structs: those are plain functions.
 - A Rust function whose name is also a Common Lisp function, such as
-  `fn describe`, takes over that name in the crate's package; the compiler
-  warns, and `cl:describe` still reaches the original. In the package of a
-  module it does the same, and nothing is said: Lisp is not read there.
+  `fn describe`, takes over that name in the crate's package, and
+  `cl:describe` still reaches the original. The compiler warns where
+  somebody may call it from Lisp: at the prompt, in Emacs, and from
+  `rust:rust`, `rust:eval` and `rust:load`. `clrust run`, `test` and `build`
+  say nothing. In the package of a module it does the same, and nothing is
+  said: Lisp is not read there.
+- Two Rust names that fold to one Lisp name are two things, and one of them
+  has the name with `~2` after it: `Berth.x` is `BERTH-X~2` beside a
+  `fn berth_x`. A note says which, where the warning above is given. Which
+  of two moves aside depends on what else the program declares, and at the
+  prompt on which was entered first; see
+  [Lisp and Rust together](lisp-interop.md#how-rust-looks-from-lisp).
+- A program that is refused, and that has a function named after one of
+  Common Lisp's, leaves the name taken over in its package all the same:
+  `(reverse ...)` that is read there afterwards is undefined, until the
+  program compiles. `cl:reverse` reaches Lisp's own.
+- A compiled Lisp file defines its Rust by the names that it had where the
+  file was compiled, and a Lisp that loads the file calls it by those. Where
+  it cannot, since one of the things has another name in that Lisp already
+  or the name is another thing's there, the file is refused before anything
+  of it is defined, with `this was compiled where ...: compile it again in
+  this Lisp`.
 - The restarts of an index that is out of range are for an element that is
   being read. Where it is being assigned to, as in `v[9] = 5`, both leave the
   assignment out and carry on: `USE-INDEX` does not assign at the index it is

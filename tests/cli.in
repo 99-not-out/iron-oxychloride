@@ -42,3 +42,9 @@ run [aft]/wake.rs
 test [aft]/wake.rs
 expand [aft]/wake.rs
 build [aft]/wake.rs -o [aft]/wake
+ebb.rs
+run ebb.rs
+test ebb.rs
+build ebb.rs -o ebb
+eval fn reverse(n: u8) -> u8 { 255 - n } reverse(5)
+eval struct Tide { ebb: u8 } fn tide_ebb(t: &Tide) -> u8 { t.ebb + 1 } tide_ebb(&Tide { ebb: 1 })

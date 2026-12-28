@@ -107,6 +107,21 @@ mod mill {
 fn milled() -> u32 { mill::grind(50) + mill::Sack::filled(9).halves().1 }
 ")
 
+;;; Names. The Lisp that compiles this file has seen more of the crate than
+;;; one that loads the fasl will have: here a struct, which is entered before
+;;; the form that declares it again beside a function that would have the
+;;; name of its accessor. So where the file is compiled the accessor has the
+;;; name already, and the function moves aside; a Lisp that had only the form
+;;; would name the two the other way round. The fasl says which has which.
+(eval-when (:compile-toplevel)
+  (rust:eval "#[derive(Clone, Copy)] struct Quay { length: u32 }" :package :clrust-compiled-test))
+
+(rust:rust "
+#[derive(Clone, Copy)] struct Quay { length: u32 }
+fn quay_length(q: Quay) -> u32 { q.length + 1000 }
+fn longer(q: Quay) -> u32 { quay_length(q) + 1 }
+")
+
 (defvar *failures* 0)
 (defvar *checks* 0)
 
@@ -182,6 +197,41 @@ fn milled() -> u32 { mill::grind(50) + mill::Sack::filled(9).halves().1 }
              (let ((text (princ-to-string e)))
                (subseq text 0 (position #\Newline text)))))
          "error[E0603]: function `bran` is private")
+  (check "what the fasl defines is called, by new Rust as well, what it was called where the fasl was made"
+         (let ((quay (make-quay :length 5)))
+           (list (quay-length quay) (quay-length~2 quay) (longer quay)
+                 (rust "quay_length(Quay { length: 5 })")
+                 (rust "longer(Quay { length: 7 }) + Quay { length: 2 }.length")))
+         '(5 1005 1006 1005 1010))
+  ;; A fasl from a Lisp where a thing had another name than it has in this one
+  ;; would define that thing twice, or one thing over another: it is refused
+  ;; before anything of it is defined. (What a fasl says of the names is a
+  ;; list, and here is one that says what is not so.)
+  (flet ((refused (source names)
+           (handler-case (progn (clrust::declare-source source "CLRUST-COMPILED-TEST" names)
+                                :declared)
+             (rust:rust-compile-error (e)
+               (let ((text (princ-to-string e)))
+                 (subseq text 0 (position #\Newline text)))))))
+    (check "a fasl that was made where a function had another name than it has here is refused"
+           (list (refused "fn plain(n: i32) -> i32 { n + 2 }"
+                          '((((:function :package "CLRUST-COMPILED-TEST") "plain" "PLAIN")
+                             . "PLAIN~2")))
+                 (rust "plain(1)"))
+           '("error: this was compiled where `plain` is PLAIN~2 in Lisp, and here it is PLAIN: compile it again in this Lisp"
+             2))
+    (check "and one that was made where a function had the name that another thing has here"
+           (list (refused "fn mended(n: i32) -> i32 { n + 3 }"
+                          '((((:function :package "CLRUST-COMPILED-TEST") "mended" "MENDED")
+                             . "PLAIN")))
+                 (handler-case (progn (rust "mended(1)") :compiled)
+                   (rust:rust-compile-error (e)
+                     (let ((text (princ-to-string e)))
+                       (subseq text 0 (position #\Newline text)))))
+                 (rust "plain(1)"))
+           '("error: this was compiled where `mended` is PLAIN in Lisp, and here that is `plain`: compile it again in this Lisp"
+             "error[E0425]: cannot find function `mended` in this scope"
+             2)))
   (format t "~:[FAIL~;ok  ~] compiled (~D checks~@[, ~D failed~])~%"
           (zerop *failures*) *checks* (and (plusp *failures*) *failures*))
   (sb-ext:exit :code (if (zerop *failures*) 0 1)))

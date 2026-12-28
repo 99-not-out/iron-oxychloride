@@ -1,0 +1,18 @@
+4 40 true deep water
+true false
+pilot on 80; PILOT on 443 or 8443
+1048576 1000000 -2 2
+1 2
+Red is red
+RED is RED
+Lit { on: true } is lit
+Lit { on: false } is unlit
+LIT { on: true } is LIT
+false false
+Up(3) Down SignalUp(4)
+3 102 5 6
+4 6
+3 30
+180 0
+9 10 7 70
+exit: 0

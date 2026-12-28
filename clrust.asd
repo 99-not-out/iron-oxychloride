@@ -1,14 +1,15 @@
 ;;;; clrust -- Rust, compiled to Common Lisp.
 ;;;; Every Rust fn becomes an ordinary CL function, compiled to native code by SBCL.
 
-(asdf:defsystem "clrust"
-  :description "A Rust front end for Common Lisp: each fn becomes a DEFUN."
+;;; What compiled Rust calls while it runs. It needs nothing of the compiler,
+;;; and tests/runtime-alone.lisp loads it by itself to see that it does not.
+(asdf:defsystem "clrust/runtime"
+  :description "What compiled Rust calls while it runs."
   :version "0.1.0"
   :license "Unlicense"
   :serial t
-  :pathname "src/"
+  :pathname "src/runtime/"
   :components ((:file "package")
-               (:file "lexer")
                (:file "runtime")
                (:file "rt-values")
                (:file "rt-format")
@@ -24,38 +25,54 @@
                (:file "rt-time")
                (:file "rt-once")
                (:file "rt-process")
-               (:file "rt-test")
-               (:file "cfg")
-               (:file "parser")
-               (:file "parse-expr")
-               (:file "macros")
-               (:file "lifetimes")
-               (:file "types")
-               (:file "modules")
-               (:file "builtins")
-               (:file "builtins-io")
-               (:file "builtins-hash")
-               (:file "builtins-collections")
-               (:file "builtins-ranges")
-               (:file "builtins-rc")
-               (:file "builtins-time")
-               (:file "builtins-threads")
-               (:file "builtins-once")
-               (:file "builtins-process")
-               (:file "typeck")
-               (:file "traits")
-               (:file "generics")
-               (:file "check-expr")
-               (:file "check-control")
-               (:file "moves")
-               (:file "borrows")
-               (:file "drops")
-               (:file "codegen")
-               (:file "gen-expr")
-               (:file "gen-items")
-               (:file "gen-traits")
-               (:file "driver")
-               (:file "macroexpand")
-               (:file "repl")
-               (:file "emacs")
-               (:file "cli")))
+               (:file "rt-test")))
+
+;;; The compiler, the prompt, the command line and the editor's entry points.
+;;; The files are in the order that they are loaded in, which is not quite
+;;; the order of the directories: what is lent for how long is read before
+;;; there are types, and the library's methods are there before the checker.
+(asdf:defsystem "clrust"
+  :description "A Rust front end for Common Lisp: each fn becomes a DEFUN."
+  :version "0.1.0"
+  :license "Unlicense"
+  :depends-on ("clrust/runtime")
+  :serial t
+  :pathname "src/"
+  :components ((:file "package")
+               (:file "syntax/lexer")
+               (:file "syntax/nodes")
+               (:file "syntax/cfg")
+               (:file "syntax/parser")
+               (:file "syntax/parse-expr")
+               (:file "syntax/macros")
+               (:file "ownership/lifetimes")
+               (:file "check/types")
+               (:file "check/names")
+               (:file "check/modules")
+               (:file "library/builtins")
+               (:file "library/builtins-io")
+               (:file "library/builtins-hash")
+               (:file "library/builtins-collections")
+               (:file "library/builtins-ranges")
+               (:file "library/builtins-rc")
+               (:file "library/builtins-time")
+               (:file "library/builtins-threads")
+               (:file "library/builtins-once")
+               (:file "library/builtins-process")
+               (:file "check/typeck")
+               (:file "check/traits")
+               (:file "check/generics")
+               (:file "check/check-expr")
+               (:file "check/check-control")
+               (:file "ownership/moves")
+               (:file "ownership/borrows")
+               (:file "ownership/drops")
+               (:file "backend/codegen")
+               (:file "backend/gen-expr")
+               (:file "backend/gen-items")
+               (:file "backend/gen-traits")
+               (:file "tools/driver")
+               (:file "tools/macroexpand")
+               (:file "tools/repl")
+               (:file "tools/emacs")
+               (:file "tools/cli")))

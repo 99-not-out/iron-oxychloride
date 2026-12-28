@@ -32,14 +32,27 @@
 #    Every tests/unit/refuse/*.rs is one that `rustc --test` will not build:
 #    `clrust test` has to refuse it with the same errors.
 # 4. tests/interop.lisp checks what rustc cannot: calls between Lisp and Rust,
-#    restarts, macros, redefinition.
+#    restarts, macros, redefinition. tests/contract.lisp finds what compiled
+#    code uses of the runtime, in the Lisp of the programs here (those of
+#    tests/unit with their tests as well), and tests/runtime-alone.lisp loads
+#    the runtime with no compiler: that has to go without a warning, and all
+#    that compiled code uses has to be there. tests/nodes.lisp goes through
+#    the syntax tree of the programs here, as each is read and again as the
+#    compiler leaves it: each node has to be of a kind that
+#    src/syntax/nodes.lisp declares, with the fields that it is declared
+#    with, and each kind that is declared has to be made by one of the
+#    programs. It also holds docs/reference/syntax-tree.md to what the
+#    declarations give.
 # 5. tests/repl.in is fed to the rust> prompt and compared with tests/repl.expected.
 #    tests/cli.in has command lines, one to a line. Each is run in a directory
-#    that holds an empty directory, `berth`, and a program in a directory whose
-#    name Lisp would take for a pattern, `[aft]`; the first line that it
-#    prints and its exit status are compared with tests/cli.expected.
+#    that holds an empty directory, `berth`, a program in a directory whose
+#    name Lisp would take for a pattern, `[aft]`, and a program whose names
+#    meet Lisp's and each other, `ebb.rs`; the first line that it prints and
+#    its exit status are compared with tests/cli.expected.
 # 6. tests/compiled.lisp, Rust inside a Lisp file, is compiled to a fasl in one
-#    Lisp and loaded into another, which runs the checks at the end of the file.
+#    Lisp and loaded into another, which runs the checks at the end of the file:
+#    among them, that what the fasl defines has the names there that it had
+#    where the fasl was made.
 # 7. examples/crew.rs is built into a standalone executable, which has to print
 #    what the program prints when it is run from its source: its threads are
 #    then the threads of a Lisp that was saved and started again.
@@ -344,6 +357,21 @@ if [ -z "$only" ]; then
     grep -v "^;" "$tmp/interop.out" | head -40; fail=$((fail + 1))
   fi
 
+  # what compiled code uses of the runtime, and the runtime by itself: the
+  # first writes the names down for the second. Then every tree against the
+  # declarations of its nodes.
+  CLRUST_CONTRACT="$tmp/contract.names"
+  export CLRUST_CONTRACT
+  for check in contract runtime-alone nodes; do
+    if limited "$tmp/$check.late" "$longer" "${SBCL:-sbcl}" --noinform --non-interactive \
+         --load "$here/tests/$check.lisp" > "$tmp/$check.out" 2>&1 < /dev/null; then
+      grep "^ok" "$tmp/$check.out"; pass=$((pass + 1))
+    else
+      [ -f "$tmp/$check.late" ] && echo "FAIL $check (not over after $longer seconds)"
+      grep -v "^;" "$tmp/$check.out" | head -40; fail=$((fail + 1))
+    fi
+  done
+
   # (how long its tests took is no part of the transcript; the file that it names
   # is named from the top of the project)
   (cd "$here" && limited "$tmp/repl.late" "$seconds" "$here/bin/clrust" repl) < "$here/tests/repl.in" 2>&1 |
@@ -363,6 +391,10 @@ if [ -z "$only" ]; then
   # is, and whose name Lisp would read as a pattern if it were given the chance)
   printf 'mod log;\nfn main() {\n    println!("{}", log::line());\n}\n' > "$tmp/cli.dir/[aft]/wake.rs"
   printf 'pub fn line() -> String {\n    String::from("astern")\n}\n' > "$tmp/cli.dir/[aft]/log.rs"
+  # (a program with a function that is named after one of Lisp's, and one that
+  # is named as the accessor of a field would be: run, tested or built, it
+  # says nothing of either, as rustc says nothing)
+  printf 'struct Tide {\n    ebb: u8,\n}\nfn tide_ebb(t: &Tide) -> u8 {\n    t.ebb + 1\n}\nfn reverse(n: u8) -> u8 {\n    255 - n\n}\nfn main() {\n    println!("{}", reverse(tide_ebb(&Tide { ebb: 1 })));\n}\n' > "$tmp/cli.dir/ebb.rs"
   while IFS= read -r line <&3; do
     echo "\$ clrust $line"
     # (the words of the line are the arguments: none has a space in it, and a

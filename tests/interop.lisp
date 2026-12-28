@@ -6,6 +6,7 @@
 
 (require :asdf)
 (require :sb-posix)                     ; to look at a file's permissions
+(require :sb-introspect)                ; and at what arguments a function takes
 (asdf:load-asd (merge-pathnames "../clrust.asd" (or *load-truename* *default-pathname-defaults*)))
 (handler-bind ((warning #'muffle-warning))
   (asdf:load-system :clrust))
@@ -46,6 +47,23 @@
   "The first line of every error that compiling SOURCE gives."
   `(headlines (handler-case (progn (rust:eval ,source :package :clrust-interop-test) :compiled)
                 (rust:rust-compile-error (e) (princ-to-string e)))))
+
+;;; ------------------------------------------------------------------
+;;; The packages (docs/adr/0018)
+
+(defun externals (package)
+  (let ((names '()))
+    (do-external-symbols (symbol package (sort names #'string<))
+      (push (symbol-name symbol) names))))
+
+(check "what a Lisp program uses is in RUST, and is still read as `clrust:name`: the same symbols, by the name that the one package had"
+       (list (length (externals :rust))
+             (equal (externals :clrust) (externals :rust))
+             (eq (read-from-string "clrust:eval") 'rust:eval)
+             (eq (read-from-string "clrust:rust-panic") 'rust:rust-panic)
+             (prin1-to-string (read-from-string "clrust:rust-panic"))
+             (package-name (find-package :clrust)))
+       '(55 t t t "RUST:RUST-PANIC" "CLRUST.COMPILER"))
 
 ;;; ------------------------------------------------------------------
 ;;; Lisp calls Rust
@@ -2350,7 +2368,7 @@ and the rest
 (check "what a Mutex holds is there for Lisp to read, and so is what an Arc points at"
        (let ((bell (ships-bell 12)))
          (list (rust:ref-cell-value (rust:rc-value bell))
-               (typep (rust:rc-value bell) 'clrust::lock-cell)))
+               (typep (rust:rc-value bell) 'clrust.runtime::lock-cell)))
        '(12 t))
 
 ;;; ------------------------------------------------------------------
@@ -4580,15 +4598,15 @@ NIL if they agree, and otherwise what went wrong."
                (it (car reader))
                (left (cdr reader)))
           (case (random 10 state)
-            ((0 1) (when (clrust::iter-back it)
-                     (wrong :back (funcall (clrust::iter-back it)) (if left (car (last left)) 'clrust::%done))
+            ((0 1) (when (clrust.runtime::iter-back it)
+                     (wrong :back (funcall (clrust.runtime::iter-back it)) (if left (car (last left)) 'clrust.runtime::%done))
                      (setf (cdr reader) (butlast left))))
-            (2 (when (clrust::iter-len it)
-                 (wrong :len (funcall (clrust::iter-len it)) (length left))))
-            ((3 4) (when (clrust::iter-peek it)
-                     (wrong :peek (funcall (clrust::iter-peek it)) (if left (first left) 'clrust::%done))))
-            ((5 6) (push (cons (clrust::clone-iter it how) (copy-list left)) readers))
-            (t (wrong :next (funcall (clrust::iter-next it)) (if left (first left) 'clrust::%done))
+            (2 (when (clrust.runtime::iter-len it)
+                 (wrong :len (funcall (clrust.runtime::iter-len it)) (length left))))
+            ((3 4) (when (clrust.runtime::iter-peek it)
+                     (wrong :peek (funcall (clrust.runtime::iter-peek it)) (if left (first left) 'clrust.runtime::%done))))
+            ((5 6) (push (cons (clrust.runtime::clone-iter it how) (copy-list left)) readers))
+            (t (wrong :next (funcall (clrust.runtime::iter-next it)) (if left (first left) 'clrust.runtime::%done))
                (setf (cdr reader) (rest left))))))
       (dolist (reader readers nil)
         (wrong :rest (coerce (clrust::iter-collect (car reader)) 'list) (cdr reader))))))
@@ -4605,26 +4623,26 @@ NIL if they agree, and otherwise what went wrong."
 
 (check "the clone of an iterator is another iterator, and an item that they cannot share is cloned"
        (let* ((source (clrust::list-iter (list "fore" "aft")))
-              (clone (clrust::clone-iter source t))
-              (mine (funcall (clrust::iter-next source)))
-              (theirs (funcall (clrust::iter-next clone))))
+              (clone (clrust.runtime::clone-iter source t))
+              (mine (funcall (clrust.runtime::iter-next source)))
+              (theirs (funcall (clrust.runtime::iter-next clone))))
          (list (eq source clone) (string= mine theirs) (eq mine theirs)))
        '(nil t nil))
 
 (check "what an iterator and its clone have both had is let go"
        (let* ((made '())
-              (source (clrust::make-iter (lambda ()
+              (source (clrust.runtime::make-iter (lambda ()
                                            (let ((item (make-array 16)))
                                              (push (sb-ext:make-weak-pointer item) made)
                                              item))))
-              (clone (clrust::clone-iter source :share)))
+              (clone (clrust.runtime::clone-iter source :share)))
          (dotimes (step 400)
-           (funcall (clrust::iter-next source))
-           (funcall (clrust::iter-next clone)))
+           (funcall (clrust.runtime::iter-next source))
+           (funcall (clrust.runtime::iter-next clone)))
          (sb-ext:gc :full t)
          ;; (both are in use until here, and so is what they share)
-         (funcall (clrust::iter-next source))
-         (funcall (clrust::iter-next clone))
+         (funcall (clrust.runtime::iter-next source))
+         (funcall (clrust.runtime::iter-next clone))
          (> (count nil made :key #'sb-ext:weak-pointer-value) 300))
        t)
 
@@ -4774,36 +4792,93 @@ fn lent() -> String { let mut count = 3; let changed = tag(&mut count); changed 
       (let ((text (princ-to-string e)))
         (subseq text 0 (position #\Newline text))))))
 
-(check "two constants of impls that would have one name are refused, and not made one"
-       (first-error "
+(defun said-of (source package)
+  "What compiling SOURCE in PACKAGE says besides what it defines: the first
+line of each note and warning, in order."
+  (let ((said (make-string-output-stream)))
+    (let ((*error-output* said))
+      (rust:eval source :package package))
+    (let ((lines '()))
+      (with-input-from-string (in (get-output-stream-string said))
+        (loop for line = (read-line in nil)
+              while line
+              do (when (or (eql (search "note: " line) 0) (eql (search "warning: " line) 0))
+                   (push line lines))))
+      (nreverse lines))))
+
+(defun call-of (package name &rest arguments)
+  (apply (find-symbol name package) arguments))
+
+;;; Two names of Rust that fold to one name of Lisp are two things still: the
+;;; first has the name, the second has it with ~2 after it, and a note says so.
+;;; See src/check/names.lisp.
+
+(check "two constants of impls that would have one name are two constants: the second has ~2 after its name, and says so"
+       (cl:list (said-of "
 mod alarm { pub struct Mode; }
 mod mode { pub trait Show { const KEY: u8; } }
 trait Show { const KEY: u8; }
 struct Alarm;
 impl Show for alarm::Mode { const KEY: u8 = 1; }
-impl mode::Show for Alarm { const KEY: u8 = 2; }" "TY-NAMES-CONSTS")
-       "error: `<Mode as Show>::KEY` and `<Alarm as Show>::KEY` both map to the Lisp name +ALARM.MODE.SHOW.KEY+; rename one of them")
+impl mode::Show for Alarm { const KEY: u8 = 2; }
+fn keys() -> (u8, u8) { (<alarm::Mode as Show>::KEY, <Alarm as mode::Show>::KEY) }" "TY-NAMES-CONSTS")
+                (call-in "TY-NAMES-CONSTS" "KEYS")
+                (symbol-value (find-symbol "+ALARM.MODE.SHOW.KEY+" "TY-NAMES-CONSTS"))
+                (symbol-value (find-symbol "+ALARM.MODE.SHOW.KEY+~2" "TY-NAMES-CONSTS")))
+       '(("note: `<Mode as Show>::KEY` and `<Alarm as Show>::KEY` would both be +ALARM.MODE.SHOW.KEY+ in Lisp; `<Mode as Show>::KEY` is, and `<Alarm as Show>::KEY` is +ALARM.MODE.SHOW.KEY+~2")
+         #(1 2) 1 2))
 
-(check "two variants of an enum that would be one keyword are refused, and not made one variant"
-       (first-error "
-#[derive(Debug, Clone, Copy, PartialEq)]
+(check "two variants of an enum that would be one keyword are two keywords, and two variants"
+       (cl:list (said-of "
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
 enum Size { Kb, KB, Mb }
-fn bits(size: Size) -> u32 { match size { Size::Kb => 1_000, Size::KB => 8_000, Size::Mb => 1_000_000 } }"
-                    "TY-NAMES-VARIANTS")
-       "error: `Size::Kb` and `Size::KB` both map to the Lisp name :KB; rename one of them")
+fn bits(size: Size) -> u32 { match size { Size::Kb => 1_000, Size::KB => 8_000, Size::Mb => 1_000_000 } }
+fn sizes() -> (Size, Size, Size) { (Size::Kb, Size::KB, Size::Mb) }
+fn said() -> String {
+    format!(\"{:?} {:?} {} {} {}\", Size::Kb, Size::KB, Size::Kb == Size::KB, Size::Kb < Size::KB, Size::KB as u8)
+}" "TY-NAMES-VARIANTS")
+                (call-in "TY-NAMES-VARIANTS" "SIZES")
+                (mapcar (lambda (size) (call-of "TY-NAMES-VARIANTS" "BITS" size)) '(:kb :kb~2 :mb))
+                (call-in "TY-NAMES-VARIANTS" "SAID"))
+       '(("note: `Size::Kb` and `Size::KB` would both be :KB in Lisp; `Size::Kb` is, and `Size::KB` is :KB~2")
+         #(:kb :kb~2 :mb) (1000 8000 1000000) "Kb KB false true 1"))
 
-(check "however their names differ, and wherever in the enum they are"
-       (cl:list (first-error "enum Wire { Http2, Quic(u8), HTTP2 }" "TY-NAMES-VARIANTS")
-                (first-error "enum Stop { HalfStep, Whole, Half_Step }" "TY-NAMES-VARIANTS")
-                (first-error "mod rack { pub enum Slot<T> { Empty, Held(T), EMPTY } }" "TY-NAMES-VARIANTS"))
-       '("error: `Wire::Http2` and `Wire::HTTP2` both map to the Lisp name :HTTP2; rename one of them"
-         "error: `Stop::HalfStep` and `Stop::Half_Step` both map to the Lisp name :HALF-STEP; rename one of them"
-         "error: `Slot::Empty` and `Slot::EMPTY` both map to the Lisp name :EMPTY; rename one of them"))
+(check "however their names differ, wherever in the enum they are, and whatever it is an enum of"
+       (cl:list (said-of "
+#[derive(Debug, PartialEq)] enum Wire { Http2, Quic(u8), HTTP2 }
+#[derive(Debug, PartialEq)] enum Stop { HalfStep, Whole, Half_Step }
+mod rack { #[derive(Debug, PartialEq)] pub enum Slot<T> { Empty, Held(T), EMPTY } }
+fn wires() -> (Wire, Wire, Wire) { (Wire::Http2, Wire::Quic(3), Wire::HTTP2) }
+fn stops() -> (Stop, Stop, Stop) { (Stop::HalfStep, Stop::Whole, Stop::Half_Step) }
+fn slots() -> (rack::Slot<u8>, rack::Slot<bool>, rack::Slot<u8>, rack::Slot<bool>) {
+    (rack::Slot::Empty, rack::Slot::Empty, rack::Slot::EMPTY, rack::Slot::EMPTY)
+}
+fn said() -> String {
+    format!(\"{:?} {:?} {:?} {:?} {:?} {}\", Wire::HTTP2, Stop::Half_Step, rack::Slot::<u8>::EMPTY,
+            rack::Slot::Held(4u8), rack::Slot::<bool>::Empty, rack::Slot::<u8>::Empty == rack::Slot::EMPTY)
+}" "TY-NAMES-FOLDED-VARIANTS")
+                (let ((wires (call-in "TY-NAMES-FOLDED-VARIANTS" "WIRES")))
+                  (cl:list (aref wires 0) (aref wires 2)))
+                (call-in "TY-NAMES-FOLDED-VARIANTS" "STOPS")
+                (call-in "TY-NAMES-FOLDED-VARIANTS" "SLOTS")
+                (call-in "TY-NAMES-FOLDED-VARIANTS" "SAID"))
+       '(("note: `Wire::Http2` and `Wire::HTTP2` would both be :HTTP2 in Lisp; `Wire::Http2` is, and `Wire::HTTP2` is :HTTP2~2"
+          "note: `Stop::HalfStep` and `Stop::Half_Step` would both be :HALF-STEP in Lisp; `Stop::HalfStep` is, and `Stop::Half_Step` is :HALF-STEP~2"
+          "note: `Slot::Empty` and `Slot::EMPTY` would both be :EMPTY in Lisp; `Slot::Empty` is, and `Slot::EMPTY` is :EMPTY~2")
+         (:http2 :http2~2)
+         #(:half-step :whole :half-step~2)
+         #(:empty :empty :empty~2 :empty~2)
+         "HTTP2 Half_Step EMPTY Held(4) Empty false"))
 
-(check "nothing of an enum that is refused so is left behind"
-       (cl:list (first-error "enum Size { Kb, Mb }  fn small() -> Size { Size::Kb }" "TY-NAMES-VARIANTS")
-                (call-in "TY-NAMES-VARIANTS" "SMALL"))
-       '(:compiled :kb))
+(check "an enum that is compiled again has the keywords that it had, and says again which is which"
+       (cl:list (said-of "
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+enum Size { Kb, KB, Mb }
+fn large() -> Size { Size::KB }" "TY-NAMES-VARIANTS")
+                (call-in "TY-NAMES-VARIANTS" "LARGE")
+                (call-of "TY-NAMES-VARIANTS" "BITS" :kb~2))
+       '(("note: `Size::Kb` and `Size::KB` would both be :KB in Lisp; `Size::Kb` is, and `Size::KB` is :KB~2")
+         :kb~2 8000))
 
 (check "two enums may each have a variant by one name, and a variant with fields is no keyword"
        (progn
@@ -4818,15 +4893,263 @@ fn sizes() -> (Size, Rate, Packet) { (Size::Mb, Rate::Mb, Packet::Ack) }" :packa
          (cl:list (call-in "TY-NAMES-ENUMS" "SAID") (call-in "TY-NAMES-ENUMS" "SIZES")))
        '("Mb Mb Ack ACK(3) false" #(:mb :mb :ack)))
 
-(check "two constants that would be one Lisp variable are refused, and not made one"
-       (cl:list (first-error "struct Tank;  impl Tank { const Mb: u8 = 1; const MB: u8 = 2; }" "TY-NAMES-FOLDED")
-                (first-error "const Kb: u32 = 1_000;  const KB: u32 = 8_000;" "TY-NAMES-FOLDED")
-                (first-error "static HalfStep: u8 = 1;  static Half_Step: u8 = 2;" "TY-NAMES-FOLDED")
-                (first-error "mod rack { pub const Slot: u8 = 1;  pub const SLOT: u8 = 2; }" "TY-NAMES-FOLDED"))
-       '("error: `Tank::Mb` and `Tank::MB` both map to the Lisp name +TANK.MB+; rename one of them"
-         "error: `Kb` and `KB` both map to the Lisp name +KB+; rename one of them"
-         "error: `HalfStep` and `Half_Step` both map to the Lisp name *HALF-STEP*; rename one of them"
-         "error: `rack::Slot` and `rack::SLOT` both map to the Lisp name +SLOT+; rename one of them"))
+(check "two constants that would be one Lisp variable are two variables"
+       (cl:list (said-of "
+struct Tank;  impl Tank { const Mb: u32 = 1 << 20; const MB: u32 = 1_000_000; }
+const Kb: u32 = 1_024;  const KB: u32 = 1_000;
+static HalfStep: u8 = 1;  static Half_Step: u8 = 2;
+mod rack { pub const Slot: u8 = 5;  pub const SLOT: u8 = 6; }
+fn all() -> (u32, u32, u32, u32, u8, u8, u8, u8) {
+    (Tank::Mb, Tank::MB, Kb, KB, HalfStep, Half_Step, rack::Slot, rack::SLOT)
+}" "TY-NAMES-FOLDED")
+                (call-in "TY-NAMES-FOLDED" "ALL")
+                (mapcar (lambda (name) (symbol-value (find-symbol name "TY-NAMES-FOLDED")))
+                        '("+TANK.MB+" "+TANK.MB+~2" "+KB+" "+KB+~2" "*HALF-STEP*" "*HALF-STEP*~2"))
+                (mapcar (lambda (name) (symbol-value (find-symbol name "TY-NAMES-FOLDED.RACK")))
+                        '("+SLOT+" "+SLOT+~2")))
+       '(("note: `Tank::Mb` and `Tank::MB` would both be +TANK.MB+ in Lisp; `Tank::Mb` is, and `Tank::MB` is +TANK.MB+~2"
+          "note: `Kb` and `KB` would both be +KB+ in Lisp; `Kb` is, and `KB` is +KB+~2"
+          "note: `HalfStep` and `Half_Step` would both be *HALF-STEP* in Lisp; `HalfStep` is, and `Half_Step` is *HALF-STEP*~2"
+          "note: `rack::Slot` and `rack::SLOT` would both be +SLOT+ in Lisp; `rack::Slot` is, and `rack::SLOT` is +SLOT+~2")
+         #(1048576 1000000 1024 1000 1 2 5 6)
+         (1048576 1000000 1024 1000 1 2)
+         (5 6)))
+
+(check "a function and a field's accessor that would have one name: the function has it, whichever is written first"
+       (cl:list (said-of "
+#[derive(Clone, Copy)]
+struct Berth { x: i32, deep: bool }
+fn berth_x(b: &Berth) -> i32 { b.x * 10 }
+fn sounded(x: i32) -> Berth { Berth { x, deep: x > 3 } }
+fn both(b: Berth) -> (i32, i32, bool) { (b.x, berth_x(&b), b.deep) }" "TY-NAMES-FIELD")
+                (let ((berth (call-of "TY-NAMES-FIELD" "SOUNDED" 4)))
+                  (cl:list (call-of "TY-NAMES-FIELD" "BERTH-X" berth)
+                           (call-of "TY-NAMES-FIELD" "BERTH-X~2" berth)
+                           (call-of "TY-NAMES-FIELD" "BERTH-DEEP" berth)
+                           (call-of "TY-NAMES-FIELD" "BOTH" berth)
+                           (call-of "TY-NAMES-FIELD" "BERTH-X"
+                                    (call-of "TY-NAMES-FIELD" "MAKE-BERTH" :x 7 :deep nil)))))
+       '(("note: `berth_x` and `Berth.x` would both be BERTH-X in Lisp; `berth_x` is, and `Berth.x` is BERTH-X~2")
+         (40 4 t #(4 40 t) 70)))
+
+(check "what is compiled keeps its name: a function that comes later for the name of an accessor moves aside"
+       (progn
+         (rust:eval "
+#[derive(Clone, Copy)] struct Quay { length: u32 }
+fn long(q: Quay) -> bool { q.length > 100 }" :package "TY-NAMES-LATER")
+         (let ((quay (call-of "TY-NAMES-LATER" "MAKE-QUAY" :length 120)))
+           (cl:list (said-of "fn quay_length(q: Quay) -> u32 { q.length + 1 }
+                              fn longer(q: Quay) -> u32 { quay_length(q) }" "TY-NAMES-LATER")
+                    (call-of "TY-NAMES-LATER" "LONG" quay)
+                    (call-of "TY-NAMES-LATER" "QUAY-LENGTH" quay)
+                    (call-of "TY-NAMES-LATER" "QUAY-LENGTH~2" quay)
+                    (call-of "TY-NAMES-LATER" "LONGER" quay)
+                    ;; and the struct, compiled again, has the accessor that it had
+                    (said-of "#[derive(Clone, Copy)] struct Quay { length: u32 }" "TY-NAMES-LATER")
+                    (call-of "TY-NAMES-LATER" "QUAY-LENGTH" quay)
+                    (call-of "TY-NAMES-LATER" "LONGER" quay))))
+       '(("note: `Quay.length` and `quay_length` would both be QUAY-LENGTH in Lisp; `Quay.length` is, and `quay_length` is QUAY-LENGTH~2")
+         t 120 121 121 () 120 121))
+
+(check "two fields of one struct that would have one keyword have one each in the constructor that Lisp calls, and so have two of one variant"
+       (cl:list (said-of "
+struct Sounding { fathoms: u32, Fathoms: u32 }
+enum Fix { Taken { bearing: u16, Bearing: u16 }, Lost }
+fn spread(s: &Sounding) -> u32 { s.Fathoms - s.fathoms }
+fn swing(f: &Fix) -> u16 {
+    match f { Fix::Taken { bearing, Bearing } => Bearing - bearing, Fix::Lost => 0 }
+}" "TY-NAMES-KEYS")
+                (cl:list (call-of "TY-NAMES-KEYS" "SPREAD"
+                                  (call-of "TY-NAMES-KEYS" "MAKE-SOUNDING" :fathoms 3 :fathoms~2 30))
+                         (call-of "TY-NAMES-KEYS" "SWING"
+                                  (call-of "TY-NAMES-KEYS" "MAKE-FIX-TAKEN" :bearing 90 :bearing~2 270))
+                         (sb-introspect:function-lambda-list
+                          (find-symbol "MAKE-SOUNDING" "TY-NAMES-KEYS")))
+                ;; (a struct of the same name in a module is another struct: its field has the plain keyword)
+                (progn (rust:eval "mod deep {
+    pub struct Sounding { pub Fathoms: u32 }
+    pub fn doubled(s: &Sounding) -> u32 { s.Fathoms * 2 }
+}" :package "TY-NAMES-KEYS")
+                       (call-of "TY-NAMES-KEYS.DEEP" "DOUBLED"
+                                (call-of "TY-NAMES-KEYS.DEEP" "MAKE-SOUNDING" :fathoms 9)))
+                ;; (compiled again with its fields the other way round, each keeps its keyword)
+                (said-of "struct Sounding { Fathoms: u32, fathoms: u32 }
+                          fn spread(s: &Sounding) -> u32 { s.Fathoms - s.fathoms }" "TY-NAMES-KEYS")
+                (call-of "TY-NAMES-KEYS" "SPREAD"
+                         (call-of "TY-NAMES-KEYS" "MAKE-SOUNDING" :fathoms 4 :fathoms~2 44)))
+       (cl:list '("note: `Sounding.fathoms` and `Sounding.Fathoms` would both be SOUNDING-FATHOMS in Lisp; `Sounding.fathoms` is, and `Sounding.Fathoms` is SOUNDING-FATHOMS~2"
+                  "note: `Fix::Taken.bearing` and `Fix::Taken.Bearing` would both be FIX-TAKEN-BEARING in Lisp; `Fix::Taken.bearing` is, and `Fix::Taken.Bearing` is FIX-TAKEN-BEARING~2"
+                  "note: `Sounding.fathoms` and `Sounding.Fathoms` would both be :FATHOMS in Lisp; `Sounding.fathoms` is, and `Sounding.Fathoms` is :FATHOMS~2"
+                  "note: `Fix::Taken.bearing` and `Fix::Taken.Bearing` would both be :BEARING in Lisp; `Fix::Taken.bearing` is, and `Fix::Taken.Bearing` is :BEARING~2")
+                (cl:list 27 180 (cl:list '&key (find-symbol "FATHOMS" "TY-NAMES-KEYS")
+                                         (find-symbol "FATHOMS~2" "TY-NAMES-KEYS")))
+                18
+                '("note: `Sounding.fathoms` and `Sounding.Fathoms` would both be SOUNDING-FATHOMS in Lisp; `Sounding.fathoms` is, and `Sounding.Fathoms` is SOUNDING-FATHOMS~2"
+                  "warning: `Sounding` was redefined with a different shape; values made from the old definition are now obsolete, and its methods must be compiled again"
+                  "note: `Sounding.fathoms` and `Sounding.Fathoms` would both be :FATHOMS in Lisp; `Sounding.fathoms` is, and `Sounding.Fathoms` is :FATHOMS~2")
+                40))
+
+(check "a struct with a type parameter has no accessor of its own, only what is made from it has: a function may have the name, and nothing is said of it"
+       (cl:list (said-of "
+struct Hatch<T> { cover: T }
+fn hatch_cover(h: &Hatch<u8>) -> u8 { h.cover + 1 }
+enum Slot<T> { Full { held: T }, Empty }
+fn slot_full_held(s: &Slot<u8>) -> u8 {
+    match s { Slot::Full { held } => *held, Slot::Empty => 0 }
+}
+fn stow(held: u8) -> Slot<u8> { Slot::Full { held } }" "TY-NAMES-TEMPLATE")
+                (let ((hatch (call-of "TY-NAMES-TEMPLATE" "MAKE-HATCH<U8>" :cover 4)))
+                  (cl:list (call-of "TY-NAMES-TEMPLATE" "HATCH-COVER" hatch)
+                           (call-of "TY-NAMES-TEMPLATE" "HATCH<U8>-COVER" hatch)
+                           (call-of "TY-NAMES-TEMPLATE" "SLOT-FULL-HELD"
+                                    (call-of "TY-NAMES-TEMPLATE" "STOW" 6))))
+                ;; and when the function comes later, it has the plain name as well
+                (progn (rust:eval "struct Davit<T> { load: T }" :package "TY-NAMES-TEMPLATE")
+                       (said-of "fn davit_load(d: &Davit<u16>) -> u16 { d.load * 2 }" "TY-NAMES-TEMPLATE"))
+                (call-of "TY-NAMES-TEMPLATE" "DAVIT-LOAD"
+                         (call-of "TY-NAMES-TEMPLATE" "MAKE-DAVIT<U16>" :load 21))
+                (find-symbol "DAVIT-LOAD~2" "TY-NAMES-TEMPLATE"))
+       '(() (5 4 6) () 42 nil))
+
+(check "a form that is compiled takes with it what each of its things is called, where that is the plain name as well"
+       (let* ((*package* (make-package "TY-NAMES-KEPT" :use '(:cl)))
+              (expansion (handler-bind ((warning #'muffle-warning))
+                           (macroexpand-1 '(rust:rust "
+struct Spar { length: u8 }
+fn spar_length(s: &Spar) -> u8 { s.length + 1 }"))))
+              ;; (progn (eval-when (:load-toplevel) (declare-source source package 'names)) ...)
+              (said (third (second expansion)))
+              (names (second (fourth said))))
+         (cl:list (first said) (third said)
+                  (cdr (assoc '((:function :package "TY-NAMES-KEPT") "spar_length" "SPAR-LENGTH")
+                              names :test #'equal))
+                  (cdr (assoc '((:function :package "TY-NAMES-KEPT") "Spar.length" "SPAR-LENGTH")
+                              names :test #'equal))
+                  (cdr (assoc '((:type :package "TY-NAMES-KEPT") "Spar" "SPAR") names :test #'equal))))
+       '(clrust::declare-source "TY-NAMES-KEPT" "SPAR-LENGTH" "SPAR-LENGTH~2" "SPAR"))
+
+(check "the constructor and the predicate that are made for people give their names up to a function of the program's"
+       (cl:list (said-of "
+struct Gantry { reach: u32 }
+fn make_gantry(reach: u32) -> Gantry { Gantry { reach: reach * 2 } }
+fn gantry_p(g: &Gantry) -> bool { g.reach > 10 }
+fn reach(g: &Gantry) -> u32 { g.reach }" "TY-NAMES-MADE")
+                (let ((made (call-of "TY-NAMES-MADE" "MAKE-GANTRY" 3))
+                      (built (call-of "TY-NAMES-MADE" "MAKE-GANTRY~2" :reach 30)))
+                  (cl:list (call-of "TY-NAMES-MADE" "REACH" made)
+                           (call-of "TY-NAMES-MADE" "REACH" built)
+                           (call-of "TY-NAMES-MADE" "GANTRY-P" made)
+                           (call-of "TY-NAMES-MADE" "GANTRY-P~2" made)
+                           (call-of "TY-NAMES-MADE" "GANTRY-P~2" 6))))
+       '(("note: `gantry_p` and the predicate of `Gantry` would both be GANTRY-P in Lisp; `gantry_p` is, and the predicate of `Gantry` is GANTRY-P~2"
+          "note: `make_gantry` and the constructor of `Gantry` would both be MAKE-GANTRY in Lisp; `make_gantry` is, and the constructor of `Gantry` is MAKE-GANTRY~2")
+         (6 30 nil t nil)))
+
+(check "and to one that comes later: then the struct says so when it is next compiled"
+       (progn
+         (rust:eval "struct Derrick { load: u32 }" :package "TY-NAMES-MADE-LATER")
+         (let ((first (call-of "TY-NAMES-MADE-LATER" "MAKE-DERRICK" :load 5)))
+           (cl:list (said-of "fn make_derrick() -> Derrick { Derrick { load: 9 } }
+                              fn load(d: &Derrick) -> u32 { d.load }" "TY-NAMES-MADE-LATER")
+                    (call-of "TY-NAMES-MADE-LATER" "LOAD" first)
+                    (call-of "TY-NAMES-MADE-LATER" "LOAD" (call-of "TY-NAMES-MADE-LATER" "MAKE-DERRICK"))
+                    (said-of "struct Derrick { load: u32 }" "TY-NAMES-MADE-LATER")
+                    (call-of "TY-NAMES-MADE-LATER" "LOAD"
+                             (call-of "TY-NAMES-MADE-LATER" "MAKE-DERRICK~2" :load 12)))))
+       '(("warning: `fn load` takes over the name LOAD in the package TY-NAMES-MADE-LATER; to call Lisp's own LOAD there, write cl:load")
+         5 9
+         ("note: `make_derrick` and the constructor of `Derrick` would both be MAKE-DERRICK in Lisp; `make_derrick` is, and the constructor of `Derrick` is MAKE-DERRICK~2")
+         12))
+
+(check "two types that would have one name are two types, and what is made for the second is named after it"
+       (cl:list (said-of "
+struct HttpPilot { port: u16 }
+struct HTTPPilot { port: u16, spare: u16 }
+impl HttpPilot { fn hail(&self) -> String { format!(\"pilot on {}\", self.port) } }
+impl HTTPPilot { fn hail(&self) -> String { format!(\"PILOT on {} or {}\", self.port, self.spare) } }
+trait Sound { fn sound(&self) -> u16; }
+impl Sound for HttpPilot { fn sound(&self) -> u16 { self.port } }
+impl Sound for HTTPPilot { fn sound(&self) -> u16 { self.spare } }" "TY-NAMES-TYPES")
+                (let ((one (call-of "TY-NAMES-TYPES" "MAKE-HTTP-PILOT" :port 80))
+                      (two (call-of "TY-NAMES-TYPES" "MAKE-HTTP-PILOT~2" :port 443 :spare 8443)))
+                  (cl:list (type-of one) (type-of two)
+                           (call-of "TY-NAMES-TYPES" "HTTP-PILOT.HAIL" one)
+                           (call-of "TY-NAMES-TYPES" "HTTP-PILOT~2.HAIL" two)
+                           (call-of "TY-NAMES-TYPES" "HTTP-PILOT-PORT" one)
+                           (call-of "TY-NAMES-TYPES" "HTTP-PILOT~2-PORT" two)
+                           (call-of "TY-NAMES-TYPES" "SOUND.SOUND" one)
+                           (call-of "TY-NAMES-TYPES" "SOUND.SOUND" two)
+                           (call-of "TY-NAMES-TYPES" "HTTP-PILOT-P" two)
+                           (call-of "TY-NAMES-TYPES" "HTTP-PILOT~2-P" two))))
+       (cl:list '("note: `HttpPilot` and `HTTPPilot` would both be HTTP-PILOT in Lisp; `HttpPilot` is, and `HTTPPilot` is HTTP-PILOT~2")
+                (cl:list (find-symbol "HTTP-PILOT" "TY-NAMES-TYPES") (find-symbol "HTTP-PILOT~2" "TY-NAMES-TYPES")
+                         "pilot on 80" "PILOT on 443 or 8443" 80 443 80 8443 nil t)))
+
+(check "two functions, two methods and two functions of a trait that would have one name are two each"
+       (cl:list (said-of "
+fn tide_table() -> u8 { 1 }
+fn tideTable() -> u8 { 2 }
+struct Winch { turns: u8 }
+impl Winch {
+    fn haul_in(&self) -> u8 { self.turns + 1 }
+    fn haulIn(&self) -> u8 { self.turns + 100 }
+}
+trait Rig { fn set_sail(&self) -> u8;  fn setSail(&self) -> u8; }
+impl Rig for Winch {
+    fn set_sail(&self) -> u8 { self.turns * 2 }
+    fn setSail(&self) -> u8 { self.turns * 3 }
+}
+fn all() -> (u8, u8, u8, u8, u8, u8) {
+    let w = Winch { turns: 2 };
+    (tide_table(), tideTable(), w.haul_in(), w.haulIn(), w.set_sail(), w.setSail())
+}" "TY-NAMES-FNS")
+                (call-in "TY-NAMES-FNS" "ALL")
+                (let ((winch (call-of "TY-NAMES-FNS" "MAKE-WINCH" :turns 5)))
+                  (mapcar (lambda (name) (call-of "TY-NAMES-FNS" name winch))
+                          '("WINCH.HAUL-IN" "WINCH.HAUL-IN~2" "RIG.SET-SAIL" "RIG.SET-SAIL~2")))
+                (cl:list (call-in "TY-NAMES-FNS" "TIDE-TABLE") (call-in "TY-NAMES-FNS" "TIDE-TABLE~2")))
+       '(("note: `tide_table` and `tideTable` would both be TIDE-TABLE in Lisp; `tide_table` is, and `tideTable` is TIDE-TABLE~2"
+          "note: `Rig::set_sail` and `Rig::setSail` would both be RIG.SET-SAIL in Lisp; `Rig::set_sail` is, and `Rig::setSail` is RIG.SET-SAIL~2"
+          "note: `Winch::haul_in` and `Winch::haulIn` would both be WINCH.HAUL-IN in Lisp; `Winch::haul_in` is, and `Winch::haulIn` is WINCH.HAUL-IN~2")
+         #(1 2 3 102 4 6)
+         (6 105 10 15)
+         (1 2)))
+
+(check "a program that is compiled again has the names that it had"
+       (let ((source "
+struct Mast { height: u32 }
+fn mast_height(m: &Mast) -> u32 { m.height + 1 }
+enum Flag { Up, UP }
+fn flags() -> (Flag, Flag) { (Flag::Up, Flag::UP) }
+fn both() -> (u32, u32) { let m = Mast { height: 30 }; (m.height, mast_height(&m)) }"))
+         (let* ((first (said-of source "TY-NAMES-AGAIN"))
+                (names (functions-named "MAST" "TY-NAMES-AGAIN"))
+                (again (said-of source "TY-NAMES-AGAIN")))
+           (cl:list (equal first again) (cl:length first)
+                    names (equal names (functions-named "MAST" "TY-NAMES-AGAIN"))
+                    (call-in "TY-NAMES-AGAIN" "BOTH") (call-in "TY-NAMES-AGAIN" "FLAGS"))))
+       '(t 2 ("MAST-HEIGHT" "MAST-HEIGHT~2" "MAST-P") t #(30 31) #(:up :up~2)))
+
+(check "a program that is refused takes no name: what comes after it has the names that it would have had"
+       (cl:list (first-error "struct Spar { girth: u32 }
+                              fn spar_girth(s: &Spar) -> u32 { s.girth + true }" "TY-NAMES-UNDONE")
+                (said-of "struct Spar { girth: u32 }
+                          fn girth(s: &Spar) -> u32 { s.girth }" "TY-NAMES-UNDONE")
+                (call-of "TY-NAMES-UNDONE" "SPAR-GIRTH" (call-of "TY-NAMES-UNDONE" "MAKE-SPAR" :girth 8))
+                ;; (the name that the accessor had while the function was there is nothing's)
+                (let ((aside (find-symbol "SPAR-GIRTH~2" "TY-NAMES-UNDONE")))
+                  (and aside (fboundp aside))))
+       '("error: mismatched types: cannot apply `+` to `u32` and `bool`" () 8 nil))
+
+(check "nothing is said about a Lisp name where nobody is there to call it by that name"
+       (let ((clrust::*lisp-callers* nil))
+         (cl:list (said-of "struct Buoy { lit: bool }
+                            fn buoy_lit(b: &Buoy) -> bool { !b.lit }
+                            fn reverse(n: u8) -> u8 { 255 - n }" "TY-NAMES-UNSAID")
+                  (call-of "TY-NAMES-UNSAID" "BUOY-LIT" (call-of "TY-NAMES-UNSAID" "MAKE-BUOY" :lit t))
+                  (call-of "TY-NAMES-UNSAID" "BUOY-LIT~2" (call-of "TY-NAMES-UNSAID" "MAKE-BUOY" :lit t))
+                  (call-of "TY-NAMES-UNSAID" "REVERSE" 5)))
+       '(() nil t 250))
 
 (check "constants of one name in two types, two modules or two functions are each their own, and one can be made again"
        (progn
@@ -5014,7 +5337,7 @@ fn own_pegs() -> usize {
        '(534 34 t nil t))
 
 ;;; What a method of the library does with what it is lent is written down
-;;; twice: in the tables of src/builtins*.lisp, where each method says how it
+;;; twice: in the tables of src/library/builtins*.lisp, where each method says how it
 ;;; takes `self` and what it hands back, and in lists of names that the
 ;;; checkers of moves and of borrows go by. A name that is in the tables and
 ;;; missing from a list is not noticed until a program is wrongly refused, or
@@ -5023,11 +5346,14 @@ fn own_pegs() -> usize {
 ;;; and the lists about every method in the tables.
 
 (defun library-names ()
-  "Every text in src/builtins*.lisp that may be the name of a method: the
+  "Every text in src/library/builtins*.lisp that may be the name of a method: the
 tables are `string-case` forms, and that is how they name their methods."
   (let ((names '())
-        (sources (merge-pathnames "../src/builtins*.lisp"
+        (sources (merge-pathnames "../src/library/builtins*.lisp"
                                   (or *load-truename* *default-pathname-defaults*))))
+    ;; (files that have moved would make every check below pass on nothing)
+    (unless (directory sources)
+      (error "there is no file of the library's methods at ~A" sources))
     (dolist (file (directory sources) names)
       (let ((text (uiop:read-file-string file))
             (word nil))
@@ -5285,10 +5611,129 @@ fn own_tally() -> usize {
   (handler-bind ((warning #'muffle-warning))
     (rust:eval source :package package)))
 
-;;; When it is the compiler that goes wrong: a macro written in Lisp hands it
-;;; something that is no syntax tree, and another never comes back.
+;;; A macro that is written in Lisp hands back what is no syntax tree. That
+;;; is the macro's mistake: it is told which node is wrong, and how, where the
+;;; macro was called (docs/adr/0020).
 
-(rust:define-rust-macro unrigged (x) (declare (ignore x)) 42)
+(rust:define-rust-macro half_rigged (x) `(:binary :mul ,x))
+(rust:define-rust-macro no_rig (x) (declare (ignore x)) 42)
+(rust:define-rust-macro let_rig (x) `(:let (:p-bind "slack" nil nil nil) nil ,x nil))
+(rust:define-rust-macro odd_rig (x) `(:method-call ,x "pow" nil (:lit-int 2 nil)))
+(rust:define-rust-macro full_rig (x) `(:method-call ,x "pow" nil ((:lit-int 2 nil))))
+
+(defun refusal-said (source)
+  "What compiling SOURCE says is wrong with it: the kind of condition, its
+first line, and where it is said to be."
+  (handler-case (progn (system-eval source) :compiled)
+    (rust:rust-compile-error (e)
+      (list (type-of e)
+            (first (said-lines (princ-to-string e)))
+            (list (clrust::compile-error-line e) (clrust::compile-error-col e))))))
+
+(check "a macro that returns a node with a field too few is told which node, and what it is to have"
+       (refusal-said "fn stay() -> i32 { half_rigged!(3) }")
+       '(rust:rust-compile-error
+         "error: macro `half_rigged!` returned what is no syntax tree: (:BINARY :MUL (:LIT-INT 3 NIL)) has 2 fields, where a :BINARY has 3: OP, LHS and RHS"
+         (1 20)))
+
+(check "one that returns no tree at all is told what it returned"
+       (refusal-said (format nil "fn belay() -> i32 { 1 }~%fn stay() -> i32 { 1 + no_rig!(1) }"))
+       '(rust:rust-compile-error
+         "error: macro `no_rig!` returned what is no syntax tree: 42 stands where an expression is to be"
+         (2 24)))
+
+(check "a statement is no expression, which is what a macro stands for"
+       (refusal-said "fn stay() -> i32 { let_rig!(3); 1 }")
+       '(rust:rust-compile-error
+         "error: macro `let_rig!` returned what is no syntax tree: (:LET (:P-BIND \"slack\" NIL NIL NIL) NIL (:LIT-INT 3 NIL) NIL) stands where an expression is to be"
+         (1 20)))
+
+(check "what is wrong inside the tree is said of the node that has it"
+       (refusal-said "fn stay() -> i32 { odd_rig!(3i32) }")
+       '(rust:rust-compile-error
+         "error: macro `odd_rig!` returned what is no syntax tree: :LIT-INT stands where an expression is to be, in the ARGS of (:METHOD-CALL (:LIT-INT 3 :I32) \"pow\" NIL (:LIT-INT 2 NIL))"
+         (1 20)))
+
+(check "and the same tree with that put right is compiled"
+       (system-eval "fn stay() -> i32 { full_rig!(3i32) } stay()")
+       9)
+
+(check "nothing of a program whose macro went wrong is kept, and the next is compiled"
+       (list (refusal-said "fn spar() -> i32 { 2 } fn stay() -> i32 { no_rig!(1) }")
+             (fboundp (find-symbol "SPAR" :clrust-system-test))
+             (system-eval "fn spar() -> i32 { 2 } spar()"))
+       '((rust:rust-compile-error
+          "error: macro `no_rig!` returned what is no syntax tree: 42 stands where an expression is to be"
+          (1 43))
+         nil 2))
+
+;;; What a macro is handed is the tree as the compiler has it by then, and
+;;; an item in it has been placed in its module: the compiler has written in
+;;; it where it is, and what its name is there. A macro hands such an item
+;;; back as it is, and that is a tree like any other.
+
+(rust:define-rust-macro same_rig (x) x)
+
+(check "a macro may hand back what it was handed, with an item of any kind in it"
+       (list (system-eval "fn hold_const() -> u8 { same_rig!({ const DRAFT: u8 = 3; DRAFT }) } hold_const()")
+             (system-eval "fn hold_fn() -> u8 { same_rig!({ fn truck() -> u8 { 7 } truck() }) } hold_fn()")
+             (system-eval "fn hold_struct() -> u8 { same_rig!({ struct Shed { pub(crate) bales: u8 } Shed { bales: 4 }.bales }) }
+hold_struct()")
+             (system-eval "fn hold_enum() -> u8 {
+    same_rig!({ enum Tide { Ebb, Flood } match Tide::Flood { Tide::Ebb => 1, Tide::Flood => 2 } })
+}
+hold_enum()")
+             (system-eval "fn hold_impl() -> u8 {
+    same_rig!({ struct Buoy { n: u8 } impl Buoy { fn twice(&self) -> u8 { self.n * 2 } } Buoy { n: 5 }.twice() })
+}
+hold_impl()")
+             (system-eval "fn hold_trait() -> u8 {
+    same_rig!({
+        trait Sounding { fn fathoms(&self) -> u8; }
+        struct Lead;
+        impl Sounding for Lead { fn fathoms(&self) -> u8 { 6 } }
+        Lead.fathoms()
+    })
+}
+hold_trait()")
+             (system-eval "fn hold_alias() -> u8 { same_rig!({ type Knots = u8; let speed: Knots = 9; speed }) } hold_alias()")
+             (system-eval "fn hold_static() -> u8 { same_rig!({ static BERTHS: u8 = 11; BERTHS }) } hold_static()")
+             (system-eval "fn hold_use() -> u32 { same_rig!({ use std::cmp::max; max(12, 8) }) } hold_use()"))
+       '(3 7 4 2 10 6 9 11 12))
+
+(check "so it may in a generic function, in a method, and where a `thread_local!` is declared"
+       (list (system-eval "fn hold_generic<T: Copy>(x: T) -> T { same_rig!({ fn pass<U: Copy>(y: U) -> U { y } pass(x) }) }
+hold_generic(14u8)")
+             (system-eval "struct Pontoon;
+impl Pontoon { fn span(&self) -> u8 { same_rig!({ const SPAN: u8 = 15; SPAN }) } }
+Pontoon.span()")
+             (system-eval "fn hold_local() -> u8 {
+    same_rig!({
+        thread_local! { static WATCH: std::cell::Cell<u8> = std::cell::Cell::new(16); }
+        WATCH.with(|w| w.get())
+    })
+}
+hold_local()"))
+       '(14 15 16))
+
+(check "and in a program of several files, where each item has the text that it was read from as well"
+       (progn
+         (clrust-interop-test::write-text "sheave.rs"
+                                          "pub fn deepest() -> u32 {"
+                                          "    same_rig!({ use std::cmp::max; fn lowest() -> u32 { 4 } max(9, lowest()) })"
+                                          "}")
+         (rust:load (clrust-interop-test::write-text "tackle.rs" "mod sheave;"
+                                                     "pub fn stowed() -> u32 { sheave::deepest() }")
+                    :package "TACKLE")
+         (funcall (find-symbol "STOWED" "TACKLE")))
+       9)
+
+;;; When it is the compiler that goes wrong: something in it signals a Lisp
+;;; error, or it never comes back. (A macro is how these checks get at the
+;;; compiler: UNRIGGED returns the tree that it was given, and leaves the
+;;; checker something to do later that cannot be done.)
+
+(rust:define-rust-macro unrigged (x) (clrust::defer (error "the rigging gave way")) x)
 (rust:define-rust-macro bottomless (x) (labels ((down (n) (1+ (down (1+ n))))) (down 0)) x)
 
 (defun internal-error-said (source)
@@ -5910,6 +6355,13 @@ syn_unwritten! { struct SynCrate; impl SynCrate { fn open(self: Box<Self>) {} } 
                 (compile-error "struct SynRack<SynTag> { front: SynTag, rest: Vec<SynTag> }")
                 (compile-error "struct SynBin<T> { front: T, tag: SynTag }"))
        '(:compiled :compiled "error[E0106]: missing lifetime specifier"))
+
+;;; --- what the runtime says of a type, which only the compiler can write as Rust does
+
+(check "a trait object of a type that has no such method is named as Rust writes the type"
+       (handler-case (clrust::dyn-impl 'no-such-method (clrust::make-dyn-box '(:vec (:option :i32)) #() t))
+         (error (e) (princ-to-string e)))
+       (format nil "~S has no implementation for the Rust type `Vec<Option<i32>>`" 'no-such-method))
 
 (format t "~:[FAIL~;ok  ~] interop (~D checks~@[, ~D failed~])~%"
         (zerop *failures*) *checks* (and (plusp *failures*) *failures*))

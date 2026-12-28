@@ -33,18 +33,18 @@ something to read from or write to, any Lisp stream will do:
   (number-lines in *standard-output*))
 ;;   1  brig
 ;;   2  yawl
-;; => #S(CLRUST:OK :VALUE 2)
+;; => #S(RUST:OK :VALUE 2)
 
 (let ((log (rust:ok-value (open-log #p"ship.log"))))   ; a pathname is a &Path
   (format log "written by Lisp~%")                     ; to the File that Rust opened
   (close log))
 
 (with-open-file (in "ship.log")                        ; Rust reads what Lisp opened
-  (number-lines in (make-broadcast-stream)))           ; => #S(CLRUST:OK :VALUE 2)
+  (number-lines in (make-broadcast-stream)))           ; => #S(RUST:OK :VALUE 2)
 
 (open-log "/no/such/dir/ship.log")                     ; a failure is returned, not signalled
-;; => #S(CLRUST:ERR :VALUE #<io::Error Os { code: 2, kind: NotFound,
-;;                                       message: "No such file or directory" }>)
+;; => #S(RUST:ERR :VALUE #<io::Error Os { code: 2, kind: NotFound,
+;;                                     message: "No such file or directory" }>)
 (princ (rust:err-value *))
 ;; No such file or directory (os error 2)
 ```

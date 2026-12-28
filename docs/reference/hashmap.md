@@ -26,7 +26,7 @@ fn ports(calls: &[(&str, &str)]) -> HashSet<String> {
   (stow hold "coal" 40)                     ; => 40
   (stow hold "coal" 15)                     ; => 55
   (setf (gethash "salt" hold) 7)            ; Lisp puts one in
-  (heaviest hold))                          ; => #S(CLRUST:SOME :VALUE "coal")
+  (heaviest hold))                          ; => #S(RUST:SOME :VALUE "coal")
 
 (let ((seen (ports (vector (vector "brig" "Leith") (vector "yawl" "Hull")
                            (vector "ketch" "Leith")))))

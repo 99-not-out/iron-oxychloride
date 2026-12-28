@@ -15,6 +15,7 @@ what explains how it behaves.
 | [`#[cfg]` is answered by Lisp](cfg.md) | `#[cfg]`, `cfg!`, and the list they are asked of |
 | [A `match` is a `cond`](patterns.md) | patterns: what one can be, what is checked of them, what a `match` compiles to |
 | [A macro writes Rust as the program is read](macros.md) | `macro_rules!`: what is matched, what is written, what is refused |
+| [The syntax tree](syntax-tree.md) | every kind of node that `rust:parse` returns and a macro written in Lisp is handed, with its fields |
 | [A test is a function, run when it is asked for](tests.md) | `#[test]`, `#[should_panic]`, `#[ignore]`, and the report |
 
 ## Ownership

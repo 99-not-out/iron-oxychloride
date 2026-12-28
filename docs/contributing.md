@@ -76,7 +76,7 @@ Lisp: defun, defstruct, defgeneric, defmethod
 machine code in a running Lisp, which calls the runtime (runtime, rt-*)
 ```
 
-All of it is driven from `src/driver.lisp`: `process` is what the prompt,
+All of it is driven from `src/tools/driver.lisp`: `process` is what the prompt,
 `rust:eval` and `rust:load` come down to, and `compile-parsed` is the list
 above as code. A few things are worth knowing before reading any one part:
 
@@ -90,12 +90,23 @@ above as code. A few things are worth knowing before reading any one part:
 - **The tree is plain lists.** `(rust:parse "feet / 6")`, or `:ast` at the
   prompt, shows the tree for any source. Types and other findings are kept
   beside the nodes, not in them.
+- **Every kind of node is declared**, once, in `src/syntax/nodes.lisp`: its
+  fields in their order, and what each holds.
+  [The syntax tree](reference/syntax-tree.md) is made from those
+  declarations. `defcheck` and `defgen`, which the checker and the back end
+  are written with, take a node apart with the fields of its declaration, or
+  the compiler is not built; `with-fields` takes one apart by the names of
+  its fields. A new kind of node, or a new field, starts there. So does
+  anything new that the compiler writes in an item after it is read:
+  `defplaced` declares what `place-item` adds, and an item that holds more
+  fails the suite.
 - **Types are inferred by unification.** A type that is not known yet is a
   variable, `fresh` makes one, `unify` says that two are the same and
   `prune` follows what is known so far.
 - **A library method is two things**: its signature, for the checker, and
   what to emit for it, for the code generator. Both are in one entry of a
-  table in `builtins*.lisp`, and most entries name a function of the runtime.
+  table in `src/library/builtins*.lisp`, and most entries name a function of
+  the runtime.
 - **Generic code is compiled per use.** `check-pending` and the code
   generator make a function, a struct or an impl for each set of types that
   something asks for, and the name says which: `TALLY<I32>`.
@@ -126,21 +137,34 @@ above as code. A few things are worth knowing before reading any one part:
 bin/clrust, bin/clrust-emacs    entry points
 bench/                          nine programs to time, and run.py, which times them as rustc builds them and as clrust does
 conformance/                    the scores: against Rust by Example, the tests of TheAlgorithms/Rust, and those of three crates
-src/lexer, parser, parse-expr   Rust source to s-expressions
-src/macros, macroexpand         macro_rules!: matching a call, writing its tokens; and showing them as Rust
-src/cfg                         what #[cfg] asks: rust:*cfg*, from Lisp's *features*
-src/types, typeck, check-*      type inference and checking
-src/modules                     what a path names from where it is written, who may name it, and the package of each module
-src/traits                      traits, impls, trait objects, conversions
-src/generics                    type parameters: a function, struct or impl for each set of types
-src/builtins, builtins-*        the standard library's methods; files and std::io; HashMap; the other collections; ranges; Rc and RefCell; std::time; threads and std::sync; OnceLock and LazyLock; std::process
-src/moves                       a value used after it was moved: what rustc refuses as E0382 and its kin
-src/lifetimes                   what a signature says of lifetimes: what the value handed back can hold
-src/borrows                     what is lent, and until when: what rustc refuses as E0502, E0597 and their kin; and what a thread may be given
-src/drops                       when a value is dropped, and what a closure takes
-src/codegen, gen-*              s-expressions to Lisp
-src/runtime, rt-*               what compiled code calls at run time
-src/driver, repl, cli, emacs    loading (and the files of modules), the prompt, the command line, SLIME's entry points
+src/runtime/                    what compiled code calls at run time, and nothing of the compiler:
+  package                         the packages RUST and CLRUST.RUNTIME, and the crate of the prompt
+  runtime, rt-*                   panics, numbers, strings and vectors; then a file for each part of std
+src/package.lisp                the compiler's package, CLRUST.COMPILER
+src/syntax/                     Rust source to s-expressions:
+  nodes                           the kinds of node that the tree has, each declared once with its fields
+  lexer, parser, parse-expr       the tree
+  macros                          macro_rules!: matching a call, writing its tokens
+  cfg                             what #[cfg] asks: rust:*cfg*, from Lisp's *features*
+src/check/                      type inference and checking:
+  types, typeck, check-*          the types, and the checker
+  names                           what a thing of Rust is called in Lisp: the one table of a crate's names
+  modules                         what a path names from where it is written, who may name it, and the package of each module
+  traits                          traits, impls, trait objects, conversions
+  generics                        type parameters: a function, struct or impl for each set of types
+src/library/                    the standard library's methods:
+  builtins, builtins-*            files and std::io; HashMap; the other collections; ranges; Rc and RefCell; std::time; threads and std::sync; OnceLock and LazyLock; std::process
+src/ownership/                  what is refused, and where a value is dropped:
+  moves                           a value used after it was moved: what rustc refuses as E0382 and its kin
+  lifetimes                       what a signature says of lifetimes: what the value handed back can hold
+  borrows                         what is lent, and until when: what rustc refuses as E0502, E0597 and their kin; and what a thread may be given
+  drops                           when a value is dropped, and what a closure takes
+src/backend/                    s-expressions to Lisp:
+  codegen, gen-*
+src/tools/                      what a person or a program starts the compiler with:
+  driver                          loading, and the files of modules
+  macroexpand                     what a macro call writes, shown as Rust
+  repl, cli, emacs                the prompt, the command line, SLIME's entry points
 emacs/clrust.el, emacs/init.el  the minor mode, and the demo configuration
 examples/                       demo.rs, live.rs, interop.rs, macros.lisp, solids.rs + solids.lisp, ring.rs, crew.rs, hold.rs
 ```
@@ -156,14 +180,31 @@ COPYING                         the Unlicense
 build/                          everything made or fetched; not in git
 ```
 
-`clrust.asd` lists the files of `src/` in the order they are loaded: the
-runtime early, since it needs nothing of the compiler, then the files of
-the pipeline in its order, and the command line last.
+`clrust.asd` has two systems. `clrust/runtime` is `src/runtime/`, which
+loads by itself. `clrust` is the compiler, which needs the runtime: its files
+are listed in the order they are loaded, which is the pipeline's order, and
+the command line is last.
+
+### Three packages
+
+| | |
+| --- | --- |
+| `RUST` | the interface: the 55 names that a Lisp program uses, `rust:eval`, `rust:some`, `rust:*cfg*`. Nothing else is in it |
+| `CLRUST.RUNTIME` | what compiled Rust calls while it runs. What it exports is what compiled code may use: about 790 names, in one list in `src/runtime/package.lisp` |
+| `CLRUST.COMPILER`, also called `CLRUST` | everything else: the compiler, the prompt, the command line, the editor's entry points |
+
+The compiler's package uses the other two, so `clrust::name` reaches the
+compiler's own names and everything that the runtime exports. A name of the
+runtime's that is not exported is written `clrust.runtime::name`.
+[The decision](adr/0018-the-runtime-is-a-package-and-a-system-of-its-own.md)
+says why the line is drawn there, and two checks of the suite hold it:
+compiled code uses nothing of the runtime's that is not exported and nothing
+at all of the compiler's, and the runtime loads with no compiler there.
 
 ## The test suite
 
 ```sh
-tests/run.sh             # 459 checks
+tests/run.sh             # 465 checks
 tests/run.sh NAME        # one Rust program, by its name
 tests/run.sh --rustc     # first write the expected output again, with rustc
 tests/run.sh --rustc NAME
@@ -238,7 +279,26 @@ lines that clrust has something of its own to say about: a file that is not
 there, a directory, a word that is no command, and a program in a directory
 whose name, `[aft]`, Lisp would read as a pattern. `tests/compiled.lisp` is Rust
 inside a Lisp file, which is compiled to a fasl in one Lisp and loaded into
-another. `examples/crew.rs` is built into a standalone executable as well,
+another, where what it defines has to have the names that it had in the
+first. `tests/contract.lisp` compiles the programs of `tests/`,
+`tests/files/`, `tests/unit/` and `examples/` to their Lisp, those of
+`tests/unit/` a second time with their tests, and looks at the names in it:
+one of the runtime's has to be one that the runtime exports, and one of the
+compiler's has to name nothing there, since it can only be a variable that
+the compiler wrote. Lisp that is written only where something was defined
+before, which no program compiled once shows, it looks at case by case.
+`tests/runtime-alone.lisp` then loads the runtime into a Lisp with no
+compiler, which has to go without a warning, and looks there for every name
+that the first check found. `tests/nodes.lisp` parses the programs of
+`tests/`, `tests/unit/`, `examples/` and `bench/`, and those of the two
+`refuse/` directories that the parser takes, and goes through each tree:
+each node has to be of a kind that `src/syntax/nodes.lisp` declares, with
+the fields that it is declared with, and each kind that is declared has to
+be made by one of the programs. Then it compiles those that are to compile,
+and those of `tests/files/`, and goes through each tree again as the
+compiler leaves it. It checks as well what is said of a tree that is wrong,
+and that [the page of the tree](reference/syntax-tree.md) is what the
+declarations give. `examples/crew.rs` is built into a standalone executable as well,
 which has to print what it prints when it is run from its source, threads
 and all. `conformance/test_run.py` checks the first of
 [the three scorers](conformance.md): how it tells that a program prints in no
@@ -289,7 +349,7 @@ a Common Lisp function.
 ## Recipes
 
 **A method of the standard library that is missing.** Find the table for
-its type in `src/builtins*.lisp` and add an entry. Where the method is a
+its type in `src/library/builtins*.lisp` and add an entry. Where the method is a
 call of a runtime function, the entry is one line:
 
 ```lisp
@@ -297,13 +357,16 @@ call of a runtime function, the entry is one line:
 ```
 
 which reads: `trim` takes its receiver by reference, takes no arguments,
-gives a `&str`, and is a call of `str-trim`, which is in `src/rt-*.lisp`.
+gives a `&str`, and is a call of `str-trim`, which is in `src/runtime/`. A
+function of the runtime that is new has to be added to the exports of
+`CLRUST.RUNTIME` as well, in `src/runtime/package.lisp`: until it is, the
+compiler's `str-trim` is another symbol, and the suite says so.
 `builtin` instead of `rt` gives the Lisp form to emit, where a call is not
 enough. Check the result against rustc at the edges: an empty string, a
 character that is not ASCII, an index at the end.
 
 **A panic.** Its message has to be rustc's, word for word, since the tests
-compare them. Signal it with one of the functions in `src/runtime.lisp` that
+compare them. Signal it with one of the functions in `src/runtime/runtime.lisp` that
 offer restarts, so that it can be answered:
 [a panic is a condition](lisp-interop.md#a-panic-is-a-condition).
 

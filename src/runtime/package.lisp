@@ -1,0 +1,262 @@
+;;;; package.lisp -- the interface, the runtime's package, and the crate of the prompt
+;;;;
+;;;; There are three packages, and docs/adr/0018 says why:
+;;;;
+;;;;   RUST             the interface: the names that a Lisp program uses
+;;;;   CLRUST.RUNTIME   what compiled Rust calls while it runs
+;;;;   CLRUST.COMPILER  the compiler, the prompt, the command line and the
+;;;;                    editor's entry points; it is defined in
+;;;;                    src/package.lisp, and CLRUST is another name for it
+;;;;
+;;;; This file is the first of the system clrust/runtime, which needs nothing
+;;;; of the compiler.
+
+;;; The interface. It owns these names and nothing else: `rust:some` is
+;;; RUST:SOME, whichever part defines what it names. (USE-VALUE alone is
+;;; Common Lisp's own, as it always was.) Five of the names are also names of
+;;; Common Lisp, for something else: a package that uses both this one and CL
+;;; has to say which it means, as the two below do.
+(defpackage :rust
+  (:use)
+  (:import-from :cl #:use-value)
+  (:export
+   ;; --- driver API
+   #:rust                               ; macro: (rust "fn add(a: u32, b: u32) -> u32 { a + b }")
+   #:load                               ; (rust:load "demo.rs")
+   #:run                                ; (rust:run "demo.rs")  => load, then call main
+   #:eval                               ; (rust:eval "add(1, 2)") => 3
+   #:expand                             ; (rust:expand "fn ...") => prints the generated Lisp
+   #:parse                              ; (rust:parse "fn ...")  => the s-expression AST
+   #:repl                               ; (rust:repl)            => rust> prompt
+   #:build                              ; (rust:build "demo.rs" "demo") => executable
+   #:test                               ; (rust:test "tides.rs") => compile with its #[test]s, run them
+   #:run-tests                          ; (rust:run-tests)       => run the #[test]s compiled so far
+   #:define-rust-macro                  ; defmacro as a proc-macro system
+   #:macroexpand-1                      ; (rust:macroexpand-1 "twice!(a + 1)") => what the macro writes
+   #:macroexpand                        ; ... and again, while that is a macro call itself
+   #:*crate-package*
+   #:*overflow-checks*
+   #:*cfg*                              ; what #[cfg(...)] is asked of: this machine, to begin with
+   #:*args*                             ; what std::env::args() yields
+   #:*debug-codegen*
+   ;; --- conditions
+   #:rust-panic
+   #:panic-message
+   #:rust-compile-error
+   ;; --- runtime values that Lisp code may want to build or take apart
+   #:some #:some-p #:some-value
+   #:ok #:ok-p #:ok-value
+   #:err #:err-p #:err-value
+   #:panic
+   #:debug-string
+   #:display-string
+   #:locative #:loc-value
+   #:make-hash-map                      ; a HashMap: a hash table under Rust's `==`
+   #:make-hash-set                      ; a HashSet: one that holds each element under itself
+   #:make-btree-map                     ; a BTreeMap: a row of keys in order, with their values
+   #:make-btree-set                     ; a BTreeSet: such a row, with no values
+   #:sorted-map-p                       ; is it either?
+   #:sorted-get                         ; GETHASH for those: (sorted-get key map), and SETF of it
+   #:sorted-remove                      ; REMHASH
+   #:sorted-count                       ; HASH-TABLE-COUNT
+   #:do-sorted                          ; (do-sorted (key value map) ...), in the order of the keys
+   #:make-rc #:rc-value #:rc-strong-count ; an Rc: (make-rc value) has one owner, the caller
+   #:make-ref-cell #:ref-cell-value     ; a RefCell or a Cell; a OnceLock, when something is in it
+   #:lazy-value                         ; what a LazyLock holds, which is made if nothing looked before
+   #:local-key-value                    ; the calling thread's own of what `thread_local!` declares
+   #:drop-value                         ; what an owner does when it is done with a value
+   ;; --- the restarts of a panic, for INVOKE-RESTART: see docs/beyond-rust.md
+   #:use-value #:wrap #:use-index))
+
+;;; What compiled Rust calls while it runs.
+;;;
+;;; THE EXPORTS ARE THE PROMISE TO COMPILED CODE. A name that compiled code
+;;; uses is in this list, and what is not in it is the runtime's own
+;;; business, free to change. tests/contract.lisp holds the compiler to that:
+;;; it fails when the Lisp of a test program names something of the runtime's
+;;; that is not here. So a new function of the runtime that the compiler is
+;;; to call from compiled code is added here first.
+;;;
+;;; The list is in the order of the runtime's files.
+(defpackage :clrust.runtime
+  (:use :cl :rust)
+  ;; (RUST's SOME, LOAD, EVAL, MACROEXPAND and MACROEXPAND-1, not Lisp's:
+  ;; write cl:eval for Lisp's)
+  (:shadowing-import-from :rust #:some #:load #:eval #:macroexpand #:macroexpand-1)
+  (:export
+   ;; --- runtime.lisp: panics, Option and Result, locatives, integers and floats, chars and strings, vectors
+   #:+f32-infinity+ #:+f32-nan+ #:+f32-neg-infinity+ #:+f64-infinity+ #:+f64-nan+
+   #:+f64-neg-infinity+ #:array-repeat #:black-box #:char-alphabetic-p #:char-alphanumeric-p
+   #:char-ascii-downcase #:char-ascii-upcase #:char-control-p #:char-digit #:char-downcase-list
+   #:char-escape-default #:char-escape-unicode #:char-from-digit #:char-lowercase-p
+   #:char-numeric-p #:char-to-digit #:char-upcase-list #:char-uppercase-p #:checked
+   #:double-float-bits #:double-float-of-bits #:expect #:expect-result #:f32/ #:f64/ #:float-acos
+   #:float-acosh #:float-asin #:float-asinh #:float-atan #:float-atan2 #:float-atanh #:float-cbrt
+   #:float-clamp #:float-copysign #:float-cos #:float-cosh #:float-div-euclid #:float-exp2
+   #:float-expm1 #:float-exponential #:float-hypot #:float-ln #:float-log10 #:float-log1p
+   #:float-log2 #:float-max #:float-midpoint #:float-min #:float-mul-add #:float-powf
+   #:float-powi #:float-rem #:float-rem-euclid #:float-round #:float-signum #:float-sin
+   #:float-sinh #:float-sqrt #:float-tan #:float-tanh #:float-to-int #:float-to-int-unchecked
+   #:float< #:float<= #:float> #:float>= #:fmt #:int-checked-pow #:int-clamp #:int-from-bytes
+   #:int-ilog10 #:int-ilog2 #:int-isqrt #:int-pow #:int-reverse-bits #:int-rotate
+   #:int-saturating-pow #:int-swap-bytes #:int-to-bytes #:int-try-from #:int-wrapping-pow #:loc
+   #:make-vec #:new-string #:option-and-then #:option-as-mut #:option-get-or-insert
+   #:option-insert #:option-map #:option-replace #:option-take #:option-transpose #:parse-float
+   #:parse-int #:program-args #:push-str #:result-transpose #:saturate #:slice #:slice-clone-from
+   #:slice-copy-from #:slice-repeat #:slice-rotate-left #:slice-rotate-right #:slice-split-at
+   #:slice-try-into-array #:str-bytes #:str-concat #:str-contains #:str-ends-with #:str-find
+   #:str-insert #:str-len #:str-lines #:str-matches #:str-remove #:str-repeat #:str-replace
+   #:str-rfind #:str-rsplit-once #:str-slice #:str-slice-mut #:str-split #:str-split-at
+   #:str-split-once #:str-split-whitespace #:str-splitn #:str-starts-with #:str-strip-prefix
+   #:str-strip-suffix #:str-trim #:str-trim-end #:str-trim-matches #:str-trim-start
+   #:str-truncate #:string-capacity #:to-string #:to-vec #:unwrap #:unwrap-err #:unwrap-or
+   #:unwrap-result #:vec #:vec-binary-search #:vec-chunks #:vec-clear #:vec-concat #:vec-dedup
+   #:vec-drain #:vec-first #:vec-from #:vec-get #:vec-get-mut #:vec-insert #:vec-join #:vec-last
+   #:vec-pop #:vec-push #:vec-remove #:vec-repeat #:vec-reserve #:vec-resize #:vec-sort
+   #:vec-sort-by #:vec-split-first #:vec-split-last #:vec-split-off #:vec-swap #:vec-swap-remove
+   #:vec-truncate #:vec-try-into-array #:vec-windows #:vref #:whitespace-p #:with-rust-floats
+   #:wrap-int #:wrap-signed
+   ;; ... the arithmetic of each kind of integer, which INT-SYMBOL names:
+   ;; add, subtract, multiply, divide, remainder, negate, and the two shifts
+   #:i8+ #:i8- #:i8* #:i8/ #:i8-rem #:i8-neg #:i8<< #:i8>>
+   #:i16+ #:i16- #:i16* #:i16/ #:i16-rem #:i16-neg #:i16<< #:i16>>
+   #:i32+ #:i32- #:i32* #:i32/ #:i32-rem #:i32-neg #:i32<< #:i32>>
+   #:i64+ #:i64- #:i64* #:i64/ #:i64-rem #:i64-neg #:i64<< #:i64>>
+   #:i128+ #:i128- #:i128* #:i128/ #:i128-rem #:i128-neg #:i128<< #:i128>>
+   #:isize+ #:isize- #:isize* #:isize/ #:isize-rem #:isize-neg #:isize<< #:isize>>
+   #:u8+ #:u8- #:u8* #:u8/ #:u8-rem #:u8-neg #:u8<< #:u8>>
+   #:u16+ #:u16- #:u16* #:u16/ #:u16-rem #:u16-neg #:u16<< #:u16>>
+   #:u32+ #:u32- #:u32* #:u32/ #:u32-rem #:u32-neg #:u32<< #:u32>>
+   #:u64+ #:u64- #:u64* #:u64/ #:u64-rem #:u64-neg #:u64<< #:u64>>
+   #:u128+ #:u128- #:u128* #:u128/ #:u128-rem #:u128-neg #:u128<< #:u128>>
+   #:usize+ #:usize- #:usize* #:usize/ #:usize-rem #:usize-neg #:usize<< #:usize>>
+   ;; --- rt-values.lisp: what is known of each struct and enum; iterators; clone, equality and order
+   #:as-iter #:assert-eq-failed #:assert-failed #:assign-into #:both-ends #:char-range-iter
+   #:clone-value #:copy-value #:do-iter #:enum-compare #:float-total-cmp #:forward-only #:iter
+   #:iter-all #:iter-any #:iter-chain #:iter-cloned #:iter-cmp #:iter-collect #:iter-collect-ok
+   #:iter-collect-some #:iter-collect-string #:iter-count #:iter-cycle #:iter-enumerate
+   #:iter-equal #:iter-exact-len #:iter-filter #:iter-filter-map #:iter-find #:iter-find-map
+   #:iter-flatten #:iter-fold #:iter-fold-while #:iter-for-each #:iter-from-fn #:iter-inspect
+   #:iter-last #:iter-map #:iter-map-while #:iter-max #:iter-max-by #:iter-max-by-key #:iter-min
+   #:iter-min-by #:iter-min-by-key #:iter-next-back-opt #:iter-next-opt #:iter-nth
+   #:iter-nth-back #:iter-partial-cmp #:iter-partition #:iter-peek-opt #:iter-peekable
+   #:iter-position #:iter-product #:iter-reduce #:iter-repeat #:iter-rev #:iter-rfind
+   #:iter-rfold #:iter-rposition #:iter-scan #:iter-skip #:iter-skip-while #:iter-step-by
+   #:iter-successors #:iter-sum #:iter-take #:iter-take-while #:iter-unzip #:iter-zip
+   #:lisp-value #:list-iter #:match-failed #:missing-field #:moved-out #:ordering #:ordering-of
+   #:ordering-reverse #:ordering-test #:partial-ordering #:range-from-iter #:range-iter
+   #:rust-compare #:rust-equal #:rust-less #:rust-object #:str-char-indices #:swap-values
+   #:user-iter #:vec-extend #:vec-iter #:vec-iter-mut
+   ;; --- rt-format.lisp: {} and {:?}, and trait objects
+   #:debug-float #:display-float #:dyn-box #:dyn-impl #:dyn-receiver #:error-source #:fmt-pad
+   #:fmt-write #:fmt-write-str #:format-float #:format-int #:format-text #:formatter-spec
+   #:make-dyn-box #:option-of #:forget-method #:register-adt #:register-dyn-impl #:register-impl
+   ;; --- rt-path.lisp: std::path and std::ffi
+   #:as-fs-path #:fs-path-absolute-p #:fs-path-ancestors #:fs-path-ends-with #:fs-path-extension
+   #:fs-path-file-name #:fs-path-file-stem #:fs-path-from #:fs-path-iter #:fs-path-join
+   #:fs-path-parent #:fs-path-pop #:fs-path-push #:fs-path-set-extension #:fs-path-set-file-name
+   #:fs-path-starts-with #:fs-path-strip-prefix #:fs-path-text #:fs-path-with-extension
+   #:fs-path-with-file-name #:make-fs-path #:os-text #:own-text
+   ;; --- rt-io.lisp: std::io and std::fs
+   #:%make-var-error-not-unicode #:buffer-reader #:byte-reader-pos #:current-dir #:cursor-inner
+   #:dir-entry-name #:dir-entry-path #:env-remove-var #:env-set-var #:env-var #:error-kind
+   #:file-create #:file-create-new #:file-metadata #:file-open #:file-set-len #:file-sync
+   #:file-type-dir-p #:file-type-file-p #:file-type-symlink-p #:fs-canonicalize #:fs-copy
+   #:fs-create-dir #:fs-create-dir-all #:fs-exists #:fs-file-type #:fs-hard-link
+   #:fs-meta-file-type #:fs-meta-size #:fs-metadata #:fs-read #:fs-read-dir #:fs-read-link
+   #:fs-read-to-string #:fs-remove-dir #:fs-remove-dir-all #:fs-remove-file #:fs-rename
+   #:fs-symlink #:fs-symlink-metadata #:fs-write #:io-bytes #:io-copy #:io-error-custom
+   #:io-error-kind #:io-error-of-kind #:io-error-raw-os-error #:io-flush #:io-lines #:io-read
+   #:io-read-all-text #:io-read-exact #:io-read-line #:io-read-to-end #:io-read-to-string
+   #:io-read-until #:io-split #:io-write #:io-write-all #:io-write-fmt #:lend #:make-byte-reader
+   #:make-cursor #:make-open-options #:open-options-append #:open-options-create
+   #:open-options-create-new #:open-options-open #:open-options-read #:open-options-truncate
+   #:open-options-write #:os-error #:path-exists-p #:path-type-p #:reader-inner #:str-from-utf8
+   #:string-from-utf8 #:string-from-utf8-lossy #:temp-dir #:utf8-error-bytes
+   #:utf8-error-error-len #:utf8-error-valid-up-to #:var-error #:var-error-not-unicode
+   #:var-error-not-unicode-0
+   ;; --- rt-collections.lisp: VecDeque, LinkedList, BinaryHeap, and the rows that BTreeMap and BTreeSet are
+   #:deque-insert #:deque-range #:deque-range-mut #:deque-ref #:deque-remove #:deque-rotate-left
+   #:deque-rotate-right #:deque-split-off #:deque-swap #:deque-swap-remove-back
+   #:deque-swap-remove-front #:heap-append #:heap-drain #:heap-extend #:heap-from
+   #:heap-into-sorted-vec #:heap-pop #:heap-push #:heap-retain #:iter-collect-sorted-map
+   #:iter-collect-sorted-set #:linked-list-split-off #:queue-pop-front #:sorted-end-entry
+   #:sorted-map #:sorted-pop #:sorted-range #:sorted-split-off
+   ;; --- rt-ranges.lisp: a range that is a value
+   #:range-inclusive-iter #:range-inclusive-nth #:range-value-bounds #:range-value-iter
+   #:slice-by-range #:str-replace-range #:write-range-debug
+   ;; --- rt-hash.lisp: HashMap, HashSet, BTreeMap and BTreeSet
+   #:entry-and-modify #:entry-key #:entry-or-insert #:entry-or-insert-with #:hash-map-clear
+   #:hash-map-contains-key #:hash-map-drain #:hash-map-extend #:hash-map-get
+   #:hash-map-get-key-value #:hash-map-get-mut #:hash-map-index #:hash-map-insert #:hash-map-iter
+   #:hash-map-iter-mut #:hash-map-keys #:hash-map-remove #:hash-map-remove-entry
+   #:hash-map-retain #:hash-map-values #:hash-map-values-mut #:hash-set-difference
+   #:hash-set-disjoint-p #:hash-set-drain #:hash-set-extend #:hash-set-insert
+   #:hash-set-intersection #:hash-set-remove #:hash-set-replace #:hash-set-retain
+   #:hash-set-subset-p #:hash-set-symmetric-difference #:hash-set-take #:hash-set-union
+   #:iter-collect-map #:iter-collect-set #:make-map-entry #:map-entry #:map-entry-key
+   #:table-append #:table-entries #:table-keys
+   ;; --- rt-rc.lisp: Rc, Arc and Weak, RefCell and Cell, and what it is to drop a value
+   #:call-borrowing #:call-borrowing-mut #:cell-borrow #:cell-borrow-mut #:cell-try-borrow
+   #:cell-try-borrow-mut #:clone-as #:drop-all #:drop-as #:dropping-unless #:guard-value
+   #:hash-map-clear-dropping #:hash-map-insert-dropping #:hash-map-remove-dropping
+   #:hash-set-insert-dropping #:hash-set-remove-dropping #:held-error-value #:make-lock-cell
+   #:make-weak-ref #:note-temp #:owning-closure #:owns-p #:rc-cell-strong #:rc-cell-value
+   #:rc-cell-weak #:rc-clone #:rc-downgrade #:rc-get-mut #:rc-into-inner #:rc-make-mut
+   #:rc-try-unwrap #:rc-unwrap-or-clone #:ref-cell #:ref-cell-replace #:ref-cell-swap
+   #:take-if-owning #:unwrap-or-dropping #:vec-clear-dropping #:vec-dedup-dropping
+   #:vec-truncate-dropping #:weak-clone #:weak-ptr-eq #:weak-strong-count #:weak-upgrade
+   #:weak-weak-count
+   ;; --- rt-threads.lisp: std::thread, channels and thread-locals
+   #:call-with-thread-scope #:catch-unwind #:current-thread #:join-handle #:join-handle-thread
+   #:local-key #:local-key-set #:make-local-key #:make-thread-builder #:rust-thread-id
+   #:rust-thread-name #:scope-spawn #:thread-builder-named #:thread-builder-spawn
+   #:thread-finished-p #:thread-join #:thread-panicking #:thread-park #:thread-spawn
+   #:thread-unpark #:thread-yield
+   ;; --- rt-sync.lisp: std::sync: Mutex, RwLock, Condvar, Barrier, the atomics
+   #:atomic #:atomic-change #:atomic-compare-exchange #:atomic-fetch-update #:atomic-load
+   #:atomic-ordering #:atomic-store #:atomic-swap #:atomic-value #:barrier-wait #:channel-pair
+   #:channel-send #:condvar-notify #:condvar-wait #:condvar-wait-timeout #:condvar-wait-while
+   #:lock-clear-poison #:lock-into-inner #:lock-poisoned-p #:lock-result #:lock-try #:make-atomic
+   #:make-barrier #:make-condvar #:mutex-lock #:poison-error #:receiver #:receiver-iter
+   #:receiver-recv #:receiver-recv-timeout #:receiver-try-recv #:recv-timeout-error
+   #:rw-lock-read #:send-error #:sender #:sender-clone #:try-recv-error #:try-send-error
+   ;; --- rt-time.lisp: std::time
+   #:duration #:duration-add #:duration-as-secs-f32 #:duration-as-secs-f64 #:duration-checked-add
+   #:duration-checked-div #:duration-checked-mul #:duration-checked-sub #:duration-div
+   #:duration-div-f64 #:duration-from-float #:duration-mul #:duration-mul-f64 #:duration-new
+   #:duration-saturating-add #:duration-saturating-sub #:duration-sub #:duration-sum
+   #:duration-times #:instant #:instant-add #:instant-checked-add #:instant-checked-since
+   #:instant-checked-sub #:instant-elapsed #:instant-now #:instant-since #:instant-sub
+   #:system-time-elapsed #:system-time-now #:system-time-since #:thread-sleep
+   ;; --- rt-once.lisp: OnceLock and OnceCell, LazyLock and LazyCell
+   #:lazy-lock #:make-lazy #:make-once #:make-once-cell #:once-call #:once-cell
+   #:once-completed-p #:once-get #:once-get-mut #:once-get-or-init #:once-lock #:once-set
+   #:once-take
+   ;; --- rt-process.lisp: std::process and std::env
+   #:%make-process-child #:%make-process-output #:child-id #:child-kill #:child-stderr
+   #:child-stdin #:child-stdout #:child-try-wait #:child-wait #:child-wait-with-output #:command
+   #:command-arg #:command-args-from #:command-dir #:command-env-clear #:command-envs-from
+   #:command-output #:command-program #:command-set-env #:command-spawn #:command-status
+   #:command-stderr #:command-stdin #:command-stdout #:exit-status-code #:new-command
+   #:output-status #:output-stderr #:output-stdout #:process-child #:process-exit
+   #:process-output
+   ;; --- rt-test.lisp: the functions that #[test] marks
+   #:register-test
+   ;; --- what compiled code holds as data, and the runtime knows by its name:
+   ;; the types of the library, as they are written in a type that is handed
+   ;; to DEBUG-STRING or to DROP-AS: (:std hash-map :string :u32)
+   #:arc #:binary-heap #:btree-map #:btree-set #:buf-reader #:buf-writer #:cell #:cell-mut
+   #:cell-ref #:cursor #:hash-map #:hash-set #:lazy-cell #:linked-list #:mutex #:mutex-guard #:rc
+   #:rw-lock #:rw-read-guard #:rw-write-guard #:scoped-join-handle #:sync-sender #:sync-weak
+   #:try-lock-error #:vec-deque #:weak
+   ;; ... what stands where a value was moved out, and what is in a OnceLock
+   ;; that nothing has filled, which a Lisp program may meet; and the two
+   ;; properties of a struct's name that say how its values are cloned and dropped
+   #:%moved #:%unset #:clone-plan #:drop-plan))
+
+;;; The default "crate": where Rust definitions land unless told otherwise.
+;;; It uses CL so that a Lisp programmer can (in-package :rust-user) and call
+;;; Rust functions unqualified, and so that lisp!("...") reads naturally.
+(defpackage :rust-user
+  (:use :cl))

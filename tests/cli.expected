@@ -130,3 +130,21 @@ exit: 0
 $ clrust build [aft]/wake.rs -o [aft]/wake
 clrust: writing [aft]/wake
 exit: 0
+$ clrust ebb.rs
+253
+exit: 0
+$ clrust run ebb.rs
+253
+exit: 0
+$ clrust test ebb.rs
+
+exit: 0
+$ clrust build ebb.rs -o ebb
+clrust: writing ebb
+exit: 0
+$ clrust eval fn reverse(n: u8) -> u8 { 255 - n } reverse(5)
+warning: `fn reverse` takes over the name REVERSE in the package RUST-USER; to call Lisp's own REVERSE there, write cl:reverse
+exit: 0
+$ clrust eval struct Tide { ebb: u8 } fn tide_ebb(t: &Tide) -> u8 { t.ebb + 1 } tide_ebb(&Tide { ebb: 1 })
+note: `tide_ebb` and `Tide.ebb` would both be TIDE-EBB in Lisp; `tide_ebb` is, and `Tide.ebb` is TIDE-EBB~2
+exit: 0
