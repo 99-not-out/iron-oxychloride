@@ -1,0 +1,23 @@
+fired twice / lengthwise
+iron oxide / indigo
+by the kiln / by the loom
+fired once in iron oxide, by the kiln
+crosswise in indigo, by the loom
+fired twice in iron oxide, by the kiln
+by the kiln [fired twice, fired once]
+by the loom [lengthwise]
+2 / 100
+2 finished / 100 finished
+40
+42
+the workshop's: 12 in stock / the workshop's: sold out / the library's: some 12
+Stocked(12) SoldOut Some(12)
+the workshop's: 3 kept / the workshop's: seconds, grade b / the library's: ok 3 / the library's: err b
+Kept(3) Seconds('b') Ok(3) Err('b')
+a struct: one unit / nothing: no unit
+a struct: 5 glazed / a number: 5 plain
+a struct / nothing
+one word in gold, at the back / two words in silver, at the front
+wet: true
+3 litres
+exit: 0

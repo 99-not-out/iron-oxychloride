@@ -1,0 +1,14 @@
+false Once { .. }
+true false 1
+true false 1
+true Once { .. }
+the crate of rope is put down
+true
+lead is stowed
+the crate of lead is put down
+the crate of more lead is put down
+true
+true true false
+true None
+the outer mole Some("the outer mole")
+exit: 0

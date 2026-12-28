@@ -1,0 +1,20 @@
+RefCell { value: ["start", "first"] } has 2
+RefCell { value: ["start", "first", "second", "third"] } has 3 and then 4
+0 1 1
+Cell { value: 2 } 2 Cell { value: 2 }
+3 Cell { value: 3 } 3
+steam at 11 / 11
+steam at 12 / 12  / steam at 12
+steam at 13 / 13
+RefCell { value: ["start", "first", "second", "third", "fourth"] } after 5
+Cell { value: 4 }|4|steam at 14 / 14
+Ledger { owner: "Ines", lines: RefCell { value: [40] } } comes to 40
+(RefCell { value: [40, 2] }, "Ines") comes to 42
+RefCell { value: ['a', 'b'] } then b
+RefCell { value: ['a', 'b', 'c'] } then c
+3 then d, of 4
+[   7] [    4]
+[Cell { value: 5 }] [    5]
+true
+Cell { value: 4 }
+exit: 0

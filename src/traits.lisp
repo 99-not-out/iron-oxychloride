@@ -102,25 +102,13 @@ do, unless the trait takes type parameters."
     (nreverse seen)))
 
 (defun copy-ast (node)
-  "A copy of the syntax tree NODE that remembers where in the source it came
-from. What the checker learns about a tree is keyed on the tree itself, so a
-default method compiled for three impls is three trees."
+  "A copy of the syntax tree NODE that knows all that NODE does of itself:
+where in the source it came from, which of its names a macro wrote, and the
+rest of what is kept beside a tree (see DEFINE-NODE-TABLE). What the checker
+learns about a tree is keyed on the tree itself, so a default method compiled
+for three impls is three trees."
   (if (consp node)
-      (let ((copy (cons (copy-ast (car node)) (copy-ast (cdr node)))))
-        (multiple-value-bind (loc found) (gethash node *locs*)
-          (when found (setf (gethash copy *locs*) loc)))
-        (when (gethash node *parenthesized*)
-          (setf (gethash copy *parenthesized*) t))
-        (multiple-value-bind (end found) (gethash node *ends*)
-          (when found (setf (gethash copy *ends*) end)))
-        (multiple-value-bind (lifetimes found) (gethash node *lifetimes*)
-          (when found (setf (gethash copy *lifetimes*) lifetimes)))
-        (multiple-value-bind (home found) (gethash node *item-home*)
-          (when found (setf (gethash copy *item-home*) home)))
-        ;; the statements of a block with a `use` in it
-        (multiple-value-bind (frame found) (gethash node *block-frames*)
-          (when found (setf (gethash copy *block-frames*) frame)))
-        copy)
+      (carry-node-notes node (cons (copy-ast (car node)) (copy-ast (cdr node))))
       node))
 
 ;;; ------------------------------------------------------------------
@@ -260,9 +248,10 @@ in. Returns (values arguments how-many-were-written)."
 trait's parameters, its associated types, and those of its supertraits'
 impls (IndexMut speaks of Self::Output, which is Index's). That is for what
 the trait wrote, a default method. OWN: for what the impl block says itself,
-where a type parameter of the impl's is what its name means, whatever the
-trait calls its own: the `T` of `impl<T> From<Vec<T>> for Stack<T>` is not
-the `T` of `From<T>`."
+where the names of the trait's parameters mean nothing: the `T` of
+`impl<T> From<Vec<T>> for Stack<T>` is the impl's own, and the `T` of
+`impl From<u32> for T` is a type of the program's, and neither is the `T`
+of `From<T>`."
   (let* ((trait (timpl-trait impl))
          (self-type (timpl-self-type impl))
          (theirs (mapcar #'cons (trait-param-names trait) (timpl-args impl)))
@@ -283,7 +272,7 @@ the `T` of `From<T>`."
           (when super-impl
             (setf supers (append supers (assoc-env (timpl-assoc super-impl))))))))
     (if own
-        (append rest theirs supers)
+        (append rest supers)
         (append theirs rest supers))))
 
 (defun work-env (impl kind data)
@@ -460,9 +449,9 @@ here (the item then says which template it comes from)."
                                 :explicit-args explicit :item item
                                 :params type-params :bounds bounds :env env :crate *crate*
                                 :source (source-context) :template template))
-              (*self-type* self-type)
-              ;; (the impl's own names first: see IMPL-ENV)
-              (*type-env* (append env (mapcar #'cons (trait-param-names trait) args))))
+              ;; (what the impl says of an associated type is in its own
+              ;; words, as in ENV: see IMPL-ENV)
+              (*self-type* self-type))
           (dolist (member (getf plist :items))
             (when (eq (car member) :assoc-type)
               (let ((name (getf (cdr member) :name)))
@@ -480,32 +469,113 @@ here (the item then says which template it comes from)."
           (unless template (install-impl impl))
           (setf (info item :impl) impl))))))
 
-(defun type-key-name (ty)
-  "A Rust type as part of a Lisp function name: I32, VEC<I32>, TUPLE<I32*BOOL>,
-&STR (so that `impl From<&Name>` and `impl From<Name>` get a name each)."
+;;; ------------------------------------------------------------------
+;;; A type as part of a Lisp name
+;;;
+;;; What `impl Stamp for Rc<Batch>` defines is named after the type, and so is
+;;; what is made from `fn label<T>` for it: RC<BATCH>.STAMP.STAMP,
+;;; LABEL<RC<BATCH>>. Such a name is short, and leaves out what tells some
+;;; types apart: the module that the `Batch` in an `Rc` is in, the `mut` of a
+;;; `&mut`, that an `Option` is the program's own and a `Unit` its struct. So
+;;; a crate keeps which type has which name (CRATE-KEY-NAMES). The first type
+;;; that comes to a name has it. Another type that comes to it afterwards is
+;;; written in full, RC<LOOM.BATCH>, &MUT.I32, CRATE.UNIT: two types never have
+;;; one name, and where no two would have, every name is the short one.
+
+(defun library-symbol-p (sym)
+  "Does SYM name a struct, an enum or a trait of the standard library?"
+  (let ((package (symbol-package sym)))
+    (or (eq package (find-package :clrust)) (eq package (crate-package *std-crate*)))))
+
+(defun symbol-full-name (sym)
+  "SYMBOL-KEY-NAME, for a type that is written in full: what the crate itself
+declares, in no module, is in CRATE, and what another crate declares so is in
+that crate's package. The library's are what they are called."
+  (let ((package (symbol-package sym)))
+    (cond ((or (null package) (gethash package *module-packages*) (library-symbol-p sym))
+           (symbol-key-name sym))
+          ((eq package (crate-package *crate*)) (format nil "CRATE.~A" (symbol-name sym)))
+          (t (format nil "~A.~A" (package-name package) (symbol-name sym))))))
+
+(defun spell-type (ty full)
+  "The type TY as part of a Lisp name: I32, VEC<I32>, TUPLE<I32*BOOL>, &STR,
+RC<BATCH>, each part of it by the name that it has (see TYPE-KEY-NAME). With
+FULL, nothing is left out that tells it from another type, in any part."
   (let ((ty (prune ty)))
     (cond ((eq ty :unit) "UNIT")
           ((keywordp ty) (symbol-name ty))
           ((tv-p ty) "_")
-          (t (flet ((of (head &rest parts)
-                      (format nil "~A<~{~A~^*~}>" head (mapcar #'type-key-name parts))))
+          (t (labels ((part (ty) (if full (spell-type ty t) (type-key-name ty)))
+                      (named (sym) (if full (symbol-full-name sym) (symbol-key-name sym)))
+                      (of (head &rest parts)
+                        (format nil "~A<~{~A~^*~}>" head (mapcar #'part parts))))
                (case (car ty)
-                 (:adt (if (cddr ty)   ; PAIR<I32*STRING>
-                           (apply #'of (symbol-key-name (second ty)) (cddr ty))
-                           (symbol-key-name (second ty))))
-                 (:fn (format nil "FN<~{~A~^*~}>~@[->~A~]" (mapcar #'type-key-name (second ty))
-                              (and (not (eq (prune (third ty)) :unit)) (type-key-name (third ty)))))
+                 (:adt (if (cddr ty)    ; PAIR<I32*STRING>
+                           (apply #'of (named (second ty)) (cddr ty))
+                           (named (second ty))))
+                 (:fn (format nil "FN<~{~A~^*~}>~@[->~A~]" (mapcar #'part (second ty))
+                              (and (not (eq (prune (third ty)) :unit)) (part (third ty)))))
                  (:iter (of "ITER" (second ty)))
-                 (:dyn (format nil "DYN<~{~A~^+~}>" (mapcar #'symbol-key-name (second ty))))
+                 (:dyn (format nil "DYN<~{~A~^+~}>" (mapcar #'named (second ty))))
                  (:vec (of "VEC" (second ty)))
                  (:option (of "OPTION" (second ty)))
                  (:slice (of "SLICE" (second ty)))
-                 (:array (format nil "ARRAY<~A*~D>" (type-key-name (second ty)) (third ty)))
+                 (:array (format nil "ARRAY<~A*~D>" (part (second ty)) (third ty)))
                  (:result (of "RESULT" (second ty) (third ty)))
                  (:tuple (apply #'of "TUPLE" (cdr ty)))
                  (:box (of "BOX" (second ty)))
-                 (:ref (format nil "&~A" (type-key-name (third ty))))
-                 (t (string-upcase (remove #\Space (type-string ty))))))))))
+                 (:ref (format nil "&~:[~;MUT.~]~A" (and full (second ty)) (part (third ty))))
+                 (t (if (and full (eq (car ty) :std))
+                        ;; (as TYPE-STRING writes it, but for its parts)
+                        (format nil "~A<~:[~;'_,~]~{~A~^,~}>"
+                                (string-upcase (or (cdr (assoc (second ty) *written-with-module*))
+                                                   (second (assoc (second ty) *std-generics*))))
+                                (guard-inner ty) (mapcar #'part (cddr ty)))
+                        (string-upcase (remove #\Space (type-string ty)))))))))))
+
+(defun type-as-named (ty)
+  "TY, as what a name is the name of: in full, and without what two types
+may differ in and still be one type to what is named after them. (That is how
+an `Fn` may be called, and whether a trait object was written `impl Trait`.)"
+  (let ((ty (prune ty)))
+    (cond ((atom ty) ty)
+          ((eq (car ty) :fn)
+           (list :fn (mapcar #'type-as-named (second ty)) (type-as-named (third ty))))
+          ((eq (car ty) :dyn) (list :dyn (second ty)))
+          (t (map-type #'type-as-named ty)))))
+
+(defun type-key-name (ty)
+  "A Rust type as part of a Lisp function name: I32, VEC<I32>, TUPLE<I32*BOOL>,
+&STR (so that `impl From<&Name>` and `impl From<Name>` get a name each). It is
+the name of this type alone, in this crate. A type that would have the name
+of another is written in full instead; one of the library, for which that is
+no other name, as STD.OPTION<U8>; and with a number after it, should even
+that be the name of another type."
+  (let ((short (spell-type ty nil)))
+    (if (and *crate* (concrete-type-p ty))
+        (let ((ty (type-as-named ty))
+              (names (crate-key-names *crate*)))
+          (flet ((mine-p (name)
+                   (multiple-value-bind (named taken) (gethash name names)
+                     (cond (taken (equal named ty))
+                           (t (set-table names name ty) t)))))
+            (if (mine-p short)
+                short
+                (let* ((full (spell-type ty t))
+                       (full (if (and (string= full short)
+                                      (or (atom ty)
+                                          (case (car ty)
+                                            (:ref nil)
+                                            (:adt (library-symbol-p (second ty)))
+                                            (t t))))
+                                 (format nil "STD.~A" full)
+                                 full)))
+                  (if (mine-p full)
+                      full
+                      (loop for n from 2
+                            for name = (format nil "~A~~~D" full n)
+                            when (mine-p name) return name))))))
+        short)))
 
 (defun type-own-name (ty)
   "TYPE-KEY-NAME for a name in the package that the struct or enum TY is in
@@ -569,11 +639,16 @@ only says what the method looks like: see TENTATIVE-IMPL.)"
     (rust-error member "method `~A` has an incompatible type for the trait~%  the trait says: ~A~%   the impl says: ~A"
                 (getf (cdr member) :name) (fsig-string wanted) (fsig-string sig))))
 
-(defun impl-const (impl name type-syn value)
-  (make-gvar :name (impl-path impl name) :kind :const
-             :sym (global-symbol (format nil "+~A.~A+" (impl-name-prefix impl) (lisp-name name)))
-             :type (resolve (resolve-type type-syn))
-             :value value))
+(defun impl-const (impl name type-syn value where)
+  "The constant NAME of IMPL, an impl of a trait. WHERE: what declares it."
+  (let ((path (impl-path impl name))
+        (sym (global-symbol (format nil "+~A.~A+" (impl-name-prefix impl) (lisp-name name)))))
+    ;; (a template has no constant: each impl made from it has its own)
+    (unless (timpl-params impl) (claim sym :constant path where))
+    (make-gvar :name path :kind :const :sym sym
+               :type (resolve (resolve-type type-syn))
+               :value value
+               :home (constant-home))))
 
 (defun declare-trait-impl (item)
   "Phase 3b: the signatures of the functions and constants of
@@ -593,8 +668,9 @@ only says what the method looks like: see TENTATIVE-IMPL.)"
                                      name (trait-name trait)))))
              (multiple-value-bind (env own bounds) (generic-scope member)
                (declare (ignore env))
-               (let* ((theirs (with-trait-scope (trait)
-                                (nth-value 1 (generic-scope (tmethod-item tm)))))
+               (let* ((theirs (let ((*type-env* (impl-env impl))) ; (the trait's words)
+                                (with-trait-scope (trait)
+                                  (nth-value 1 (generic-scope (tmethod-item tm))))))
                       (wanted (trait-signature tm impl))
                       (entry (if own
                                  ;; fn visit<T: Debug>(&mut self, item: &T)
@@ -631,9 +707,13 @@ only says what the method looks like: see TENTATIVE-IMPL.)"
            (let ((declared (or (gethash name (trait-consts trait))
                                (rust-error member "const `~A` is not a member of trait `~A`"
                                            name (trait-name trait))))
-                 (gvar (impl-const impl name (getf (cdr member) :type) (getf (cdr member) :value))))
+                 (gvar (impl-const impl name (getf (cdr member) :type) (getf (cdr member) :value)
+                                   member)))
+             ;; (what the trait says of its type is in the trait's words)
              (unless (could-unify (gvar-type gvar)
-                                  (resolve (resolve-type (getf (cdr declared) :type))))
+                                  (let ((*type-env* (impl-env impl)))
+                                    (with-trait-scope (trait)
+                                      (resolve (resolve-type (getf (cdr declared) :type))))))
                (rust-error member "const `~A` has an incompatible type for the trait" name))
              (setf (gethash name (timpl-consts impl)) gvar))))))
     (let ((missing '()))
@@ -692,7 +772,9 @@ EXPLICIT-WORK does."
           (:const
            (when (and (getf (cdr member) :value) (not (gethash name (timpl-consts impl))))
              (let ((gvar (impl-const impl name (getf (cdr member) :type)
-                                     (copy-ast (getf (cdr member) :value)))))
+                                     (copy-ast (getf (cdr member) :value)) member)))
+               ;; (its value is written in the trait: names mean what they mean there)
+               (setf (gvar-home gvar) (with-trait-scope (trait) (constant-home)))
                (setf (gethash name (timpl-consts impl)) gvar)
                (push name (timpl-defaults impl))
                (push (list impl :const gvar) work)))))))
@@ -828,6 +910,31 @@ a built-in type, or by way of #[derive]?"
            (("Read" "BufRead" "Write") (and (member name (io-traits-of ty) :test #'string=) t))
            (t nil)))))
 
+(defun never-clone-p (ty)
+  "Is it certain that the type TY is not Clone? It is, of a struct or an enum
+of the program's that does not derive Clone and has no impl of it; of one
+that derives it, where that is so of one of its type arguments; of a tuple,
+an array, a Vec, an Option, a Result or a Box of such a type, each of which
+is Clone when what it is made of is; and of a trait object. NIL of whatever
+else: of the rest of the library's types, which BUILTIN-IMPLEMENTS-P takes to
+be Clone one and all, and of a type that is not known yet."
+  (let ((ty (prune ty))
+        (clone (std-trait "Clone")))
+    (and (consp ty)
+         (case (car ty)
+           (:dyn (not (member clone (trait-closure (second ty)))))
+           (:adt (let ((adt (find-adt (second ty))))
+                   (and adt
+                        (not (library-symbol-p (second ty)))
+                        (null (trait-impls-for clone ty))
+                        (or (not (member "Clone" (adt-derives adt) :test #'string=))
+                            (cl:some #'never-clone-p (cddr ty))))))
+           ;; (a box may have an impl of the program's: `impl Clone for Box<dyn Shape>`)
+           ((:tuple :array :vec :option :result :box)
+            (and (null (trait-impls-for clone ty))
+                 (cl:some #'never-clone-p (type-parts ty))))
+           (t nil)))))
+
 (defun type-implements-p (ty trait)
   (let ((ty (prune ty)))
     (and (or (and (eq (type-head ty) :dyn) (member trait (trait-closure (second ty))))
@@ -910,6 +1017,14 @@ arguments do not, as in `let s: String = celsius.convert();`."
 (defvar *default-self* nil
   "While checking a default method compiled for one implementation:
 \(self-type trait . impl).")
+
+(defun written-for-any-type-p ()
+  "Was the code being checked written for types that it does not name: a
+function or an impl made from a template for one set of types, or a default
+method made for one impl? Of such a type rustc knows what its bounds say and
+nothing else, and the bounds are not kept here: so what a type is known for
+certain not to do says nothing there about what the code may ask of it."
+  (and (or *from-template* *default-self*) t))
 
 (defun default-self-method (ty name)
   "Inside a default method, all Rust knows of `Self` is the trait. So a
@@ -1081,10 +1196,129 @@ a map. NIL of what is not gone through, and of a type of yours."
 ;;; ------------------------------------------------------------------
 ;;; Conversions: From, Into, TryFrom
 
+;;; `From` between the built-in types of numbers, with bool and char: what Rust has, and
+;;; no more. A conversion is there where every value of the one type is a value of the
+;;; other on any machine, so that it cannot fail and loses nothing.
+
 (defun int-widens-p (from to)
-  (or (eq from to)
-      (and (< (int-bits from) (int-bits to))
-           (or (int-signed-p to) (not (int-signed-p from))))))
+  "Is every integer of the type FROM one of the type TO, on every machine? An isize and
+a usize may be as narrow as 16 bits: so only what fits those is sure to fit them, and
+they are sure to fit nothing but themselves."
+  (flet ((sure-bits (ty) (if (member ty '(:isize :usize)) 16 (int-bits ty))))
+    (cond ((eq from to) t)
+          ((member from '(:isize :usize)) nil)
+          ((eq (int-signed-p from) (int-signed-p to)) (<= (int-bits from) (sure-bits to)))
+          ((int-signed-p to) (< (int-bits from) (sure-bits to)))
+          (t nil))))
+
+(defun primitive-conversion (from to)
+  "How a value of the built-in type FROM is made a number of the type TO by `From`, as
+CONVERSION-FORM knows it: or NIL, where Rust has no such conversion."
+  (cond ((eq from to) (list :identity))
+        ((int-type-p to)
+         (cond ((int-type-p from) (and (int-widens-p from to) (list :identity)))
+               ((eq from :bool) (list :bool-int))
+               ((eq from :char) (and (member to '(:u32 :u64 :u128)) (list :char-code)))))
+        ((float-type-p to)
+         ;; (an f32 has every integer of 16 bits, and an f64 every one of 32)
+         (cond ((int-type-p from)
+                (and (not (member from '(:isize :usize)))
+                     (<= (int-bits from) (if (eq to :f32) 16 32))
+                     (list :float)))
+               ((eq from :f32) (list :float))
+               ((eq from :bool) (list :bool-float))))))
+
+(defun from-unsatisfied (loc to from)
+  "Say that the type TO is not made From the type FROM, as rustc says it: E0277, at LOC.
+It is said with whatever else is wrong with the program, which is gone on with. What is
+only being tried fails here instead, with nothing said: the default method of a trait,
+tried for any `Self` at all, may be right for each type that implements the trait (see
+COMPILES-P, which undoes what a trial settled: *TRAIL* is what it keeps that in)."
+  (let ((e (loc-error loc (format nil "the trait bound `~A: From<~A>` is not satisfied"
+                                  (type-string to) (type-string from))
+                      :code "E0277")))
+    (if *trail*
+        (error e)
+        (keep-move-errors (list e)))))
+
+(defun open-type-name-p (name)
+  "Does NAME, where it is written, stand for a type that what is being checked was not
+written for alone? A type parameter does; and so does `Self` in a method that a trait
+gives, and in an impl for a type parameter, as in `impl<T: From<u8>> Zeroed for T`."
+  (and name
+       (if (string= name "Self")
+           (or (default-self-path-p name)
+               (and *self-type* (rassoc (resolve *self-type*) *type-env* :test #'equal) t))
+           (and (assoc name *type-env* :test #'string=) t))))
+
+(defun primitive-from (to)
+  "u64::from(x), f64::from(x): a number of the built-in type TO, made From a value of
+another built-in type. What it is given may be of any type while the types are being
+found out. When they have been, Rust either has the conversion or the call is E0277,
+which is said where the type is named, as rustc says it.
+
+Its one parameter is (:source TYPE SETTLE): TYPE is that of what it is given, and SETTLE
+is called when that has been checked. Where it is a number that nothing has given a type
+to, and TO is made From one type only of that kind of number, it is of that type:
+`u8::from(7)` is of a u8, and `f32::from(0.5)` of an f32. Where there are several, the
+number is left to be what it would have been, an i32 or an f64, and that has to be one
+of them.
+
+In `T::from(0)`, where T is a type parameter that stands for TO this time, it is the
+bounds on T that say what the number is, as in `T: From<u8>`, and those are not to be
+seen from where something generic is checked for one set of types. The number is taken
+on trust there, as one of TO's own kind: which is the number that any type the bounds
+can have named would give, unless that type is an f32, TO an f64, and the number one
+that an f32 does not hold exactly."
+  (let* ((source (fresh))
+         (site (car *call-site*))
+         (path (if (and (consp site) (eq (car site) :call)) (second site) site))
+         (written (and (consp path) (eq (car path) :path) (second path)))
+         ;; where the type is named: at the start of the path, or within `<u8>::from`
+         (loc (or (and (consp path)
+                       (case (car path)
+                         (:path (segment-loc written 0))
+                         (:qpath (node-loc (second path)))))
+                  (node-loc site)))
+         (open (open-type-name-p (and (rest written) (nth (- (length written) 2) written))))
+         (trusted nil)
+         (said nil))
+    (labels ((unknown-p (ty) (and (tv-p ty) (eq (tv-kind ty) :any)))
+             (unsatisfied (from)
+               (unless said
+                 (setf said t)
+                 (from-unsatisfied loc to from)))
+             (settle ()
+               (let ((from (prune source)))
+                 (when (and (tv-p from) (member (tv-kind from) '(:int :float)))
+                   (let ((those (remove-if-not (lambda (ty) (primitive-conversion ty to))
+                                               (if (eq (tv-kind from) :int) *int-types* '(:f32 :f64)))))
+                     (cond ((null those) (unsatisfied from)) ; an integer from 0.5: there is no such
+                           ((null (rest those)) (unify from (first those)))))))))
+      ;; (as a value, in `.map(u8::from)`, it is given nothing here: what it is applied
+      ;; to shows later)
+      (before-defaults (final)
+        (settle)
+        (let ((from (prune source)))
+          (cond ((not (tv-p from)) t)
+                ((eq (tv-kind from) :any) nil)
+                ((not open) t)
+                ;; nothing else has said what the number is. An integer of TO's own
+                ;; type is one that no bound can have asked more of
+                (final (setf trusted t)
+                       (when (and (eq (tv-kind from) :int) (int-type-p to)) (unify from to))
+                       t)
+                (t nil))))
+      (defer
+        (let ((from (resolve source)))
+          (unless (or trusted (unknown-p from) (primitive-conversion from to))
+            (unsatisfied from))))
+      (make-bm nil (list (list :source source #'settle)) to
+               (lambda (x)
+                 (conversion-form (or (primitive-conversion (resolve source) to)
+                                      (and trusted (float-type-p to) (list :float))
+                                      (list :identity))
+                                  x to))))))
 
 (defun error-object-p (ty)
   "Is TY `dyn Error`, perhaps with more to it?"
@@ -1176,11 +1410,10 @@ not known yet. Settles what the answer depends on."
         ((and (eq to :string) (eq from :char)) (list :char-string))
         ((and (int-type-p to) (tv-p from) (eq (tv-kind from) :int) (unify from to))
          (list :identity))
-        ((and (int-type-p to) (int-type-p from) (int-widens-p from to)) (list :identity))
-        ((and (float-type-p to) (integral-type-p from)) (list :float))
-        ((and (eq to :f64) (eq from :f32)) (list :float))
-        ((and (int-type-p to) (eq from :bool)) (list :bool-int))
-        ((and (member to '(:u32 :u64 :i64 :u128 :i128)) (eq from :char)) (list :char-code))
+        ;; (a whole number that nothing has given a type to yet, which is an i32 unless
+        ;; something does)
+        ((and (float-type-p to) (tv-p from) (eq (tv-kind from) :int)) (list :float))
+        ((and (or (int-type-p to) (float-type-p to)) (primitive-conversion from to)))
         ((and (eq to :char) (eq from :u8)) (list :code-char))
         ((and (eq (type-head to) :option) (not (eq (type-head from) :option))
               (unify (second to) from))
@@ -1203,10 +1436,10 @@ not known yet. Settles what the answer depends on."
         (defer
           (unless (settle)
             ;; nothing says what to convert to: every T is Into<T>
-            (if (if (could-unify recv-type to) (unify recv-type to) (unify (peel recv-type) to))
-                (setf conversion (list :identity))
-                (rust-error node "the trait bound `~A: From<~A>` is not satisfied"
-                            (type-string to) (type-string recv-type))))))
+            (unless (if (could-unify recv-type to) (unify recv-type to) (unify (peel recv-type) to))
+              ;; (said at the `into`, as rustc says it, and the rest is gone on with)
+              (from-unsatisfied (name-loc node) to recv-type))
+            (setf conversion (list :identity)))))
       (make-bm :value nil to
                (lambda (x) (conversion-form (settle) x (prune to)))))))
 
@@ -1608,67 +1841,128 @@ and the trait."
     (and (or (int-type-p ty) (float-type-p ty) (member ty '(:bool :char)))
          (string-downcase (symbol-name ty)))))
 
+(defun own-member-p (ty name)
+  "Does an impl of its own give TY, a type of the program's, a function or a
+constant NAME? What a type has of its own comes before what a trait gives it."
+  (let* ((ty (prune ty))
+         (adt (and (eq (type-head ty) :adt) (find-adt (second ty)))))
+    (and adt
+         (or (inherent-candidates adt name) (gethash name (adt-consts adt)))
+         t)))
+
+(defun unbracketed (ty-syn trait-syn name targs where)
+  "`<Type>::name` is `Type::name`: the path that says so, as the parser would
+have made it, for the node WHERE. NIL where there is no such path: where a
+trait is named, and of a type that is not written as a path, as `<[u8; 4]>`
+and `<&str>` are not."
+  (when (and (null trait-syn) (eq (car ty-syn) :t-path))
+    (let* ((written (second ty-syn))
+           (segs (append written (list name)))
+           (path (list :path segs targs (third ty-syn))))
+      (loop for n from 0 below (length written)
+            for loc = (segment-loc written n)
+            do (when loc (setf (gethash (nthcdr n segs) *locs*) loc)))
+      (setf (gethash path *locs*) (node-loc where))
+      path)))
+
 (defun check-qualified-call (node callee args &optional expected)
   (destructuring-bind (ty-syn trait-syn name &optional targs) (cdr callee)
     (multiple-value-bind (candidates self trait)
         (let ((*call-site* (cons node (mapcar #'resolve-type targs))))
           (qualified-candidates ty-syn trait-syn name))
-      (unless candidates
-        ;; <[u8; 4]>::try_from(slice): `slice.try_into()`, of which that is wanted
-        (when (and (eq (type-head (prune self)) :array) (string= name "try_from")
-                   args (null (rest args))
-                   (or (null trait) (eq trait (std-trait "TryFrom"))))
-          (return-from check-qualified-call
-            (method-the-long-way node (first args) "try_into" nil (list :result self (fresh)))))
-        ;; <f64>::max(a, b), as a macro writes it of a type it was given: f64::max(a, b)
-        (let ((primitive (and (null trait) (primitive-name self))))
-          (when primitive
-            (let ((rewrite (list :call (list :path (list primitive name) targs) args)))
-              (setf (gethash rewrite *locs*) (node-loc node)
-                    (info node :call) :rewrite
-                    (info node :rewrite) rewrite)
-              (return-from check-qualified-call (check-expr rewrite expected)))))
-        ;; <Vec<u8> as FromIterator<u8>>::from_iter(items), of a type of the library
-        (when (and (string= name "from_iter") args (null (rest args))
-                   (eq trait (std-trait "FromIterator")))
-          (return-from check-qualified-call (collected-the-long-way node (first args) self)))
-        ;; <Rc<Cell<u8>>>::default(), <(u8, String) as Default>::default()
-        (when (and (string= name "default") (null args)
-                   (or (null trait) (eq trait (std-trait "Default")))
-                   (not (eq (type-head (prune self)) :adt)))
-          (return-from check-qualified-call (check-library-default node self)))
-        (rust-error node "cannot find function `~A` in `<~A~@[ as ~A~]>`"
-                    name (type-string self) (and trait (trait-name trait))))
-      (let ((chosen (choose-candidate node args candidates
-                                      (format nil "function `~A`" (fsig-name (cdr (first candidates))))
-                                      :expected expected)))
-        (unify (timpl-self-type (car chosen)) self)
-        (settle-use (cdr chosen))
-        (setf (info node :call) :fn (info node :fsig) (cdr chosen))
-        (fsig-ret (cdr chosen))))))
+      (flet ((as-a-path ()
+               ;; <Grid>::new(3), <Vec<u8>>::new(): Grid::new(3), Vec::<u8>::new()
+               (let ((path (unbracketed ty-syn trait-syn name targs callee)))
+                 (when path
+                   (let ((rewrite (list :call path args)))
+                     (setf (gethash rewrite *locs*) (node-loc node)
+                           (info node :call) :rewrite
+                           (info node :rewrite) rewrite)
+                     (return-from check-qualified-call (check-expr rewrite nil expected)))))))
+        ;; a function of the type's own comes before one that a trait gives it
+        (when (own-member-p self name) (as-a-path))
+        (unless candidates
+          ;; <[u8; 4]>::try_from(slice): `slice.try_into()`, of which that is wanted
+          (when (and (eq (type-head (prune self)) :array) (string= name "try_from")
+                     args (null (rest args))
+                     (or (null trait) (eq trait (std-trait "TryFrom"))))
+            (return-from check-qualified-call
+              (method-the-long-way node (first args) "try_into" nil (list :result self (fresh)))))
+          ;; <f64>::max(a, b), as a macro writes it of a type it was given: f64::max(a, b)
+          (let ((primitive (and (null trait) (primitive-name self))))
+            (when primitive
+              (let* ((own (and (eq (car ty-syn) :t-path) (null (rest (second ty-syn)))
+                               (null (third ty-syn)) (first (second ty-syn))))
+                     ;; (`<T>::from(0)` is still said of T, which is more than the type
+                     ;; that it stands for this time: see PRIMITIVE-FROM)
+                     (path (list (if (open-type-name-p own) own primitive) name))
+                     (rewrite (list :call (list :path path targs) args)))
+                ;; (the type is named where it was written, for what is said of it there)
+                (setf (gethash path *locs*) (node-loc ty-syn)
+                      (gethash rewrite *locs*) (node-loc node)
+                      (info node :call) :rewrite
+                      (info node :rewrite) rewrite)
+                (return-from check-qualified-call (check-expr rewrite expected)))))
+          ;; <Vec<u8> as FromIterator<u8>>::from_iter(items), of a type of the library
+          (when (and (string= name "from_iter") args (null (rest args))
+                     (eq trait (std-trait "FromIterator")))
+            (return-from check-qualified-call (collected-the-long-way node (first args) self)))
+          ;; <Rc<Cell<u8>>>::default(), <(u8, String) as Default>::default()
+          (when (and (string= name "default") (null args)
+                     (or (null trait) (eq trait (std-trait "Default")))
+                     (not (eq (type-head (prune self)) :adt)))
+            (return-from check-qualified-call (check-library-default node self)))
+          ;; and whatever else the type is asked for by name
+          (as-a-path)
+          (rust-error node "cannot find function `~A` in `<~A~@[ as ~A~]>`"
+                      name (type-string self) (and trait (trait-name trait))))
+        (let ((chosen (choose-candidate node args candidates
+                                        (format nil "function `~A`" (fsig-name (cdr (first candidates))))
+                                        :expected expected)))
+          (unify (timpl-self-type (car chosen)) self)
+          (settle-use (cdr chosen))
+          (setf (info node :call) :fn (info node :fsig) (cdr chosen))
+          (fsig-ret (cdr chosen)))))))
 
 (defcheck (:qpath ty-syn trait-syn name &optional targs)
   ;; as a value: an associated constant, or a function not being called
+  (setf (info node :rewrite) nil)       ; (what an earlier check of it made of it)
   (multiple-value-bind (candidates self trait)
       (let ((*call-site* (cons node (mapcar #'resolve-type targs))))
         (qualified-candidates ty-syn trait-syn name))
-    (let ((const (trait-const self name trait)))
-      (cond (const
-             (setf (info node :kind) :global (info node :gvar) const)
-             (gvar-type const))
-            ((and candidates (null (cdr candidates)))
-             (setf (info node :kind) :fn (info node :fsig) (cdr (first candidates)))
-             (fn-value-type (cdr (first candidates))))
-            (t
-             ;; <f64>::INFINITY, as a macro writes it of a type it was given: f64::INFINITY
-             (multiple-value-bind (const-type const-value)
-                 (let ((primitive (and (null trait) (primitive-name self))))
-                   (and primitive (builtin-const-at (list primitive name))))
-               (unless const-type
-                 (rust-error node "cannot find `~A` in `<~A~@[ as ~A~]>`"
-                             name (type-string self) (and trait (trait-name trait))))
-               (setf (info node :kind) :literal (info node :value) const-value)
-               const-type))))))
+    (flet ((as-a-path ()
+             ;; <Grid>::UNIT, <Lamp>::Off, <Option<u8>>::None: Grid::UNIT, Lamp::Off,
+             ;; Option::<u8>::None. The type of it, or NIL where there is no such path.
+             (let ((path (unbracketed ty-syn trait-syn name targs node)))
+               (when path
+                 (let ((ty (check-expr path nil expected)))
+                   (setf (info node :rewrite) path
+                         (info node :kind) (info path :kind)
+                         (info node :fsig) (info path :fsig)
+                         (info node :gvar) (info path :gvar))
+                   ty)))))
+      ;; what the type has of its own comes before what a trait gives it
+      (or (and (own-member-p self name) (as-a-path))
+          (let ((const (trait-const self name trait)))
+            (cond (const
+                   (setf (info node :kind) :global (info node :gvar) const)
+                   (gvar-type const))
+                  ((and candidates (null (cdr candidates)))
+                   (setf (info node :kind) :fn (info node :fsig) (cdr (first candidates)))
+                   (fn-value-type (cdr (first candidates))))
+                  (t
+                   ;; <f64>::INFINITY, as a macro writes it of a type it was given: f64::INFINITY
+                   (multiple-value-bind (const-type const-value)
+                       (let ((primitive (and (null trait) (primitive-name self))))
+                         (and primitive (builtin-const-at (list primitive name))))
+                     (cond (const-type
+                            (setf (info node :kind) :literal (info node :value) const-value)
+                            const-type)
+                           ;; and whatever else the type is asked for by name
+                           ((as-a-path))
+                           (t (rust-error node "cannot find `~A` in `<~A~@[ as ~A~]>`"
+                                          name (type-string self)
+                                          (and trait (trait-name trait)))))))))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Checking
@@ -1689,7 +1983,8 @@ did; otherwise nothing it settled stays settled, and nothing is reported."
 (defun check-work (work)
   (dolist (entry work)
     (destructuring-bind (impl kind &rest data) entry
-      (let ((*type-env* (work-env impl kind data)))
+      (let ((*type-env* (work-env impl kind data))
+            (*from-template* (or *from-template* (and (timpl-template impl) t))))
         (ecase kind
           (:fn
            (destructuring-bind (member sig tm) data

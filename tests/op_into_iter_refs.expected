@@ -1,0 +1,33 @@
+58 50
+[4, 9]
+[4, 9, 16] 29 [4, 9, 16]
+[5, 10, 17]
+[4, 16]
+[0, 9, 8]
+3
+Some(1)
+Some(16)
+29
+6
+["FIG", "DAMSON", "SLOE"] ["fig", "damson", "sloe"]
+22 3
+["pears", "quinces"]
+[1010, 1020, 10300]
+[1000, 1010, 10290, 0, 4]
+[1000, 1010, 10290, 0, -4]
+[Crate { label: "pears!", kilos: 17 }, Crate { label: "quinces!", kilos: 12 }, Crate { label: "medlars!", kilos: 8 }]
+[0, 1, 2]
+10
+[3, 4, 5, 6] 18
+ab [(1, 'a'), (2, 'b')]
+["figs", "damsons", "sloes"]
+3
+[1, 4, 9]
+bullace 9
+plum 4
+{"bullace": 16, "plum": 6}
+Some(42) 2
+42
+[10, 12]
+[6, 7] {12, 30} 2
+exit: 0

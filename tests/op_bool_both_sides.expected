@@ -1,0 +1,29 @@
+false & _    false knocked at [1, 2]
+true & _     false knocked at [1, 2]
+true | _     true  knocked at [3, 4]
+false | _    false knocked at [3, 4]
+true ^ _     false knocked at [5, 6]
+false && _   false knocked at [1]
+true || _    true  knocked at [3]
+lit & _      false knocked at [7]
+_ | lit      true  knocked at [8]
+three &      false knocked at [1, 2, 3]
+three |      true  knocked at [1, 2, 3]
+& then |     true  knocked at [1, 2, 3]
+&& of |      false knocked at [1]
+| then &&    false knocked at [1, 2, 3]
+if |         true  knocked at [9, 10]
+while &      true  knocked at [3, 2, 1]
+bitand       false knocked at [11, 12]
+bitor        true  knocked at [13, 14]
+bitxor       true  knocked at [15, 16]
+false true true true
+refs         true  knocked at [17]
+compound     false knocked at [18, 19, 20, 21]
+upper: level 1 after 4 turns
+middle: level 1 after 4 turns
+lower: level 1 after 4 turns
+4 rounds
+clear: false after 5 calls
+deep: true after 4 calls
+exit: 0

@@ -1,0 +1,73 @@
+Iter([30, 45, 60])
+Iter([45, 60]) Iter([7, 9])
+IterMut([30, 45, 60])
+IntoIter([30, 45, 60]) IntoIter([7, 9])
+Iter([30, 45, 60])
+IterMut([30, 45, 60])
+Iter([30, 45, 60]) Iter([30, 45, 60]) Iter(["oil", "tar"])
+Iter([])
+Drain([45, 60])
+and then [30]
+["oil", "water"] [40, 90]
+[("oil", 40), ("water", 90)]
+[40, 90]
+[("oil", 40), ("water", 90)]
+[("oil", 40), ("water", 90)] [("oil", 40), ("water", 90)]
+["oil", "water"] [40, 90]
+Ok(25) Err("rum: not one of [\"oil\", \"water\"]") Err("water: 100 asked of [25, 90]")
+['q'] ["quarantine"] [('q', "quarantine")]
+["quarantine"]
+[('q', "quarantine")]
+Iter([2, 4, 8]) ["horn"] ["horn"]
+Chars(['S', 'k', 'e', 'r', 'r', 'y', ' ', 'n', 'é'])
+Bytes(Copied { it: Iter([110, 195, 169]) })
+Chars(['o', 'k'])
+Iter(
+    [
+        30,
+    ],
+)
+[
+    (
+        "oil",
+        25,
+    ),
+    (
+        "water",
+        90,
+    ),
+]
+Chars([
+    'n',
+    'é',
+])
+Bytes(
+    Copied {
+        it: Iter(
+            [
+                195,
+                169,
+            ],
+        ),
+    },
+)
+Iter(
+    [
+        2,
+        4,
+        8,
+    ],
+) Iter(
+    [],
+)
+Iter([   7,    9])|[25  , 90  ]|Iter([+2, +4, +8])|Bytes(Copied { it: Iter([0110, 0195, 0169]) })
+Iter([1, 2]) Iter(
+    [
+        1,
+        2,
+    ],
+) Iter([1, 2])
+2 IntoIter([2, 4]) Chars(['S', 'k', 'e', 'r', 'r', 'y', ' ', 'n', 'é'])
+Iter([2, 4, 8])["horn"] 23
+Watch of 3 Some(Watch of 3)
+exit: 0

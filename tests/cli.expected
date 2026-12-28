@@ -52,3 +52,81 @@ exit: 2
 $ clrust ?
 clrust: unknown command `?`
 exit: 2
+$ clrust eval lisp!("(sb-kernel::heap-exhausted-error 0 2048)");
+memory allocation of 4096 bytes failed
+exit: 134
+$ clrust build nosuch.rs extra
+error: build: `extra` is a word too many: it takes one file
+exit: 1
+$ clrust build nosuch.rs --frobnicate
+error: build: there is no option `--frobnicate` here
+exit: 1
+$ clrust build nosuch.rs -o
+error: build: `-o` is followed by the name of the executable to make
+exit: 1
+$ clrust build nosuch.rs -o one -o two
+error: build: `-o` is there twice: one executable is made
+exit: 1
+$ clrust build -o hull
+error: build: which file?
+exit: 1
+$ clrust build --compress nosuch.rs -o hull
+error: couldn't find file `nosuch.rs`
+exit: 1
+$ clrust expand nosuch.rs extra
+error: expand: `extra` is a word too many: it takes one file
+exit: 1
+$ clrust expand --frobnicate nosuch.rs
+error: expand: there is no option `--frobnicate` here
+exit: 1
+$ clrust run --frobnicate nosuch.rs
+error: run: there is no option `--frobnicate` here
+exit: 1
+$ clrust repl --frobnicate
+error: repl: there is no option `--frobnicate` here
+exit: 1
+$ clrust repl nosuch.rs --frobnicate
+error: repl: there is no option `--frobnicate` here
+exit: 1
+$ clrust test nosuch.rs --frobnicate
+error: test: there is no option `--frobnicate` here
+exit: 101
+$ clrust --compress nosuch.rs
+error: `--compress` is for `clrust build` alone
+exit: 1
+$ clrust run --compress nosuch.rs
+error: `--compress` is for `clrust build` alone
+exit: 1
+$ clrust eval --compress 1
+error: `--compress` is for `clrust build` alone
+exit: 1
+$ clrust --compress
+error: `--compress` is for `clrust build` alone
+exit: 1
+$ clrust --frobnicate nosuch.rs
+clrust: unknown option `--frobnicate`
+exit: 2
+$ clrust eval struct Flare; impl Drop for Flare { fn drop(&mut self) { panic!("the flare went off in its locker"); } } { let _f = Flare; panic!("fire in the galley"); }
+thread 'main' panicked:
+exit: 134
+$ clrust eval struct Flare; impl Drop for Flare { fn drop(&mut self) { panic!("the flare went off"); } } std::thread::spawn(|| { let _f = Flare; panic!("fire below"); }).join().is_err()
+thread '<unnamed>' panicked:
+exit: 134
+$ clrust eval struct Calm; impl Drop for Calm { fn drop(&mut self) { let _ = std::panic::catch_unwind(|| panic!("kept in hand")); } } { let _c = Calm; panic!("only this one gets out"); }
+thread 'main' panicked:
+exit: 101
+$ clrust [aft]/wake.rs
+astern
+exit: 0
+$ clrust run [aft]/wake.rs
+astern
+exit: 0
+$ clrust test [aft]/wake.rs
+
+exit: 0
+$ clrust expand [aft]/wake.rs
+(declaim (ftype (function () string) log:line))
+exit: 0
+$ clrust build [aft]/wake.rs -o [aft]/wake
+clrust: writing [aft]/wake
+exit: 0

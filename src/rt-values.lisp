@@ -553,6 +553,30 @@ then as many are left of it as of what it adapts."
     (do-iter (x it) (if (characterp x) (vector-push-extend x s) (push-str s x)))
     s))
 
+(defun iter-fold-while (it fold some)
+  "`sum()` and `product()` into an Option, where SOME, or into a Result. FOLD
+is given an iterator of what the Somes, or the Oks, of IT hold, for as long
+as those are what comes. => what FOLD made of them, in a Some or an Ok; or
+the first None or Err to come, after which IT is asked for nothing more."
+  (declare (type function fold))
+  (let* ((next (iter-next (as-iter it)))
+         (over nil)
+         (short nil)
+         (made (funcall fold
+                        (make-iter
+                         (lambda ()
+                           (if over
+                               '%done
+                               (let ((x (funcall next)))
+                                 (cond ((eq x '%done) (setf over t) x)
+                                       ((if some (some-p x) (ok-p x))
+                                        (if some (some-value x) (ok-value x)))
+                                       (t (setf over t short (list x)) '%done)))))))))
+    (declare (type function next))
+    (cond (short (first short))
+          (some (some made))
+          (t (ok made)))))
+
 (defun iter-collect-ok (it collect)
   "collect() into a Result: what the Oks hold, collected by COLLECT, or the
 first Err that comes. Nothing after it is asked for."
@@ -572,19 +596,40 @@ first Err that comes. Nothing after it is asked for."
 
 (defun iter-count (it) (let ((n 0)) (do-iter (x it) (incf n)) n))
 
-(defun iter-sum (it zero &optional bits signed)
-  (let ((sum zero))
-    (do-iter (x it) (setf sum (+ sum (if (loc-p x) (loc-value x) x))))
-    (if (and bits (/= sum (wrap-int sum bits signed)))
-        (arith-overflow "add" sum bits signed)
-        sum)))
-
-(defun iter-product (it one &optional bits signed)
-  (let ((product one))
-    (do-iter (x it) (setf product (* product (if (loc-p x) (loc-value x) x))))
-    (if (and bits (/= product (wrap-int product bits signed)))
-        (arith-overflow "multiply" product bits signed)
-        product)))
+;;; sum() and product(): of floats; or, with BITS, of integers of that many bits. Those
+;;; are added, or multiplied, one at a time, and each time may be the one that overflows:
+;;; which is a panic there and then, as it is for `+` and `*`, or with WRAPPING the number
+;;; that is left, as theirs is in a release build. (Most totals are well within a fixnum,
+;;; and are looked at as one: an end of a type of 64 bits is not a fixnum.)
+(macrolet ((define (name op what &key whole)
+             `(defun ,name (it start &optional bits signed wrapping)
+                (flet ((unchecked ()
+                         (let ((total start))
+                           (do-iter (x it) (setf total (,op total (if (loc-p x) (loc-value x) x))))
+                           total)))
+                  (cond ((null bits) (unchecked))
+                        ;; (what is left of a sum is the same if the whole of it is worked
+                        ;; out first, which is quicker; a product could grow without end)
+                        ,@(when whole `((wrapping (wrap-int (unchecked) bits signed))))
+                        (t
+                         (let* ((low (if signed (- (ash 1 (1- bits))) 0))
+                                (high (1- (ash 1 (if signed (1- bits) bits))))
+                                (near-low (max low most-negative-fixnum))
+                                (near-high (min high most-positive-fixnum))
+                                (total start))
+                           (declare (type integer low high total)
+                                    (type fixnum near-low near-high))
+                           (do-iter (x it)
+                             (let ((next (,op total (the integer (if (loc-p x) (loc-value x) x)))))
+                               (setf total (cond ((if (typep next 'fixnum)
+                                                      (<= near-low next near-high)
+                                                      (<= low next high))
+                                                  next)
+                                                 (wrapping (wrap-int next bits signed))
+                                                 (t (arith-overflow ,what next bits signed))))))
+                           total)))))))
+  (define iter-sum + "add" :whole t)
+  (define iter-product * "multiply"))
 
 (defun iter-fold (it init f)
   (let ((acc init))

@@ -1,0 +1,45 @@
+Some(6)
+["salt", " pepper; cumin and  thyme"]
+["salt", "pepper; cumin and  thyme"]
+true true
+true Some("salt, pepper; cumin and  ")
+"salt, pepper; caraway and  thyme"
+"salt, pepper; thin and  thyme"
+Some(("salt, pepper", " cumin and  thyme"))
+Some(("salt, pepper; ", " and  thyme"))
+["salt", "pepper", "cumin and  thyme"]
+Some(12)
+6
+Some(24)
+Some(1) Some(29)
+"salt, pepper; cumin and  thym"
+, at Some(4)
+; at Some(12)
+3
+["salt,", "pepper;", "cumin", "and", "thyme"]
+6
+Some(0) "alt, pepper; cumin and  thyme"
+Some(0)
+Some(16) Some(28)
+Some(12)
+13
+",;"
+6 Some(3) 5 false Some(29)
+Some(7)
+8 23
+true
+[true, true, false]
+salt, pepper, cumin
+SALT + PEPPER + CUMIN
+SALT | PEPPER | CUMIN
+PEPPER|CUMIN
+bayleaf
+cu/pe/sa
+SALT-PEPPER-CUMIN
+salt;pepper;cumin
+SALT,PEPPER,CUMIN
+left/ight
+"ab c"
+["a", "b", "c"] "SALTPEPPERCUMIN"
+first to last
+exit: 0

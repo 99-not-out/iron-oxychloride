@@ -175,8 +175,9 @@ them first where BIG-END, and otherwise the lowest, which is how this machine ke
       v)))
 
 (defun divide-by-zero (what)
-  (recoverable-panic (format nil "attempt to ~A by zero"
-                             (if (string= what "divide") "divide" "calculate the remainder with a divisor of zero"))
+  (recoverable-panic (if (string= what "divide")
+                         "attempt to divide by zero"
+                         "attempt to calculate the remainder with a divisor of zero")
                      'integer "as the result"))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
@@ -266,10 +267,6 @@ them first where BIG-END, and otherwise the lowest, which is how this machine ke
 (define-int-ops "I128" 128 t) (define-int-ops "U128" 128 nil)
 (define-int-ops "ISIZE" 64 t) (define-int-ops "USIZE" 64 nil)
 
-(defun int-pow (base exp bits signed)
-  (let ((r (expt base exp)))
-    (if (= r (wrap-int r bits signed)) r (arith-overflow "multiply" r bits signed))))
-
 (defun saturate (value bits signed)
   (let ((lo (if signed (- (ash 1 (1- bits))) 0))
         (hi (if signed (1- (ash 1 (1- bits))) (1- (ash 1 bits)))))
@@ -279,23 +276,135 @@ them first where BIG-END, and otherwise the lowest, which is how this machine ke
   "Some(value) if it fits, else None."
   (if (= value (wrap-int value bits signed)) (some value) :none))
 
+;;; Powers. One function knows whether a power fits, and each of the methods asks it:
+;;; `pow`, which panics where it does not, and the three that say what they do instead.
+
+(defun int-power (base exp bits signed)
+  "BASE to the power EXP, where an integer of BITS bits holds that; and NIL where none
+does, which is found without working out a number that may have no end of digits."
+  (cond ((zerop exp) 1)
+        ((<= -1 base 1) (if (and (minusp base) (evenp exp)) 1 base))
+        ((>= exp bits) nil)             ; two to the BITS is too much, and this is no less
+        (t (let ((power (expt base exp)))
+             (and (= power (wrap-int power bits signed)) power)))))
+
+(defun int-wrapping-pow (base exp bits signed)
+  "wrapping_pow, and `pow` in a release build: the low BITS bits of BASE to the power EXP."
+  (let ((result 1) (square (ldb (byte bits 0) base)))
+    (loop until (zerop exp)
+          do (when (oddp exp) (setf result (ldb (byte bits 0) (* result square))))
+             (setf exp (ash exp -1)
+                   square (ldb (byte bits 0) (* square square))))
+    (wrap-int result bits signed)))
+
+(defun int-pow (base exp bits signed)
+  (or (int-power base exp bits signed)
+      (arith-overflow "exponentiate" (int-wrapping-pow base exp bits signed) bits signed)))
+
+(defun int-checked-pow (base exp bits signed)
+  (let ((power (int-power base exp bits signed)))
+    (if power (some power) :none)))
+
+(defun int-saturating-pow (base exp bits signed)
+  "The power, or the end of the type that it went beyond."
+  (or (int-power base exp bits signed)
+      (cond ((not signed) (1- (ash 1 bits)))
+            ((and (minusp base) (oddp exp)) (- (ash 1 (1- bits))))
+            (t (1- (ash 1 (1- bits)))))))
+
+;;; What Rust will not work out at all, whatever the build: these panic in its words.
+
+(defun int-ilog2 (n)
+  (if (plusp n)
+      (1- (integer-length n))
+      (recoverable-panic "argument of integer logarithm must be positive"
+                         '(unsigned-byte 32) "as the logarithm")))
+
+(defun int-ilog10 (n)
+  (if (plusp n)
+      (loop for power = 10 then (* power 10)
+            for log from 0
+            until (> power n)
+            finally (return log))
+      (recoverable-panic "argument of integer logarithm must be positive"
+                         '(unsigned-byte 32) "as the logarithm")))
+
+(defun int-isqrt (n)
+  (if (minusp n)
+      (recoverable-panic "argument of integer square root cannot be negative"
+                         'integer "as the root")
+      (isqrt n)))
+
+(defun int-clamp-ends (low high)
+  (panic (format nil "min > max. min = ~D, max = ~D" low high)))
+
+(declaim (inline int-clamp))
+(defun int-clamp (x low high)
+  "n.clamp(low, high): N, or the end of the two that it is beyond. Ends that are the
+wrong way round are a panic."
+  (when (> low high) (int-clamp-ends low high))
+  (max low (min high x)))
+
 ;;; What the C library works out, which is where Rust gets these too: so the last digit is
-;;; the same. A float of each kind has a function of its own there, with an `f` after its name.
-(macrolet ((define (name c-name)
-             `(defun ,name (x)
-                (etypecase x
-                  (double-float
-                   (sb-alien:alien-funcall
-                    (sb-alien:extern-alien ,c-name (function double-float double-float)) x))
-                  (single-float
-                   (sb-alien:alien-funcall
-                    (sb-alien:extern-alien ,(concatenate 'string c-name "f")
-                                           (function single-float single-float))
-                    x))))))
+;;; the same. A float of each kind has a function of its own there, with an `f` after its
+;;; name, and each kind is given to its own: an f32 that was worked on as an f64 and rounded
+;;; again is not always the f32 that Rust has. The library also has an answer where Lisp's
+;;; own functions have none of the kind, or none at all: NaN for the logarithm of a number
+;;; below nought, where Lisp has a complex number. These are inline, so that where the Lisp
+;;; compiler knows the kind of float, there is nothing but the call.
+(macrolet ((define (name c-name &optional (arguments '(x)))
+             (flet ((call (c-name type)
+                      `(sb-alien:alien-funcall
+                        (sb-alien:extern-alien
+                         ,c-name (function ,type ,@(mapcar (constantly type) arguments)))
+                        ,@arguments)))
+               `(progn
+                  (declaim (inline ,name))
+                  (defun ,name ,arguments
+                    (etypecase ,(first arguments)
+                      (double-float ,(call c-name 'double-float))
+                      (single-float ,(call (concatenate 'string c-name "f") 'single-float))))))))
+  (define float-sin "sin") (define float-cos "cos") (define float-tan "tan")
+  (define float-asin "asin") (define float-acos "acos") (define float-atan "atan")
   (define float-sinh "sinh") (define float-cosh "cosh") (define float-tanh "tanh")
-  (define float-asinh "asinh") (define float-acosh "acosh") (define float-atanh "atanh")
-  (define float-cbrt "cbrt") (define float-exp2 "exp2")
-  (define float-expm1 "expm1") (define float-log1p "log1p"))
+  (define float-asinh "asinh") (define float-acosh "acosh")
+  (define float-exponential "exp") (define float-exp2 "exp2") (define float-expm1 "expm1")
+  (define float-ln "log") (define float-log2 "log2") (define float-log10 "log10")
+  (define float-log1p "log1p") (define float-cbrt "cbrt")
+  ;; to the nearest whole number, and a half goes away from nought
+  (define float-round "round")
+  (define float-atan2 "atan2" (y x))
+  (define float-powf "pow" (x y))
+  (define float-hypot "hypot" (x y))
+  ;; Rust's % on floats: what is left of X when Y has been taken from it a whole number of
+  ;; times, with nothing rounded. It has the sign of X, and it is NaN where there is none.
+  (define float-rem "fmod" (x y))
+  ;; x * y + z, rounded once
+  (define float-mul-add "fma" (x y z)))
+
+(declaim (inline float-atanh))
+(defun float-atanh (x)
+  "f.atanh(), which Rust does not ask the C library for: this is the sum that it does."
+  (etypecase x
+    (double-float (* 0.5d0 (float-log1p (/ (* 2d0 x) (- 1d0 x)))))
+    (single-float (* 0.5f0 (float-log1p (/ (* 2f0 x) (- 1f0 x)))))))
+
+(defun float-powi (x n)
+  "f.powi(n): X multiplied by itself, in the order that Rust does it and in a float of
+X's own kind, so that the last digit is Rust's too. A power below nought is one over the
+power above it."
+  (declare (type (signed-byte 32) n))
+  (macrolet ((power (type)
+               `(let ((x x) (result (coerce 1 ',type)) (k (abs n)))
+                  (declare (type ,type x result) (type (unsigned-byte 32) k))
+                  (loop (when (oddp k) (setf result (* result x)))
+                        (setf k (ash k -1))
+                        (when (zerop k) (return))
+                        (setf x (* x x)))
+                  (if (minusp n) (/ result) result))))
+    (etypecase x
+      (double-float (power double-float))
+      (single-float (power single-float)))))
 
 (defun double-float-bits (x)
   "f64::to_bits: the 64 bits of X, as a whole number."
@@ -408,6 +517,74 @@ a small function that works on floats is called often."
                  (logior (logand ,modes ,ours)
                          (logandc2 (sb-vm:floating-point-modes) ,ours))))))))
 
+;;; What the Lisp compiler knows of floats is true of Lisp's, where an
+;;; operation that has no number for an answer signals an error. So it reasons
+;;; that a float divided by itself is 1, that one taken from itself is 0, and
+;;; that a float which is not below another is at or above it; and it settles
+;;; a test when the program is compiled wherever such reasoning can. Under
+;;; WITH-RUST-FLOATS none of that holds: 0.0 / 0.0 and inf - inf are NaN, and a
+;;; NaN is neither below anything nor at or above it. So a Rust program's
+;;; floats keep three things from the compiler: an infinity or a NaN is never
+;;; a constant that it can see, a division is the machine's and not one that it
+;;; may reason about, and it is told of `<`, `<=`, `>` and `>=` only when it
+;;; has done reasoning.
+
+(macrolet ((define (name type value doc)
+             `(progn (sb-ext:defglobal ,name ,value ,doc)
+                     (declaim (type ,type ,name)))))
+  (define +f64-infinity+ double-float sb-ext:double-float-positive-infinity
+    "f64::INFINITY, which the Lisp compiler knows only as a double-float.")
+  (define +f64-neg-infinity+ double-float sb-ext:double-float-negative-infinity
+    "f64::NEG_INFINITY, likewise.")
+  (define +f64-nan+ double-float (sb-kernel:make-double-float #x7ff80000 0)
+    "f64::NAN, likewise.")
+  (define +f32-infinity+ single-float sb-ext:single-float-positive-infinity
+    "f32::INFINITY, which the Lisp compiler knows only as a single-float.")
+  (define +f32-neg-infinity+ single-float sb-ext:single-float-negative-infinity
+    "f32::NEG_INFINITY, likewise.")
+  (define +f32-nan+ single-float (sb-kernel:make-single-float #x7fc00000)
+    "f32::NAN, likewise."))
+
+(defun float-constant-form (x)
+  "A form for the constant X in compiled code: X, unless it is a float that is
+an infinity or a NaN, which the Lisp compiler is not to see as a constant."
+  (let ((double (typep x 'double-float)))
+    (cond ((not (floatp x)) x)
+          ((sb-ext:float-nan-p x) (if double '+f64-nan+ '+f32-nan+))
+          ((not (sb-ext:float-infinity-p x)) x)
+          ((plusp x) (if double '+f64-infinity+ '+f32-infinity+))
+          (t (if double '+f64-neg-infinity+ '+f32-neg-infinity+)))))
+
+;;; `/` of two f64s, and of two f32s: the machine's instruction and no more,
+;;; as Lisp's `/` is. But of Lisp's the compiler reasons that x / x is 1, and
+;;; so that the quotient of a nought by itself is not NaN; of this one it knows
+;;; only what kind of float comes back.
+;;; (Each is written out, and not by a MACROLET: within one, what is kept of a
+;;; function to compile it inline is walked through, and %PRIMITIVE is no form
+;;; that the walker knows.)
+(declaim (inline f64/ f32/))
+(defun f64/ (a b)
+  (declare (type double-float a b))
+  (sb-ext:truly-the double-float (sb-sys:%primitive sb-vm:://double-float a b)))
+(defun f32/ (a b)
+  (declare (type single-float a b))
+  (sb-ext:truly-the single-float (sb-sys:%primitive sb-vm:://single-float a b)))
+
+;;; `<`, `<=`, `>` and `>=` of floats. Each is the Lisp function of that name,
+;;; and compiles to the same instruction; but the compiler is told so only
+;;; after its last look at what the tests of a function leave known, which is
+;;; where it would decide that `x < 0.5` holds because `x >= 0.5` did not.
+(sb-c:defknown (float< float<= float> float>=) (t t) boolean
+    (sb-c:movable sb-c:flushable) :overwrite-fndb-silently t)
+
+(macrolet ((define (name lisp)
+             `(progn
+                (defun ,name (a b) (,lisp a b))
+                (sb-c:deftransform ,name ((a b) (t t) * :node node)
+                  (sb-c::delay-ir1-transform node :ir1-phases)
+                  '(,lisp a b)))))
+  (define float< <) (define float<= <=) (define float> >) (define float>= >=))
+
 (defmacro fmt (control &rest args)
   "format!(): FORMAT into a fresh Rust String."
   (let ((s (gensym "S")) (out (gensym "OUT")))
@@ -493,9 +670,10 @@ S for the offset just past its end. Where no character starts there, what
   (or (char-boundary s offset)
       (str-slice-fail s offset (str-len s))))
 
-(defun str-slice (s start end &optional last)
-  "`text[start..end]`, in bytes, either of which may be NIL for an end that
-was left out. With LAST, END is the last byte wanted: `text[start..=end]`."
+(defun str-slice-bounds (s start end last)
+  "Where `text[start..end]` is in S => (values from to), in characters. START
+and END are in bytes, and either may be NIL for an end that was left out.
+With LAST, END is the last byte wanted: `text[start..=end]`."
   (let* ((len (str-len s))
          (start (or start 0))
          (end (or end len)))
@@ -506,10 +684,28 @@ was left out. With LAST, END is the last byte wanted: `text[start..=end]`."
     (unless (<= start end len)
       (str-slice-fail s start end))
     (if (= len (length s))              ; all ASCII: bytes are characters
-        (subseq s start end)
+        (values start end)
         (let ((from (char-boundary s start)) (to (char-boundary s end)))
           (unless (and from to) (str-slice-fail s start end))
-          (subseq s from to)))))
+          (values from to)))))
+
+(defun str-slice (s start end &optional last)
+  "`text[start..end]`, to be read: a copy of that part of S, which is a
+simple string and the faster for it. Nothing can change S while a `&str` is
+out, so a copy is all that the part of it can be seen to be."
+  (multiple-value-bind (from to) (str-slice-bounds s start end last)
+    (subseq s from to)))
+
+(defun str-slice-mut (s start end &optional last)
+  "`text[start..end]`, to be changed: `&mut text[a..b]`, or what
+`text[a..b].make_ascii_uppercase()` is called on. That part of S itself, then,
+so that what is done to it is done to S: an array displaced onto what S keeps
+its characters in, as SLICE makes of a Vec, and for the reason given there."
+  (multiple-value-bind (from to) (str-slice-bounds s start end last)
+    (sb-kernel:with-array-data ((data s) (offset from) (past to))
+      (declare (ignore past))
+      (make-array (- to from) :element-type (array-element-type data)
+                              :displaced-to data :displaced-index-offset offset))))
 
 ;;; Rust's char predicates follow Unicode properties, and so do these.
 
@@ -618,14 +814,23 @@ was left out. With LAST, END is the last byte wanted: `text[start..=end]`."
   (multiple-value-bind (start end) (find-last-match s pattern)
     (if start (some (vector (subseq s 0 start) (subseq s end))) :none)))
 
+(defun map-matches (function s pattern)
+  "Call FUNCTION with the start and the end of every match of PATTERN in S,
+from the left, none of them over another. The empty string is found before
+every character and after the last: a match that is empty is looked for
+again one character on."
+  (let ((from 0))
+    (loop while (<= from (length s))
+          do (multiple-value-bind (start end) (find-match s pattern from)
+               (unless start (return))
+               (funcall function start end)
+               (setf from (if (= end start) (1+ end) end))))))
+
 (defun str-matches (s pattern)
   "Every non-overlapping match of PATTERN in S."
-  (let ((found '()) (i 0))
-    (loop
-      (multiple-value-bind (start end) (find-match s pattern i)
-        (unless start (return (nreverse found)))
-        (push (subseq s start end) found)
-        (setf i (max end (1+ start)))))))
+  (let ((found '()))
+    (map-matches (lambda (start end) (push (subseq s start end) found)) s pattern)
+    (nreverse found)))
 
 (defun str-split-at (s mid)
   (vector (str-slice s 0 mid) (str-slice s mid nil)))
@@ -660,13 +865,15 @@ was left out. With LAST, END is the last byte wanted: `text[start..=end]`."
   (coerce (sb-ext:string-to-octets s :external-format :utf-8) 'simple-vector))
 
 (defun str-replace (s from to)
-  (let ((out (new-string (length s))) (i 0))
-    (if (equal from "")
-        (to-string s)
-        (loop
-          (multiple-value-bind (start end) (find-match s from i)
-            (cond (start (push-str out (subseq s i start)) (push-str out to) (setf i end))
-                  (t (push-str out (subseq s i)) (return out))))))))
+  "str::replace: S with TO for every match of the pattern FROM."
+  (let ((out (new-string (length s))) (kept 0))
+    (map-matches (lambda (start end)
+                   (push-str out (subseq s kept start))
+                   (push-str out to)
+                   (setf kept end))
+                 s from)
+    (push-str out (subseq s kept))
+    out))
 
 (defun str-repeat (s n)
   (let ((out (new-string (* n (length s)))))
@@ -700,9 +907,21 @@ was left out. With LAST, END is the last byte wanted: `text[start..=end]`."
     (nreverse parts)))
 
 (defun str-lines (s)
-  (let ((parts (str-split s #\Newline)))
-    (when (and parts (string= (car (last parts)) "")) (setf parts (butlast parts)))
-    (mapcar (lambda (l) (string-right-trim '(#\Return) l)) parts)))
+  "str::lines: what stands before each newline of S, without one carriage
+return that ends it; and what follows the last newline, if anything does,
+as it is."
+  (let ((lines '()) (start 0))
+    (loop
+      (let ((newline (position #\Newline s :start start)))
+        (cond (newline
+               (push (subseq s start (if (and (< start newline)
+                                              (char= (char s (1- newline)) #\Return))
+                                         (1- newline)
+                                         newline))
+                     lines)
+               (setf start (1+ newline)))
+              (t (when (< start (length s)) (push (subseq s start) lines))
+                 (return (nreverse lines))))))))
 
 (defstruct (parse-failure (:constructor make-parse-failure (type kind)))
   "std::num::ParseIntError and ParseFloatError."
@@ -771,7 +990,7 @@ if not, V comes back as the error."
 As in Rust: an optional sign, then ASCII digits, and nothing else -- no
 spaces, no underscores."
   (unless (<= 2 radix 36)
-    (panic (format nil "from_str_radix_int: must lie in the range `[2, 36]` - found ~D" radix)))
+    (panic (format nil "from_ascii_bytes_radix: radix must lie in the range `[2, 36]` - found ~D" radix)))
   (let* ((n (length s))
          (sign (and (plusp n) (find (char s 0) "+-")))
          (start (if sign 1 0)))
@@ -846,8 +1065,22 @@ and an optional exponent."
   "The weight of C as a digit in RADIX, ASCII only, as in Rust; or NIL."
   (and (< (char-code c) 128) (digit-char-p c radix)))
 
+(defun char-digit (c radix)
+  "c.to_digit(radix) and c.is_digit(radix): the weight of C as a digit in RADIX, or NIL.
+A radix that Rust has no digits for is a panic."
+  (if (<= 2 radix 36)
+      (ascii-digit c radix)
+      (panic "to_digit: invalid radix -- radix must be in the range 2 to 36 inclusive")))
+
 (defun char-to-digit (c radix)
-  (let ((d (ascii-digit c radix))) (if d (some d) :none)))
+  (let ((d (char-digit c radix))) (if d (some d) :none)))
+
+(defun char-from-digit (digit radix)
+  "char::from_digit(digit, radix): the char that is written for DIGIT in RADIX, if it is
+one of its digits."
+  (cond ((> radix 36) (panic "from_digit: radix is too high (maximum 36)") :none)
+        ((< digit radix) (some (char-downcase (digit-char digit 36))))
+        (t :none)))
 
 (defun str-compare (a b)
   (cond ((string< a b) -1) ((string= a b) 0) (t 1)))

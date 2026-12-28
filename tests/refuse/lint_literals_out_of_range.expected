@@ -1,0 +1,14 @@
+E---- 6:19 literal out of range for `u8`
+E---- 11:5 literal out of range for `u8`
+E---- 17:21 literal out of range for `i8`
+E---- 23:9 literal out of range for `u8`
+E---- 30:5 literal out of range for `f32`
+E---- 34:6 literal out of range for `f64`
+E---- 38:5 literal out of range for `f32`
+E---- 44:5 literal out of range for `u8`
+E---- 51:20 literal out of range for `u8`
+E---- 62:5 literal out of range for `u8`
+E---- 71:5 literal out of range for `u8`
+E---- 84:9 literal out of range for `u8`
+E---- 89:9 literal out of range for `u8`
+E---- 95:9 literal out of range for `u8`

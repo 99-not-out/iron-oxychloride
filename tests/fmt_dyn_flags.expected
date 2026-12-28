@@ -1,0 +1,112 @@
+[t] [] [tru] [false] [t     ] [    fa]
+[] [y] [   ] [w  ]
+[tr] [] [t] []
+[true] [t] [] [   true] [tr     ] [ true  ] [true] [true   ] [t      ]
+[q] [q] [] [      q] [q      ] [   q   ] [q] [q      ] [q      ]
+[7] [7] [7] [      7] [7      ] [   7   ] [+7] [0000007] [+000007]
+[-7] [-7] [-7] [     -7] [-7     ] [  -7   ] [-7] [-000007] [-000007]
+[2.5] [2.5] [2] [    2.5] [2.50   ] [  2.5  ] [+2.5] [00002.5] [+0002.5]
+[-0.125] [-0.1] [-0] [ -0.125] [-0.12  ] [-0.125 ] [-0.125] [-00.125] [-0000.1]
+[word] [w] [] [   word] [wo     ] [ word  ] [word] [word   ] [w      ]
+[longer text] [l] [] [longer text] [lo     ] [longer text] [longer text] [longer text] [l      ]
+[00042] [+42] [42   ] [ 42  ] [   42] [+0042] [***42] [42]
+[-0042] [-42] [-42  ] [ -42 ] [  -42] [-0042] [**-42] [-42]
+[001.5] [+1.5] [1.5  ] [ 1.5 ] [+01.5] [**1.5] [1.50] [+2] [001.500]
+[000042] [+0001.50]
+[-000.25] [-0.25] [-0.25  ] [-0000.2] [-2.5e-1]
+[text   ] [text] [text   ] [     te] [t]
+[c  ] [c] [c  ] [  c] []
+[true   ] [true] [true   ] [     tr] [t]
+[+00001][+002.5][s     ][c     ][f     ][+18446744073709551615]
+[   1][ 2.5][   s][   c][false][18446744073709551615]
+first |+0000003|-0004.50|ab      |c       |tr      |
+next  |+0000000|+0000.00|-0000.00|+1234567|+0000inf|
+Parcel(Ostend, 250g)
+Parcel
+  to: Ostend
+  grams: 250
+end
+[
+    Parcel
+      to: Bruges
+      grams: 80
+    end,
+    Parcel
+      to: Ghent
+      grams: 1200
+    end,
+]
+(
+    Parcel
+      to: Liege
+      grams: 5
+    end,
+    5,
+)
+Some(
+    Some(
+        Parcel
+          to: Namur
+          grams: 61
+        end,
+    ),
+)
+Van { plate: "1-ABC-234", load: [Parcel(Mons, 900g), Parcel(Ypres, 45g)], held: Some(Parcel(Spa, 3g)), franked: (stamp
+40p
+, 2) }
+Van {
+    plate: "1-ABC-234",
+    load: [
+        Parcel
+          to: Mons
+          grams: 900
+        end,
+        Parcel
+          to: Ypres
+          grams: 45
+        end,
+    ],
+    held: Some(
+        Parcel
+          to: Spa
+          grams: 3
+        end,
+    ),
+    franked: (
+        stamp
+        40p
+        ,
+        2,
+    ),
+}
+[
+    Depot,
+    Drop(
+        Parcel
+          to: Arlon
+          grams: 7
+        end,
+    ),
+]
+Swap {
+    out: Parcel
+      to: Hasselt
+      grams: 10
+    end,
+    back: Parcel
+      to: Genk
+      grams: 11
+    end,
+}
+Ok(
+    stamp
+    9p
+    ,
+)
+[
+    Parcel
+      to: Aalst
+      grams: 1
+    end,
+]
+exit: 0

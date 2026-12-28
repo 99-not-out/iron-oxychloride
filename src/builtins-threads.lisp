@@ -70,7 +70,7 @@
                   (make-bm :ref (list (list :fn nil made))
                            (list :std 'scoped-join-handle made)
                            (lambda (scope f) `(scope-spawn ,scope ,f))
-                           t)))))))
+                           :scope)))))))
 
 (defun join-handle-method (ty name)
   "The methods of a JoinHandle<T>, and of a ScopedJoinHandle<T>."
@@ -286,8 +286,8 @@ SEGS names, or the function of std::sync::mpsc."
 ;;; ------------------------------------------------------------------
 ;;; std::sync::atomic. `AtomicUsize` is the keyword :atomic-usize, and so
 ;;; with the others: *ATOMIC-TYPES* (types.lisp) says what each holds. The
-;;; Ordering that every operation is given is an enum like any other, which
-;;; nothing here looks at.
+;;; Ordering that every operation is given is an enum like any other, and
+;;; the operation is handed it: rt-sync.lisp says what each one asks for.
 
 (defun atomic-function (segs)
   "The associated function of an atomic type that the path SEGS names."
@@ -311,31 +311,20 @@ SEGS names, or the function of std::sync::mpsc."
                      (t `(ldb (byte ,(int-bits inner) 0) ,form))))
              (fetch (new)               ; NEW makes a form of the forms for what is there and the argument
                (builtin :ref (list inner order) inner (atomic value order)
-                 (declare (ignore order))
-                 `(let ((value ,value))
-                    (atomic-change (old ,atomic) ,(funcall new 'old 'value)))))
+                 `(let* ((atomic ,atomic) (value ,value))
+                    (atomic-change (old atomic ,order) ,(funcall new 'old 'value)))))
              (exchange ()
-               (builtin :ref (list inner inner order order) (list :result inner inner)
-                   (atomic current new success failure)
-                 (declare (ignore success failure))
-                 `(atomic-compare-exchange ,atomic ,current ,new))))
+               (rt :ref (list inner inner order order) (list :result inner inner)
+                   'atomic-compare-exchange)))
       (or (string-case name
-            ("load" (builtin :ref (list order) inner (atomic order)
-                      (declare (ignore order))
-                      `(atomic-value ,atomic)))
-            ("store" (builtin :ref (list inner order) :unit (atomic value order)
-                       (declare (ignore order))
-                       `(atomic-store ,atomic ,value)))
-            ("swap" (builtin :ref (list inner order) inner (atomic value order)
-                      (declare (ignore order))
-                      `(atomic-swap ,atomic ,value)))
+            ("load" (rt :ref (list order) inner 'atomic-load))
+            ("store" (rt :ref (list inner order) :unit 'atomic-store))
+            ("swap" (rt :ref (list inner order) inner 'atomic-swap))
             (("compare_exchange" "compare_exchange_weak") (exchange))
             ("fetch_update"
-             (builtin :ref (list order order (list :fn (list inner) (list :option inner)))
+             (rt :ref (list order order (list :fn (list inner) (list :option inner)))
                  (list :result inner inner)
-                 (atomic success failure change)
-               (declare (ignore success failure))
-               `(atomic-fetch-update ,atomic ,change)))
+                 'atomic-fetch-update))
             ("into_inner" (rt :value nil inner 'atomic-value))
             ("get_mut" (builtin :mut nil (list :ref t inner) (atomic)
                          `(let ((atomic ,atomic)) (locative (atomic-value atomic))))))
@@ -346,8 +335,7 @@ SEGS names, or the function of std::sync::mpsc."
                 ("fetch_xor" (fetch (lambda (old value) `(not (eq (not ,old) (not ,value))))))
                 ("fetch_nand" (fetch (lambda (old value) `(not (and ,old ,value)))))
                 ("fetch_not" (builtin :ref (list order) inner (atomic order)
-                               (declare (ignore order))
-                               `(atomic-change (old ,atomic) (not old)))))
+                               `(atomic-change (old ,atomic ,order) (not old)))))
               (string-case name
                 ("fetch_add" (fetch (lambda (old value) (kept `(+ ,old ,value)))))
                 ("fetch_sub" (fetch (lambda (old value) (kept `(- ,old ,value)))))

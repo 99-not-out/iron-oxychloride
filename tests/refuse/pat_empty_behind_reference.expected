@@ -1,0 +1,15 @@
+E0004 21:11 non-exhaustive patterns: `Find::Nothing` not covered
+E0004 27:11 non-exhaustive patterns: `&Find::Hull(_)` not covered
+E0004 35:11 non-exhaustive patterns: `&mut Find::Nothing` and `&mut Find::Hull(_)` not covered
+E0004 41:11 non-exhaustive patterns: `&Err(_)` not covered
+E0004 47:19 non-exhaustive patterns: `Some(&Err(_))` not covered
+E0004 51:11 non-exhaustive patterns: `(true, &Find::Hull(_))` and `(false, &Find::Hull(_))` not covered
+E0004 59:11 non-exhaustive patterns: `&_` not covered
+E0004 65:11 non-exhaustive patterns: type `&Wreck` is non-empty
+E0004 69:11 non-exhaustive patterns: `&_` not covered
+E0004 75:19 non-exhaustive patterns: `&[_, ..]` not covered
+E0004 78:19 non-exhaustive patterns: `&[_, _, ..]` not covered
+E0004 83:11 non-exhaustive patterns: `&_` not covered
+E0005 90:9 refutable pattern in local binding
+E0005 95:19 refutable pattern in function argument
+E0005 101:9 refutable pattern in `for` loop binding

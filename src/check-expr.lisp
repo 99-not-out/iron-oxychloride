@@ -20,6 +20,7 @@
   (let ((ty (or suffix (fresh :float))) (x (and expected (prune expected))))
     (when (and (not suffix) x (or (float-type-p x) (and (tv-p x) (eq (tv-kind x) :float))))
       (unify ty x))
+    (push (list node ty nil) *int-literals*)
     ty))
 
 (defcheck (:lit-bool value) :bool)
@@ -174,16 +175,22 @@ type arguments of a generic struct or enum are otherwise left to inference."
                  (:named (rust-error node "`~{~A~^::~}` is a struct-like variant; write `~:*~{~A~^::~} { .. }`"
                                      (written-path segs))))))
       (cond
-        ((eq builtin :none)
-         (found :none)
-         (list :option (if (third node) (resolve-type (first (third node))) (fresh))))
         (builtin
-         (found :ctor-fn :ctor builtin)
-         (let ((a (fresh)) (b (fresh)))
-           (ecase builtin
-             (:some (list :fn (list a) (list :option a)))
-             (:ok (list :fn (list a) (list :result a b)))
-             (:err (list :fn (list b) (list :result a b))))))
+         ;; None::<u8> and Option::<u8>::None, Some::<u8>, Result::<u8, String>::Ok:
+         ;; what is in it is of the types written, after either name
+         (let* ((named (mapcar #'resolve-type
+                               (and (eq (car node) :path) (or (fourth node) (third node)))))
+                (a (or (first named) (fresh)))
+                (b (or (second named) (fresh))))
+           (cond ((eq builtin :none)
+                  (found :none)
+                  (list :option a))
+                 (t
+                  (found :ctor-fn :ctor builtin)
+                  (ecase builtin
+                    (:some (list :fn (list a) (list :option a)))
+                    (:ok (list :fn (list a) (list :result a b)))
+                    (:err (list :fn (list b) (list :result a b))))))))
         ((= n 1)
          (let ((g (find-global name)) (f (find-fn name)) (adt (find-type-def name)))
            (cond (g (found :global :gvar g) (gvar-type g))
@@ -373,10 +380,12 @@ is Copy.)"
          ;; and for what is written to a file: text, or bytes
          (require-bytes-like arg (check-expr arg)))
         ((equal param '(:error-payload)) (check-error-payload arg))
-        ;; what an integer can be made `from`: an integer, or a bool
-        ((equal param '(:int-or-bool))
-         (let ((ty (prune (check-expr arg))))
-           (unless (eq ty :bool) (must-unify arg (fresh :int) ty))))
+        ;; what a number is made `from`, in `u64::from(x)`: see PRIMITIVE-FROM
+        ((and (consp param) (eq (car param) :source))
+         (must-unify arg (second param) (check-expr arg))
+         (funcall (third param)))
+        ;; what a method of `str` looks for: see TEXT-PATTERN-P
+        ((equal param '(:pattern)) (require-text-pattern arg (check-expr arg)))
         ;; what a Command is given: see builtins-process.lisp
         ((equal param '(:stdio-like)) (require-stdio-like arg (check-expr arg)))
         ((equal param '(:path-likes)) (require-path-likes arg (check-expr arg)))
@@ -429,9 +438,10 @@ several functions they fit). Hold each to its parameter type."
                     (type-mismatch arg (second param) (peel (ty-of arg)))))
                  ((equal param '(:path-like)) (require-path-like arg (ty-of arg)))
                  ((equal param '(:bytes-like)) (require-bytes-like arg (ty-of arg)))
-                 ((equal param '(:int-or-bool))
-                  (let ((ty (prune (ty-of arg))))
-                    (unless (eq ty :bool) (must-unify arg (fresh :int) ty))))
+                 ((and (consp param) (eq (car param) :source))
+                  (must-unify arg (second param) (ty-of arg))
+                  (funcall (third param)))
+                 ((equal param '(:pattern)) (require-text-pattern arg (ty-of arg)))
                  ((equal param '(:stdio-like)) (require-stdio-like arg (ty-of arg)))
                  ((equal param '(:path-likes)) (require-path-likes arg (ty-of arg)))
                  ((equal param '(:path-like-pairs)) (require-path-like-pairs arg (ty-of arg)))
@@ -496,23 +506,44 @@ which `impl IntoIterator`."
          (*call-site* (cons node targs)))
     (flet ((called (kind &rest more)
              (setf (info node :call) kind)
-             (loop for (k v) on more by #'cddr do (setf (info node k) v))))
+             (loop for (k v) on more by #'cddr do (setf (info node k) v)))
+           (as-written-out (ret)
+             ;; Vec::<u8>::new(), std::vec::Vec::<u8>::new(): the type is written
+             ;; out, and what makes one of it makes that. => RET, the type made.
+             (when (and (fourth callee)
+                        (member name '("new" "with_capacity" "default" "from" "from_iter")
+                                :test #'string=))
+               (let* ((type-segs (butlast written))
+                      (named (handler-case
+                                 (resolve-type
+                                  ;; (::std::vec::Vec::<u8>::new(): the type is
+                                  ;; looked for where the function was)
+                                  (list :t-path (if (rooted-p written) (rooted type-segs) type-segs)
+                                        (fourth callee)))
+                               (rust-compile-error () nil))))
+                 (when named (unify ret named))))
+             ret))
       (cond
         ((and (= n 1) (lookup-var name hygiene)) (check-indirect-call node callee args))
+        ;; Some::<u64>(n) and Option::<u64>::Some(n), Ok::<u8, String>(n) and
+        ;; Result::<u8, String>::Ok(n): what is in it is of the types written,
+        ;; after either name
         ((eq builtin :some)
-         (let ((a (cond (targs (first targs))
-                        ((eq (type-head x) :option) (second x))
-                        (t (fresh)))))
+         (let* ((named (or type-targs targs))
+                (a (cond (named (first named))
+                         ((eq (type-head x) :option) (second x))
+                         (t (fresh)))))
            (check-args node args (list a) "`Some`")
            (called :some)
            (list :option a)))
         ((member builtin '(:ok :err))
-         (let ((a (cond (targs (first targs))
-                        ((eq (type-head x) :result) (second x))
-                        (t (fresh))))
-               (b (cond ((second targs))
-                        ((eq (type-head x) :result) (third x))
-                        (t (fresh)))))
+         (let* ((named (or type-targs targs))
+                (a (cond (named (first named))
+                         ((eq (type-head x) :result) (second x))
+                         (t (fresh))))
+                (b (cond ((second named))
+                         ((eq (type-head x) :result) (third x))
+                         (t (fresh)))))
            (check-args node args (list (if (eq builtin :ok) a b)) "this variant")
            (called builtin)
            (list :result a b)))
@@ -532,7 +563,7 @@ which `impl IntoIterator`."
          (let ((bfn (find-builtin-fn segs targs)))
            (check-args node args (bm-params bfn) (format nil "`~{~A~^::~}`" segs))
            (called :builtin :bm bfn)
-           (bm-result bfn node)))
+           (as-written-out (bm-result bfn node))))
         (t
          (multiple-value-bind (adt variant adt-type) (resolve-adt-path segs node)
            ;; Wrapper::<i32>(5), Shape::<f64>::Circle(1.0)
@@ -634,16 +665,7 @@ which `impl IntoIterator`."
                    (let ((ret (bm-result bfn node)))
                      ;; Vec::new() for a T that is Vec<u8>: a Vec<u8>
                      (unless (eq builtin-segs segs) (unify ret owner-type))
-                     ;; Vec::<u8>::new(): the type is written out, and what
-                     ;; makes one of it makes that
-                     (when (and (fourth callee)
-                                (member name '("new" "with_capacity" "default" "from" "from_iter")
-                                        :test #'string=))
-                       (let ((named (handler-case
-                                        (resolve-type (list :t-path (butlast written) (fourth callee)))
-                                      (rust-compile-error () nil))))
-                         (when named (unify ret named))))
-                     ret))
+                     (as-written-out ret)))
                   ((and owner-name args (null (rest args)) (string= name "from_iter")
                         (not owner) (not trait)
                         (or owner-type (library-generic-named owner-name)))
@@ -784,15 +806,56 @@ a step of the auto-deref: TY without the `&`s that it begins with."
     (cond ((eq ty :string) :str)
           ((member (type-head ty) '(:vec :array)) (list :slice (second ty))))))
 
+(defun into-iter-of-a-reference (found ty above name targs expected)
+  "`into_iter`, where it is asked of a reference. FOUND is the library's
+`into_iter` for TY, a Vec, a slice, an array, a map, a set or a queue: the one
+that takes the collection and gives away what it held. ABOVE is the step of
+the auto-deref before TY. Where that is a reference to TY, rustc has found a
+method before it comes to this one: that of `IntoIterator for &Vec<T>`, which
+is `iter()`, or of `IntoIterator for &mut Vec<T>`, which is `iter_mut()`; and
+the reference is lent for the call, as it is to those, and not used up.
+=> (values method name) for the method of TY that answers, and what it is
+called; NIL where FOUND is the one."
+  (let ((above (and above (prune above))))
+    (when (and (string= name "into_iter")
+               (bm-p found) (eq (bm-self found) :value)
+               (ref-type-p above)
+               (member (type-head ty) '(:vec :slice :array :std)))
+      (let* ((known-as (if (second above) "iter_mut" "iter"))
+             (method (find-builtin-method ty known-as targs expected)))
+        ;; (there is no `IntoIterator for &mut HashSet<T>`: rustc goes on to the
+        ;; one that takes the set, and then refuses to move it out of the reference)
+        (and method (values method known-as))))))
+
+(defun cloned-reference (ty above)
+  "TY is a step of the auto-deref from the receiver of a `.clone()` or a
+`.to_owned()`, come to through ABOVE, the step before it; and no method of
+the program's own answers for it there. => the type of the reference that
+the call copies, where a reference is what it copies, and not what the
+reference refers to. A `&&T` refers to a `&T`, which is Clone as every `&`
+is: the `&T` is what is copied. A `&T` whose T is not Clone is the next that
+rustc comes to that is: there, it is the `&T`. (Not in what was written for
+any type: see WRITTEN-FOR-ANY-TYPE-P.)"
+  (flet ((shared-p (ty) (and (ref-type-p ty) (not (second ty)))))
+    (let ((ty (prune ty)))
+      (cond ((and (shared-p ty) (shared-p (prune (third ty)))) (prune (third ty)))
+            ((and above (shared-p above)
+                  (not (written-for-any-type-p))
+                  (never-clone-p ty))
+             above)))))
+
 (defun lookup-method (node recv-type name targs expected)
-  "Returns (values callee self-type lent): CALLEE is an FSIG or a BM. A method
-of the type itself comes first, then one a trait gives it, at each step of
-the auto-deref; last, what every type can do (clone, to_string...). LENT: the
-method is that of an impl for a reference to SELF-TYPE, and so is lent the
-receiver whichever way it takes `self`."
+  "Returns (values callee self-type lent known-as): CALLEE is an FSIG or a BM.
+A method of the type itself comes first, then one a trait gives it, at each
+step of the auto-deref; last, what every type can do (clone, to_string...).
+LENT: the method is that of an impl for a reference to SELF-TYPE, and so is
+lent the receiver whichever way it takes `self`. KNOWN-AS: the name that the
+library's tables have CALLEE under, where it is not NAME: see
+INTO-ITER-OF-A-REFERENCE."
   (let* ((chain (deref-chain recv-type))
          (inner (car (last chain)))
-         (above nil))
+         (above nil)
+         (cloning (member name '("clone" "to_owned") :test #'string=)))
     (when (and (member name '("into" "try_into") :test #'string=)
                (not (let ((adt (adt-of inner))) (and adt (gethash name (adt-methods adt))))))
       ;; which conversion this is depends on the type wanted, not on the receiver's
@@ -808,11 +871,24 @@ receiver whichever way it takes `self`."
                         (and (not (member (type-head ty) '(:ref :box)))
                              (or (trait-method node ty name expected)
                                  (iterator-bridge ty name targs expected))))))
+        ;; `<&T as Clone>::clone`: the reference is what is copied. (That a
+        ;; Vec can be cloned, as the tables have it, says nothing of a Vec of
+        ;; what is not Clone.)
+        (when (and cloning (not (fsig-p found)))
+          (let ((copied (cloned-reference ty above)))
+            (when copied
+              (return-from lookup-method
+                (values (universal-method copied name nil expected) copied)))))
         (when found
           (when (and (fsig-p found) (null (fsig-self-kind found)))
             (rust-error node "`~A` is an associated function, not a method; call it as `~A(..)`"
                         name (fsig-name found)))
-          (return-from lookup-method (values found ty))))
+          (multiple-value-bind (lending known-as)
+              (into-iter-of-a-reference found ty above name targs expected)
+            (return-from lookup-method
+              (if lending
+                  (values lending ty nil known-as)
+                  (values found ty))))))
       (let ((found (reference-method node ty name expected above)))
         (when found
           (return-from lookup-method (values found (lent-to-reference-method ty) t))))
@@ -860,7 +936,7 @@ through `x[i]` on a type of yours, that takes IndexMut."
                          ((member name *asked-of-a-range-value* :test #'string=) (check-expr recv))
                          (t (check-expr recv (gone-through recv)))))
         (targs (mapcar #'resolve-type targs)))
-    (multiple-value-bind (callee self-type lent)
+    (multiple-value-bind (callee self-type lent known-as)
         (let ((*call-site* (cons node targs)))
           (lookup-method node recv-type name targs expected))
       (let* ((user (fsig-p callee))
@@ -882,7 +958,8 @@ through `x[i]` on a type of yours, that takes IndexMut."
         (when user (settle-use callee))
         (setf (info node :callee) callee
               (info node :self-type) self-type
-              (info node :self-kind) self-kind)
+              (info node :self-kind) self-kind
+              (info node :known-as) known-as)
         (if user (fsig-ret callee) (bm-result callee node))))))
 
 (defcheck (:method-call recv name targs args)
@@ -1009,7 +1086,7 @@ derived, or implemented by hand."
                                (when loose (operator-refused node "-" as-it-is nil))
                                loose)))))
        (when (eq (car operand) :lit-int)
-         (let ((entry (assoc operand *int-literals*))) (when entry (setf (third entry) t))))
+         (let ((entry (assoc operand *int-literals*))) (when entry (setf (third entry) node))))
        (cond (method                    ; your `impl Neg`
               (setf (info node :op-method) method)
               (fsig-ret method))

@@ -1,0 +1,38 @@
+E0004 56:11 non-exhaustive patterns: `Sail::Mizzen`, `Sail::Spinnaker` and `Sail::Storm` not covered
+E0004 63:11 non-exhaustive patterns: `Sail::Jib`, `Sail::Main`, `Sail::Spinnaker` and 1 more not covered
+E0004 69:11 non-exhaustive patterns: `Cargo::Bulk { .. }` and `Cargo::Passengers(_, _)` not covered
+E0004 76:11 non-exhaustive patterns: `Cargo::Crates(1_u8..=u8::MAX)`, `Cargo::Bulk { tonnes: 1_u32..=u32::MAX, wet: false }` and `Cargo::Passengers(1_u8..=u8::MAX, false)` not covered
+E0004 87:11 non-exhaustive patterns: `Mooring { berth: 6_u8..=u8::MAX, .. }` not covered
+E0004 94:11 non-exhaustive patterns: `Mooring { berth: 1_u8..=u8::MAX, paid: true }` not covered
+E0004 101:11 non-exhaustive patterns: `Fix(i32::MIN..=-1_i32, _)` and `Fix(1_i32..=i32::MAX, _)` not covered
+E0004 107:11 non-exhaustive patterns: `(Sail::Mizzen, _)`, `(Sail::Spinnaker, _)` and `(Sail::Storm, _)` not covered
+E0004 114:11 non-exhaustive patterns: `(true, true)` and `(false, false)` not covered
+E0004 121:11 non-exhaustive patterns: `((true, _), true)` and `((false, 0_u8), _)` not covered
+E0004 128:11 non-exhaustive patterns: `None` not covered
+E0004 134:11 non-exhaustive patterns: `Some(Sail::Mizzen)`, `Some(Sail::Spinnaker)` and `Some(Sail::Storm)` not covered
+E0004 142:11 non-exhaustive patterns: `Ok(0_u8..=2_u8)`, `Ok(4_u8..=u8::MAX)` and `Err(false)` not covered
+E0004 149:11 non-exhaustive patterns: `&Some(false)` not covered
+E0004 156:11 non-exhaustive patterns: `&mut None` not covered
+E0004 162:11 non-exhaustive patterns: `&&None` not covered
+E0004 168:11 non-exhaustive patterns: `&Some(true)` not covered
+E0004 175:11 non-exhaustive patterns: `None` not covered
+E0004 181:11 non-exhaustive patterns: `(&Sail::Main, 1_u8..=u8::MAX)`, `(&Sail::Mizzen, 1_u8..=u8::MAX)`, `(&Sail::Spinnaker, 1_u8..=u8::MAX)` and 1 more not covered
+E0004 188:11 non-exhaustive patterns: `Tree::Leaf(_)` not covered
+E0004 194:11 non-exhaustive patterns: `Mark::Wreck(_)` not covered
+E0004 200:11 non-exhaustive patterns: `Depth { fathoms: 1_u8..=u8::MAX }` not covered
+E0004 206:11 non-exhaustive patterns: `Sail::Mizzen`, `Sail::Spinnaker` and `Sail::Storm` not covered
+E0004 213:11 non-exhaustive patterns: `None` not covered
+E0004 219:11 non-exhaustive patterns: `(false, _)` not covered
+E0004 225:11 non-exhaustive patterns: `Sail::Main`, `Sail::Mizzen` and `Sail::Spinnaker` not covered
+E0004 233:11 non-exhaustive patterns: `Mooring { .. }` not covered
+E0004 239:11 non-exhaustive patterns: `Fix(_, _)` not covered
+E0004 245:11 non-exhaustive patterns: `Buoy` not covered
+E0004 251:11 non-exhaustive patterns: `(_, _)` not covered
+E0004 257:11 non-exhaustive patterns: `()` not covered
+E0004 263:11 non-exhaustive patterns: `(1_u8..=u8::MAX,)` not covered
+E0004 269:11 non-exhaustive patterns: `Sail::Jib`, `Sail::Main`, `Sail::Mizzen` and 2 more not covered
+E0004 273:11 non-exhaustive patterns: type `&Sail` is non-empty
+E0004 277:11 non-exhaustive patterns: type `u8` is non-empty
+E0004 281:11 non-exhaustive patterns: type `(bool, Sail)` is non-empty
+E0004 285:32 non-exhaustive patterns: `Sail::Mizzen` and `Sail::Spinnaker` not covered
+E0004 293:11 non-exhaustive patterns: `(false, None)` not covered

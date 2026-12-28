@@ -1,0 +1,46 @@
+0/0 by one name:  NaN (nan, equal to itself: false, unlike itself: true)
+true false true
+false false false false
+0/0 by two names: NaN (nan, equal to itself: false, unlike itself: true)
+0/0, one written: NaN (nan, equal to itself: false, unlike itself: true)
+0/0 by a copy:    NaN (nan, equal to itself: false, unlike itself: true)
+f32: NaN true false
+function: NaN (nan, equal to itself: false, unlike itself: true)
+closure:  NaN (nan, equal to itself: false, unlike itself: true)
+rates: NaN (nan, equal to itself: false, unlike itself: true) 0.75 (finite, equal to itself: true, unlike itself: false)
+judged: untried good poor
+share: NaN 1
+7/7: 1 (finite, equal to itself: true, unlike itself: false)
+/=: NaN (nan, equal to itself: false, unlike itself: true)
+inf - inf: NaN (nan, equal to itself: false, unlike itself: true)
+inf / inf: NaN (nan, equal to itself: false, unlike itself: true)
+inf * 0:   NaN (nan, equal to itself: false, unlike itself: true)
+inf + inf: inf (infinite, equal to itself: true, unlike itself: false)
+inf + -inf: NaN (nan, equal to itself: false, unlike itself: true)
+-inf: -inf (infinite, equal to itself: true, unlike itself: false) true
+1/0: inf (infinite, equal to itself: true, unlike itself: false)
+1/0 - 1/0: NaN (nan, equal to itself: false, unlike itself: true)
+inf -inf -inf inf
+NaN (nan, equal to itself: false, unlike itself: true) NaN (nan, equal to itself: false, unlike itself: true)
+-inf inf
+true true true
+false false false
+-inf true true
+nan - nan: NaN (nan, equal to itself: false, unlike itself: true)
+nan / nan: NaN (nan, equal to itself: false, unlike itself: true)
+nan / 0:   NaN (nan, equal to itself: false, unlike itself: true)
+nan == nan: false true
+f32 nan: NaN NaN false
+nowhere above below level
+neither neither neither
+under not under not under
+false true false
+NaN false false true
+0 0.25 1
+least: 2
+NaN (nan, equal to itself: false, unlike itself: true) inf (infinite, equal to itself: true, unlike itself: false) -inf (infinite, equal to itself: true, unlike itself: false)
+NaN (nan, equal to itself: false, unlike itself: true)
+inf (infinite, equal to itself: true, unlike itself: false)
+mean of none: NaN (nan, equal to itself: false, unlike itself: true)
+mean of three: 4 (finite, equal to itself: true, unlike itself: false)
+exit: 0

@@ -1,0 +1,15 @@
+11 21
+9 16
+true false
+2..6 1..6
+Ok(9) Err("fewer than none") Err("`four` is no number")
+Ok(2) Err("unread") Err("short")
+3
+[8, 30, 7] 2
+5 true
+the door is open
+cooling
+8 30 7 shelves
+-1
+7
+exit: 0

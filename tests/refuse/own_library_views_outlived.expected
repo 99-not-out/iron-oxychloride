@@ -1,0 +1,31 @@
+E0505 20:17 cannot move out of `answer` because it is borrowed
+E0502 27:5 cannot borrow `berth` as mutable because it is also borrowed as immutable
+E0502 34:5 cannot borrow `berth` as mutable because it is also borrowed as immutable
+E0502 41:5 cannot borrow `text` as mutable because it is also borrowed as immutable
+E0505 48:16 cannot move out of `worker` because it is borrowed
+E0505 55:10 cannot move out of `here` because it is borrowed
+E0505 63:10 cannot move out of `receiver` because it is borrowed
+E0505 71:17 cannot move out of `receiver` because it is borrowed
+E0502 79:5 cannot borrow `cursor` as mutable because it is also borrowed as immutable
+E0502 86:14 cannot borrow `cursor` as immutable because it is also borrowed as mutable
+E0502 94:14 cannot borrow `cursor` as immutable because it is also borrowed as mutable
+E0502 104:5 cannot borrow `reader` as mutable because it is also borrowed as immutable
+E0502 111:5 cannot borrow `writer` as mutable because it is also borrowed as immutable
+E0502 118:5 cannot borrow `label` as mutable because it is also borrowed as immutable
+E0716 124:16 temporary value dropped while borrowed
+E0502 130:18 cannot borrow `file` as immutable because it is also borrowed as mutable
+E0499 139:5 cannot borrow `out` as mutable more than once at a time
+E0502 147:17 cannot borrow `*left` as immutable because it is also borrowed as mutable
+E0503 171:18 cannot use `tally.written` because it was mutably borrowed
+E0505 180:20 cannot move out of `worker` because it is borrowed
+E0505 190:17 cannot move out of `refused` because it is borrowed
+E0499 197:5 cannot borrow `tool` as mutable more than once at a time
+E0502 204:5 cannot borrow `tool` as mutable because it is also borrowed as immutable
+E0716 209:16 temporary value dropped while borrowed
+E0499 216:5 cannot borrow `how` as mutable more than once at a time
+E0502 223:16 cannot borrow `hits` as immutable because it is also borrowed as mutable
+E0505 259:17 cannot move out of `failed` because it is borrowed
+E0505 266:23 cannot move out of `words` because it is borrowed
+E0505 278:17 cannot move out of `name` because it is borrowed
+E0505 286:10 cannot move out of `ebb` because it is borrowed
+E0502 294:5 cannot borrow `flood` as mutable because it is also borrowed as immutable

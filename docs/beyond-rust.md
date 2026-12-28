@@ -162,9 +162,44 @@ In Emacs this is one key: change a function, press `C-c C-c` on it, and the
 running program has it. Step 5 of [the tour](tour.md) does that with
 `examples/live.rs`. At the prompt, enter the function again.
 
-What is redefined is the function. A struct that is compiled again with other
-fields leaves the values that were made before as they are, which is to say
-obsolete, and the compiler warns. And since every call goes through a name,
+What is redefined is the function, and it may come back with another
+signature. The compiler then says which functions were compiled to call it
+the old way, and each of those panics, in so many words, until it is
+compiled again:
+
+```
+rust> fn reach() -> i32 { 30 }
+; fn reach() -> i32  =>  #'RUST-USER::REACH
+rust> fn doubled() -> i32 { reach() * 2 }
+; fn doubled() -> i32  =>  #'RUST-USER::DOUBLED
+rust> fn reach() -> String { String::from("thirty") }
+warning: the signature of `reach` changed:
+    was fn reach() -> i32
+    now fn reach() -> String
+  what was compiled to call it the old way has to be compiled again
+  --> 1:1
+warning: `doubled` calls `reach` as it was: it has to be compiled again, and panics until it is
+; fn reach() -> String  =>  #'RUST-USER::REACH
+rust> doubled()
+thread 'main' panicked:
+`fn doubled() -> i32` was compiled to call `fn reach() -> i32`, which is `fn reach() -> String` now: it has to be compiled again
+rust> fn doubled() -> usize { reach().len() * 2 }
+warning: the signature of `doubled` changed:
+    was fn doubled() -> i32
+    now fn doubled() -> usize
+  what was compiled to call it the old way has to be compiled again
+  --> 1:1
+; fn doubled() -> usize  =>  #'RUST-USER::DOUBLED
+rust> doubled()
+12 : usize
+```
+
+What is compiled together is put in place together: a file or a line in
+which one definition is refused changes nothing, and what was there before
+is still there. A struct that is compiled again with other fields leaves the
+values that were made before as they are, which is to say obsolete, and the
+compiler warns. [Known gaps](known-gaps.md#from-lisp) has what this does not
+reach. And since every call goes through a name,
 no Rust function is inlined into another: that is part of what the speed
 costs, and [a decision that was weighed](adr/0014-keep-lisp-safety-and-live-redefinition.md).
 
@@ -188,10 +223,10 @@ rust> :expand fathoms
 division is one instruction:
 
 ```
-; 9EC:       83FC4193         ASR NL3, NL4, #1
-; 9F0:       C20080D2         MOVZ NL2, #6
-; 9F4:       6108C29A         UDIV NL1, NL3, NL2
-; 9F8:       2AF87FD3         LSL R0, NL1, #1
+; CDC:       62FC4193         ASR NL2, NL3, #1
+; CE0:       C00080D2         MOVZ NL0, #6
+; CE4:       4108C09A         UDIV NL1, NL2, NL0
+; CE8:       2AF87FD3         LSL R0, NL1, #1
 ```
 
 **Its calls.** `:trace`, `(trace fathoms)`, `C-c C-t`, with what went in and
@@ -216,7 +251,7 @@ filter and count allocated nothing:
 rust> :time (1..=2_000_000u64).filter(|n| n % 7 == 0).count()
 
 Evaluation took:
-  0.026 seconds of real time
+  0.008 seconds of real time
   ...
   0 bytes consed
 
@@ -258,14 +293,14 @@ fn watch(casts: u32) -> f64 {
            Self        Total        Cumul
   Nr  Count     %  Count     %  Count     %    Calls  Function
 ------------------------------------------------------------------------
-   1     52  47.3     88  80.0     52  47.3        -  (LAMBDA (A B) :IN WATCH)
-   2     21  19.1     21  19.1     73  66.4        -  foreign function __pthread_sigmask
-   3      7   6.4     97  88.2     80  72.7        -  SB-IMPL::STABLE-SORT-SIMPLE-VECTOR
-   4      5   4.5     24  21.8     85  77.3        -  CLRUST:SOME
+   1     45  39.1     94  81.7     45  39.1        -  (LAMBDA (A B) :IN WATCH)
+   2     19  16.5     19  16.5     64  55.7        -  foreign function __pthread_sigmask
+   3      8   7.0     25  21.7     72  62.6        -  CLRUST:SOME
+   4      5   4.3     99  86.1     77  67.0        -  (LAMBDA (CLRUST::A CLRUST::B) :IN CLRUST::VEC-SORT-BY)
    ...
 ```
 
-Nearly half the samples are in the closure that `sort_by` was given, and
+Two fifths of the samples are in the closure that `sort_by` was given, and
 another fifth in making the `Some` that `partial_cmp` returns for each pair.
 Nobody had to build the program another way to find that out.
 
@@ -377,7 +412,7 @@ one function call:
 
 - **Speed.** About as fast as rustc without `-O`, and about five times slower
   than with it. Floats in local variables are nearly as fast, and a chain of
-  iterator adaptors is twenty times slower.
+  iterator adaptors is eighteen times slower.
   [How fast it is](performance.md) has the timings and the reasons.
 - **Size.** An executable is a whole Lisp with the program in it: 48 MB, or
   13 compressed, and 50 MB of memory before the program has made anything.

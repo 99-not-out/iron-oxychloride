@@ -1,0 +1,21 @@
+E---- 6:26 out of range hex escape
+E---- 7:26 numeric character escape is too short
+E---- 8:35 invalid character in numeric character escape: `g`
+E---- 9:39 invalid unicode character escape
+E---- 10:33 invalid unicode character escape
+E---- 11:34 invalid character in unicode escape: `p`
+E---- 12:27 empty unicode escape
+E---- 13:31 overlong unicode escape
+E---- 14:25 unterminated unicode escape
+E---- 15:28 incorrect unicode escape sequence
+E---- 16:42 invalid start of unicode escape: `_`
+E---- 17:31 unknown character escape: `f`
+E---- 17:37 unknown character escape: `q`
+E---- 18:24 invalid character in numeric character escape: `z`
+E---- 18:47 invalid character in unicode escape: `x`
+E---- 25:21 unicode escape in byte string
+E---- 26:24 non-ASCII character in byte string literal
+E---- 27:22 non-ASCII character in raw byte string literal
+E---- 28:30 unknown byte escape: `q`
+E---- 28:38 invalid character in numeric character escape: `g`
+E---- 32:24 invalid character in unicode escape: `n`

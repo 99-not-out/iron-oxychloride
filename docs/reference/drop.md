@@ -51,6 +51,16 @@ compiles, where `Lamp` has an `impl Drop`, to
   `let mast = &light("mast");` keeps the lamp until the end of the block. So
   does a `&` in a tuple, an array, a struct or a `Some` that the `let` is
   given, or at the end of a block or of an arm of an `if` or a `match` there.
+- **What was being put together is dropped where that is given up.** In
+  `Ok((light(first)?, light(second)?))`, when the second `?` leaves the
+  function, the first lamp has been made, and goes out there. So it is with
+  the arguments of a call and the parts of a tuple, an array, a struct or a
+  `vec!`, when a later part leaves by `?`, `return`, `break`, `continue` or
+  a panic: what was made last is dropped first.
+- **A `for` owns what it goes through by value**, a `Vec` or any other
+  collection, and drops what a `break` leaves where the loop ends.
+- **A place that is named and nothing more**, `two.1;`, is moved out of and
+  dropped there.
 - **Assignment drops what was there**, once the new value is made. And what
   the library throws away, it drops: what `truncate`, `clear` and `retain`
   remove, the value an `insert` puts another in place of, the loser of a
@@ -58,7 +68,9 @@ compiles, where `Lamp` has an `impl Drop`, to
 - **A value is dropped by its type**, not by what is found in it. A
   `(&Lamp, Rc<Log>)` owns its second part and has only borrowed the first,
   and the two are just the elements of a Lisp vector. A struct knows which
-  of its fields are its own, and a `Box<dyn Trait>` what it was made from.
+  of its fields are its own, and a `Box<dyn Trait>` what it was made from:
+  a `Relay` that implements `Signal` and owns a `Box<dyn Signal>`, which may
+  be another `Relay`, is dropped all the way down.
   Clones and copies go by the type in the same way: the clone of a
   `Vec<&Lamp>` refers to the same lamps.
 - **What is lent is not dropped by the one it was lent to**, even where the

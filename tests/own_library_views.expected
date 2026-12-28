@@ -1,0 +1,30 @@
+true Some(3) Ok("AYE")
+["PORT"]
+quay
+quay/north
+<quay/north/seven> <slip> quay/north/seven
+"fore"
+"foremast"
+Some("lookout") Some(7)
+main
+["ebb", "slack"] Some("flood") spring
+3 [1] [2, 3, 4] [1, 2, 3, 4]
+["one", "two"] "three\nfour\n" 19
+7 Ok("heaveho!")
+(Some("calm"), Some("swell"), None) ship.log 13
+a\tb 4 a	b!
+24 Ok("wind") " south-west, veering"
+one line, in two parts
+7 [3, 5] [8, 13, 21]
+(12, true)
+3 104 [104, 105, 255]
+"echo" neap slack spring flood ebb high low
+all at once
+12
+["listing", "a leak"] true listing
+20 6 2..=8
+["ebb", "tide", "ebb", "tide"] ["e", "e"]
+ebbtide
+flood ebb
+ebb 5
+exit: 0

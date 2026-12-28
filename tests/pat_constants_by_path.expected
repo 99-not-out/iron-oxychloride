@@ -1,0 +1,19 @@
+least most between between
+-1 -1 0 1
+0 1 1 2
+2 1 0
+empty full top bottom other
+bottom top over afloat
+1 2 2 0
+0 0 1 1 2
+slack spring neap below above
+1 0
+1 2
+1 2 1 0
+2 0 1
+2 0 1
+Gauge { level: 0 } empty true
+Gauge { level: 50 } low false
+Gauge { level: 150 } high false
+Gauge { level: 200 } full false
+exit: 0

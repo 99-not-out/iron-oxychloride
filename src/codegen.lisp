@@ -61,7 +61,7 @@ its context asked for."
                        node)))
     ;; a `&mut T` passed where `&T` is wanted: a locative decays to its value
     (if (and (eq (info node :coerce) :shared) (locative-ref-p (ty-of node)))
-        `(loc-value ,form)
+        (through-form form)
         form)))
 
 (defun convert-form (node form)
@@ -105,6 +105,7 @@ asked for more: a trait object, an iterator, another type by way of Into."
   "The Lisp form computing the Rust expression NODE, for a use that leaves
 the value where it is. A value made here that will need dropping is a
 temporary of the statement: see drops.lisp."
+  (taken-check node nil)
   (let ((form (convert-form node (gen-plain node))))
     (if (temporary-p node) (temp-form form (ty-of node) node) form)))
 
@@ -113,21 +114,33 @@ temporary of the statement: see drops.lisp."
 expansion, say. What becomes of the value is that expression's business."
   (convert-form node (gen-plain node)))
 
-(defun gen-value (node)
-  "Like GEN, for a value about to be stored or passed along. Rust copies a
-`Copy` value read out of a place; where that value is a heap object here, so
-must we. Any other value is moved: if it will need dropping, that is its new
+(defun gen-taken (node)
+  "The form for the value of NODE where it is taken, to be stored or passed
+along, before any conversion that its context asked for. Rust copies a `Copy`
+value read out of a place; where that value is a heap object here, so must
+we. Any other value is moved: if it will need dropping, that is its new
 owner's to do, and the place it came from is left with nothing to drop."
-  (let ((form (gen-plain node)) (ty (ty-of node)))
-    (convert-form node
-                  (cond ((not (place-expr-p node)) form)
-                        ;; a closure, or a pair of them: only it knows whether it owns anything
-                        ((and (maybe-owning-p ty) (place-root-own-p node))
-                         (note-move node)
-                         `(take-if-owning ,form ,(needs-copy-p ty)))
-                        ((needs-copy-p ty) `(copy-value ,form))
-                        ((moved-p node) (note-move node) `(shiftf ,form '%moved))
-                        (t (note-move node) form)))))
+  (taken-check node t)
+  (let ((made (made-box-root node)))
+    (if made
+        ;; `*head.take()?`: what a Box that is in no variable holds is taken
+        ;; by taking the Box. No place is left behind to mark, or to drop.
+        (gen-value made)
+        (let ((form (gen-plain node)) (ty (ty-of node)))
+          (cond ((not (place-expr-p node)) form)
+                ;; a closure, or a pair of them: only it knows whether it owns anything
+                ((and (maybe-owning-p ty) (place-root-own-p node))
+                 (note-move node)
+                 `(take-if-owning ,form ,(needs-copy-p ty)))
+                ((needs-copy-p ty) `(copy-value ,form))
+                ((moved-p node) (note-move node) `(shiftf ,form '%moved))
+                (t (note-move node) form))))))
+
+(defun gen-value (node)
+  "Like GEN, for a value about to be stored or passed along: see GEN-TAKEN.
+Who owns the value is settled first, and what the checker asked to be made of
+it comes after."
+  (convert-form node (gen-taken node)))
 
 (defun own-self-forms (sig self forms)
   "FORMS, the body of a function with the signature SIG, in which the
@@ -136,16 +149,19 @@ variable SELF is the receiver. Taken by value, it is the function's to drop."
       `((let ((,self ,self)) ,@(owned-forms self (fsig-self-type sig) forms)))
       forms))
 
-(defun deref-all (form ty &optional to-rc to-guard layers to-lazy)
+(defun deref-all (form ty &optional to-rc to-guard layers to-lazy to)
   "FORM computes a value of type TY. Returns a form for what lies behind all
 its references, boxes, Rcs and guards, and that inner type. With TO-RC, an Rc
 is as far as it goes: the pointer, not what it points at. With TO-GUARD, a
 Ref or a RefMut is; with TO-LAZY, a LazyLock. With LAYERS, what that many Rcs
-and guards point at is."
-  (let ((ty (prune ty)))
+and guards point at is. With TO, a type that is come to on the way, that is
+as far as it goes."
+  (let ((ty (prune ty))
+        (to (and to (resolve to))))
     (loop
+      (when (and to (equal (resolve ty) to)) (return))
       (case (type-head ty)
-        (:ref (when (locative-ref-p ty) (setf form `(loc-value ,form)))
+        (:ref (when (locative-ref-p ty) (setf form (through-form form)))
          (setf ty (prune (third ty))))
         (:box (setf ty (prune (second ty))))
         (t (cond ((and (rc-inner ty) (not to-rc))
@@ -193,10 +209,48 @@ it is a heap object."
   "NODE's value with any references looked through (for arithmetic and comparison)."
   (values (deref-all (gen node) (ty-of node))))
 
+(defvar *row-places* '()
+  "An entry for each `for` whose body is being written and whose variable is
+a `&mut` that is a place, as the `x` of `for x in row.iter_mut()` is where
+the row holds numbers: (VAR STAND-IN THROUGH). VAR is the variable. STAND-IN
+is the symbol that is written for it meanwhile, which is the name of nothing
+else, so that a variable of the body's that takes the same name is not taken
+for it. THROUGH is what is written wherever the body goes through the
+variable, to what it is the place of: (loc-value NAME), and that very list
+each time, so that the loop can tell those from every other use of the
+variable. See ROW-PLACES-LOOP, which is what it is all for.")
+
 (defun var-ref (var)
-  (if (eq (var-kind var) :repl)
-      `(symbol-value ',(var-sym var))
-      (var-sym var)))
+  (let ((standing-in (assoc var *row-places* :test #'eq)))
+    (cond (standing-in (second standing-in))
+          ((eq (var-kind var) :repl) `(symbol-value ',(var-sym var)))
+          (t (var-sym var)))))
+
+(defun through-form (form)
+  "A form for what is at the place that FORM computes: FORM is of a `&mut`
+that is a place."
+  (let ((entry (and (symbolp form) (find form *row-places* :key #'second :test #'eq))))
+    (if entry
+        (third entry)
+        `(loc-value ,form))))
+
+(defun replace-in-code (new old tree)
+  "TREE, which is Lisp code, with NEW wherever OLD is: OLD is a symbol or a
+form, and is told by EQ. A part of TREE that OLD is not in is the same conses
+as it was."
+  (cond ((eq tree old) new)
+        ((atom tree) tree)
+        (t (let ((parts '()) (changed nil) (tail tree))
+             (loop while (consp tail)
+                   do (let ((part (replace-in-code new old (car tail))))
+                        (unless (eq part (car tail)) (setf changed t))
+                        (push part parts))
+                      (setf tail (cdr tail)))
+             (when (and tail (eq tail old))
+               (setf changed t tail new))
+             (if changed
+                 (nreconc parts tail)
+                 tree)))))
 
 (defun simple-form-p (form)
   (or (symbolp form) (constantp form)))
@@ -222,10 +276,14 @@ it is a heap object."
 
 (defun gen-place (expr &optional freeze)
   "A SETF-able form for the place EXPR. With FREEZE, sub-expressions are
-evaluated once into temporaries; returns (values bindings place)."
+evaluated once into temporaries; returns (values bindings place). FREEZE is
+:FOR-GOOD where the place is to be kept, as a `&mut` to it is: then a variable
+that says which object the place is a part of, or which part, is read once
+too, and what it is given afterwards does not move the place."
   (let ((bindings '()))
     (labels ((frozen (form)
-               (if (or (not freeze) (simple-form-p form))
+               (if (or (not freeze)
+                       (if (eq freeze :for-good) (constantp form) (simple-form-p form)))
                    form
                    (let ((tmp (gensym "P")))
                      (push (list tmp form) bindings)
@@ -261,11 +319,17 @@ evaluated once into temporaries; returns (values bindings place)."
                           (t `(loc-value ,(call-form writer obj index))))))
                  (:unary
                   (let* ((inner (third e)) (inner-type (prune (ty-of inner))))
-                    (cond ((locative-ref-p inner-type) `(loc-value ,(frozen (gen inner))))
+                    (cond ((locative-ref-p inner-type) (through-form (frozen (gen inner))))
                           ((rc-inner inner-type) `(rc-cell-value ,(frozen (gen inner))))
                           ((guard-inner inner-type) `(guard-value ,(frozen (gen inner))))
                           ((lazy-inner inner-type) `(lazy-value ,(frozen (gen inner))))
                           ((and (eq (type-head inner-type) :box) (place-expr-p inner)) (place inner))
+                          ;; (what a Box that was just made holds is nowhere yet:
+                          ;; a place that is to be kept is made for it)
+                          ((eq freeze :for-good)
+                           (let ((tmp (gensym "P")))
+                             (push (list tmp (gen inner)) bindings)
+                             tmp))
                           (t (gen inner))))))))
       (let ((result (place expr)))
         (values (nreverse bindings) result)))))
@@ -273,17 +337,40 @@ evaluated once into temporaries; returns (values bindings place)."
 (defun place-form (expr) (nth-value 1 (gen-place expr)))
 
 (defun gen-locative (expr)
-  "A form making a first-class `&mut` to the place EXPR."
+  "A form making a first-class `&mut` to the place EXPR: to the place that
+it is now. `&mut row[i]` is a reference to one element, and goes on being one
+to that element when `i` is counted on; `&mut at.depth` is one to a field of
+what `at` points at now, wherever `at` is made to point later."
   (cond ((and (eq (car expr) :unary) (eq (second expr) :deref)
               (locative-ref-p (ty-of (third expr))))
          (gen (third expr)))            ; &mut *r is r
         ((place-expr-p expr)
-         (multiple-value-bind (bindings place) (gen-place expr t)
+         (multiple-value-bind (bindings place) (gen-place expr :for-good)
            (if bindings
                `(let* ,bindings (locative ,place))
                `(locative ,place))))
         (t (let ((tmp (gensym "TMP")))
              `(let ((,tmp ,(gen-value expr))) (locative ,tmp))))))
+
+(defun fixed-locative (place)
+  "A form making a first-class `&mut` to PLACE, a SETF-able form that a
+pattern came to. A place is a variable, or a part of an object: which object,
+and which part of it, is worked out here, once, and not again each time the
+reference is used. So the reference is to what the pattern matched, whatever
+the variable that was matched is given afterwards."
+  (if (atom place)
+      `(locative ,place)
+      (let* ((bindings '())
+             (arguments (mapcar (lambda (argument)
+                                  (if (constantp argument)
+                                      argument
+                                      (let ((tmp (gensym "P")))
+                                        (push (list tmp argument) bindings)
+                                        tmp)))
+                                (cdr place))))
+        (if bindings
+            `(let* ,(nreverse bindings) (locative (,(car place) ,@arguments)))
+            `(locative ,place)))))
 
 ;;; ------------------------------------------------------------------
 ;;; Patterns
@@ -309,6 +396,16 @@ that is a place, the pattern says what parts of it are referred to; taking it
 apart is not a use of the whole of it."
   (let ((*in-place* (or *in-place* (and (place-path node) t))))
     (gen node)))
+
+(defun constant-pattern-form (pat)
+  "A form for the value of the constant that the pattern PAT names: what it
+refers to, if it is a reference, as what it is compared with is what the
+pattern's subject refers to."
+  (let ((g (info pat :gvar)))
+    (cond (g (pushnew g *referenced-globals*)
+             (values (deref-all (gvar-sym g) (gvar-type g))))
+          ;; i32::MAX, f64::EPSILON: the library's, which are written out
+          (t (gen (info pat :const))))))
 
 (defun compile-pattern-at (pat form node)
   "COMPILE-PATTERN, for a pattern matched against the value of the expression NODE."
@@ -353,7 +450,7 @@ forms, and an alist of (var . value-form)."
                                 (ecase (info pat :mode)
                                   (:move (if (needs-copy-p ty) `(copy-value ,form) form))
                                   (:ref form)
-                                  (:ref-mut (if (container-type-p ty) form `(locative ,form)))))
+                                  (:ref-mut (if (container-type-p ty) form (fixed-locative form)))))
                           bindings)
                     (when sub (walk sub form)))))
                (:p-lit (test (literal-test (second pat) obj inner)))
@@ -369,7 +466,7 @@ forms, and an alist of (var . value-form)."
                                 (t (or below above t)))))))
                (:p-ref
                 (let ((ty (prune (ty-of pat))))
-                  (walk (third pat) (if (locative-ref-p ty) `(loc-value ,form) form))))
+                  (walk (third pat) (if (locative-ref-p ty) (through-form form) form))))
                (:p-or
                 (let ((alts (mapcar (lambda (alt) (multiple-value-list (compile-pattern alt form)))
                                     (second pat))))
@@ -412,7 +509,7 @@ forms, and an alist of (var . value-form)."
                   (:none (test `(eq ,obj :none)))
                   (:variant (test `(eq ,obj ,(variant-keyword (info pat :variant)))))
                   (:unit-struct nil)
-                  (:const (test `(rust-equal ,obj ,(gvar-sym (info pat :gvar)))))))
+                  (:const (test `(rust-equal ,obj ,(constant-pattern-form pat))))))
                (:p-tuple-struct
                 (let ((pats (third pat)) (indices (info pat :indices)))
                   (ecase (info pat :kind)
@@ -692,7 +789,8 @@ TYPE, the variable is declared to be of that Lisp type."
            (frame-forms
             kept
             (list `(let ((,tmp ,(progn-form (frame-forms frame (list value)))))
-                     ,@(when tests
+                     ;; (a pattern that takes whatever it is given needs no test)
+                     ,@(when (and tests (or else-block (not (irrefutable-p pat))))
                          `((unless ,(and-form tests)
                              ,@(when owned (list (drop-form tmp (ty-of init))))
                              ,(if else-block (gen else-block) '(match-failed)))))
@@ -715,9 +813,20 @@ were typed at the prompt, and the value of the expression is only shown."
              (flet ((rest-forms () (gen-body (rest stmts) tail shown)))
                (ecase (car stmt)
                  (:let (gen-let stmt #'rest-forms))
-                 (:expr (append (call-with-temps (lambda () (list (gen (second stmt)))))
+                 (:expr (append (call-with-temps (lambda () (list (statement-form (second stmt)))))
                                 (rest-forms)))
                  (:item (rest-forms))))))))
+
+(defun statement-form (node)
+  "The form for the expression NODE where it is a statement, and nobody is
+given its value."
+  (if (moved-p node)
+      ;; `kite;`, `pair.high;`, `*boxed;`: a place that is named is moved out
+      ;; of, here as anywhere else, and what nobody is given is dropped there
+      ;; and then. (So is a part of what is in no variable, `(a, b).1;`: and
+      ;; the rest of it goes after, with what else the statement made.)
+      (drop-form (gen-value node) (ty-of node))
+      (gen node)))
 
 (defun block-forms (block)
   "The body forms of a block expression (or of any expression)."

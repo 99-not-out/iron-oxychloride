@@ -50,4 +50,4 @@ that the path SEGS names."
   "The methods of a Once."
   (string-case name
     ("call_once" (rt :ref (list (list :fn nil :unit)) :unit 'once-call))
-    ("is_completed" (builtin :ref nil :bool (once) `(and (once-done ,once) t)))))
+    ("is_completed" (rt :ref nil :bool 'once-completed-p))))

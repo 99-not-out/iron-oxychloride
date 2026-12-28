@@ -1,0 +1,19 @@
+Grid { width: 3 } 1 3
+Grid { width: 2 } Grid { width: 6 }
+4 4 b a
+Off On(3) On(1)
+10
+5 5
+5 5
+grid Grid { width: 9 }
+its own, the trait's
+grid of the trait's; byte of a number
+255 byte (Grid { width: 9 }, "grid")
+[7] {1: "one"} "" 0
+None Some(2)
+255 2.5 32
+[] Grid { width: 6 } {} 65535 127
+[Grid { width: 1 }, Grid { width: 2 }]
+[9, 2, 3, 4] (9, 4) [[1, 2, 3, 0], [1, 2, 3, 4]]
+[1, 2, 3, 4] (4, 4)
+exit: 0

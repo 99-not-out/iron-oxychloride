@@ -1,0 +1,22 @@
+{"rain": [3, 0, 12]}
+0 0
+42
+[1, 2, 3]
+0
+read 7
+dew point
+[[1, 2], [3, 4], [5]]
+Ok(120) Err("900 is off the scale")
+(3, 'N')
+9 r
+[8, 8] ['N', 'N']
+Some(4)
+0 '\0'
+0 '\0'
+[] Some('N')
+[] None
+a type and a number
+the name `Vec` and a shift
+[] [1, 2] the hut
+the hut and the mast
+exit: 0

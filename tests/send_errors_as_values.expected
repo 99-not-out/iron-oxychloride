@@ -1,0 +1,11 @@
+sending on a closed channel / SendError { .. } / sending on a closed channel
+sending on a closed channel (SendError { .. })
+true false true
+27
+sending on a full channel / TrySendError::Full(..) / sending on a full channel
+true
+sending on a closed channel / TrySendError::Disconnected(..) / false
+SENDING ON A CLOSED CHANNEL
+["sending on a closed channel", "sending on a closed channel"]
+TrySendError::Full(..) then TrySendError::Disconnected(..)
+exit: 0

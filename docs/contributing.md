@@ -99,6 +99,12 @@ above as code. A few things are worth knowing before reading any one part:
 - **Generic code is compiled per use.** `check-pending` and the code
   generator make a function, a struct or an impl for each set of types that
   something asks for, and the name says which: `TALLY<I32>`.
+- **What is found out about a node is kept beside the tree**, in tables
+  that are keyed on the node. Each use of something generic is checked on a
+  copy of its tree, and the copy has to know what the reader knew of the
+  original: so such a table is made with `define-node-table`, which puts it
+  in the register of tables that a copy is carried into. One that is made
+  with a plain `defvar` is empty for every copy.
 - **The generated Lisp is ordinary Lisp.** `bin/clrust expand FILE.rs` prints
   it, `:expand` at the prompt prints what one item became, and binding
   `rust:*debug-codegen*` to true prints every form as it is installed, and
@@ -106,6 +112,13 @@ above as code. A few things are worth knowing before reading any one part:
 - **SBCL compiles under a fixed policy**: `(debug 2) (safety 1) (speed 1)`,
   or `(debug 0) (safety 1) (speed 2)` when overflow checks are off. Safety
   stays on [by decision](adr/0014-keep-lisp-safety-and-live-redefinition.md).
+  One thing that `(debug 2)` brings is turned off: SBCL would keep every
+  variable that is used once, and the generated code is full of them. A
+  function that is one long run of indexed assignments then took a minute to
+  compile, or ran the compiler out of memory. So a variable that is used
+  once, or that nothing after the place where the program stopped still
+  needs, may not show among a frame's variables in the debugger; the
+  arguments do, and so do the variables that are still in use.
 
 ## Layout
 
@@ -150,7 +163,7 @@ the pipeline in its order, and the command line last.
 ## The test suite
 
 ```sh
-tests/run.sh             # 350 checks
+tests/run.sh             # 459 checks
 tests/run.sh NAME        # one Rust program, by its name
 tests/run.sh --rustc     # first write the expected output again, with rustc
 tests/run.sh --rustc NAME
@@ -172,9 +185,16 @@ arguments a program is run with, one to a line, and a `tests/NAME.stdin` what
 it reads from standard input. Each
 program runs in an empty directory of its own, so the files it makes are its
 alone. The expected output was recorded on macOS: where it shows the system's
-error numbers, another system's differ. The programs that start threads are
+error numbers, another system's differ, and `float_curves` and
+`num_float_edges` have the last digits that this machine's `libm` gives.
+The programs that start threads are
 written so that what they print does not depend on which thread gets there
-first.
+first. (To write the expected output of `sys_stack_overflow` and
+`sys_thread_overflow` again is to run rustc's programs out of stack, and
+macOS files a crash report for each.) `tests/syn_text_crlf.rs` and
+`tests/files/syn_ledger/mod.rs` begin with a byte-order mark and end their
+lines with CR LF, which is what they are there to test: `.gitattributes`
+tells git to leave them so, and an editor has to be told the same.
 
 Nothing is waited for without end: a program has two minutes, and so has the
 transcript of the prompt; the checks that load a whole Lisp have five times
@@ -215,7 +235,8 @@ that have to allocate nothing, the arithmetic of each integer type at its
 edges, and what `rust:*cfg*` and `rust:*args*` decide.
 `tests/repl.in` is a transcript of the prompt. `tests/cli.in` has command
 lines that clrust has something of its own to say about: a file that is not
-there, a directory, a word that is no command. `tests/compiled.lisp` is Rust
+there, a directory, a word that is no command, and a program in a directory
+whose name, `[aft]`, Lisp would read as a pattern. `tests/compiled.lisp` is Rust
 inside a Lisp file, which is compiled to a fasl in one Lisp and loaded into
 another. `examples/crew.rs` is built into a standalone executable as well,
 which has to print what it prints when it is run from its source, threads

@@ -1,0 +1,48 @@
+a variable:
+  the red kite goes up
+  the red kite comes down
+  after it
+a field:
+  the high kite goes up
+  the low kite goes up
+  the high kite comes down
+  after it: the low one is still up
+what a Box holds:
+  the boxed kite goes up
+  the boxed kite comes down
+  after it
+a part of something that is in no variable:
+  the first kite goes up
+  the second kite goes up
+  the second kite comes down
+  the first kite comes down
+  after it
+in a branch, and in a loop:
+  the green kite goes up
+  the one kite goes up
+  the two kite goes up
+  the green kite comes down
+  the branch goes on
+  the two kite comes down
+  the loop goes on
+  the one kite comes down
+  the loop goes on
+in a function that takes anything:
+  the blue kite goes up
+  the blue kite comes down
+  let go
+  let go
+a count:
+  the shared kite goes up
+  2 hold it
+  1 holds it
+a guard:
+  the line is 15 long
+and `let _ =` takes nothing:
+  the kept kite goes up
+  the kept kite is still up
+the end
+  the kept kite comes down
+  the shared kite comes down
+  the low kite comes down
+exit: 0

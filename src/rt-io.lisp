@@ -12,9 +12,11 @@
 ;;;; that only gives characters (a string stream, or SLIME's) has them turned
 ;;;; into bytes on the way.
 ;;;;
-;;;; Nothing here knows when a Rust value goes out of scope, so a File is
-;;;; never buffered on the way out: what is written is written. The garbage
-;;;; collector closes it, some time after the program lets go of it.
+;;;; A File is never buffered on the way out: what is written is written. It
+;;;; is shut when its owner is done with it, as a Rust value is dropped: see
+;;;; SHUT-FILE. One that nobody was seen to drop -- Lisp was given it, or an
+;;;; iterator over its lines took it and was left unfinished -- is shut by
+;;;; the garbage collector, some time after the program lets go of it.
 ;;;;
 ;;;; Every function that Rust code calls returns an io::Result. Inside, a
 ;;;; failure is the condition IO-FAILURE; IO-RESULT turns it into an Err.
@@ -519,6 +521,19 @@ finds them, and their finalizers close them."
                            (fs-meta-file-type (stat-meta #'sb-unix:unix-fstat fd)))))
     stream))
 
+(defun opened-file-p (stream)
+  "Is STREAM a File that Rust opened, and has not shut?"
+  (and (gethash stream *files*) t))
+
+(defun shut-file (file)
+  "The owner of FILE, which Rust opened, is done with it: the system has its
+descriptor back there and then, and whoever reads the other end of a pipe
+is told of the end. A File that was shut already is left alone."
+  (when (gethash file *files*)
+    (remhash file *files*)
+    (ignore-errors (close file)))
+  nil)
+
 (defun file-open (path) (io-result (open-file path sb-unix:o_rdonly)))
 
 (defun file-create (path)
@@ -778,9 +793,12 @@ ErrorKind::Interrupted. The standard library does that wherever it calls a
 
 (defun lend (object)
   "OBJECT, a reader or a writer, as a trait object that has only borrowed
-it. Only a struct of the program's own, and a BufReader around one, have
-anything done to them when they are dropped: anything else is lent as it is."
-  (if (or (typep object 'rust-object) (buffered-p object))
+it. A struct of the program's own, a BufReader around one, a File that Rust
+opened and the end of a pipe to another program have something done to them
+when they are dropped: anything else is lent as it is."
+  (if (or (typep object 'rust-object) (buffered-p object)
+          (and (typep object 'sb-sys:fd-stream)
+               (or (opened-file-p object) (child-pipe-p object))))
       (make-lent object)
       object))
 
@@ -1127,9 +1145,30 @@ STRING. => Ok(how many bytes), which is 0 at the end."
       (when failure (io-fail failure))
       (length octets))))
 
-(defun io-lines (reader)
-  "BufRead::lines: each line as an io::Result<String>, its line ending off."
-  (make-iter
+(defun reading-iter (reader how next)
+  "An iterator over what READER is read as. NEXT gives each item, and '%DONE
+at the end. The iterator took READER whole, and HOW is how that is dropped
+\(see DROP-AS): NIL of a reader that was only lent, which is asked again each
+time. One that is the iterator's own is dropped as soon as the end is come
+to, so that a File is shut there, and the iterator stays at its end. Rust
+drops the reader with the iterator: one that is let go of before its end
+leaves a File to the garbage collector."
+  (let ((over nil))
+    (make-iter
+     (lambda ()
+       (if over
+           '%done
+           (let ((item (funcall next)))
+             (when (and how (eq item '%done))
+               (setf over t)
+               (drop-as reader how))
+             item))))))
+
+(defun io-lines (reader &optional how)
+  "BufRead::lines: each line as an io::Result<String>, its line ending off.
+HOW: see READING-ITER."
+  (reading-iter
+   reader how
    (lambda ()
      (let ((line (io-result
                    (multiple-value-bind (text bytes failure)
@@ -1146,10 +1185,11 @@ STRING. => Ok(how many bytes), which is 0 at the end."
                       (decf end)))
                   (ok (to-string (subseq text 0 end))))))))))
 
-(defun io-split (reader delimiter)
+(defun io-split (reader delimiter &optional how)
   "BufRead::split: the bytes between one DELIMITER and the next, each time
-as an io::Result<Vec<u8>>."
-  (make-iter
+as an io::Result<Vec<u8>>. HOW: see READING-ITER."
+  (reading-iter
+   reader how
    (lambda ()
      (let ((piece (io-result
                     (multiple-value-bind (octets failure)
@@ -1162,9 +1202,10 @@ as an io::Result<Vec<u8>>."
                   (when (= (aref octets (1- end)) delimiter) (decf end))
                   (ok (vec-from (subseq octets 0 end))))))))))
 
-(defun io-bytes (reader)
-  "Read::bytes: each byte as an io::Result<u8>."
-  (make-iter
+(defun io-bytes (reader &optional how)
+  "Read::bytes: each byte as an io::Result<u8>. HOW: see READING-ITER."
+  (reading-iter
+   reader how
    (lambda ()
      (let ((byte (io-result (with-reader (reader) (funcall (octet-source reader))))))
        (cond ((err-p byte) byte)

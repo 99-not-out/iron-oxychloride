@@ -1,0 +1,17 @@
+E---- 20:1 the loom is not threaded
+E---- 23:5 shed 12 true at 2.5-3
+E---- 27:5 picks < ends
+E---- 31:5 the weft has run out
+E---- 35:5 the heddles and then the reed
+E---- 39:5 no shuttle is wound
+E---- 43:16 no sett
+E---- 48:5 in braces
+E---- 52:5 one comma
+E---- 56:5 
+E---- 60:5 compile_error! takes 1 argument
+E---- 64:5 compile_error! takes 1 argument
+E---- 64:5 the first
+E---- 68:20 argument must be a string literal
+E---- 72:20 argument must be a string literal
+E---- 76:20 argument must be a string literal
+E---- 80:20 argument must be a string literal

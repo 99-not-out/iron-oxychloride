@@ -41,7 +41,11 @@ What rustc refuses on these grounds is refused:
   moved, or lent to be written to, while it is lent at all. One field can be
   lent while another is written to, and so can one part of a tuple, what
   another variant of an enum holds, and an element that a slice pattern
-  names. Two elements that are named by index cannot, as in Rust.
+  names, or the rest that it names with `rest @ ..`. Two elements that are
+  named by index cannot, as in Rust. To give a variable another value, or a
+  field of one, ends the loans that went through what it referred to: after
+  `walker.at = &mut other;` what was lent through `*walker.at` is no longer
+  in the way.
 - **A value that goes while it is lent** (E0597, E0716): a variable whose
   block is left, by whatever way out, or a value in no variable when its
   statement ends, as in `let crumb: &str = String::from("rye").as_str();`.
@@ -73,10 +77,16 @@ What rustc refuses on these grounds is refused:
 The error is rustc's here too: its number, its first line, the line and
 column. The lines under it are in rustc's words as well: where the first loan
 was made, where it is used later, where the value goes, which use in a
-closure's body made the closure ask for what it did. `tests/refuse/` has 19
-programs of this kind with close to 400 mistakes in them, and
+closure's body made the closure ask for what it did. `tests/refuse/` has 28
+programs of this kind with over 500 mistakes in them, and
 `tests/borrows_allowed.rs` is the other half: 1,800 lines that a careless
 borrow checker would turn away and Rust does not.
+
+What a reference is while the program runs is in
+[Lisp and Rust together](../lisp-interop.md#how-rust-looks-from-lisp). A
+`&mut` to an element or a field is to the one that was there when it was
+made: after `let slot = &mut row[i];`, another `i` changes nothing of where
+`*slot += 40` writes.
 
 A program that rustc compiles must never be refused. So wherever what a value
 holds cannot be told for certain it is taken to hold nothing, and these are
@@ -105,6 +115,15 @@ left out:
   is what is given to a field or to an element of an array; what
   `cell.set(..)`, `list.borrow_mut().push(..)` or `list[0] = ..` puts in is
   not followed.
+- **What some of the library hands back.** The guard that comes out of the
+  `Result` of `lock()`, `read()`, `write()` or `try_lock()` holds no loan of
+  its lock, and may outlive it; so may the guard that `Condvar::wait` and
+  its kin hand back. (The `Ref` of a `RefCell::borrow` may not.) And
+  `max(&a, &b)` after `use std::cmp::max;` is not followed to what it hands
+  back, where `cmp::max(&a, &b)` is.
+- **A value in no variable that a function of the program's own was lent**,
+  where what the function hands back is used later (E0716):
+  `let kept = pick(&String::from("rye"));`.
 - **The order that values are dropped in.** That a value with a `drop` of
   its own outlives what it borrowed by a line, or that a value in no variable
   lasts to the end of a block's last expression, is not seen.

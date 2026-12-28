@@ -117,6 +117,7 @@ share.
 | a trait | generic functions, so Lisp classes can implement Rust traits | [traits](docs/reference/traits.md) |
 | type parameters | a Lisp function for each set of types it is used with | [generics](docs/reference/generics.md) |
 | a `mod` | a package, which exports what is `pub`, in this file or in one of its own | [modules](docs/reference/modules.md) |
+| a `match` | a `cond`, and whether it covers every case is checked as rustc checks it | [patterns](docs/reference/patterns.md) |
 | `macro_rules!` | expanded as the program is read, and Lisp can ask what it wrote | [macros](docs/reference/macros.md) |
 | a `#[test]` | a function that is run when it is asked for | [tests](docs/reference/tests.md) |
 | `#[cfg]` | a question that Lisp answers | [cfg](docs/reference/cfg.md) |
@@ -152,7 +153,7 @@ what rustc does with the same source:
 
 On nine small benchmarks the code runs about as fast as what rustc makes when
 it is not asked to optimize, and about five times slower than `rustc -O`:
-hardly slower at all where the work is floats in local variables, and twenty
+hardly slower at all where the work is floats in local variables, and eighteen
 times where it is a chain of iterator adaptors. An executable is a whole Lisp
 with the program in it: 48 MB (13 MB compressed), starting in under 20 ms.
 

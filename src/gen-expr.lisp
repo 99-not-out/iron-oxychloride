@@ -5,9 +5,13 @@
 ;;; ------------------------------------------------------------------
 ;;; Literals and paths
 
-(defgen (:lit-int value suffix) value)
+;; (:WRAPPED: what a literal that does not fit its type comes to, where the
+;; program allows one: see SETTLE-LITERALS)
+(defgen (:lit-int value suffix) (or (info node :wrapped) value))
 (defgen (:lit-float value suffix)
-  (coerce value (if (eq (final-float (ty-of node)) :f32) 'single-float 'double-float)))
+  (float-constant-form
+   (or (info node :wrapped)
+       (coerce value (if (eq (final-float (ty-of node)) :f32) 'single-float 'double-float)))))
 (defgen (:lit-bool value) value)
 (defgen (:lit-char value) value)
 (defgen (:lit-str value) value)
@@ -42,7 +46,7 @@
           (:variant (variant-keyword (info node :variant)))
           (:variant-fn `(function ,(variant-ctor (info node :variant))))
           (:ctor-fn (ecase (info node :ctor) (:some '#'some) (:ok '#'ok) (:err '#'err)))
-          (:literal (info node :value))
+          (:literal (float-constant-form (info node :value)))
           (:builtin-fn
            (let* ((bm (info node :bm))
                   (vars (loop repeat (length (bm-params bm)) collect (gensym "X"))))
@@ -71,28 +75,45 @@ harmless, converted) to be a value of the Rust type TY."
 (defgen (:call callee args)
   (if (eq (info node :call) :rewrite)
       (gen-forward (info node :rewrite))
-      (let ((arg-forms (mapcar #'gen-value args)))
+      ;; (an argument that was ready when a later one left is dropped: see
+      ;; OPERANDS-FORM, in drops.lisp)
+      (let ((operands (mapcar #'value-operand args)))
         (ecase (info node :call)
           (:fn (let ((sig (info node :fsig)))
                  (setf *calls-functions* t)
-                 (if (eq (fsig-kind sig) :extern)
-                     (from-lisp `(,(fsig-sym sig) ,@arg-forms) (fsig-ret sig))
-                     `(,(fsig-sym sig) ,@arg-forms))))
+                 (operands-form
+                  operands
+                  (lambda (arg-forms)
+                    (if (eq (fsig-kind sig) :extern)
+                        (from-lisp `(,(fsig-sym sig) ,@arg-forms) (fsig-ret sig))
+                        `(,(fsig-sym sig) ,@arg-forms))))))
           (:funcall
            (if (consumed-callee-p callee)
                ;; an FnOnce: the call is the end of the closure, and of what it owned
-               (let ((f (gensym "F")))
-                 `(let ((,f ,(gen-value callee)))
-                    (unwind-protect (funcall ,f ,@arg-forms)
-                      (drop-value ,f))))
-               `(funcall ,(operand callee) ,@arg-forms)))
-          (:some `(some ,@arg-forms))
-          (:ok `(ok ,@arg-forms))
-          (:err `(err ,@arg-forms))
-          (:variant `(,(variant-ctor (info node :variant)) ,@arg-forms))
-          (:struct `(,(adt-ctor (info node :adt)) ,@arg-forms))
-          (:builtin (with-closures-dropped node (info node :bm) args arg-forms
-                      (lambda (forms) (apply (bm-emit (info node :bm)) forms))))))))
+               (let ((f (gensym "F")) (taken (gen-value callee)))
+                 (operands-form
+                  operands
+                  (lambda (arg-forms)
+                    `(let ((,f ,taken))
+                       (unwind-protect (funcall ,f ,@arg-forms)
+                         (drop-value ,f))))))
+               ;; (the function is found first, and then what it is given)
+               (operands-form (cons (list (operand callee) callee nil) operands)
+                              (lambda (forms) `(funcall ,@forms)))))
+          (:some (operands-form operands (lambda (arg-forms) `(some ,@arg-forms))))
+          (:ok (operands-form operands (lambda (arg-forms) `(ok ,@arg-forms))))
+          (:err (operands-form operands (lambda (arg-forms) `(err ,@arg-forms))))
+          (:variant (operands-form
+                     operands
+                     (lambda (arg-forms) `(,(variant-ctor (info node :variant)) ,@arg-forms))))
+          (:struct (operands-form
+                    operands
+                    (lambda (arg-forms) `(,(adt-ctor (info node :adt)) ,@arg-forms))))
+          (:builtin (operands-form
+                     operands
+                     (lambda (arg-forms)
+                       (with-closures-dropped node (info node :bm) args arg-forms
+                         (lambda (forms) (apply (bm-emit (info node :bm)) forms))))))))))
 
 (defun consumed-callee-p (callee)
   "Is CALLEE, the function of a call, a closure that the call uses up?"
@@ -126,30 +147,49 @@ iterator, which goes on calling the closure, or BM keeps what it is given, as
              ,@(mapcar (lambda (binding) `(drop-value ,(first binding))) (reverse bindings)))))))
 
 (defun gen-receiver (recv self-kind self-type)
-  "The form passed as `self`."
+  "The form passed as `self`. And, where the method is given a value that is
+nobody's until the call takes it, how that value is dropped: see OPERAND-HOW."
   (let ((recv-type (prune (ty-of recv)))
         ;; a method of the Rc itself, `rc.clone()`, is given the Rc
         (to-rc (and self-type (rc-inner (prune self-type)) t)))
     (ecase self-kind
-      (:ref (values (deref-all (gen recv) recv-type to-rc)))
+      ;; (a method of a `&T`, as `<&T as Clone>::clone` is, is given the `&T`
+      ;; that the receiver is or leads to, and not what is behind it)
+      (:ref (values (deref-all (gen recv) recv-type to-rc nil nil nil
+                               (and self-type
+                                    (let ((self (prune self-type)))
+                                      (and (ref-type-p self) (not (second self)) self))))
+                    nil))
       (:value
-       (multiple-value-bind (form inner)
-           ;; taken by value, the receiver is the method's now, unless it is
-           ;; reached through a reference, an Rc or a guard (and so is a copy
-           ;; of what is there)
-           (deref-all (if (or (ref-type-p recv-type) (guard-inner recv-type)
-                              (and (rc-inner recv-type) (not to-rc)))
-                          (gen recv)
-                          (gen-value recv))
-                      recv-type to-rc)
-         (if (and (needs-copy-p inner) (or (place-expr-p recv) (ref-type-p recv-type)))
-             `(copy-value ,form)
-             form)))
+       ;; taken by value, the receiver is the method's now, unless it is
+       ;; reached through a reference, an Rc or a guard (and so is a copy
+       ;; of what is there)
+       (let ((lent (or (ref-type-p recv-type) (guard-inner recv-type)
+                       (and (rc-inner recv-type) (not to-rc)))))
+         (multiple-value-bind (form inner)
+             (deref-all (if lent (gen recv) (gen-value recv)) recv-type to-rc)
+           (values (if (and (needs-copy-p inner) (or (place-expr-p recv) (ref-type-p recv-type)))
+                       `(copy-value ,form)
+                       form)
+                   ;; (what a Box holds is the Box: but nothing further in is
+                   ;; the value that was taken)
+                   (and (not lent)
+                        (let ((held recv-type))
+                          (loop while (eq (type-head held) :box)
+                                do (setf held (prune (second held))))
+                          (equal (resolve held) (resolve inner)))
+                        (operand-how recv))))))
       (:mut
-       (cond ((container-type-p self-type) (values (deref-all (gen recv) recv-type)))
-             ((locative-ref-p recv-type) (gen recv))
-             ((guard-layer-p recv-type) (guarded-locative (gen recv) recv-type))
-             (t (gen-locative recv)))))))
+       (values (cond ((container-type-p self-type) (values (deref-all (gen-to-change recv) recv-type)))
+                     ((locative-ref-p recv-type) (gen recv))
+                     ((guard-layer-p recv-type) (guarded-locative (gen recv) recv-type))
+                     (t (gen-locative recv)))
+               nil)))))
+
+(defun receiver-operand (recv self-kind self-type)
+  "The receiver of a method call, RECV, as a part of the call for OPERANDS-FORM."
+  (multiple-value-bind (form how) (gen-receiver recv self-kind self-type)
+    (list form recv how)))
 
 (defun range-contains-form (range item)
   "`(lo..hi).contains(&x)`: the ends are worked out first, then x."
@@ -167,38 +207,66 @@ iterator, which goes on calling the closure, or BM keeps what it is given, as
   (if (info node :range-contains)
       (range-contains-form recv (first args))
       (let* ((callee (info node :callee))
-             (recv-form (gen-receiver recv (info node :self-kind) (info node :self-type)))
-             (arg-forms (mapcar #'gen-value args)))
+             (receiver (receiver-operand recv (info node :self-kind) (info node :self-type)))
+             (operands (cons receiver (mapcar #'value-operand args))))
         (when (or (mentions-float-p (ty-of recv)) (mentions-float-p (ty-of node)))
           (setf *uses-floats* t))
-        (cond ((fsig-p callee)
-               (setf *calls-functions* t)
-               `(,(fsig-sym callee) ,recv-form ,@arg-forms))
-              (t (with-closures-dropped node callee args arg-forms
-                   (lambda (forms) (apply (bm-emit callee) recv-form forms))))))))
+        (when (fsig-p callee)
+          (setf *calls-functions* t))
+        ;; (the receiver, and then each argument: what was ready when a later
+        ;; one left is dropped)
+        (operands-form
+         operands
+         (lambda (forms)
+           (destructuring-bind (recv-form &rest arg-forms) forms
+             (if (fsig-p callee)
+                 `(,(fsig-sym callee) ,recv-form ,@arg-forms)
+                 (with-closures-dropped node callee args arg-forms
+                   (lambda (forms) (apply (bm-emit callee) recv-form forms))))))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Fields, indexing, references
 
 (defgen (:field base name) (place-form node))
 
+(defun text-slice-p (node)
+  "Is NODE `text[a..b]`, a part of a String or of a `str`?"
+  (and (eq (car node) :index) (eq (info node :slice) :str)))
+
+(defun slice-form (node &optional in-place)
+  "The form of NODE, which is `row[a..b]` or `text[a..b]`. A part of a row is
+the row's own elements. A part of text is a copy of it, unless IN-PLACE: see
+GEN-TO-CHANGE."
+  (destructuring-bind (base index) (cdr node)
+    (let ((text (and (eq (info node :slice) :str) (if in-place :in-place t)))
+          (object (deref-all (if in-place (gen-to-change base) (gen base)) (ty-of base))))
+      (if (info node :sliced-by)        ; by a `Range<usize>` that is a value of its own
+          (sliced-by-range-form object (deref-all (gen index) (ty-of index))
+                                (info node :sliced-by) text)
+          (destructuring-bind (lo hi inclusive) (cdr index)
+            `(,(case text (:in-place 'str-slice-mut) ((t) 'str-slice) (t 'slice))
+              ,object ,(and lo (gen lo)) ,(and hi (gen hi)) ,@(when inclusive '(t))))))))
+
+(defun gen-to-change (node)
+  "The form of NODE where what it gives is there to be changed: the operand
+of `&mut`, or what a method that takes `&mut self` is called on. A String, a
+Vec or a part of a Vec is the thing itself whatever it is wanted for. A part
+of a String is not, being a copy for whoever only reads it: here it is the
+String's own text, and so is the part that it is a part of in turn
+(`&mut text[2..][..3]`)."
+  (if (text-slice-p node)
+      (slice-form node t)
+      (gen node)))
+
 (defgen (:index base index)
-  (cond ((info node :sliced-by)         ; by a `Range<usize>` that is a value of its own
-         (sliced-by-range-form (deref-all (gen base) (ty-of base))
-                               (deref-all (gen index) (ty-of index))
-                               (info node :sliced-by)
-                               (eq (info node :slice) :str)))
-        ((info node :slice)
-         (destructuring-bind (lo hi inclusive) (cdr index)
-           `(,(if (eq (info node :slice) :str) 'str-slice 'slice)
-             ,(deref-all (gen base) (ty-of base))
-             ,(and lo (gen lo)) ,(and hi (gen hi)) ,@(when inclusive '(t)))))
-        (t (place-form node))))
+  (if (info node :slice)
+      (slice-form node)
+      (place-form node)))
 
 (defgen (:ref mut operand)
-  (if (and mut (locative-ref-p (ty-of node)))
-      (gen-locative operand)
-      (gen operand)))
+  (cond ((and mut (locative-ref-p (ty-of node))) (gen-locative operand))
+        (mut (gen-to-change operand))
+        (t (gen operand))))
 
 ;;; ------------------------------------------------------------------
 ;;; Operators
@@ -219,14 +287,24 @@ as rustc has it: in an i32, 1 << 33 is 1 << 1."
              (cond ((and (floatp a) (floatp b))
                     ;; Fold literals here, under Rust's rules. Left to itself the
                     ;; Lisp compiler reasons about 0.0/0.0 as if NaN did not exist.
-                    (with-rust-floats (funcall fn a b)))
+                    (float-constant-form (with-rust-floats (funcall fn a b))))
                    (t (setf *uses-floats* t)
-                      `(,fn ,a ,b)))))
+                      ;; (so it does of any nought over itself: see F64/)
+                      (if (and (eq op :div) (not (and (floatp b) (not (zerop b)))))
+                          `(,(if (eq ty :f64) 'f64/ 'f32/) ,a ,b)
+                          `(,fn ,a ,b))))))
           ((eq ty :bool)
-           (ecase op
-             (:bit-and `(and ,a ,b))
-             (:bit-or `(or ,a ,b))
-             (:bit-xor `(not (eq ,a ,b)))))
+           ;; `&` and `|` are not `&&` and `||`: the right side is worked out
+           ;; whatever the left one was, and after it
+           (flet ((both (test)
+                    (if (simple-form-p b)
+                        `(,test ,a ,b)
+                        (let ((left (gensym "LEFT")))
+                          `(let ((,left ,a)) (,test ,b ,left))))))
+             (ecase op
+               (:bit-and (both 'and))
+               (:bit-or (both 'or))
+               (:bit-xor `(not (eq ,a ,b))))))
           (t
            (ecase op
              ((:add :sub :mul)
@@ -248,8 +326,11 @@ as rustc has it: in an i32, 1 << 33 is 1 << 1."
   "A form comparing the values of the forms A and B, both of the type TY."
   (progn
     (flet ((pick (&rest names) (nth (position op '(:eq :ne :lt :gt :le :ge)) names)))
-      (cond ((numeric-type-p ty)
-             (when (float-type-p (prune ty)) (setf *uses-floats* t))
+      (cond ((float-type-p (prune ty))
+             ;; (of the order of floats the Lisp compiler is told late: see FLOAT<)
+             (setf *uses-floats* t)
+             `(,(pick '= '/= 'float< 'float> 'float<= 'float>=) ,a ,b))
+            ((numeric-type-p ty)
              `(,(pick '= '/= '< '> '<= '>=) ,a ,b))
             ((eq ty :char)
              `(,(pick 'char= 'char/= 'char< 'char> 'char<= 'char>=) ,a ,b))
@@ -277,27 +358,33 @@ as rustc has it: in an i32, 1 << 33 is 1 << 1."
                  (:le `(not (plusp (rust-compare ,a ,b))))
                  (:ge `(not (minusp (rust-compare ,a ,b))))))))))
 
-(defun owned-operand (node)
-  "NODE's value, handed to a function that takes it by value: any references
-looked through, and copied where Rust would copy."
-  (gen-receiver node :value nil))
+(defun operator-operand (node takes)
+  "NODE, an operand of an operator that a method of the program's answers
+for, where the method takes a TAKES: as a part of the call for OPERANDS-FORM.
+It is handed over by value, unless what the method takes there is a
+reference, as in `impl Add<&Grid> for &Grid`. An operand is of the very type
+that the method takes, references and all: so an Rc is handed over as the Rc,
+to `impl Add<Rc<Grid>> for Grid`, and not as what it points at."
+  (let ((is (prune (ty-of node))))
+    (loop
+      (case (type-head is)
+        (:ref (setf is (prune (third is))))
+        (:box (setf is (prune (second is))))
+        (t (return))))
+    (receiver-operand node (if (ref-type-p (prune takes)) :ref :value) is)))
 
 (defun operator-operands (method &rest nodes)
-  "The values of NODES, the operands of an operator that METHOD answers for:
-each is handed over by value, unless what the method takes there is a
-reference, as in `impl Add<&Grid> for &Grid`."
-  (loop for node in nodes
-        for takes in (fsig-all-params method)
-        collect (if (ref-type-p (prune takes))
-                    (gen-receiver node :ref nil)
-                    (owned-operand node))))
+  "NODES, the operands of an operator that METHOD answers for, as the parts
+of a call for OPERANDS-FORM."
+  (mapcar #'operator-operand nodes (fsig-all-params method)))
 
 (defgen (:binary op lhs rhs)
   (let ((method (info node :op-method))
         (comparison (info node :cmp-method)))
     (cond
       (method                           ; your `impl Add<R> for L`
-       (apply #'call-form method (operator-operands method lhs rhs)))
+       (operands-form (operator-operands method lhs rhs)
+                      (lambda (forms) (apply #'call-form method forms))))
       (comparison                       ; your `impl PartialEq`, `impl PartialOrd`
        (let ((call (call-form comparison (operand lhs) (operand rhs))))
          (ecase op
@@ -337,9 +424,12 @@ reference, as in `impl Add<&Grid> for &Grid`."
 
 (defgen (:unary op operand)
   (if (info node :op-method)            ; your `impl Neg`, `impl Not`
-      (apply #'call-form (info node :op-method) (operator-operands (info node :op-method) operand))
+      (apply #'call-form (info node :op-method)
+             (mapcar #'first (operator-operands (info node :op-method) operand)))
       (ecase op
-        (:neg (negate-form (ty-of node) (operand operand)))
+        ;; (-129, where an i8 that does not fit is allowed: see SETTLE-LITERALS)
+        (:neg (or (info node :wrapped)
+                  (negate-form (ty-of node) (operand operand))))
         (:not (not-form (ty-of node) (operand operand)))
         (:deref (place-form node)))))
 
@@ -388,10 +478,8 @@ TYPE, with VALUE. What it held is dropped first, if it has to be."
 (defgen (:op-assign op lhs rhs)
   (let ((method (info node :op-method)))
     (cond (method                       ; your `impl AddAssign`
-           (call-form method (gen-receiver lhs :mut (fsig-self-type method))
-                      (if (ref-type-p (prune (first (fsig-params method))))
-                          (gen-receiver rhs :ref nil)
-                          (owned-operand rhs))))
+           (call-form method (values (gen-receiver lhs :mut (fsig-self-type method)))
+                      (first (operator-operand rhs (first (fsig-params method))))))
           ((or (eq (info node :op) :concat) (info node :library-op))
            ;; `+=` that the library gives a meaning to: the place, then what is added
            (multiple-value-bind (bindings place) (gen-place lhs t)
@@ -409,29 +497,32 @@ TYPE, with VALUE. What it held is dropped first, if it has to be."
                                 ,(arith-form op (ty-of lhs) place by))))))))))
 
 (defgen (:cast operand syn)
-  (if (eq (info node :cast-how) :coercion)
-      (gen-value operand)               ; the value itself, passed on as what it was coerced to
-      (let ((from (prune (ty-of operand))) (to (prune (ty-of node))) (x (gen operand)))
-        (flet ((fit (form lo hi)
-                 ;; FORM is an integer in [lo, hi]: wrap it into TO unless it always fits
-                 (if (and (<= (int-min to) lo) (<= hi (int-max to))) form (wrap-form to form))))
-          (cond ((equal (resolve from) (resolve to)) x)
-                ((and (int-type-p from) (int-type-p to)) (fit x (int-min from) (int-max from)))
-                ((and (int-type-p from) (float-type-p to)) `(float ,x ,(float-zero to)))
-                ((and (float-type-p from) (int-type-p to))
-                 (setf *uses-floats* t)
-                 `(float-to-int ,x ,(int-bits to) ,(int-signed-p to)))
-                ((float-type-p from)
-                 (setf *uses-floats* t)
-                 `(coerce ,x ',(cl-type to)))
-                ((eq from :char) (fit `(char-code ,x) 0 #x10FFFF))
-                ((eq from :bool) `(if ,x 1 0))
-                ((eq to :char) `(code-char ,x))
-                (t (let ((variants (adt-variants (adt-of from))))
-                     (fit `(ecase ,x ,@(mapcar (lambda (v) (list (variant-keyword v) (variant-disc v)))
-                                                variants))
-                          (reduce #'min variants :key #'variant-disc)
-                          (reduce #'max variants :key #'variant-disc)))))))))
+  (ecase (info node :cast-how)          ; what the checker made of it
+    ;; The value itself, passed on: as what it was coerced to, or as what it
+    ;; was already. (Passed on, and so no temporary of the statement: who has
+    ;; the value of the cast has this one.)
+    ((:coercion :same) (gen-value operand))
+    (:conversion
+     (let ((from (prune (ty-of operand))) (to (prune (ty-of node))) (x (gen operand)))
+       (flet ((fit (form lo hi)
+                ;; FORM is an integer in [lo, hi]: wrap it into TO unless it always fits
+                (if (and (<= (int-min to) lo) (<= hi (int-max to))) form (wrap-form to form))))
+         (cond ((and (int-type-p from) (int-type-p to)) (fit x (int-min from) (int-max from)))
+               ((and (int-type-p from) (float-type-p to)) `(float ,x ,(float-zero to)))
+               ((and (float-type-p from) (int-type-p to))
+                (setf *uses-floats* t)
+                `(float-to-int ,x ,(int-bits to) ,(int-signed-p to)))
+               ((float-type-p from)
+                (setf *uses-floats* t)
+                `(coerce ,x ',(cl-type to)))
+               ((eq from :char) (fit `(char-code ,x) 0 #x10FFFF))
+               ((eq from :bool) `(if ,x 1 0))
+               ((eq to :char) `(code-char ,x))
+               (t (let ((variants (adt-variants (adt-of from))))
+                    (fit `(ecase ,x ,@(mapcar (lambda (v) (list (variant-keyword v) (variant-disc v)))
+                                               variants))
+                         (reduce #'min variants :key #'variant-disc)
+                         (reduce #'max variants :key #'variant-disc))))))))))
 
 (defgen (:try operand)
   (let ((r (gensym "R")))
@@ -452,22 +543,35 @@ TYPE, with VALUE. What it held is dropped first, if it has to be."
 ;;; ------------------------------------------------------------------
 ;;; Aggregates
 
-(defgen (:tuple elements)
-  (and elements `(vector ,@(mapcar #'gen-value elements))))
+(defun row-form (elements)
+  "The form of a row that is made of the values of ELEMENTS: a tuple, an
+array, or what a Vec is made of. What was ready when a later one left is
+dropped: see OPERANDS-FORM, in drops.lisp."
+  (operands-form (mapcar #'value-operand elements) (lambda (forms) `(vector ,@forms))))
 
-(defgen (:array elements) `(vector ,@(mapcar #'gen-value elements)))
-(defun repeated-form (function element count)
+(defgen (:tuple elements)
+  (and elements (row-form elements)))
+
+(defgen (:array elements) (row-form elements))
+
+(defun repeated-form (function element count &optional count-node)
   "[x; n], or vec![x; n]: x and clones of it. Where n is nought, nothing takes
-x, and it is dropped."
+x, and it is dropped. COUNT is the form for n, and COUNT-NODE the expression
+it was made from, if it is one that is worked out when the program runs."
   (let* ((type (ty-of element))
          (drop (drop-descriptor type))
-         (clone (clone-how type)))
-    `(,function ,(gen-value element) ,count
-                ,@(cond (clone `(',drop ,@clone))
-                        (drop `(',drop))))))
+         (clone (clone-how type))
+         (how (cond (clone `(',drop ,@clone))
+                    (drop `(',drop)))))
+    (if count-node
+        (operands-form (list (value-operand element) (list count count-node nil))
+                       (lambda (forms) `(,function ,@forms ,@how)))
+        `(,function ,(gen-value element) ,count ,@how))))
 
 (defgen (:array-repeat element count) (repeated-form 'array-repeat element (info node :length)))
-(defgen (:vec-repeat element count) (repeated-form 'vec-repeat element (gen count)))
+(defgen (:vec-repeat element count)
+  ;; (the count is written after the element, and worked out after it)
+  (repeated-form 'vec-repeat element (gen count) count))
 
 (defgen (:range lo hi inclusive)
   (cond ((info node :adt)               ; a `Range<T>` of its own: see builtins-ranges.lisp
@@ -490,32 +594,44 @@ x, and it is dropped."
          (variant (info node :variant))
          (defs (if variant (variant-fields variant) (adt-fields adt)))
          (ctor (if variant (variant-ctor variant) (adt-ctor adt)))
-         (values (loop for (name value) in fields collect (cons name (gen-value value)))))
+         ;; the fields as they are written, and after them what the rest is
+         ;; taken from: a field that was ready when a later one left is
+         ;; dropped (see OPERANDS-FORM, in drops.lisp)
+         (operands (append (loop for (nil value) in fields collect (value-operand value))
+                           (and base (list (list (gen base) base nil))))))
     (flet ((value-of (def alist) (cdr (assoc (field-name def) alist :test #'string=))))
-      (if (and (null base)
-               (or (every (lambda (v) (simple-form-p (cdr v))) values)
-                   (equal (mapcar #'car values) (mapcar #'field-name defs))))
-          `(,ctor ,@(mapcar (lambda (def) (value-of def values)) defs))
-          ;; evaluate in source order, then build
-          (let ((temps (mapcar (lambda (v) (cons (car v) (gensym (string-upcase (car v))))) values))
-                (base-tmp (gensym "BASE")))
-            `(let (,@(mapcar (lambda (v tmp) (list (cdr tmp) (cdr v))) values temps)
-                   ,@(when base `((,base-tmp ,(gen base)))))
-               (,ctor ,@(mapcar (lambda (def)
-                                  (or (value-of def temps)
-                                      ;; `..base`: the rest is moved out of the base,
-                                      ;; which keeps what was not wanted of it
-                                      (let ((form `(,(field-accessor def) ,base-tmp))
-                                            (ty (field-type def))
-                                            (path (and base (place-path base))))
-                                        (when (and path (not (copy-type-p ty)))
-                                          (note-path (append path (list def)) :move))
-                                        (cond ((maybe-owning-p ty)
-                                               `(take-if-owning ,form ,(needs-copy-p ty)))
-                                              ((needs-copy-p ty) `(copy-value ,form))
-                                              ((needs-drop-p ty) `(shiftf ,form '%moved))
-                                              (t form)))))
-                                defs))))))))
+      (operands-form
+       operands
+       (lambda (forms)
+         (let ((values (loop for (name) in fields
+                             for form in forms
+                             collect (cons name form))))
+           (if (and (null base)
+                    (or (every (lambda (v) (simple-form-p (cdr v))) values)
+                        (equal (mapcar #'car values) (mapcar #'field-name defs))))
+               `(,ctor ,@(mapcar (lambda (def) (value-of def values)) defs))
+               ;; evaluate in source order, then build
+               (let ((temps (mapcar (lambda (v) (cons (car v) (gensym (string-upcase (car v)))))
+                                    values))
+                     (base-tmp (gensym "BASE")))
+                 `(let (,@(mapcar (lambda (v tmp) (list (cdr tmp) (cdr v))) values temps)
+                        ,@(when base `((,base-tmp ,(car (last forms))))))
+                    (,ctor ,@(mapcar
+                              (lambda (def)
+                                (or (value-of def temps)
+                                    ;; `..base`: the rest is moved out of the base,
+                                    ;; which keeps what was not wanted of it
+                                    (let ((form `(,(field-accessor def) ,base-tmp))
+                                          (ty (field-type def))
+                                          (path (and base (place-path base))))
+                                      (when (and path (not (copy-type-p ty)))
+                                        (note-path (append path (list def)) :move))
+                                      (cond ((maybe-owning-p ty)
+                                             `(take-if-owning ,form ,(needs-copy-p ty)))
+                                            ((needs-copy-p ty) `(copy-value ,form))
+                                            ((needs-drop-p ty) `(shiftf ,form '%moved))
+                                            (t form)))))
+                              defs)))))))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Control flow
@@ -681,7 +797,17 @@ that establishes a NIL block."
     ;; A number that a Vec or an iterator hands out is declared to be one, as
     ;; a `let` declares its own. (What counts through a range needs no telling:
     ;; the Lisp compiler works its type out from where it starts and ends.)
-    (let ((type (and (simple-binding-p pat) (number-type (var-type (info pat :var))))))
+    (let ((type (and (simple-binding-p pat) (number-type (var-type (info pat :var)))))
+          ;; `for x in row.iter_mut()`, where `x` says where an item is kept:
+          ;; what the body goes through it to is marked (see *ROW-PLACES*)
+          (place (and (simple-binding-p pat)
+                      (locative-ref-p (ty-of pat))
+                      (let ((variable (info pat :var)))
+                        (and (eq (var-kind variable) :local)
+                             ;; (`for mut x`: the name may be given another place)
+                             (not (var-mut variable))
+                             (list variable (make-symbol (symbol-name var))
+                                   (list 'loc-value var)))))))
       ;; LOOP steps one binding; a closure made in the body must capture its own
       (when (and (simple-binding-p pat) (contains-closure-p body))
         (let* ((inner var)
@@ -693,7 +819,13 @@ that establishes a NIL block."
                 wrap (let ((outer var))
                        (lambda (forms)
                          `((let ((,inner ,outer)) ,@declared ,@(funcall previous forms))))))))
-      (gen-loop node (lambda () (funcall wrap (body-forms body)))
+      (gen-loop node
+                (lambda ()
+                  (if place
+                      (replace-in-code (second (third place)) (second place)
+                                       (let ((*row-places* (cons place *row-places*)))
+                                         (funcall wrap (body-forms body))))
+                      (funcall wrap (body-forms body))))
                 (lambda (forms)
                   (ecase (info node :iter)
                     (:range
@@ -706,24 +838,133 @@ that establishes a NIL block."
                     (:vec (if (needs-drop-p (ty-of pat))
                               ;; `for x in v`: each turn takes one out of the Vec,
                               ;; and what a `break` leaves there is dropped with it
-                              (let ((items (gensym "ITEMS")) (i (gensym "I")))
-                                `(let ((,items ,(deref-all (gen-value iter) (ty-of iter))))
-                                   (unwind-protect
-                                        (loop for ,i from 0 below (length ,items)
-                                              do (let ((,var (shiftf (aref ,items ,i) '%moved)))
-                                                   ,@forms))
-                                     ,(drop-form items (list :vec (ty-of pat))))))
+                              (taking-loop (deref-all (gen-value iter) (ty-of iter))
+                                           (ty-of pat) var forms)
+                              ;; (an array that is `Copy` is copied, as it is
+                              ;; wherever it is given away: the loop goes
+                              ;; through its own, whatever the body does to
+                              ;; the one that it was copied from)
                               `(loop for ,var ,@(when type `(of-type ,type))
-                                     across ,(deref-all (gen iter) (ty-of iter))
+                                     across ,(deref-all (gen-value iter) (ty-of iter))
                                      do ,@forms)))
                     (:vec-mut
                      (multiple-value-bind (vector inner) (deref-all (gen iter) (ty-of iter))
-                       (if (container-type-p (second inner))
-                           `(loop for ,var across ,vector do ,@forms)
-                           `(do-iter (,var (vec-iter-mut ,vector)) ,@forms))))
-                    (:iter `(do-iter (,var ,(deref-all (gen iter) (ty-of iter))
-                                           ,@(when type (list type)))
-                              ,@forms))))))))
+                       (cond ((container-type-p (second inner))
+                              `(loop for ,var across ,vector do ,@forms))
+                             (place (row-places-loop var (third place) vector forms))
+                             (t `(do-iter (,var (vec-iter-mut ,vector)) ,@forms)))))
+                    (:iter (iterating-loop pat iter var type forms
+                                           (and place (third place))))))))))
+
+(defun row-places-loop (var through row forms)
+  "The loop of a `for` over the places of the items of ROW, a form for a
+vector: `for x in row.iter_mut()` or `for x in &mut row`, where an item is
+not a thing that is changed where it is, but a number or an enum or a
+`Box<dyn Trait>`, so that `x` has to say where the item is kept. VAR is the
+loop's variable and FORMS are its body, in which THROUGH is what was written
+wherever the body goes through the variable (see *ROW-PLACES*). That is
+written as the item where it lies in the row. So a body that does nothing
+else with its variable, as most do, has no place made for it; and for one
+that hands the place on, or keeps it, one is made in each turn, as a row
+that is asked for its places makes them."
+  (let* ((items (gensym "ITEMS"))
+         (i (gensym "I"))
+         (at (gensym "AT"))
+         (item `(aref ,items ,at))
+         (forms (replace-in-code item through forms)))
+    `(let ((,items ,row))
+       (loop for ,i of-type fixnum from 0 below (length ,items)
+             ;; (LOOP steps one variable. A place or a closure that the body
+             ;; makes, and that is kept after its turn, has to have one of its
+             ;; own for where in the row it is.)
+             do (let* ((,at ,i)
+                       ,@(when (mentions-symbol-p var forms) `((,var (locative ,item)))))
+                  ,@forms)))))
+
+(defun taking-loop (items item-type var forms)
+  "The loop of a `for` that has taken a row of things by value: ITEMS is the
+form of the row, a vector, and what is in it is of the type ITEM-TYPE and has
+to be dropped. Each turn takes one out of the row for VAR, and runs FORMS;
+what the loop leaves there, when it is left early, is dropped with the row."
+  (let ((row (gensym "ITEMS")) (i (gensym "I")))
+    `(let ((,row ,items))
+       (unwind-protect
+            (loop for ,i from 0 below (length ,row)
+                  do (let ((,var (shiftf (aref ,row ,i) '%moved)))
+                       ,@forms))
+         ,(drop-form row (list :vec item-type))))))
+
+(defun owning-loop (owner owner-type iterator var type forms)
+  "The loop of a `for` that has taken something by value which is not a row
+of things, and has to be dropped: OWNER is its form, and it is of the type
+OWNER-TYPE. ITERATOR makes, of a form for it, the form of the iterator that
+hands out what VAR is given in each turn. The loop owns it: so it is dropped
+when the loop is over, however it is left."
+  (let ((own (gensym "OWNER")))
+    `(let ((,own ,owner))
+       (unwind-protect
+            (do-iter (,var ,(funcall iterator own) ,@(when type (list type)))
+              ,@forms)
+         ,(drop-form own owner-type)))))
+
+(defun iterating-loop (pat iter var type forms &optional through)
+  "The loop of a `for` over ITER, which is neither counted through nor a
+Vec. It hands out, in each turn, what the variable VAR is given, to be
+declared to be of the Lisp type TYPE if that is one; FORMS are the body.
+THROUGH is for an iterator that turns out to be the places of a row,
+`row.iter_mut()`: see ROW-PLACES-LOOP.
+
+What `for` goes through by value it takes, as a call takes its argument: a
+place is left with nothing to drop. And then the loop owns it. A map, a set,
+a queue or a heap is laid out as a row, which each turn takes one thing out
+of. An iterator of the program's own is dropped when the loop is over, and
+so is the receiving end of a channel."
+  (let* ((whole (ty-of iter))
+         (coerce (info iter :coerce))
+         (how (and (consp coerce) (first coerce)))
+         ;; (for one of the library's collections: the type, less any Box)
+         (kind (and (eq how :hash-iter) (prune (second coerce)))))
+    (flet ((plain ()
+             (let ((items (deref-all (gen-value iter) whole)))
+               ;; `for x in row.iter_mut()`, where each `x` is a place
+               (if (and through (consp items) (eq (car items) 'vec-iter-mut)
+                        (consp (cdr items)) (null (cddr items)))
+                   (row-places-loop var through (second items) forms)
+                   `(do-iter (,var ,items ,@(when type (list type))) ,@forms)))))
+      (cond ((and kind (ref-type-p kind)) (plain)) ; `for (key, value) in &map`
+            ((and kind (std-kind-p kind 'receiver))
+             (owning-loop (gen-taken iter) whole (lambda (own) (hash-iter-form own kind))
+                          var type forms))
+            (kind
+             (if (needs-drop-p (ty-of pat))
+                 (taking-loop (taken-row-form (values (deref-all (gen-taken iter) whole)) kind)
+                              (ty-of pat) var forms)
+                 (plain)))
+            ;; an `impl Iterator` of the program's
+            ((and (eq how :iter) (not (ref-type-p (prune whole))) (needs-drop-p whole))
+             (owning-loop (gen-taken iter) whole (lambda (own) (user-iter-form own (second coerce)))
+                          var type forms))
+            ;; an `impl IntoIterator`, whose `into_iter` is given it: what that
+            ;; makes is the loop's, if it is an iterator of the program's too
+            ((eq how :into-iter)
+             (let* ((made (cdr (assoc "IntoIter" (timpl-assoc (second coerce)) :test #'string=)))
+                    (theirs (and made (iterator-impl made))))
+               (if (and theirs (needs-drop-p made))
+                   (owning-loop (into-iter-call (gen-taken iter) (second coerce)) made
+                                (lambda (own) (user-iter-form own theirs))
+                                var type forms)
+                   (plain))))
+            (t (plain))))))
+
+(defun taken-row-form (form kind)
+  "FORM computes a collection of the library's, of the type KIND, that a
+`for` has taken by value. => a form for what is in it as a row, in the order
+that it is gone through: a vector that each turn takes one thing out of. A
+queue or a heap is that row already; of a map it is made, and holds an entry
+for each key, the key and its value; of a set, each thing that is in it."
+  (cond ((row-like-p kind) form)
+        ((set-type-p kind) `(coerce (table-keys ,form) 'simple-vector))
+        (t `(coerce (table-entries ,form) 'simple-vector))))
 
 (defgen (:labeled-block label body)
   (let* ((lp (info node :lp))

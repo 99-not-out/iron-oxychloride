@@ -1,0 +1,47 @@
+red green
+1 0
+1 2
+morning noon afternoon
+0 9
+1 2 3
+0 7
+low high
+-1 0 1
+0 1
+0 1 2 3 4
+0 1
+-1 0 1
+0 1
+1 2
+1 1 2 3
+3 2 1 0
+1 2 3 4
+0 1 2 3
+Empty weighs 0
+Crates(0) weighs 1
+Crates(4) weighs 2
+Bulk { tonnes: 0, wet: false } weighs 3
+Bulk { tonnes: 5, wet: true } weighs 4
+Bulk { tonnes: 60, wet: false } weighs 60
+0 1 40
+8 8 0
+6
+0 1
+0 4 4
+0 1 2 3 4
+1 2 3
+0 5
+1 2 0
+0 1 2
+0 1 2
+5 Some(5) 0
+2 1 0
+less equal greater
+40 0 1 2 3
+0 0 1 250 2
+1 1
+11
+31
+44
+17
+exit: 0

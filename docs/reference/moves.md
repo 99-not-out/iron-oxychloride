@@ -50,6 +50,12 @@ rustc refuses on these grounds is refused:
   written for an `Fn` or an `FnMut`, which may be called again, it may not
   give away what it took at all. A closure can be copied if all that it took
   can be, and if it writes to nothing outside itself.
+- **What can be copied is what says so.** A struct or an enum is `Copy`
+  where a `derive` or an `impl Copy` makes it one. For a generic type a
+  `derive` asks it of every type argument, so a `Tag<Plain>` is moved where
+  `Plain` is not `Copy`; an `impl<T> Copy for Slot<T> {}` that is written
+  out asks what its own bounds ask, and here that is nothing. A
+  `PhantomData<T>` can be copied whatever `T` is.
 
 The error is rustc's: its number, its first line to the word, at the line and
 column where rustc reports it. Where a value is used several times after one

@@ -1,0 +1,4 @@
+E0382 44:18 use of moved value: `slot`
+E0382 51:18 use of moved value: `name`
+E0382 65:18 use of moved value: `name`
+E0382 72:18 use of moved value: `wide`

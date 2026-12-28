@@ -17,12 +17,17 @@ one of the runtime's own iterators."
   (setf *calls-functions* t)
   `(user-iter #',(fsig-sym (gethash "next" (timpl-methods impl))) ,form))
 
+(defun into-iter-call (form impl)
+  "FORM is a value whose type has the IntoIterator impl IMPL: a form that
+calls its `into_iter` with it."
+  (setf *calls-functions* t)
+  `(,(fsig-sym (gethash "into_iter" (timpl-methods impl))) ,form))
+
 (defun into-iter-form (form impl)
   "FORM is a value whose type has the IntoIterator impl IMPL: what its
 `into_iter` makes of it, as one of the runtime's own iterators. That is what
 it makes, unless it makes an iterator of the program's."
-  (setf *calls-functions* t)
-  (let ((made `(,(fsig-sym (gethash "into_iter" (timpl-methods impl))) ,form))
+  (let ((made (into-iter-call form impl))
         (theirs (iterator-impl (cdr (assoc "IntoIter" (timpl-assoc impl) :test #'string=)))))
     (if theirs (user-iter-form made theirs) made)))
 
@@ -41,6 +46,7 @@ it makes, unless it makes an iterator of the program's."
     (:char-string `(to-string (string ,form)))
     (:float `(float ,form ,(float-zero to)))
     (:bool-int `(if ,form 1 0))
+    (:bool-float `(if ,form ,(float 1 (float-zero to)) ,(float-zero to)))
     (:char-code `(char-code ,form))
     (:code-char `(code-char ,form))
     (:some `(some ,form))
@@ -61,10 +67,17 @@ to keep, as a Box<dyn Trait> is, and so is what drops it."
 
 (defgen (:qpath ty-syn trait-syn name &optional targs)
   ;; <Scooter as Vehicle>::WHEELS, or a function of an impl, not being called
-  (ecase (info node :kind)
-    (:global (global-form (info node :gvar)))
-    (:literal (info node :value))       ; <f64>::INFINITY
-    (:fn `(function ,(fsig-sym (info node :fsig))))))
+  (if (info node :rewrite)
+      ;; <Grid>::UNIT, which is Grid::UNIT: a value of its own, as below
+      (gen-value (info node :rewrite))
+      (ecase (info node :kind)
+        ;; Each use of a constant is a value of its own, and this is no place
+        ;; that GEN-VALUE would copy it out of: so it is copied here.
+        (:global (let* ((g (info node :gvar))
+                        (form (global-form g)))
+                   (if (needs-copy-p (gvar-type g)) `(copy-value ,form) form)))
+        (:literal (float-constant-form (info node :value))) ; <f64>::INFINITY
+        (:fn `(function ,(fsig-sym (info node :fsig)))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Generic functions and methods

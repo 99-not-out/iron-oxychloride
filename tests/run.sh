@@ -35,7 +35,8 @@
 #    restarts, macros, redefinition.
 # 5. tests/repl.in is fed to the rust> prompt and compared with tests/repl.expected.
 #    tests/cli.in has command lines, one to a line. Each is run in a directory
-#    with nothing in it but a directory, `berth`, and the first line that it
+#    that holds an empty directory, `berth`, and a program in a directory whose
+#    name Lisp would take for a pattern, `[aft]`; the first line that it
 #    prints and its exit status are compared with tests/cli.expected.
 # 6. tests/compiled.lisp, Rust inside a Lisp file, is compiled to a fasl in one
 #    Lisp and loaded into another, which runs the checks at the end of the file.
@@ -209,7 +210,7 @@ for src in $sources; do
       continue
     fi
   fi
-  [ -f "$here/tests/$name.expected" ] || { echo "SKIP $name (no .expected)"; continue; }
+  [ -f "$here/tests/$name.expected" ] || { echo "FAIL $name (no .expected: tests/run.sh --rustc $name writes it)"; fail=$((fail + 1)); continue; }
   mkdir "$tmp/$name.dir"
   (cd "$tmp/$name.dir" && limited "$tmp/$name.late" "$seconds" "$here/bin/clrust" run "$src" "$@") \
     < "$input" > "$tmp/$name.got" 2> "$tmp/$name.err"
@@ -240,7 +241,7 @@ for src in $refused; do
     fi
     verdicts "$tmp/$name.rustc" > "$here/tests/refuse/$name.expected"
   fi
-  [ -f "$here/tests/refuse/$name.expected" ] || { echo "SKIP refuse/$name (no .expected)"; continue; }
+  [ -f "$here/tests/refuse/$name.expected" ] || { echo "FAIL refuse/$name (no .expected: tests/run.sh --rustc $name writes it)"; fail=$((fail + 1)); continue; }
   if limited "$tmp/$name.late" "$seconds" "$here/bin/clrust" expand "$src" > /dev/null 2> "$tmp/$name.err" < /dev/null; then
     echo "FAIL refuse/$name (clrust accepts it)"; fail=$((fail + 1))
     continue
@@ -291,7 +292,7 @@ for src in $units; do
       continue
     fi
   fi
-  [ -f "$here/tests/unit/$name.expected" ] || { echo "SKIP unit/$name (no .expected)"; continue; }
+  [ -f "$here/tests/unit/$name.expected" ] || { echo "FAIL unit/$name (no .expected: tests/run.sh --rustc $name writes it)"; fail=$((fail + 1)); continue; }
   unit_runs "$name" "$tmp/$name.unit" "$here/bin/clrust" test "$name.rs" > "$tmp/$name.got"
   if [ -f "$tmp/$name.late" ]; then
     echo "FAIL unit/$name (not over after $seconds seconds)"; fail=$((fail + 1))
@@ -315,7 +316,7 @@ for src in $unit_refused; do
     fi
     verdicts "$tmp/$name.rustc" > "$here/tests/unit/refuse/$name.expected"
   fi
-  [ -f "$here/tests/unit/refuse/$name.expected" ] || { echo "SKIP unit/refuse/$name (no .expected)"; continue; }
+  [ -f "$here/tests/unit/refuse/$name.expected" ] || { echo "FAIL unit/refuse/$name (no .expected: tests/run.sh --rustc $name writes it)"; fail=$((fail + 1)); continue; }
   if (cd "$tmp/$name.unit" &&
       limited "$tmp/$name.late" "$seconds" "$here/bin/clrust" test "$name.rs") > /dev/null 2> "$tmp/$name.err" < /dev/null; then
     echo "FAIL unit/refuse/$name (clrust accepts it)"; fail=$((fail + 1))
@@ -357,7 +358,11 @@ if [ -z "$only" ]; then
 
   # what the command line has to say for itself: of a file that is not there, of a
   # directory, and of a word that is neither a file nor a command
-  mkdir -p "$tmp/cli.dir/berth"
+  mkdir -p "$tmp/cli.dir/berth" "$tmp/cli.dir/[aft]"
+  # (a program of two files, in a directory that is named as many a directory
+  # is, and whose name Lisp would read as a pattern if it were given the chance)
+  printf 'mod log;\nfn main() {\n    println!("{}", log::line());\n}\n' > "$tmp/cli.dir/[aft]/wake.rs"
+  printf 'pub fn line() -> String {\n    String::from("astern")\n}\n' > "$tmp/cli.dir/[aft]/log.rs"
   while IFS= read -r line <&3; do
     echo "\$ clrust $line"
     # (the words of the line are the arguments: none has a space in it, and a
@@ -365,7 +370,9 @@ if [ -z "$only" ]; then
     (cd "$tmp/cli.dir" && set -f && limited "$tmp/cli.late" "$seconds" "$here/bin/clrust" $line) \
       > "$tmp/cli.raw" 2>&1 < /dev/null
     status=$?
-    head -1 "$tmp/cli.raw"
+    # (where an executable is written is said in full: all but the end of that
+    # is the directory that this was run in)
+    head -1 "$tmp/cli.raw" | sed -e 's|^clrust: writing .*/cli\.dir/|clrust: writing |'
     echo "exit: $status"
   done 3< "$here/tests/cli.in" > "$tmp/cli.got"
   if [ -f "$tmp/cli.late" ]; then

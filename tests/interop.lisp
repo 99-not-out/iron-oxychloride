@@ -3724,6 +3724,53 @@ fn fathomed(marks: &[u16]) -> u64 {
                                   :stream out))))
          (and (search "(declare (type single-float sail))" lisp) t)))
 
+;;; A `for` over the places of a row, `for x in row.iter_mut()`: what the body
+;;; does through `x` is done to the item where it lies in the row, and no
+;;; place is made for it. One is made where the body hands the place on.
+(check "a loop over the places of a row goes through each where it lies, and makes no place"
+       (let ((lisp (with-output-to-string (out)
+                     (rust:expand "trait Rig { fn trim(&mut self, by: f32); }
+                                   fn trimmed(rigs: &mut Vec<Box<dyn Rig>>, reefs: &mut [u8], knots: &mut [u16; 3]) {
+                                       for rig in rigs.iter_mut() { rig.trim(0.5); }
+                                       for reef in reefs.iter_mut() { *reef += 1; }
+                                       for reef in reefs { if *reef > 4 { *reef = 0; } }
+                                       for knot in knots { *knot *= 2; }
+                                   }"
+                                  :stream out))))
+         (list (and (search "vec-iter-mut" lisp) t)
+               (and (search "locative" lisp) t)
+               (and (search "loc-value" lisp) t)
+               (and (search "(rig.trim (aref " lisp) t)))
+       '(nil nil nil t))
+(check "a place that the body hands on is made, once in a turn, and what else the body does goes past it"
+       (let ((lisp (with-output-to-string (out)
+                     (rust:expand "fn eased(line: &mut u8) { *line -= 1; }
+                                   fn slackened(sheets: &mut Vec<u8>) {
+                                       for sheet in sheets.iter_mut() {
+                                           *sheet += 3;
+                                           eased(sheet);
+                                       }
+                                   }"
+                                  :stream out))))
+         (list (and (search "vec-iter-mut" lisp) t)
+               (and (search "(sheet (locative (aref " lisp) t)
+               (and (search "(eased sheet)" lisp) t)
+               (and (search "loc-value sheet" lisp) t)))
+       '(nil t t nil))
+(check "a variable of the body's own that takes the loop's name is not the loop's"
+       (progn
+         (rust:rust "fn hauled_in(sheets: &mut Vec<u8>, spare: &mut u8) -> u8 {
+                    for sheet in sheets.iter_mut() {
+                        *sheet += 1;
+                        let sheet = &mut *spare;
+                        *sheet += 10;
+                    }
+                    *spare
+                }")
+         (let ((sheets (vector 1 2 3)) (spare 5))
+           (list (hauled-in sheets (rust:locative spare)) sheets spare)))
+       '(35 #(2 3 4) 35))
+
 ;;; Arithmetic on an integer that fills a machine word is done in the word:
 ;;; that it went over the edge is read off signs and carries, where a smaller
 ;;; integer is simply looked at afterwards. So every operation is tried at the
@@ -3833,6 +3880,112 @@ fn fathomed(marks: &[u16]) -> u64 {
          "attempt to shift right with overflow"
          "attempt to divide with overflow"
          "attempt to calculate the remainder with overflow"))
+
+;;; The methods that can overflow do as the operators do. `pow`, `abs`, `sum`
+;;; and `product` panic where overflow is looked for, each time that a step of
+;;; them overflows; in a release build they give what is left, which is what
+;;; rustc's give. What Rust never works out is a panic in either build.
+
+(defun overflowing-source (ending)
+  "Rust functions that call one method each, named with ENDING."
+  (with-output-to-string (out)
+    (loop for (name signature body)
+            in '(("power_i32" "(a: i32, n: u32) -> i32" "a.pow(n)")
+                 ("power_u64" "(a: u64, n: u32) -> u64" "a.pow(n)")
+                 ("power_i128" "(a: i128, n: u32) -> i128" "a.pow(n)")
+                 ("size_i8" "(a: i8) -> i8" "a.abs()")
+                 ("size_i64" "(a: i64) -> i64" "a.abs()")
+                 ("total_i32" "(of: &[i32]) -> i32" "of.iter().sum()")
+                 ("total_u8" "(of: &[u8]) -> u8" "of.iter().sum()")
+                 ("total_i64" "(of: &[i64]) -> i64" "of.iter().sum()")
+                 ("total_u64" "(of: &[u64]) -> u64" "of.iter().sum()")
+                 ("times_i32" "(of: &[i32]) -> i32" "of.iter().product()")
+                 ("times_u64" "(of: &[u64]) -> u64" "of.iter().product()")
+                 ("times_i128" "(of: &[i128]) -> i128" "of.iter().product()")
+                 ("left_over" "(a: i32, b: i32) -> i32" "a.rem_euclid(b)")
+                 ("shared_out" "(a: i64, b: i64) -> i64" "a.div_euclid(b)")
+                 ("digits_of" "(a: u32) -> u32" "a.ilog10()")
+                 ("bits_of" "(a: i32) -> u32" "a.ilog2()")
+                 ("root_of" "(a: i32) -> i32" "a.isqrt()")
+                 ("kept_within" "(a: i32, low: i32, high: i32) -> i32" "a.clamp(low, high)"))
+          do (format out "fn ~A~A~A { ~A }~%" name ending signature body))))
+
+(rust:eval (overflowing-source "") :package :clrust-interop-test)
+(let ((rust:*overflow-checks* nil))
+  (rust:eval (overflowing-source "_released") :package :clrust-interop-test))
+
+(check "pow, abs, sum and product panic where overflow is looked for, at the step that overflows"
+       (list (panic-message (power-i32 2 31))
+             (panic-message (power-u64 3 4000000001))
+             (panic-message (size-i64 (- (expt 2 63))))
+             (panic-message (total-i32 (vector 2147483647 1 -1)))
+             (panic-message (total-u64 (vector (expt 2 63) (expt 2 63) 7)))
+             (panic-message (times-i32 (vector 2147483647 2 0)))
+             (panic-message (times-i128 (vector (1- (expt 2 127)) 3)))
+             (total-i32 (vector -1 2147483647 1))
+             (times-i32 (vector 0 2147483647 2)))
+       '("attempt to exponentiate with overflow"
+         "attempt to exponentiate with overflow"
+         "attempt to negate with overflow"
+         "attempt to add with overflow"
+         "attempt to add with overflow"
+         "attempt to multiply with overflow"
+         "attempt to multiply with overflow"
+         2147483647
+         0))
+(check "and each of those panics offers to go on with what a release build gives"
+       (handler-bind ((rust:rust-panic (lambda (c) (declare (ignore c)) (invoke-restart 'rust:wrap))))
+         (list (power-i32 3 40) (total-i32 (vector 2147483647 1 -1)) (times-u64 (vector (expt 2 63) 2 3))))
+       '(689956897 2147483647 0))
+(check "in a release build pow, abs, sum and product give what is left, as rustc's do"
+       (list (list (power-i32-released 2 31) (power-i32-released 3 40) (power-i32-released -3 41)
+                   (power-i32-released 46341 2))
+             (list (power-u64-released 10 20) (power-u64-released 2 64) (power-u64-released 3 4000000001))
+             (list (power-i128-released 10 39) (power-i128-released -7 77))
+             (list (size-i8-released -128) (size-i8-released -127) (size-i64-released (- (expt 2 63))))
+             (list (total-i32-released (vector 2147483647 1 -1)) (total-i32-released (vector 2147483647 1))
+                   (total-i32-released (vector -2147483648 -1 -2147483648)))
+             (list (total-u8-released (vector 200 100)) (total-u8-released (vector 255 255 255)))
+             (list (total-i64-released (vector 9223372036854775807 9223372036854775807 5))
+                   (total-i64-released (vector -9223372036854775808 -1)))
+             (list (total-u64-released (vector 18446744073709551615 2))
+                   (total-u64-released (vector (expt 2 63) (expt 2 63) 7)))
+             (list (times-i32-released (vector 2147483647 2 0)) (times-i32-released (vector 65536 65536 3))
+                   (times-i32-released (vector 2147483647 3)))
+             (list (times-u64-released (vector (expt 2 63) 2 3))
+                   (times-u64-released (vector 18446744073709551615 18446744073709551615)))
+             (times-i128-released (vector (1- (expt 2 127)) 3)))
+       '((-2147483648 689956897 -2069870691 -2147479015)
+         (7766279631452241920 0 14057001685464014851)
+         (-20847100762815390390123822295304634368 -32393025927814558723231432553894277863)
+         (-128 127 -9223372036854775808)
+         (2147483647 -2147483648 -1)
+         (44 253)
+         (3 9223372036854775807)
+         (1 7)
+         (0 0 2147483645)
+         (0 1)
+         170141183460469231731687303715884105725))
+(check "what Rust never works out is a panic in a release build as well, in the same words"
+       (list (panic-message (left-over-released 7 0))
+             (panic-message (left-over-released -2147483648 -1))
+             (panic-message (shared-out-released 7 0))
+             (panic-message (shared-out-released -9223372036854775808 -1))
+             (panic-message (digits-of-released 0))
+             (panic-message (bits-of-released -4))
+             (panic-message (root-of-released -4))
+             (panic-message (kept-within-released 3 5 1))
+             (list (left-over-released -7 2) (shared-out-released -7 2) (digits-of-released 1000)
+                   (bits-of-released 8) (root-of-released 99) (kept-within-released 3 4 5)))
+       '("attempt to calculate the remainder with a divisor of zero"
+         "attempt to calculate the remainder with overflow"
+         "attempt to divide by zero"
+         "attempt to divide with overflow"
+         "argument of integer logarithm must be positive"
+         "argument of integer logarithm must be positive"
+         "argument of integer square root cannot be negative"
+         "min > max. min = 5, max = 1"
+         (1 -4 3 3 9 4)))
 
 ;;; Rust's floats never trap, and Lisp's do: a Rust function sees to that for
 ;;; as long as it runs, whoever called it, and leaves things as they were.
@@ -4475,6 +4628,304 @@ NIL if they agree, and otherwise what went wrong."
          (> (count nil made :key #'sb-ext:weak-pointer-value) 300))
        t)
 
+;;; `{:?}` of an iterator. Every iterator is one type here, which does not say
+;;; what made it: one that the argument makes from a collection or a string is
+;;; printed as rustc prints it (tests/fmt_iterators.rs), and any other is
+;;; refused, in this compiler's own words, where rustc would print it.
+
+(defun says-p (words said)
+  "Is SAID, which is what compiling something came to, an error with WORDS in it?"
+  (and (stringp said) (search words said) t))
+
+(check "an iterator that a variable holds is not printed by {:?}"
+       (compile-error "fn snuffers_shown(snuffers: &[u8]) {
+                           let held = snuffers.iter();
+                           println!(\"{:?}\", held);
+                       }")
+       (concatenate 'string
+                    "error: `{:?}` cannot print `impl Iterator<Item = &u8>` as rustc does: an iterator is "
+                    "printed only where the argument is the call that makes it from a collection or a "
+                    "string, as `v.iter()` and `map.keys()` are. Collect it first, as in "
+                    "`.collect::<Vec<_>>()`, and print that"))
+(check "nor is one that is made from another"
+       (says-p "`{:?}` cannot print `impl Iterator<Item = (usize, &u8)>` as rustc does"
+               (compile-error "fn snuffers_counted(snuffers: &[u8]) -> String {
+                                   format!(\"{:?}\", snuffers.iter().enumerate())
+                               }")))
+(check "nor what holds one, whether its Debug is derived or the library's"
+       (list (says-p "`{:?}` cannot print `Sconce` as rustc does"
+                     (compile-error "#[derive(Debug)]
+                                     struct Sconce<'a> { tapers: std::str::Chars<'a>, lit: bool }
+                                     fn sconce_shown(sconce: &Sconce) { println!(\"{:?}\", sconce); }"))
+             (says-p "`{:?}` cannot print `Option<impl Iterator<Item = char>>` as rustc does"
+                     (compile-error "fn tapers_shown(tapers: &str) {
+                                         println!(\"{:?}\", Some(tapers.chars()));
+                                     }")))
+       '(t t))
+(check "nor by dbg!, which gives back what it printed"
+       (compile-error "fn snuffers_left(snuffers: &[u8]) -> usize { dbg!(snuffers.iter()).count() }")
+       (concatenate 'string
+                    "error: `dbg!` cannot print `impl Iterator<Item = &u8>` as rustc does: an iterator "
+                    "does not say here what made it, which rustc writes. Collect it first, as in "
+                    "`.collect::<Vec<_>>()`, and print that"))
+(check "nor where a generic function is given one to print"
+       (says-p "`{:?}` cannot print `impl Iterator<Item = &u8>` as rustc does"
+               (compile-error "fn taper_said<T: std::fmt::Debug>(taper: T) -> String {
+                                   format!(\"{:?}\", taper)
+                               }
+                               fn tapers_said(tapers: &[u8]) -> String { taper_said(tapers.iter()) }")))
+(check "what holds an iterator and has an `impl Debug` of its own is printed"
+       (progn
+         (rust:eval "use std::fmt;
+                     struct Candelabrum<'a> { arms: std::slice::Iter<'a, u8> }
+                     impl fmt::Debug for Candelabrum<'_> {
+                         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                             write!(f, \"{} arms\", self.arms.len())
+                         }
+                     }
+                     fn candelabrum_shown(arms: &[u8]) -> String {
+                         format!(\"{:?} {:?}\", Candelabrum { arms: arms.iter() }, arms.iter())
+                     }"
+                    :package :clrust-interop-test)
+         (funcall (find-symbol "CANDELABRUM-SHOWN" :clrust-interop-test) (vector 3 5)))
+       "2 arms Iter([3, 5])")
+
+;;; ------------------------------------------------------------------
+;;; The checks of types and names
+
+(defun functions-named (start package)
+  "The names of the functions of PACKAGE that begin with START, in order."
+  (let ((found '()))
+    (do-symbols (sym package)
+      (when (and (eq (symbol-package sym) (find-package package))
+                 (fboundp sym)
+                 (eql (mismatch start (symbol-name sym)) (cl:length start)))
+        (pushnew (symbol-name sym) found :test #'string=)))
+    (sort found #'string<)))
+
+(defun call-in (package name)
+  (funcall (find-symbol name package)))
+
+(check "what is made for a type has the short name, where no other type would have it"
+       (progn
+         (rust:eval "
+use std::rc::Rc;
+mod kiln { #[derive(Debug)] pub struct Batch { pub cone: u8 } }
+fn tag<T: std::fmt::Debug>(what: T) -> String { format!(\"<{:?}>\", what) }
+fn fired() -> String { tag(Rc::new(kiln::Batch { cone: 6 })) }
+fn lent() -> String { let mut count = 3; tag(&mut count) }" :package "TY-NAMES-ALONE")
+         (cl:list (functions-named "TAG<" "TY-NAMES-ALONE")
+                  (call-in "TY-NAMES-ALONE" "FIRED")
+                  (call-in "TY-NAMES-ALONE" "LENT")))
+       '(("TAG<&I32>" "TAG<RC<BATCH>>") "<Batch { cone: 6 }>" "<3>"))
+
+(defparameter *two-of-each* "
+use std::rc::Rc;
+mod kiln { #[derive(Debug)] pub struct Batch { pub cone: u8 } }
+mod loom { #[derive(Debug)] pub struct Batch { pub ends: u32 } }
+#[derive(Debug)] struct Unit;
+fn tag<T: std::fmt::Debug>(what: T) -> String { format!(\"<{:?}>\", what) }
+fn fired() -> String { tag(Rc::new(kiln::Batch { cone: 6 })) }
+fn woven() -> String { tag(Rc::new(loom::Batch { ends: 40 })) }
+fn lent() -> String { let mut count = 3; let seen = tag(&count); seen + &tag(&mut count) }
+fn units() -> String { tag(()) + &tag(Unit) }")
+
+(defun two-of-each (package)
+  (cl:list (functions-named "TAG<" package)
+           (call-in package "FIRED") (call-in package "WOVEN")
+           (call-in package "LENT") (call-in package "UNITS")))
+
+(check "of two types that would have one name, the first has it and the other is written in full"
+       (progn (rust:eval *two-of-each* :package "TY-NAMES-TWO")
+              (two-of-each "TY-NAMES-TWO"))
+       '(("TAG<&I32>" "TAG<&MUT.I32>" "TAG<CRATE.UNIT>" "TAG<RC<BATCH>>" "TAG<RC<LOOM.BATCH>>" "TAG<UNIT>")
+         "<Batch { cone: 6 }>" "<Batch { ends: 40 }>" "<3><3>" "<()><Unit>"))
+
+(check "and each keeps its name when they are compiled again, whichever comes first then"
+       (progn (rust:eval "
+fn woven() -> String { tag(Rc::new(loom::Batch { ends: 41 })) }
+fn fired() -> String { tag(Rc::new(kiln::Batch { cone: 7 })) }
+fn lent() -> String { let mut count = 4; let changed = tag(&mut count); changed + &tag(&count) }
+fn units() -> String { tag(Unit) + &tag(()) }" :package "TY-NAMES-TWO")
+              (two-of-each "TY-NAMES-TWO"))
+       '(("TAG<&I32>" "TAG<&MUT.I32>" "TAG<CRATE.UNIT>" "TAG<RC<BATCH>>" "TAG<RC<LOOM.BATCH>>" "TAG<UNIT>")
+         "<Batch { cone: 7 }>" "<Batch { ends: 41 }>" "<4><4>" "<Unit><()>"))
+
+(check "a type of the library that comes second to its name is written with STD, or with a number"
+       (progn
+         (rust:eval "
+#[derive(Debug)] struct Unit;
+#[derive(Debug)] enum Option<T> { Stocked(T), SoldOut }
+fn tag<T: std::fmt::Debug>(what: T) -> String { format!(\"<{:?}>\", what) }
+fn units() -> String { tag(Unit) + &tag(()) }
+fn stock() -> String { tag(Option::Stocked(2u8)) + &tag(Option::<u8>::SoldOut) + &tag(Some(2u8)) }
+fn lent() -> String { let mut count = 3; let changed = tag(&mut count); changed + &tag(&count) }"
+                    :package "TY-NAMES-LATE")
+         (cl:list (functions-named "TAG<" "TY-NAMES-LATE")
+                  (call-in "TY-NAMES-LATE" "UNITS") (call-in "TY-NAMES-LATE" "STOCK")
+                  (call-in "TY-NAMES-LATE" "LENT")))
+       '(("TAG<&I32>" "TAG<&I32~2>" "TAG<OPTION<U8>>" "TAG<STD.OPTION<U8>>" "TAG<STD.UNIT>" "TAG<UNIT>")
+         "<Unit><()>" "<Stocked(2)><SoldOut><Some(2)>" "<3><3>"))
+
+(defun first-error (source package)
+  "The first line of the error that compiling SOURCE in PACKAGE gives, or :COMPILED."
+  (handler-case (progn (rust:eval source :package package) :compiled)
+    (rust:rust-compile-error (e)
+      (let ((text (princ-to-string e)))
+        (subseq text 0 (position #\Newline text))))))
+
+(check "two constants of impls that would have one name are refused, and not made one"
+       (first-error "
+mod alarm { pub struct Mode; }
+mod mode { pub trait Show { const KEY: u8; } }
+trait Show { const KEY: u8; }
+struct Alarm;
+impl Show for alarm::Mode { const KEY: u8 = 1; }
+impl mode::Show for Alarm { const KEY: u8 = 2; }" "TY-NAMES-CONSTS")
+       "error: `<Mode as Show>::KEY` and `<Alarm as Show>::KEY` both map to the Lisp name +ALARM.MODE.SHOW.KEY+; rename one of them")
+
+(check "two variants of an enum that would be one keyword are refused, and not made one variant"
+       (first-error "
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Size { Kb, KB, Mb }
+fn bits(size: Size) -> u32 { match size { Size::Kb => 1_000, Size::KB => 8_000, Size::Mb => 1_000_000 } }"
+                    "TY-NAMES-VARIANTS")
+       "error: `Size::Kb` and `Size::KB` both map to the Lisp name :KB; rename one of them")
+
+(check "however their names differ, and wherever in the enum they are"
+       (cl:list (first-error "enum Wire { Http2, Quic(u8), HTTP2 }" "TY-NAMES-VARIANTS")
+                (first-error "enum Stop { HalfStep, Whole, Half_Step }" "TY-NAMES-VARIANTS")
+                (first-error "mod rack { pub enum Slot<T> { Empty, Held(T), EMPTY } }" "TY-NAMES-VARIANTS"))
+       '("error: `Wire::Http2` and `Wire::HTTP2` both map to the Lisp name :HTTP2; rename one of them"
+         "error: `Stop::HalfStep` and `Stop::Half_Step` both map to the Lisp name :HALF-STEP; rename one of them"
+         "error: `Slot::Empty` and `Slot::EMPTY` both map to the Lisp name :EMPTY; rename one of them"))
+
+(check "nothing of an enum that is refused so is left behind"
+       (cl:list (first-error "enum Size { Kb, Mb }  fn small() -> Size { Size::Kb }" "TY-NAMES-VARIANTS")
+                (call-in "TY-NAMES-VARIANTS" "SMALL"))
+       '(:compiled :kb))
+
+(check "two enums may each have a variant by one name, and a variant with fields is no keyword"
+       (progn
+         (rust:eval "
+#[derive(Debug, Clone, Copy, PartialEq)] enum Size { Mb, Gb }
+#[derive(Debug, Clone, Copy, PartialEq)] enum Rate { Mb, MbPerSecond }
+#[derive(Debug, Clone, Copy, PartialEq)] enum Packet { Ack, ACK(u8), Nak }
+fn said() -> String {
+    format!(\"{:?} {:?} {:?} {:?} {}\", Size::Mb, Rate::Mb, Packet::Ack, Packet::ACK(3), Packet::Ack == Packet::ACK(0))
+}
+fn sizes() -> (Size, Rate, Packet) { (Size::Mb, Rate::Mb, Packet::Ack) }" :package "TY-NAMES-ENUMS")
+         (cl:list (call-in "TY-NAMES-ENUMS" "SAID") (call-in "TY-NAMES-ENUMS" "SIZES")))
+       '("Mb Mb Ack ACK(3) false" #(:mb :mb :ack)))
+
+(check "two constants that would be one Lisp variable are refused, and not made one"
+       (cl:list (first-error "struct Tank;  impl Tank { const Mb: u8 = 1; const MB: u8 = 2; }" "TY-NAMES-FOLDED")
+                (first-error "const Kb: u32 = 1_000;  const KB: u32 = 8_000;" "TY-NAMES-FOLDED")
+                (first-error "static HalfStep: u8 = 1;  static Half_Step: u8 = 2;" "TY-NAMES-FOLDED")
+                (first-error "mod rack { pub const Slot: u8 = 1;  pub const SLOT: u8 = 2; }" "TY-NAMES-FOLDED"))
+       '("error: `Tank::Mb` and `Tank::MB` both map to the Lisp name +TANK.MB+; rename one of them"
+         "error: `Kb` and `KB` both map to the Lisp name +KB+; rename one of them"
+         "error: `HalfStep` and `Half_Step` both map to the Lisp name *HALF-STEP*; rename one of them"
+         "error: `rack::Slot` and `rack::SLOT` both map to the Lisp name +SLOT+; rename one of them"))
+
+(check "constants of one name in two types, two modules or two functions are each their own, and one can be made again"
+       (progn
+         (rust:eval "
+struct Tank;  struct Hold;
+impl Tank { const LIMIT: u32 = 3; }
+impl Hold { const LIMIT: u32 = 40; }
+mod fore { pub const LIMIT: u32 = 500; pub static MARK: u32 = 1; }
+mod aft { pub const LIMIT: u32 = 6_000; pub static MARK: u32 = 2; }
+const LIMIT: u32 = 70_000;
+static MARK: u32 = 4;
+fn port() -> u32 { const LIMIT: u32 = 800_000; LIMIT }
+fn starboard() -> u32 { const LIMIT: u32 = 9_000_000; LIMIT }
+fn limits() -> u32 { Tank::LIMIT + Hold::LIMIT + fore::LIMIT + aft::LIMIT + LIMIT + port() + starboard() }
+fn marks() -> u32 { fore::MARK + aft::MARK + MARK }" :package "TY-NAMES-APART")
+         (cl:list (call-in "TY-NAMES-APART" "LIMITS") (call-in "TY-NAMES-APART" "MARKS")
+                  (first-error "const LIMIT: u32 = 1;  impl Tank { const LIMIT: u32 = 2; }" "TY-NAMES-APART")
+                  (call-in "TY-NAMES-APART" "LIMITS")))
+       '(9876543 7 :compiled 9806543))
+
+;;; A `self` where there is nothing for it to be.
+
+(check "a function that is declared inside a method has no `self` of its own, and that is what is said"
+       (cl:list (first-error "
+struct Hull { beam: u32 }
+impl Hull {
+    fn wide(&self) -> bool {
+        fn beam(&self) -> u32 { self.beam }
+        self.beam > 3
+    }
+}" "SELF-STRAY")
+                (first-error "fn adrift(mut self: Box<u8>, by: u32) -> u32 { self.len() + by }" "SELF-STRAY")
+                (first-error "extern \"Lisp\" { fn length(&self) -> usize; }" "SELF-STRAY"))
+       '("error: `self` parameter is only allowed in associated functions"
+         "error: `self` parameter is only allowed in associated functions"
+         "error: `self` parameter is only allowed in associated functions"))
+
+(check "an impl and a trait that a function declares give their methods a `self`, and a function beside them needs none"
+       (progn
+         (rust:eval "
+fn hauled() -> u32 {
+    struct Winch { turns: u32 }
+    impl Winch {
+        fn wound(&self) -> u32 {
+            fn twice(n: u32) -> u32 { n * 2 }
+            twice(self.turns)
+        }
+    }
+    trait Slack { fn slack(&mut self, by: u32) -> u32; fn held(self: &Self) -> bool { true } }
+    impl Slack for Winch {
+        fn slack(&mut self, by: u32) -> u32 { self.turns -= by; self.turns }
+    }
+    let mut winch = Winch { turns: 5 };
+    if winch.held() { winch.wound() + winch.slack(2) } else { 0 }
+}" :package "SELF-KEPT")
+         (funcall (find-symbol "HAULED" "SELF-KEPT")))
+       13)
+
+;;; A file that is not UTF-8 is no Rust.
+
+(defun not-utf-8 (name before after)
+  "Write the file NAME of the scratch directory: the text BEFORE, the one
+byte 233, which is how Latin-1 writes an e with an acute accent and is no
+UTF-8, and the text AFTER. => where it is."
+  (let ((path (scratch name)))
+    (ensure-directories-exist path)
+    (apply #'write-octets-to path
+           (append (map 'cl:list #'char-code before) '(233) (map 'cl:list #'char-code after)))
+    path))
+
+(check "a file that is not UTF-8 is turned down in rustc's words, whoever asks for it"
+       (let ((file (not-utf-8 "latin/menu.rs" "fn main() { println!(\"caf" (format nil "\"); }~%"))))
+         (flet ((said (thunk)
+                  (handler-case (progn (funcall thunk) :read)
+                    (error (e) (princ-to-string e)))))
+           (cl:list (equal (said (lambda () (rust:load file :package "NOT-UTF-8")))
+                           (format nil "couldn't read `~A`: stream did not contain valid UTF-8"
+                                   (namestring file)))
+                    (equal (said (lambda () (clrust::read-file file)))
+                           (format nil "couldn't read `~A`: stream did not contain valid UTF-8"
+                                   (namestring file))))))
+       '(t t))
+
+(check "and so is the file of a module, where the module is declared"
+       (let ((outer (scratch "latin/outer.rs")))
+         (not-utf-8 "latin/hold.rs" "pub fn tons() -> u32 { 4 } // caf" (format nil "~%"))
+         (with-open-file (out outer :direction :output :if-exists :supersede)
+           (format out "fn empty() -> u32 { 0 }~%mod hold;~%fn main() { println!(\"{}\", hold::tons() + empty()); }~%"))
+         (handler-case (progn (rust:load outer :package "NOT-UTF-8-WITHIN") :read)
+           (rust:rust-compile-error (e)
+             (let ((text (princ-to-string e)))
+               (cl:list (type-of e)
+                        (subseq text 0 (position #\Newline text))
+                        (clrust::compile-error-line e) (clrust::compile-error-col e))))))
+       (cl:list 'rust:rust-compile-error
+                (format nil "error: couldn't read `~A`: stream did not contain valid UTF-8"
+                        (sb-ext:native-namestring (scratch "latin/hold.rs")))
+                2 1))
+
 ;;; (This one is the last: from here on `list` is Rust's, in this package.)
 
 (check "a Rust fn does not clobber the Lisp function of the same name"
@@ -4483,6 +4934,982 @@ NIL if they agree, and otherwise what went wrong."
                   (rust:eval "fn list(n: i32) -> i32 { n }" :package :clrust-interop-test)))
               (list (funcall (find-symbol "LIST" :clrust-interop-test) 5) (cl:list 5)))
        '(5 (5)))
+
+;;; ------------------------------------------------------------------
+;;; The ownership checks. (They come after the one that was the last: so
+;;; `list` is Rust's here, and Lisp's is written cl:list.)
+
+(defpackage :clrust-interop-sweep (:use :cl))
+
+(defun suite-programs ()
+  "The valid programs of the suite, and the examples: every file that rustc
+and clrust are both to compile."
+  (let ((tests (make-pathname :name nil :type nil :version nil
+                              :defaults (or *load-truename* *default-pathname-defaults*))))
+    (loop for where in '("*.rs" "unit/*.rs" "files/*.rs" "../examples/*.rs" "../bench/*.rs")
+          append (directory (merge-pathnames where tests)))))
+
+;;; The checker of moves and the code generator each decide what is moved.
+;;; Where the first says that a place is moved out of, and the second writes
+;;; it out as a value that stays, the place is dropped twice: once by whoever
+;;; was given the value, and once by its owner. *TAKEN-CHECKED* is told of
+;;; each such place, and whether the two agreed about it.
+(check "what the checker of moves has as moved, the code generator moves: in every program of the suite"
+       (let ((programs (suite-programs))
+             (agreed 0)
+             (disagreed '()))
+         (dolist (file programs)
+           (let ((clrust::*taken-checked*
+                   (lambda (node taken)
+                     (if taken
+                         (incf agreed)
+                         (pushnew (cl:list (file-namestring file) node) disagreed :test #'equal)))))
+             (ignore-errors
+              (handler-bind ((warning #'muffle-warning))
+                (let ((*error-output* (make-broadcast-stream)))
+                  (with-output-to-string (out)
+                    (rust:expand (uiop:read-file-string file)
+                                 :package :clrust-interop-sweep :stream out :file file)))))))
+         ;; (it is asked of many places, and of none do they differ)
+         (cl:list (> (length programs) 250) (> agreed 200) (reverse disagreed)))
+       '(t t ()))
+
+;;; A struct that an `impl` makes Copy is copied where it is used again. Of a
+;;; struct, a Lisp that loads a compiled file knows what the file says: so
+;;; the file has to say that as well.
+(rust:rust "
+use std::marker::PhantomData;
+
+#[derive(Clone)]
+struct OwnPail<T> { holds: T }
+impl<T: Copy> Copy for OwnPail<T> {}
+
+struct OwnPeg<T> { at: usize, of: PhantomData<T> }
+impl<T> Clone for OwnPeg<T> { fn clone(&self) -> Self { *self } }
+impl<T> Copy for OwnPeg<T> {}
+
+fn own_pails() -> i32 {
+    let pail = OwnPail { holds: 3 };
+    let mut other = pail;
+    other.holds += 1;
+    let name = OwnPail { holds: String::from(\"moved\") };
+    let given = name;
+    pail.holds * 10 + other.holds + given.holds.len() as i32 * 100
+}
+
+fn own_pegs() -> usize {
+    let peg: OwnPeg<String> = OwnPeg { at: 3, of: PhantomData };
+    let mut other = peg;
+    other.at += 1;
+    peg.at * 10 + other.at
+}
+")
+
+(check "a struct that an `impl` makes Copy is one in what a compiled file says of it"
+       (flet ((said (name)
+                (let ((adt (clrust::find-adt (find-symbol name :clrust-interop-test))))
+                  (and adt (getf (second (second (clrust::adt-registration adt))) :copy)))))
+         (cl:list (own-pails) (own-pegs)
+                  (said "OWN-PAIL<I32>") (said "OWN-PAIL<STRING>") (said "OWN-PEG<STRING>")))
+       '(534 34 t nil t))
+
+;;; What a method of the library does with what it is lent is written down
+;;; twice: in the tables of src/builtins*.lisp, where each method says how it
+;;; takes `self` and what it hands back, and in lists of names that the
+;;; checkers of moves and of borrows go by. A name that is in the tables and
+;;; missing from a list is not noticed until a program is wrongly refused, or
+;;; wrongly let through: `rfind` was in one of two lists that were to say the
+;;; same thing. So the tables are asked here about every name in the lists,
+;;; and the lists about every method in the tables.
+
+(defun library-names ()
+  "Every text in src/builtins*.lisp that may be the name of a method: the
+tables are `string-case` forms, and that is how they name their methods."
+  (let ((names '())
+        (sources (merge-pathnames "../src/builtins*.lisp"
+                                  (or *load-truename* *default-pathname-defaults*))))
+    (dolist (file (directory sources) names)
+      (let ((text (uiop:read-file-string file))
+            (word nil))
+        (loop with i = 0
+              while (< i (length text))
+              do (let ((c (char text i)))
+                   (cond (word
+                          (cond ((char= c #\\) (incf i) (setf word :no))
+                                ((char= c #\")
+                                 (when (and (stringp word) (plusp (length word))
+                                            (not (digit-char-p (char word 0))))
+                                   (pushnew word names :test #'string=))
+                                 (setf word nil))
+                                ((eq word :no))
+                                ((or (char<= #\a c #\z) (digit-char-p c) (char= c #\_))
+                                 (setf word (concatenate 'string word (string c))))
+                                (t (setf word :no))))
+                         ;; (a character: `#\"` opens no text)
+                         ((and (char= c #\#) (< (1+ i) (length text))
+                               (char= (char text (1+ i)) #\\))
+                          (incf i 2))
+                         ((char= c #\") (setf word "")))
+                   (incf i)))))))
+
+(defun library-types ()
+  "Types to ask the tables about: each type of the library that is a thing of
+its own, holding a String where it holds anything, and the ones that the
+language has, in the shapes that the tables tell apart. An iterator is not
+among them: see LIBRARY-ITERATORS."
+  (let ((shapes (let ((*package* (find-package :clrust)))
+                  (read-from-string
+                   "((:vec :string) (:slice :string) (:array :string 3)
+                     (:vec :u8) (:slice :u8) (:array :u8 4) (:vec :i32) (:vec :f64) (:vec :char)
+                     (:vec (:vec :string)) (:vec (:tuple :string :i32)) (:vec (:option :string))
+                     (:vec (:ref nil :str)) (:vec (:vec (:ref nil :str)))
+                     :string :str
+                     (:option :string) (:option :i32) (:option (:option :string))
+                     (:option (:box :string)) (:option (:ref nil :string)) (:option (:ref t :string))
+                     (:option (:tuple :string :i32)) (:option (:vec :string))
+                     (:option (:result :string :i32))
+                     (:result :string :i32) (:result :string :string) (:result :i32 :io-error)
+                     (:result (:option :string) :i32) (:result (:ref nil :string) :i32)
+                     (:box :string) (:box :i32) (:box :str) (:box (:vec :string))
+                     (:box (:slice :string))
+                     :i32 :u8 :u64 :usize :i64 :f64 :f32 :char :bool :formatter
+                     (:tuple :string :i32)
+                     (:ref nil (:slice :u8)) (:ref nil :file) (:ref nil :stdout) (:ref nil :stderr)
+                     (:std cell :i32) (:std once-lock :i32) (:std join-handle :i32)
+                     (:std hash-map :i32 (:vec :string)) (:std btree-map :i32 :string)
+                     (:std hash-set :i32) (:std btree-set :i32)
+                     (:std vec-deque :i32) (:std binary-heap :i32)
+                     (:std rc (:std ref-cell :string)) (:std rc (:vec :string)) (:std rc :str)
+                     (:std arc (:std mutex :string))
+                     (:std ref-cell (:vec :string)) (:std mutex (:vec :string))
+                     (:std local-key (:std ref-cell :string)) (:std local-key (:std cell :i32))
+                     (:std buf-reader :stdin) (:std buf-reader :file)
+                     (:std buf-reader (:std cursor (:vec :u8)))
+                     (:std buf-reader (:ref nil (:slice :u8)))
+                     (:std buf-writer :stdout) (:std buf-writer :file) (:std buf-writer (:vec :u8))
+                     (:std cursor (:vec :u8)) (:std cursor (:ref nil (:slice :u8)))
+                     (:std cursor :string) (:std cursor (:ref nil :str)))")))
+        (generic (loop for (symbol nil count) in clrust::*std-generics*
+                       collect (list* :std symbol (make-list count :initial-element :string))))
+        (opaque (mapcar #'car clrust::*opaque-types*))
+        ;; (a struct of the library's: no instance of a generic one can be
+        ;; made outside a compilation, so it is asked as it is, of nothing)
+        (structs (loop for definition being the hash-values of clrust::*builtin-types*
+                       collect (cl:list :adt (clrust::adt-sym definition))))
+        (objects (loop for trait in '("Error" "Read" "BufRead" "Write")
+                       collect (clrust::trait-object-type (clrust::std-trait trait))))
+        ;; (a struct of the program's own that is a writer)
+        (own (cl:list (cl:list :adt (find-symbol "OWN-TALLY" :clrust-interop-test)))))
+    (append shapes generic opaque structs objects own)))
+
+(defun library-iterators ()
+  (let ((*package* (find-package :clrust)))
+    (read-from-string "((:iter :string) (:iter :i32) (:iter (:ref nil :string))
+                        (:iter (:ref t :string)) (:iter (:tuple :usize :string)))")))
+
+(defun library-method (type name)
+  "The method NAME of TYPE in the tables, if it has one."
+  (let ((method (ignore-errors (clrust::find-builtin-method type name nil nil))))
+    (and (clrust::bm-p method) method)))
+
+(defun library-result (method)
+  "The type of what METHOD hands back; :UNKNOWN where that is worked out from
+the call."
+  (let ((result (clrust::bm-ret method)))
+    (if (functionp result) :unknown (ignore-errors (clrust::resolve result)))))
+
+(defun may-hold-a-loan-p (type)
+  "Has TYPE a reference in it, or one of the library's types that hold one:
+an iterator, a guard, the entry of a map?"
+  (let ((type (ignore-errors (clrust::prune type))))
+    (and (consp type)
+         (or (member (car type) '(:ref :iter))
+             (and (eq (car type) :std)
+                  (member (second type) (cons 'clrust::map-entry clrust::*guard-kinds*)))
+             (cl:some (lambda (part)
+                        (and (or (consp part) (clrust::tv-p part)) (may-hold-a-loan-p part)))
+                      (cdr type))
+             nil)
+         t)))
+
+(defun in-a-list-of-lenders-p (family name)
+  "Is the method NAME of the types of FAMILY one that the checker of borrows
+takes to hand back what holds a loan? The four names at the end are the ones
+that METHOD-RESULT itself knows."
+  (or (clrust::listed-p clrust::*views* family name)
+      (clrust::listed-p clrust::*lent-to-empty* family name)
+      (clrust::listed-p clrust::*handed-on* family name)
+      (and (member name '("clone" "to_owned" "max" "min") :test #'string=) t)))
+
+(rust:rust "
+use std::io::{self, Write};
+
+struct OwnTally { written: usize }
+
+impl Write for OwnTally {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.written += bytes.len();
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> { Ok(()) }
+}
+
+fn own_tally() -> usize {
+    let mut tally = OwnTally { written: 0 };
+    tally.by_ref().write_all(b\"four\").unwrap();
+    write!(tally.by_ref(), \"{}\", 56).unwrap();
+    tally.written
+}
+")
+
+(check "the methods of an iterator that only borrow it are the same in both lists"
+       (cl:list (set-difference clrust::*iterator-methods-by-reference* clrust::*borrowing-methods*
+                                :test #'string=)
+                (set-difference clrust::*borrowing-methods*
+                                (cons "iter" clrust::*iterator-methods-by-reference*)
+                                :test #'string=)
+                ;; each is a method of an iterator
+                (remove-if (lambda (name)
+                             (cl:some (lambda (type) (library-method type name))
+                                      (library-iterators)))
+                           clrust::*borrowing-methods*)
+                ;; and of nothing else that the tables hand over whole: the
+                ;; list is gone by whatever the method is called on
+                (let ((clrust::*crate* (clrust::crate-for :clrust-interop-test)))
+                  (loop for type in (library-types)
+                        append (loop for name in clrust::*borrowing-methods*
+                                     for method = (library-method type name)
+                                     when (and method (eq (clrust::bm-self method) :value))
+                                       collect (cl:list (clrust::type-string type) name)))))
+       '(() () () ()))
+
+(check "every method that the lists of the checker of borrows name is in the tables"
+       (let ((clrust::*crate* (clrust::crate-for :clrust-interop-test))
+             (types (library-types)))
+         (cl:list
+          (own-tally)
+          (loop for lists in (cl:list clrust::*views* clrust::*lent-to-empty* clrust::*handed-on*
+                                      clrust::*put-in* clrust::*poured-in* clrust::*views-of-both*)
+                append (loop for (family . names) in lists
+                             append (loop for name in names
+                                          unless (cl:some (lambda (type)
+                                                            (and (eq (clrust::type-family type) family)
+                                                                 (library-method type name)))
+                                                          types)
+                                            collect (cl:list family name))))
+          (loop for names in (cl:list clrust::*same-items* clrust::*an-item*)
+                append (remove-if (lambda (name)
+                                    (or (cl:some (lambda (type) (library-method type name))
+                                                 (library-iterators))
+                                        ;; (an iterator's `clone` is the trait's)
+                                        (string= name "clone")))
+                                  names))
+          (remove-if (lambda (name) (cl:some (lambda (type) (library-method type name)) types))
+                     clrust::*with-arguments*)))
+       '(6 () () ()))
+
+(check "no method is listed as lending what its signature says it does not"
+       (let ((clrust::*crate* (clrust::crate-for :clrust-interop-test))
+             (types (library-types)))
+         (loop for (family . names) in (append clrust::*views* clrust::*lent-to-empty*)
+               append (loop for name in names
+                            append (loop for type in types
+                                         for method = (and (eq (clrust::type-family type) family)
+                                                           (library-method type name))
+                                         for result = (and method (library-result method))
+                                         unless (or (null method)
+                                                    (and (member (clrust::bm-self method) '(:ref :mut))
+                                                         (or (eq result :unknown)
+                                                             (may-hold-a-loan-p result))))
+                                           collect (cl:list (clrust::type-string type) name)))))
+       '())
+
+;;; A method that takes `&self` or `&mut self`, and hands back something that
+;;; can hold a loan, is one that the checker of borrows has to know: listed,
+;;; what it hands back holds the loan of what it was lent, or what that held.
+;;; Not listed, what it hands back holds nothing, and a program that rustc
+;;; refuses is let through. Those that are in no list are these:
+;;;
+;;; `read_dir` hands back an iterator that owns what it gives, and the path is
+;;; free again at once: it is rightly in none.
+;;;
+;;; A Condvar's `wait`, `wait_while` and `wait_timeout` hand back the guard
+;;; that they were given, and not a view of the Condvar. No list says that of
+;;; a method: and it would change nothing as things are, since the guard that
+;;; comes out of the Result of `lock` holds nothing here (that type has the
+;;; lifetime of the guard in it twice). It is a difference from rustc that
+;;; stays, of the kind that lets a program through.
+(check "every method of the library that hands back what holds a loan is in a list"
+       (let ((clrust::*crate* (clrust::crate-for :clrust-interop-test))
+             (names (library-names))
+             (found 0)
+             (lend 0)
+             (unlisted '()))
+         (dolist (type (library-types))
+           (let ((family (clrust::type-family type)))
+             (dolist (name names)
+               (let ((method (library-method type name)))
+                 (when method
+                   (incf found)
+                   (when (and (member (clrust::bm-self method) '(:ref :mut))
+                              (let ((result (library-result method)))
+                                (or (eq result :unknown) (may-hold-a-loan-p result))))
+                     (incf lend)
+                     (unless (in-a-list-of-lenders-p family name)
+                       (pushnew (cl:list family name) unlisted :test #'equal))))))))
+         ;; (many are asked, so that it is the tables that are being gone through)
+         (cl:list (> found 2500) (> lend 600)
+                  (sort unlisted #'string< :key (lambda (entry) (format nil "~{~A ~A~}" entry)))))
+       '(t t ((:condvar "wait") (:condvar "wait_timeout") (:condvar "wait_while")
+              (:path "read_dir") (:path-buf "read_dir"))))
+
+;;; ------------------------------------------------------------------
+;;; The checks of the driver and the system
+;;;
+;;; (They come after the last of the rest, whose package has Rust functions
+;;; by now where Lisp had `list`, `labels` and more: so these are written in
+;;; a package of their own, and their Rust goes into others again.)
+
+(defpackage :clrust-system-checks
+  (:use :cl)
+  (:import-from :clrust-interop-test #:check))
+(in-package :clrust-system-checks)
+
+(defpackage :clrust-system-test (:use :cl))
+
+(defun said-lines (text)
+  "The lines of TEXT that say something."
+  (remove "" (uiop:split-string text :separator '(#\Newline)) :test #'string=))
+
+(defun system-eval (source &optional (package :clrust-system-test))
+  (handler-bind ((warning #'muffle-warning))
+    (rust:eval source :package package)))
+
+;;; When it is the compiler that goes wrong: a macro written in Lisp hands it
+;;; something that is no syntax tree, and another never comes back.
+
+(rust:define-rust-macro unrigged (x) (declare (ignore x)) 42)
+(rust:define-rust-macro bottomless (x) (labels ((down (n) (1+ (down (1+ n))))) (down 0)) x)
+
+(defun internal-error-said (source)
+  "What compiling SOURCE says of a mistake of the compiler's own: the kind of
+condition it is, where its first line begins, where it is said to be, and
+the first of its notes."
+  (handler-case (progn (system-eval source) :compiled)
+    (rust:rust-compile-error (e)
+      (let ((text (princ-to-string e))
+            (begins "error: internal compiler error: "))
+        (list (type-of e)
+              (and (uiop:string-prefix-p begins text) begins)
+              (list (clrust::compile-error-line e) (clrust::compile-error-col e))
+              (first (first (clrust::compile-error-notes e))))))))
+
+(check "a Lisp error inside the compiler is the compiler's mistake, and says what it was compiling"
+       (internal-error-said (format nil "fn belay() -> i32 { 1 }~%fn rig() -> i32 { unrigged!(1) }"))
+       '(clrust::internal-compiler-error "error: internal compiler error: " (2 1)
+         "this happened as the function `rig` was compiled"))
+
+(check "a method is named with the impl it is in"
+       (internal-error-said "struct Mast; impl Mast { fn step(&self) -> i32 { unrigged!(1) } }")
+       '(clrust::internal-compiler-error "error: internal compiler error: " (1 26)
+         "this happened as the function `step` of `impl Mast` was compiled"))
+
+(check "statements that are in no item are called that"
+       (internal-error-said "let slack = unrigged!(1);")
+       '(clrust::internal-compiler-error "error: internal compiler error: " (nil nil)
+         "this happened as the statements were compiled"))
+
+(check "the compiler running out of stack is one too, and Lisp goes on"
+       (let ((*error-output* (make-broadcast-stream)))
+         (list (internal-error-said "fn rig() -> i32 { bottomless!(1) }")
+               (system-eval "fn belay() -> i32 { 7 } belay()")))
+       '((clrust::internal-compiler-error "error: internal compiler error: " (1 1)
+          "this happened as the function `rig` was compiled")
+         7))
+
+(check "nothing of a program that the compiler could not get through is kept"
+       (list (fboundp (find-symbol "RIG" :clrust-system-test))
+             (internal-error-said "fn rig() -> i32 { 3 } rig()"))
+       '(nil :compiled))
+
+(check "at the command line it is said on standard error, and the status is rustc's for a mistake of its own"
+       (let* ((said (make-string-output-stream))
+              (status (let ((*error-output* said))
+                        (clrust::call-with-exit-code
+                         (lambda () (system-eval "fn slack() -> i32 { unrigged!(1) }") 0)))))
+         (list status
+               (and (find "error: internal compiler error: " (said-lines (get-output-stream-string said))
+                          :test #'uiop:string-prefix-p)
+                    t)))
+       '(101 t))
+
+;;; A struct that is compiled again with other fields. SBCL will not give a
+;;; structure class another shape without being told to go on, and offers
+;;; two ways of going on only where its collector could read the old values
+;;; as it reads the new ones: so not where a field of plain bits gives way
+;;; to one that it has to follow.
+
+(defvar *spars* 0)
+
+(defun respar (before made after make)
+  "What MAKE gives, Rust that makes a `Spar` and reads it, once `struct Spar`
+AFTER has taken the place of `struct Spar` BEFORE, of which the value MADE
+was made. Each time in a package of its own."
+  (let ((package (make-package (format nil "CLRUST-SYSTEM-SPAR-~D" (incf *spars*)) :use '(:cl)))
+        (*error-output* (make-broadcast-stream)))
+    (handler-case
+        (progn (system-eval (format nil "struct Spar ~A" before) package)
+               (system-eval (format nil "let old = ~A;" made) package)
+               (system-eval (format nil "struct Spar ~A" after) package)
+               (system-eval make package))
+      (serious-condition (c) (list :refused (type-of c))))))
+
+(check "a struct of numbers can be given a field that the collector has to follow"
+       (list (respar "{ a: u32 }" "Spar { a: 1 }"
+                     "{ s: String, a: u32 }" "Spar { s: String::from(\"x\"), a: 2 }.a")
+             (respar "{ a: u32 }" "Spar { a: 1 }"
+                     "{ a: u32, s: String }" "Spar { a: 3, s: String::from(\"x\") }.a")
+             (respar "{ a: u8, b: u16, c: u32 }" "Spar { a: 1, b: 2, c: 3 }"
+                     "{ a: u8, b: u16, c: u32, v: Vec<u8> }" "Spar { a: 1, b: 2, c: 3, v: vec![4] }.v[0]")
+             (respar "{ a: char }" "Spar { a: 'x' }"
+                     "{ a: char, o: Option<String> }" "Spar { a: 'y', o: None }.a")
+             (respar "(u32);" "Spar(1)"
+                     "(String, u32);" "Spar(String::new(), 5).1"))
+       '(2 3 4 #\y 5))
+
+(check "and a number can give way to what is not one"
+       (list (respar "{ x: f64 }" "Spar { x: 1.5 }"
+                     "{ x: String }" "Spar { x: String::from(\"y\") }.x")
+             (respar "{ a: u64 }" "Spar { a: 1 }"
+                     "{ a: String }" "Spar { a: String::from(\"z\") }.a")
+             (respar "{ a: i64 }" "Spar { a: 1 }"
+                     "{ a: i128 }" "Spar { a: 2 }.a"))
+       '("y" "z" 2))
+
+(check "as the edits that were never refused still can be made"
+       (list (respar "{ a: u32 }" "Spar { a: 1 }"
+                     "{ a: u32, b: u32 }" "Spar { a: 2, b: 3 }.b")
+             (respar "{ x: f64, y: f64 }" "Spar { x: 1.5, y: 2.5 }"
+                     "{ y: f64 }" "Spar { y: 2.5 }.y")
+             (respar "{ s: String }" "Spar { s: String::new() }"
+                     "{ n: u8 }" "Spar { n: 2 }.n")
+             (respar "{ n: u8 }" "Spar { n: 2 }"
+                     ";" "{ let s = Spar; 7 }"))
+       '(3 2.5d0 2 7))
+
+;;; What is defined is defined all together, or not at all. Here a static is
+;;; given its value by Lisp, which signals an error: and that is found out as
+;;; the definitions are made, after a struct was given another shape and two
+;;; functions were defined again, one of them with another signature.
+
+(defpackage :clrust-system-yard (:use :cl))
+
+(defun yard-eval (source)
+  (let ((*error-output* (make-broadcast-stream)))
+    (handler-case (system-eval source :clrust-system-yard)
+      (rust:rust-compile-error (e)
+        (let ((text (princ-to-string e)))
+          (list :refused (subseq text 0 (position #\Newline text)))))
+      (error (e) (list :signalled (princ-to-string e))))))
+
+(yard-eval "struct Keel { feet: u32 }
+            const fn laid() -> u32 { 1 }
+            static SPAN: u32 = laid() + 2;
+            fn mark() -> u32 { 40 }
+            fn reach(k: &Keel) -> u32 { k.feet }")
+
+(check "a program whose definitions cannot all be made"
+       (yard-eval "struct Keel { name: String, feet: u32 }
+                   const fn laid() -> u32 { 5 }
+                   fn mark() -> String { String::from(\"twice\") }
+                   static SPAN: u32 = laid() + lisp!(\"(error \\\"no tide table today\\\")\");
+                   fn launched() -> u32 { 3 }")
+       '(:signalled "no tide table today"))
+
+(check "leaves the functions and the statics as they were"
+       (list (yard-eval "laid() + SPAN + mark()")
+             (yard-eval "launched()")
+             (fboundp (find-symbol "LAUNCHED" :clrust-system-yard)))
+       '(44 (:refused "error[E0425]: cannot find function `launched` in this scope") nil))
+
+(check "and the struct with the fields it had, for the functions that were compiled with those"
+       (list (yard-eval "reach(&Keel { feet: 7 })")
+             (first (yard-eval "Keel { name: String::new(), feet: 7 }.feet")))
+       '(7 :refused))
+
+(check "a later program is none the worse for it"
+       (yard-eval "struct Keel { name: String, feet: u32 }
+                   const fn laid() -> u32 { 5 }
+                   fn mark() -> String { String::from(\"thrice\") }
+                   static SPAN: u32 = laid() + 2;
+                   fn reach(k: &Keel) -> u32 { k.feet + k.name.len() as u32 + SPAN }
+                   reach(&Keel { name: mark(), feet: 7 })")
+       20)
+
+;;; A function that is compiled again with another signature. What was
+;;; compiled to call it was told what it takes and what it gives, and Lisp
+;;; took that on trust: called the old way it would hand back something that
+;;; is no Lisp object at all. So it is not called: what was compiled with the
+;;; old signature says so, until it is compiled again.
+
+(defpackage :clrust-system-wharf (:use :cl))
+
+(defun wharf-eval (source)
+  "What SOURCE gives; and, if anything was said meanwhile, the lines of that
+which are neither the first of a warning nor where it is."
+  (let* ((said (make-string-output-stream))
+         (value (let ((*error-output* said))
+                  (handler-case (rust:eval source :package :clrust-system-wharf)
+                    (rust:rust-panic (p) (list :panicked (rust:panic-message p)))
+                    (rust:rust-compile-error (e)
+                      (let ((text (princ-to-string e)))
+                        (list :refused (subseq text 0 (position #\Newline text))))))))
+         (lines (remove-if-not (lambda (line) (uiop:string-prefix-p "warning: `" line))
+                               (said-lines (get-output-stream-string said)))))
+    (if lines (list value lines) value)))
+
+(wharf-eval "fn fathoms() -> i32 { 12 }
+             fn sounding() -> i32 { fathoms() + 1 }
+             fn charted() -> i32 { let fathoms = 30; fathoms + 1 }
+             struct Lead { line: i32 }
+             impl Lead { fn cast(&self) -> i32 { self.line + fathoms() } }
+             trait Sounded { fn depth(&self) -> i32; }
+             impl Sounded for Lead { fn depth(&self) -> i32 { fathoms() * 2 } }
+             fn all_told() -> i32 { sounding() + charted() }")
+
+(check "before a signature changes"
+       (wharf-eval "(sounding(), charted(), Lead { line: 1 }.cast(), Lead { line: 1 }.depth(), all_told())")
+       #(13 31 13 24 44))
+
+(check "the compiler says which functions were compiled to call it as it was"
+       (wharf-eval "fn fathoms() -> String { String::from(\"twelve\") }")
+       '(nil ("warning: `<Lead as Sounded>::depth` calls `fathoms` as it was: it has to be compiled again, and panics until it is"
+              "warning: `Lead::cast` calls `fathoms` as it was: it has to be compiled again, and panics until it is"
+              "warning: `sounding` calls `fathoms` as it was: it has to be compiled again, and panics until it is")))
+
+(check "one of them says so when it is called, and hands nothing back"
+       (wharf-eval "sounding()")
+       '(:panicked "`fn sounding() -> i32` was compiled to call `fn fathoms() -> i32`, which is `fn fathoms() -> String` now: it has to be compiled again"))
+
+(check "from Lisp too"
+       (handler-case (funcall (find-symbol "SOUNDING" :clrust-system-wharf))
+         (rust:rust-panic (p) (subseq (rust:panic-message p) 0 22)))
+       "`fn sounding() -> i32`")
+
+(check "so do a method, and a method of a trait"
+       (list (wharf-eval "Lead { line: 1 }.cast()") (wharf-eval "Lead { line: 1 }.depth()"))
+       '((:panicked "`fn Lead::cast(&self) -> i32` was compiled to call `fn fathoms() -> i32`, which is `fn fathoms() -> String` now: it has to be compiled again")
+         (:panicked "`fn <Lead as Sounded>::depth(&self) -> i32` was compiled to call `fn fathoms() -> i32`, which is `fn fathoms() -> String` now: it has to be compiled again")))
+
+(check "a function that only has a variable of that name goes on as it was"
+       (wharf-eval "charted()") 31)
+
+(check "and so does one that calls a function which has to be compiled again: that one says so"
+       (wharf-eval "all_told()")
+       '(:panicked "`fn sounding() -> i32` was compiled to call `fn fathoms() -> i32`, which is `fn fathoms() -> String` now: it has to be compiled again"))
+
+(check "compiled again, a function calls it as it is"
+       (list (wharf-eval "fn sounding() -> i32 { fathoms().len() as i32 + 1 }")
+             (wharf-eval "sounding()")
+             (wharf-eval "all_told()"))
+       '(nil 7 38))
+
+(check "when the signature is what it was again, so is what was compiled with that"
+       (list (wharf-eval "fn fathoms() -> i32 { 15 }")
+             (wharf-eval "Lead { line: 1 }.cast()")
+             (wharf-eval "Lead { line: 1 }.depth()")
+             (wharf-eval "sounding()"))
+       '((nil ("warning: `sounding` calls `fathoms` as it was: it has to be compiled again, and panics until it is"))
+         16 30
+         (:panicked "`fn sounding() -> i32` was compiled to call `fn fathoms() -> String`, which is `fn fathoms() -> i32` now: it has to be compiled again")))
+
+(check "a function that is given another body and the same signature leaves its callers alone"
+       (list (wharf-eval "fn fathoms() -> i32 { 20 }")
+             (wharf-eval "Lead { line: 1 }.cast()"))
+       '(nil 21))
+
+;;; Out of stack, under Lisp: the Lisp is not a Rust program's to end.
+
+(system-eval "fn plumb(n: u64) -> u64 { if n == u64::MAX { 0 } else { plumb(n + 1) + 1 } }
+              fn plumb_apart() -> bool { std::thread::spawn(|| plumb(0)).join().is_err() }
+              fn plumb_named() -> bool {
+                  let diver = std::thread::Builder::new().name(String::from(\"diver\"));
+                  diver.spawn(|| plumb(0)).unwrap().join().is_err()
+              }")
+
+(check "a Rust function that runs out of stack under Lisp leaves Lisp its condition to handle"
+       (let ((*error-output* (make-broadcast-stream)))
+         (handler-case (clrust-system-test::plumb 0)
+           (storage-condition () :for-lisp-to-handle)))
+       :for-lisp-to-handle)
+
+(defun overflow-said (function)
+  "What FUNCTION returns, and what was said of a stack on standard error meanwhile."
+  (let* ((said (make-string-output-stream))
+         (value (let ((*error-output* said)) (funcall function))))
+    (list value
+          (remove-if-not (lambda (line) (search "overflowed" line))
+                         (said-lines (get-output-stream-string said))))))
+
+(check "a thread that Rust code started there ends as one that panicked, and says what rustc's says first"
+       (overflow-said 'clrust-system-test::plumb-apart)
+       '(t ("thread '<unknown>' has overflowed its stack")))
+
+(check "by its name, if it has one"
+       (overflow-said 'clrust-system-test::plumb-named)
+       '(t ("thread 'diver' has overflowed its stack")))
+
+;;; Several threads, one package: each compiles what is its own into it, and
+;;; none is in the way of another. (What each defines has the thread's letter
+;;; in its name: two threads that define one name would be another matter.)
+
+(defpackage :clrust-system-quay (:use :cl))
+
+(defun stevedore (letter rounds)
+  "Compile ROUNDS small programs into the quay, each with a struct, a method
+and a function of its own, and call the function. => what went wrong: a line
+for each program that did not compile, or that gave the wrong answer"
+  (let ((wrong '()))
+    (dotimes (i rounds)
+      (let ((source (format nil "struct Crate~A~D { tons: i32 }
+                                 impl Crate~A~D { fn laden(&self) -> i32 { self.tons * 3 } }
+                                 fn hoist_~A_~D(load: i32) -> i32 {
+                                     let slings = vec![load, load + 2];
+                                     slings.iter().map(|tons| Crate~A~D { tons: *tons }.laden()).sum()
+                                 }
+                                 hoist_~A_~D(~D)"
+                            letter i letter i (string-downcase letter) i letter i
+                            (string-downcase letter) i i)))
+        (handler-case
+            (let ((value (handler-bind ((warning #'muffle-warning))
+                           (rust:eval source :package :clrust-system-quay))))
+              (unless (eql value (+ (* 6 i) 6))
+                (push (format nil "~A~D gave ~S" letter i value) wrong)))
+          (serious-condition (c)
+            (push (format nil "~A~D: ~A" letter i (first (said-lines (princ-to-string c))))
+                  wrong)))))
+    (nreverse wrong)))
+
+(defun quayside (gangs rounds)
+  "What went wrong when GANGS threads at once each compiled ROUNDS programs
+into the one package."
+  (let ((*error-output* (make-broadcast-stream)))
+    (let ((threads (loop for gang below gangs
+                         collect (let ((letter (string (code-char (+ (char-code #\A) gang)))))
+                                   (sb-thread:make-thread (lambda () (stevedore letter rounds))
+                                                          :name letter)))))
+      (loop for thread in threads
+            append (sb-thread:join-thread thread :default (list "a thread did not come back"))))))
+
+(check "threads that compile into one package at once are not in each other's way"
+       (quayside 8 20)
+       '())
+
+(check "and all that they defined is there afterwards"
+       (list (rust:eval "hoist_a_19(1) + hoist_h_0(2) + CrateC4 { tons: 5 }.laden()"
+                        :package :clrust-system-quay)
+             (loop for letter across "ABCDEFGH"
+                   count (loop for i below 20
+                               always (fboundp (find-symbol (format nil "HOIST-~A-~D" letter i)
+                                                            :clrust-system-quay)))))
+       '(45 8))
+
+(defun slipway (hands)
+  "HANDS threads ask at one moment for the crate of a package that is not
+there yet. => are all of them given a crate, and how many crates is that"
+  (let* ((name (gensym "CLRUST-SYSTEM-SLIP"))
+         (away nil)
+         (threads (loop repeat hands
+                        collect (sb-thread:make-thread
+                                 (lambda ()
+                                   (loop until away)
+                                   (handler-case (clrust::crate-for name)
+                                     (serious-condition (c) (princ-to-string c))))))))
+    (setf away t)
+    (let ((crates (mapcar #'sb-thread:join-thread threads)))
+      (when (find-package name) (delete-package (find-package name)))
+      (list (every (lambda (crate) (typep crate 'clrust::crate)) crates)
+            (length (remove-duplicates crates))))))
+
+(check "nor are threads that start a crate at the same moment: there is one crate of it"
+       (remove-duplicates (loop repeat 40 collect (slipway 8)) :test #'equal)
+       '((t 1)))
+
+;;; What `expand` shows is Lisp that can be read: a variable of Rust's that is
+;;; called `t`, `nil` or `pi` is not Lisp's constant of that name.
+
+(defpackage :clrust-system-loft (:use :cl))
+
+(defun read-back (source name)
+  "Have `expand` write the Lisp of SOURCE, read that as the compiler's own
+package reads it, and evaluate it. => what the function called NAME, which
+SOURCE defines, then returns; or :UNREADABLE, if Lisp will not have it."
+  (let* ((written (with-output-to-string (out)
+                    (rust:expand source :package :clrust-system-loft :stream out)))
+         (*package* (find-package :clrust))
+         (forms (with-input-from-string (in written)
+                  (loop for form = (read in nil in)
+                        until (eq form in)
+                        collect form)))
+         (symbol (find-symbol name :clrust)))
+    (unwind-protect
+         (multiple-value-bind (function warnings failure)
+             (let ((*error-output* (make-broadcast-stream)))
+               (handler-bind ((warning #'muffle-warning))
+                 (compile nil `(lambda () ,@forms (,symbol)))))
+           (declare (ignore warnings))
+           (if failure :unreadable (funcall function)))
+      (fmakunbound symbol)
+      (unintern symbol :clrust))))
+
+(check "a variable named as one of Lisp's constants is written so that it reads back as a variable"
+       (read-back "fn sailcloth() -> f64 { let t = 0.5; let pi = t * 2.0; let nil = t + pi; nil * 2.0 }"
+                  "SAILCLOTH")
+       3.0d0)
+
+(check "and one named as nothing of Lisp's is written as plainly as before"
+       (let ((written (with-output-to-string (out)
+                        (rust:expand "fn bolt() -> i32 { let tack = 4; let t = tack; t + 1 }"
+                                     :package :clrust-system-loft :stream out))))
+         (list (and (search "(tack 4)" written) t)
+               (and (search "(|t| tack)" written) t)))
+       '(t t))
+
+(in-package :clrust-interop-test)
+
+;;; ------------------------------------------------------------------
+;;; The checks of the front end: of how a program is read, where rustc has
+;;; no say. (`list` is Rust's by now, in this package: Lisp's is `cl:list`.)
+
+;;; What the parser knows of a node of the syntax tree, it keeps in tables
+;;; beside the tree. A copy of a tree has to know all of it.
+
+(check "every table that is keyed on a node of the syntax tree is in the register of them"
+       (set-difference '(clrust::*call-sites* clrust::*hygiene* clrust::*defs-before*
+                         clrust::*poisoned* clrust::*locs* clrust::*parenthesized* clrust::*ends*
+                         clrust::*lifetimes* clrust::*item-home* clrust::*block-frames*
+                         clrust::*rooted-paths* clrust::*literal-lints*)
+                       clrust::*node-tables*)
+       nil)
+
+(check "the copy of a syntax tree has what the tree has, in every table of the register"
+       (let* ((leaf (cl:list :lit 7))
+              (branch (cl:list :call "f" leaf))
+              (tree (cl:list :block branch))
+              (nodes (cl:list tree branch leaf)))
+         (dolist (name clrust::*node-tables*)
+           (dolist (node nodes)
+             (setf (gethash node (symbol-value name)) (cons name node))))
+         (let* ((copy (clrust::copy-ast tree))
+                (copies (cl:list copy (second copy) (third (second copy)))))
+           (cl:list (equal copy tree)
+                    (notany #'eq copies nodes)
+                    (loop for name in clrust::*node-tables*
+                          always (loop for node in nodes
+                                       for twin in copies
+                                       always (equal (gethash twin (symbol-value name))
+                                                     (cons name node)))))))
+       '(t t t))
+
+(check "`dbg!` that a macro wrote in a generic fn names the line of the call, as it does in any fn"
+       (flet ((said (source)
+                (let ((text (with-output-to-string (*error-output*)
+                              (rust:eval source :package :clrust-interop-test))))
+                  (subseq text 0 (position #\Space text)))))
+         (cl:list (said "macro_rules! syn_probe { ($e:expr) => { dbg!($e) }; }
+fn syn_twice<T: Copy + std::fmt::Debug>(item: T) -> (T, T) {
+    let seen = syn_probe!(item);
+    (seen, item)
+}
+syn_twice(4u8);")
+                  (said "fn syn_thrice(item: u8) -> (u8, u8, u8) {
+    let seen = syn_probe!(item);
+    (seen, item, item)
+}
+syn_thrice(4u8);")))
+       '("[3:16]" "[2:16]"))
+
+;;; What a method is called on. `self: Self`, `self: &Self` and `self: &mut
+;;; Self` are `self`, `&self` and `&mut self` (tests/syn_self_typed.rs). Rust
+;;; has other types for it, and clrust has none of them: it says so, of the
+;;; type that is written.
+
+(check "a `self` that is a Box or an Rc of `Self` is refused by the name of its type"
+       (flet ((refused (receiver)
+                (let ((said (compile-error (format nil "struct SynParcel { weight: u32 }
+impl SynParcel { fn open(~A) -> u32 { self.weight } }" receiver))))
+                  ;; (after this it says what a method may take)
+                  (and (stringp said) (subseq said 0 (search ": a method takes" said))))))
+         (cl:list (refused "self: Box<Self>")
+                  (refused "mut self: Box<Self>")
+                  (refused "self: std::rc::Rc<Self>")
+                  (refused "self: &Box<Self>")))
+       '("error: a `self` of the type `Box<Self>` is not supported"
+         "error: a `self` of the type `Box<Self>` is not supported"
+         "error: a `self` of the type `std::rc::Rc<Self>` is not supported"
+         "error: a `self` of the type `&Box<Self>` is not supported"))
+
+(check "... and a macro that only matches such a method, and leaves it out, is let be"
+       (rust:eval "macro_rules! syn_unwritten { ($($item:item)*) => { 0u8 }; }
+syn_unwritten! { struct SynCrate; impl SynCrate { fn open(self: Box<Self>) {} } }"
+                  :package :clrust-interop-test)
+       0)
+
+;;; The text of a file: rustc takes a byte-order mark off the front of it,
+;;; makes every CR LF a plain line end, and leaves out a first line that is
+;;; for whoever runs the file as a script.
+
+(check "the text of a file is read without its mark, and with plain line ends"
+       (let ((mark (code-char #xFEFF)) (cr (code-char 13)) (lf (code-char 10)))
+         (cl:list (clrust::source-text (format nil "~Afn main() {~A~A}~A~A" mark cr lf cr lf))
+                  ;; (a CR that no LF comes after is left where it is)
+                  (clrust::source-text (format nil "let a~A= 1;~A~A~A" cr cr cr lf))
+                  ;; (and a mark that is not the first thing is none)
+                  (length (clrust::source-text (format nil " ~A" mark)))))
+       (cl:list (format nil "fn main() {~%}~%")
+                (format nil "let a~A= 1;~A~%" (code-char 13) (code-char 13))
+                2))
+
+(check "a first line that begins `#!` is for a script, and is left out: the other lines stay where they are"
+       (mapcar #'clrust::source-text
+               (cl:list (format nil "#!/usr/bin/env clrust~%fn main() {}~%")
+                        (format nil "~A#!/usr/bin/env clrust~A~Afn main() {}~%"
+                                (code-char #xFEFF) (code-char 13) (code-char 10))
+                        "#!/bin/sh [not an attribute]"
+                        (format nil "#! /* a comment /* in one */ [ */ env~%fn main() {}")))
+       (cl:list (format nil "~%fn main() {}~%")
+                (format nil "~%fn main() {}~%")
+                ""
+                (format nil "~%fn main() {}")))
+
+(check "... but not if a `[` comes next, after white space and comments: that is an attribute"
+       (let ((texts (cl:list "#![allow(unused)] fn main() {}"
+                             (format nil "#!~%~%  [allow(unused)]~%fn main() {}")
+                             (format nil "#! // a comment~% /* and /* two */ more */ [allow(unused)]"))))
+         (equal (mapcar #'clrust::source-text texts) texts))
+       t)
+
+(check "a text that needs nothing done to it is handed back itself"
+       (let ((text (format nil "fn main() {~%    println!(\"as it is\");~%}~%")))
+         (eq (clrust::source-text text) text))
+       t)
+
+(check "a file from an editor on Windows that is a script as well runs as rustc would have it"
+       (let ((cr-lf (cl:list 13 10)))
+         (apply #'write-octets-to (scratch "syn_windows.rs")
+                (append '(#xEF #xBB #xBF)
+                        (loop for line in '("#!/usr/bin/env clrust"
+                                            "pub fn syn_windows() -> (usize, u32, String) {"
+                                            "    let two = \"one"
+                                            "two\";"
+                                            "    let joined = \"up \\"
+                                            "                  and down\";"
+                                            "    (two.len(), line!(), joined.to_string())"
+                                            "}")
+                              append (map 'cl:list #'char-code line)
+                              append cr-lf)))
+         (rust:load (scratch "syn_windows.rs") :package :clrust-interop-test)
+         (multiple-value-list (rust:eval "syn_windows()" :package :clrust-interop-test)))
+       (cl:list (vector 7 7 "up and down") "(usize, u32, String)"))
+
+(check "the tests of such files still have their marks and their CR LF line ends"
+       (flet ((marks (name)
+                (with-open-file (in (merge-pathnames name (or *load-truename* *default-pathname-defaults*))
+                                    :element-type '(unsigned-byte 8))
+                  (let ((octets (make-array (file-length in) :element-type '(unsigned-byte 8))))
+                    (read-sequence octets in)
+                    (cl:list (equalp (subseq octets 0 3) #(#xEF #xBB #xBF))
+                             (plusp (count 10 octets))
+                             (= (count 13 octets) (count 10 octets)))))))
+         (cl:list (marks "syn_text_crlf.rs") (marks "files/syn_ledger/mod.rs")))
+       '((t t t) (t t t)))
+
+;;; An escape that is wrong is a compile error, with rustc's words, wherever
+;;; the text came from: never an error of Lisp's.
+
+(check "an escape that is wrong is a compile error at the prompt too, and each is said"
+       (cl:list (compile-errors "let syn_s = \"\\xZZ\";")
+                (compile-errors "let syn_c = '\\u{110000}';")
+                (compile-errors "let syn_t = (\"\\u{}\", b'\\u{41}', \"\\q\", '');"))
+       '(("error: invalid character in numeric character escape: `Z`")
+         ("error: invalid unicode character escape")
+         ("error: empty unicode escape"
+          "error: unicode escape in byte string"
+          "error: unknown character escape: `q`"
+          "error: empty character literal")))
+
+(check "... and the lexer alone signals the first of them, where nothing keeps errors"
+       (handler-case (progn (clrust::tokenize "\"\\u{d800}\" '\\xff'") :read)
+         (rust:rust-compile-error (e) (clrust::compile-error-message e)))
+       "invalid unicode character escape")
+
+;;; How many lifetimes a type has is for its declaration to say, and a name
+;;; means the declaration that is in sight where the name is written: not
+;;; whatever had the name last, in another module, in another file, or on
+;;; another line of the prompt (tests/syn_lifetimes_by_declaration.rs).
+
+(check "what a type of one file holds is not forgotten when another file has a type of its name"
+       (let ((lent (write-text "syn_bookmark.rs"
+                               "mod syn_shelf {"
+                               "    pub struct SynMarker<'p> {"
+                               "        pub page: &'p str,"
+                               "    }"
+                               "    pub fn mark(page: &str) -> SynMarker {"
+                               "        SynMarker { page }"
+                               "    }"
+                               "}"
+                               "pub fn syn_marked() -> usize {"
+                               "    let kept;"
+                               "    {"
+                               "        let page = String::from(\"the ninth leaf\");"
+                               "        kept = syn_shelf::mark(&page);"
+                               "    }"
+                               "    kept.page.len()"
+                               "}"))
+             (other (write-text "syn_counter.rs"
+                                "pub struct SynMarker {"
+                                "    pub count: u8,"
+                                "}"
+                                "pub fn syn_count() -> u8 {"
+                                "    SynMarker { count: 3 }.count"
+                                "}")))
+         (flet ((verdict (path)
+                  (handler-case (progn (rust:load path :package :clrust-interop-test) :loaded)
+                    (rust:rust-compile-error (e)
+                      (let ((text (princ-to-string e)))
+                        (subseq text 0 (position #\Newline text)))))))
+           (cl:list (verdict lent)
+                    (verdict other)
+                    (values (rust:eval "syn_count()" :package :clrust-interop-test))
+                    (verdict lent))))
+       '("error[E0597]: `page` does not live long enough"
+         :loaded
+         3
+         "error[E0597]: `page` does not live long enough"))
+
+(check "... nor at the prompt, when a later line has a type of its name in a module"
+       (cl:list (compile-error "struct SynSlip<'s> { text: &'s str }")
+                ;; (nothing is handed over that it could have been lent by)
+                (compile-error "fn syn_blank() -> SynSlip { SynSlip { text: \"\" } }")
+                (compile-error "mod syn_drawer { pub struct SynSlip { pub count: u8 } }")
+                ;; (that one holds nothing: the one that is meant here does, as it did)
+                (compile-error "fn syn_blank() -> SynSlip { SynSlip { text: \"\" } }")
+                (compile-error "fn syn_text(slip: SynSlip) -> &str { slip.text }")
+                (compile-error "fn syn_count_of(slip: syn_drawer::SynSlip) -> u8 { slip.count }")
+                (compile-error "fn syn_text_of(slip: syn_drawer::SynSlip) -> &str { \"\" }"))
+       '(:compiled
+         "error[E0106]: missing lifetime specifier"
+         :compiled
+         "error[E0106]: missing lifetime specifier"
+         :compiled
+         :compiled
+         "error[E0106]: missing lifetime specifier"))
+
+(check "... and a type parameter of a struct is no type of that name, in what its fields are"
+       (cl:list (compile-error "struct SynTag<'t> { text: &'t str }")
+                (compile-error "struct SynRack<SynTag> { front: SynTag, rest: Vec<SynTag> }")
+                (compile-error "struct SynBin<T> { front: T, tag: SynTag }"))
+       '(:compiled :compiled "error[E0106]: missing lifetime specifier"))
 
 (format t "~:[FAIL~;ok  ~] interop (~D checks~@[, ~D failed~])~%"
         (zerop *failures*) *checks* (and (plusp *failures*) *failures*))

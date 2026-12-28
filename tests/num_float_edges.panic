@@ -1,0 +1,6 @@
+min > max, or either was NaN. min = 5.0, max = 1.0
+min > max, or either was NaN. min = NaN, max = 1.0
+min > max, or either was NaN. min = 0.25, max = NaN
+min > max, or either was NaN. min = 5.5, max = 1.5
+min > max, or either was NaN. min = NaN, max = 0.125
+min > max, or either was NaN. min = 1e20, max = NaN

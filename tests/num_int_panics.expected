@@ -1,0 +1,57 @@
+7 / 0: a panic
+7 % 0: a panic
+the least i32 / -1: a panic
+the least i32 % -1: a panic
+7u8 / 0: a panic
+7u8 % 0: a panic
+-7 % 2: -1
+7.div_euclid(0): a panic
+7.rem_euclid(0): a panic
+the least i32 .div_euclid(-1): a panic
+the least i32 .rem_euclid(-1): a panic
+the least i64 .div_euclid(-1): a panic
+the least i128 .rem_euclid(-1): a panic
+7u8.div_euclid(0): a panic
+7u64.rem_euclid(0): a panic
+(-7).div_euclid(2): -4
+(-7).rem_euclid(-2): 1
+2.pow(30): 1073741824
+2.pow(31): a panic
+(-2).pow(31): -2147483648
+(-2).pow(32): a panic
+3u64.pow(40): 12157665459056928801
+3u64.pow(41): a panic
+10i128.pow(39): a panic
+2u8.pow(4000000000): a panic
+1u8.pow(4000000000): 1
+(-1i8).pow(4000000001): -1
+the least i32 .abs(): a panic
+the least i64 .abs(): a panic
+-(the least i8): a panic
+8.ilog2(): 3
+0.ilog2(): a panic
+(-8).ilog2(): a panic
+0u8.ilog2(): a panic
+0.ilog10(): a panic
+0u64.ilog10(): a panic
+(-1).ilog10(): a panic
+0.isqrt(): 0
+(-1).isqrt(): a panic
+the least i64 .isqrt(): a panic
+3.clamp(1, 5): 3
+3.clamp(5, 1): a panic
+3u8.clamp(200, 100): a panic
+0i128.clamp(most, least): a panic
+'z'.to_digit(36): Some(35)
+'z'.to_digit(37): a panic
+'1'.to_digit(1): a panic
+'1'.is_digit(2): true
+'1'.is_digit(0): a panic
+char::from_digit(35, 36): Some('z')
+char::from_digit(3, 37): a panic
+char::from_digit(0, 1): Some('0')
+char::from_digit(0, 0): None
+i32::from_str_radix("zz", 36): Ok(1295)
+i32::from_str_radix("12", 37): a panic
+u8::from_str_radix("0", 1): a panic
+exit: 0

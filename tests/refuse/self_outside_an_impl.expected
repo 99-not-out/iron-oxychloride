@@ -1,0 +1,8 @@
+E---- 8:11 `self` parameter is only allowed in associated functions
+E---- 12:11 `self` parameter is only allowed in associated functions
+E---- 16:9 `self` parameter is only allowed in associated functions
+E---- 20:10 `self` parameter is only allowed in associated functions
+E---- 24:10 `self` parameter is only allowed in associated functions
+E---- 29:14 `self` parameter is only allowed in associated functions
+E---- 37:19 `self` parameter is only allowed in associated functions
+E---- 46:20 `self` parameter is only allowed in associated functions

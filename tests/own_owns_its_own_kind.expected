@@ -1,0 +1,42 @@
+a convoy of convoys
+ red [Heron, blue [Otter, a barge of 400], Coot under escort]: 690
+ boxed: 690
+ leaving the block
+  the convoy red breaks up, 3 ships
+  the tug Heron is laid up
+  the convoy blue breaks up, 2 ships
+  the tug Otter is laid up
+  the tug Coot is laid up
+ left
+one given away, and one put in the place of another
+ scrapping Grebe under escort
+  the tug Grebe is laid up
+ 100
+ in the berth: Smew
+  the tug Smew is laid up
+ in the berth: green [Teal]
+ taken out: white [Scaup, a barge of 30]
+  the convoy white breaks up, 2 ships
+  the tug Scaup is laid up
+ on the slip: a barge of 5
+ Some(5) true
+a flight of locks
+ through / stopped by Lark / stopped by Wren
+  Lark goes home
+  Rook goes home
+  Wren goes home
+a reckoning
+ 25
+ -25
+  the note 'dues' is struck out
+  the note 'rebate' is struck out
+an error, and the one under it
+ aground at the bar (Some("aground at the shoal"))
+  the report from the bar is filed
+  the report from the shoal is filed
+signals
+ 8
+the end: the berth is cleared last
+  the convoy green breaks up, 1 ships
+  the tug Teal is laid up
+exit: 0

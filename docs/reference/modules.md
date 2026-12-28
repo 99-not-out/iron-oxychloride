@@ -109,8 +109,10 @@ out, are looked for in the directory `rigging/`, as rustc looks. They are
 found for whatever is given a file: `clrust run`, `test`, `build` and
 `expand`, `rust:load` and `rust:test`, `:load` at the prompt, and the keys of
 an Emacs buffer that has a file. What is wrong in the file of a module is
-reported under that file's name. A file that is not there is E0583, and one
-that is there twice E0761.
+reported under that file's name. A file that is not there is E0583, one
+that is there twice E0761, and one that is not UTF-8 is said to be that, at
+the `mod` that asks for it. After any of the three, what the program names
+in that module is said not to be found, where rustc says no more of it.
 
 There are four crates: the program's own, and the library's `std`, `core`
 and `alloc`. A path may start at any of those three, and leads to what `std`

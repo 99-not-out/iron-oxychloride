@@ -147,25 +147,25 @@ rust> :expand fathoms
   (u32/ feet 6))
 rust> :dis fathoms
 ; disassembly for RUST-USER::FATHOMS
-; Size: 44 bytes. Origin: #x8005DF09E4                        ; RUST-USER::FATHOMS
-; 9E4:       AA0A40F9         LDR R0, [THREAD, #16]           ; binding-stack-pointer
-; 9E8:       AA0B00F9         STR R0, [CFP, #16]
-; 9EC:       83FC4193         ASR NL3, NL4, #1
-; 9F0:       C20080D2         MOVZ NL2, #6
-; 9F4:       6108C29A         UDIV NL1, NL3, NL2
-; 9F8:       2AF87FD3         LSL R0, NL1, #1
-; 9FC:       FB031DAA         MOV CSP, CFP
-; A00:       5F0300F1         CMP NULL, #0
-; A04:       BD7B40A9         LDP CFP, LR, [CFP]
-; A08:       C0035FD6         RET
-; A0C:       E00120D4         BRK #15                         ; Invalid argument count trap
+; Size: 44 bytes. Origin: #x8005EC0CD4                        ; RUST-USER::FATHOMS
+; CD4:       AA0A40F9         LDR R0, [THREAD, #16]           ; binding-stack-pointer
+; CD8:       AA0B00F9         STR R0, [CFP, #16]
+; CDC:       62FC4193         ASR NL2, NL3, #1
+; CE0:       C00080D2         MOVZ NL0, #6
+; CE4:       4108C09A         UDIV NL1, NL2, NL0
+; CE8:       2AF87FD3         LSL R0, NL1, #1
+; CEC:       FB031DAA         MOV CSP, CFP
+; CF0:       5F0300F1         CMP NULL, #0
+; CF4:       BD7B40A9         LDP CFP, LR, [CFP]
+; CF8:       C0035FD6         RET
+; CFC:       E00120D4         BRK #15                         ; Invalid argument count trap
 rust> :time (1..=2_000_000u64).filter(|n| n % 7 == 0).count()
 
 Evaluation took:
-  0.026 seconds of real time
-  0.026721 seconds of total run time (0.026641 user, 0.000080 system)
-  103.85% CPU
-  26,740,565 processor cycles
+  0.008 seconds of real time
+  0.008233 seconds of total run time (0.008170 user, 0.000063 system)
+  100.00% CPU
+  8,232,079 processor cycles
   0 bytes consed
 
 285714 : usize

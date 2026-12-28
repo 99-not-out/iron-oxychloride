@@ -1,0 +1,311 @@
+$ test 
+
+running 40 tests
+test tests::a_block ... FAILED
+test tests::a_cast_and_a_shift ... FAILED
+test tests::a_closure ... FAILED
+test tests::a_closure_of_two ... FAILED
+test tests::a_closure_that_is_a_block ... FAILED
+test tests::a_long_array_is_broken_between_its_elements ... FAILED
+test tests::a_long_block_has_a_line_for_each_statement ... FAILED
+test tests::a_long_closure_is_broken_before_its_body ... FAILED
+test tests::a_long_match_has_a_line_for_each_arm ... FAILED
+test tests::a_long_one_is_broken_after_an_operator ... FAILED
+test tests::a_long_one_is_broken_between_what_a_call_is_given ... FAILED
+test tests::a_long_struct_has_a_line_for_each_field ... FAILED
+test tests::a_macro_in_it_is_as_it_was_written ... FAILED
+test tests::a_match ... FAILED
+test tests::a_part_of_a_part ... FAILED
+test tests::a_path_that_is_given_a_type ... FAILED
+test tests::a_struct ... FAILED
+test tests::a_struct_and_the_rest_of_another ... FAILED
+test tests::an_if ... FAILED
+test tests::brackets_stay_where_they_were ... FAILED
+test tests::by_a_macro ... FAILED
+test tests::by_a_macro_that_needs_brackets ... FAILED
+test tests::by_a_macro_that_needs_none ... FAILED
+test tests::by_a_macro_that_says_not ... FAILED
+test tests::by_a_macro_that_turns_it_over ... FAILED
+test tests::checked_in_a_debug_build ... FAILED
+test tests::letters_and_bytes ... FAILED
+test tests::not_and_less_than_nothing ... FAILED
+test tests::numbers_as_they_were_written ... FAILED
+test tests::one_that_holds_says_nothing ... ok
+test tests::ranges ... FAILED
+test tests::tuples_and_arrays ... FAILED
+test tests::two_that_are_borrowed ... FAILED
+test tests::what_is_pointed_at ... FAILED
+test tests::what_was_looked_at_is_as_it_was_written ... FAILED
+test tests::with_a_comma_after_it ... FAILED
+test tests::with_words_of_its_own ... FAILED
+test tests::written_close_together ... FAILED
+test tests::written_far_apart ... FAILED
+test tests::written_over_lines_with_a_comment ... FAILED
+
+failures:
+
+---- tests::a_block stdout ----
+
+thread 'tests::a_block' panicked:
+assertion failed: { let rise = peak(6) - peak(5); rise } == 0
+
+---- tests::a_cast_and_a_shift stdout ----
+
+thread 'tests::a_cast_and_a_shift' panicked:
+assertion failed: first.hours as u8 == first.cone << 1
+
+---- tests::a_closure stdout ----
+
+thread 'tests::a_closure' panicked:
+assertion failed: cones.iter().any(|&cone| cone > 10)
+
+---- tests::a_closure_of_two stdout ----
+
+thread 'tests::a_closure_of_two' panicked:
+assertion failed: cones.iter().fold(0, |most, &cone| if cone > most { cone } else { most }) == 6
+
+---- tests::a_closure_that_is_a_block stdout ----
+
+thread 'tests::a_closure_that_is_a_block' panicked:
+assertion failed: cones.iter().map(|cone| { cone + 1 }).sum::<u32>() == 0
+
+---- tests::a_long_array_is_broken_between_its_elements stdout ----
+
+thread 'tests::a_long_array_is_broken_between_its_elements' panicked:
+assertion failed: [peak(1), peak(2), peak(3), peak(4), peak(5), peak(6), peak(7), peak(8),
+            peak(9)] == [0; 9]
+
+---- tests::a_long_block_has_a_line_for_each_statement stdout ----
+
+thread 'tests::a_long_block_has_a_line_for_each_statement' panicked:
+assertion failed: {
+    let warmest = peak(first.cone);
+    let coolest = peak(first.shelf.0);
+    warmest - coolest > 500
+}
+
+---- tests::a_long_closure_is_broken_before_its_body stdout ----
+
+thread 'tests::a_long_closure_is_broken_before_its_body' panicked:
+assertion failed: cones.iter().all(|&cone|
+        peak(cone) > 1200 && peak(cone) < 1250 && cone % 2 == 0 && cone != 6)
+
+---- tests::a_long_match_has_a_line_for_each_arm stdout ----
+
+thread 'tests::a_long_match_has_a_line_for_each_arm' panicked:
+assertion failed: match first.shelf {
+    (1, level) => level > 2,
+    (row, _) if row > 4 => hotter_than(&first, 900, 0),
+    _ => false,
+}
+
+---- tests::a_long_one_is_broken_after_an_operator stdout ----
+
+thread 'tests::a_long_one_is_broken_after_an_operator' panicked:
+assertion failed: hotter_than(&first, 2000, 50) && hotter_than(&second, 2000, 50) &&
+    first.hours + second.hours > 100
+
+---- tests::a_long_one_is_broken_between_what_a_call_is_given stdout ----
+
+thread 'tests::a_long_one_is_broken_between_what_a_call_is_given' panicked:
+assertion failed: hotter_than(&first,
+    peak(first.cone) + peak(first.shelf.0) + peak(first.shelf.1),
+    first.hours * 100)
+
+---- tests::a_long_struct_has_a_line_for_each_field stdout ----
+
+thread 'tests::a_long_struct_has_a_line_for_each_field' panicked:
+assertion failed: first ==
+    Firing {
+        cone: first.cone + 1,
+        hours: first.hours * 2 + 1,
+        shelf: (first.shelf.1, first.shelf.0),
+    }
+
+---- tests::a_macro_in_it_is_as_it_was_written stdout ----
+
+thread 'tests::a_macro_in_it_is_as_it_was_written' panicked:
+assertion failed: matches!(spare,Some(_)) || vec![1,2].is_empty()
+
+---- tests::a_match stdout ----
+
+thread 'tests::a_match' panicked:
+assertion failed: match cone { 6 => true, 10 => { false } _ => false, }
+
+---- tests::a_part_of_a_part stdout ----
+
+thread 'tests::a_part_of_a_part' panicked:
+assertion failed: nested.0.1 == 3
+
+---- tests::a_path_that_is_given_a_type stdout ----
+
+thread 'tests::a_path_that_is_given_a_type' panicked:
+assertion failed: !Vec::<u8>::new().is_empty()
+
+---- tests::a_struct stdout ----
+
+thread 'tests::a_struct' panicked:
+assertion failed: first == Firing { cone: 6, hours: 9, shelf: (1, 3) }
+
+---- tests::a_struct_and_the_rest_of_another stdout ----
+
+thread 'tests::a_struct_and_the_rest_of_another' panicked:
+assertion failed: first == Firing { hours: 1, ..loaded(6, 9) }
+
+---- tests::an_if stdout ----
+
+thread 'tests::an_if' panicked:
+assertion failed: if damp { dry } else { fired }
+
+---- tests::brackets_stay_where_they_were stdout ----
+
+thread 'tests::brackets_stay_where_they_were' panicked:
+assertion failed: (rows + 1) * columns == pots && rows + (columns * pots) == 0
+
+---- tests::by_a_macro stdout ----
+
+thread 'tests::by_a_macro' panicked:
+assertion failed: peak(6) + 1 == 0
+
+---- tests::by_a_macro_that_needs_brackets stdout ----
+
+thread 'tests::by_a_macro_that_needs_brackets' panicked:
+assertion failed: (3 + 4) * 2 == 15
+
+---- tests::by_a_macro_that_needs_none stdout ----
+
+thread 'tests::by_a_macro_that_needs_none' panicked:
+assertion failed: peak(1) * 2 == 5
+
+---- tests::by_a_macro_that_says_not stdout ----
+
+thread 'tests::by_a_macro_that_says_not' panicked:
+assertion failed: !(cone == 6)
+
+---- tests::by_a_macro_that_turns_it_over stdout ----
+
+thread 'tests::by_a_macro_that_turns_it_over' panicked:
+assertion failed: -(rise + fall) > 0
+
+---- tests::checked_in_a_debug_build stdout ----
+
+thread 'tests::checked_in_a_debug_build' panicked:
+assertion failed: hours * 2 == 19
+
+---- tests::letters_and_bytes stdout ----
+
+thread 'tests::letters_and_bytes' panicked:
+assertion failed: mark == '\n' || b'k' == byte || "a \"glazed\" pot".len() == 1
+
+---- tests::not_and_less_than_nothing stdout ----
+
+thread 'tests::not_and_less_than_nothing' panicked:
+assertion failed: !label.starts_with('c') || -offset > 0
+
+---- tests::numbers_as_they_were_written stdout ----
+
+thread 'tests::numbers_as_they_were_written' panicked:
+assertion failed: 1_000u32 == peak(6) || 2.5e3 < chill || 0xff == peak(1)
+
+---- tests::ranges stdout ----
+
+thread 'tests::ranges' panicked:
+assertion failed: hours[1..].is_empty() || (0..=2).contains(&5) || hours[..2].len() > 2
+
+---- tests::tuples_and_arrays stdout ----
+
+thread 'tests::tuples_and_arrays' panicked:
+assertion failed: first.shelf == (2, 2) && [1, 2] != [1; 2]
+
+---- tests::two_that_are_borrowed stdout ----
+
+thread 'tests::two_that_are_borrowed' panicked:
+assertion failed: &first == &second
+
+---- tests::what_is_pointed_at stdout ----
+
+thread 'tests::what_is_pointed_at' panicked:
+assertion failed: *cone == 7 && !(first.hours < 1)
+
+---- tests::what_was_looked_at_is_as_it_was_written stdout ----
+[syn_asserted_words.rs:290:19] rise+fall = 50
+[syn_asserted_words.rs:291:20] (rise*2,fall) = (
+    60,
+    20,
+)
+[syn_asserted_words.rs:292:9] loaded(6,9).hours = 9
+[syn_asserted_words.rs:292:9] rise as u64 = 30
+
+thread 'tests::what_was_looked_at_is_as_it_was_written' panicked:
+assertion failed: sum == pair.0
+
+---- tests::with_a_comma_after_it stdout ----
+
+thread 'tests::with_a_comma_after_it' panicked:
+assertion failed: cones.len() > 2 || cones.is_empty()
+
+---- tests::with_words_of_its_own stdout ----
+
+thread 'tests::with_words_of_its_own' panicked:
+only 3 shelves are loaded
+
+---- tests::written_close_together stdout ----
+
+thread 'tests::written_close_together' panicked:
+assertion failed: bisque == glaze
+
+---- tests::written_far_apart stdout ----
+
+thread 'tests::written_far_apart' panicked:
+assertion failed: hours < loaded(6, 9).hours
+
+---- tests::written_over_lines_with_a_comment stdout ----
+
+thread 'tests::written_over_lines_with_a_comment' panicked:
+assertion failed: low < high && high < 1300
+
+
+failures:
+    tests::a_block
+    tests::a_cast_and_a_shift
+    tests::a_closure
+    tests::a_closure_of_two
+    tests::a_closure_that_is_a_block
+    tests::a_long_array_is_broken_between_its_elements
+    tests::a_long_block_has_a_line_for_each_statement
+    tests::a_long_closure_is_broken_before_its_body
+    tests::a_long_match_has_a_line_for_each_arm
+    tests::a_long_one_is_broken_after_an_operator
+    tests::a_long_one_is_broken_between_what_a_call_is_given
+    tests::a_long_struct_has_a_line_for_each_field
+    tests::a_macro_in_it_is_as_it_was_written
+    tests::a_match
+    tests::a_part_of_a_part
+    tests::a_path_that_is_given_a_type
+    tests::a_struct
+    tests::a_struct_and_the_rest_of_another
+    tests::an_if
+    tests::brackets_stay_where_they_were
+    tests::by_a_macro
+    tests::by_a_macro_that_needs_brackets
+    tests::by_a_macro_that_needs_none
+    tests::by_a_macro_that_says_not
+    tests::by_a_macro_that_turns_it_over
+    tests::checked_in_a_debug_build
+    tests::letters_and_bytes
+    tests::not_and_less_than_nothing
+    tests::numbers_as_they_were_written
+    tests::ranges
+    tests::tuples_and_arrays
+    tests::two_that_are_borrowed
+    tests::what_is_pointed_at
+    tests::what_was_looked_at_is_as_it_was_written
+    tests::with_a_comma_after_it
+    tests::with_words_of_its_own
+    tests::written_close_together
+    tests::written_far_apart
+    tests::written_over_lines_with_a_comment
+
+test result: FAILED. 1 passed; 39 failed; 0 ignored; 0 measured; 0 filtered out; finished in no time
+
+exit: 101

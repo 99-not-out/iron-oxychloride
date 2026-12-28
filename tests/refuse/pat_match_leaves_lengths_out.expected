@@ -1,0 +1,29 @@
+E0004 13:11 non-exhaustive patterns: `&[_, _, ..]` not covered
+E0004 20:11 non-exhaustive patterns: `&[]` not covered
+E0004 26:11 non-exhaustive patterns: `&[false, ..]` not covered
+E0004 33:11 non-exhaustive patterns: `&[.., false]` not covered
+E0004 40:11 non-exhaustive patterns: `&[false, .., _]` not covered
+E0004 48:11 non-exhaustive patterns: `&[_]` not covered
+E0004 55:11 non-exhaustive patterns: `&[]`, `&[_]`, `&[_, _]` and 1 more not covered
+E0004 61:11 non-exhaustive patterns: `&mut [_, _, ..]` not covered
+E0004 68:11 non-exhaustive patterns: `Some(&[_, ..])` not covered
+E0004 75:11 non-exhaustive patterns: `(&[], false)` not covered
+E0004 82:11 non-exhaustive patterns: `[false, _]` not covered
+E0004 88:11 non-exhaustive patterns: `[1_u8..=u8::MAX, _]` not covered
+E0004 94:11 non-exhaustive patterns: `[false, ..]` not covered
+E0004 100:11 non-exhaustive patterns: `[.., false]` not covered
+E0004 106:11 non-exhaustive patterns: `&[i32::MIN..=-1_i32, _]` not covered
+E0004 112:11 non-exhaustive patterns: `[..]` not covered
+E0004 118:11 non-exhaustive patterns: `&_` not covered
+E0004 125:11 non-exhaustive patterns: `&_` not covered
+E0004 131:11 non-exhaustive patterns: `(&_, true)` not covered
+E0004 138:11 non-exhaustive patterns: `Some(&_)` not covered
+E0004 145:11 non-exhaustive patterns: `_` not covered
+E0004 152:11 non-exhaustive patterns: `_` not covered
+E0004 158:11 non-exhaustive patterns: `(_, false)` not covered
+E0004 165:11 non-exhaustive patterns: `&_` not covered
+E0004 171:11 non-exhaustive patterns: `_` not covered
+E0004 177:11 non-exhaustive patterns: `&_` not covered
+E0004 183:11 non-exhaustive patterns: `Vec { .. }` not covered
+E0004 189:11 non-exhaustive patterns: `String { .. }` not covered
+E0004 195:11 non-exhaustive patterns: `Box(_, _)` not covered

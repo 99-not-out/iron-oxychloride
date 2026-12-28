@@ -1,0 +1,6 @@
+E0432 19:7 unresolved import `helper`
+E0433 27:7 cannot find `helper` in the list of imported crates
+E0433 32:17 cannot find `helper` in the list of imported crates
+E0433 40:11 cannot find `helper` in the list of imported crates
+E0433 47:17 cannot find `helper` in the list of imported crates
+E0425 53:7 cannot find crate `count` in the list of imported crates

@@ -1,0 +1,5 @@
+E0277 28:16 the trait bound `u64: From<i32>` is not satisfied
+E0277 29:18 the trait bound `f32: From<i32>` is not satisfied
+E0277 30:17 the trait bound `i16: From<i32>` is not satisfied
+E0277 31:17 the trait bound `usize: From<i32>` is not satisfied
+E0277 33:16 the trait bound `u64: From<i32>` is not satisfied

@@ -1,0 +1,6 @@
+E---- 6:5 literal out of range for `u8`
+E---- 10:5 literal out of range for `i8`
+E---- 14:5 literal out of range for `u16`
+E---- 18:5 literal out of range for `u64`
+E---- 23:5 only `u8` can be cast into `char`
+E---- 28:5 literal out of range for `i32`

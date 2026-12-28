@@ -85,20 +85,129 @@ main thread; in one piece, so that nothing another thread says gets into it."
      (force-output *error-output*)))
   nil)
 
+;;; ------------------------------------------------------------------
+;;; Out of stack, out of memory
+;;;
+;;; When a thread of rustc's program overflows its stack, or the program asks
+;;; for memory that is not to be had, the program says so on standard error
+;;; and aborts. Nothing is unwound and nothing is dropped, no other thread is
+;;; waited for, and what was printed of a line that is not finished is lost.
+;;; A shell gives 134 as the status of a program that ended so.
+;;;
+;;; Lisp signals a STORAGE-CONDITION for either, which is no ERROR: what is
+;;; there for errors and for panics lets it pass. What becomes of it depends
+;;; on whose the Lisp process is. Under the command line, and in a program
+;;; that was built, the process is the Rust program's, and ends as rustc's
+;;; does, with that status: see CALL-WITH-EXIT-CODE in driver.lisp. It is not
+;;; killed by a signal, as rustc's is: the system would write a report of a
+;;; crash for each. Anywhere else -- at the prompt, or under a Lisp program
+;;; that called Rust code -- Lisp goes on. In a thread that Rust code started
+;;; the thread ends there, as one that panicked does, and in any other the
+;;; condition is Lisp's to handle.
+;;;
+;;; (SBCL writes to standard error itself before it signals: two lines about
+;;; a guard page for a stack, more for the heap. Those are not ours to stop.)
+
+(sb-ext:defglobal **program-owns-process** nil
+  "True while this Lisp process is there to run one Rust program and for
+nothing else: what ends rustc's program then ends the process.")
+
+(defun exhaustion-words (condition)
+  "What rustc's program says on standard error when it runs out of what
+CONDITION says there is no more of. Two values: the lines that say what
+happened; and the line that says the program aborts, if there is such a line.
+NIL if CONDITION is not about that."
+  (typecase condition
+    ((or sb-kernel::control-stack-exhausted sb-kernel::binding-stack-exhausted
+         sb-kernel::alien-stack-exhausted)
+     (values (list ""
+                   (format nil "thread '~A' has overflowed its stack"
+                           (or (rust-thread-name (current-thread)) "<unknown>")))
+             "fatal runtime error: stack overflow, aborting"))
+    (sb-kernel::heap-exhausted-error
+     ;; (SBCL has one condition for this, made before there was any need of
+     ;; it, and says how much was asked for in a variable)
+     (let ((asked 'sb-kernel::*heap-exhausted-error-requested-bytes*))
+       (values (list (format nil "memory allocation~@[ of ~D bytes~] failed"
+                             (and (boundp asked) (symbol-value asked))))
+               nil)))))
+
+(defun say-exhaustion (lines)
+  "Write LINES to standard error, in one piece."
+  (ignore-errors
+   (write-string (format nil "~{~A~%~}" lines) *error-output*)
+   (force-output *error-output*))
+  nil)
+
+(defun end-on-exhaustion (condition)
+  "CONDITION was signalled in a thread of a Rust program that the process is
+there for. If rustc's program ends on what it is about, so does this one,
+there and then: this is called where it was signalled, and what the thread
+was doing is not unwound. Returns only if CONDITION is about something else."
+  (multiple-value-bind (lines fatal) (exhaustion-words condition)
+    (when lines
+      (say-exhaustion (if fatal (append lines (list fatal)) lines))
+      (sb-ext:exit :code 134 :abort t))))
+
+(defun panic-in-cleanup ()
+  "A thread that was on its way out with a panic has panicked again: what it
+dropped on the way did, and nothing in between caught that. rustc's program
+says so and aborts, whichever of its threads it was. So does this one, where
+the process is the Rust program's: with the status of a program that
+aborted, and by no signal (see END-ON-EXHAUSTION). Anywhere else this
+returns, and the thread goes on out with the panic that came last."
+  (when **program-owns-process**
+    (say-exhaustion (list (format nil "thread '~A' panicked:"
+                                  (or (rust-thread-name (current-thread)) "<unnamed>"))
+                          "panic in a destructor during cleanup"
+                          "thread caused non-unwinding panic. aborting."))
+    (sb-ext:exit :code 134 :abort t)))
+
 (defun thread-outcome (function)
   "Call FUNCTION, as the whole of what a thread does, and drop it. => (ok its
 value); or, if it panicked, (err what it panicked with). The panic is reported
-first, and then what the thread held is dropped on the way out."
-  (block nil
-    (handler-bind ((error (lambda (e)
-                            (report-thread-panic e)
-                            (setf *panicking* t)
-                            (return (err (make-panic-payload
-                                          (if (typep e 'rust-panic)
-                                              (panic-message e)
-                                              (princ-to-string e))))))))
-      (ok (unwind-protect (funcall function)
-            (drop-value function))))))
+first, and then what the thread held is dropped on the way out. A panic that
+gets as far as here from that is one too many: see PANIC-IN-CLEANUP."
+  (let ((on-the-way-out nil))
+    (block nil
+      (handler-bind ((error (lambda (e)
+                              (report-thread-panic e)
+                              (when on-the-way-out (panic-in-cleanup))
+                              (setf on-the-way-out t
+                                    *panicking* t)
+                              (return (err (make-panic-payload
+                                            (if (typep e 'rust-panic)
+                                                (panic-message e)
+                                                (princ-to-string e))))))))
+        (ok (unwind-protect (funcall function)
+              (drop-value function)))))))
+
+(defun settle-stack ()
+  "This thread ran out of stack, and has unwound to where it can go on. What
+it left of the stack is cleared, which puts the guard back at the end of it
+there and then: SBCL says so on standard error, now and not at whatever
+later moment its collector would come by."
+  (sb-sys:scrub-control-stack)
+  nil)
+
+(defun spawned-outcome (function)
+  "THREAD-OUTCOME of FUNCTION, for a thread that Rust code started. A thread
+that runs out of stack, or of memory, ends the process where the process is
+the program's, as it ends rustc's. Elsewhere the thread is unwound as one
+that panicked is, what rustc's says first is said, and whoever joins the
+thread gets an Err."
+  (let ((lines (block exhausted
+                 (handler-bind ((storage-condition
+                                  (lambda (c)
+                                    (when **program-owns-process** (end-on-exhaustion c))
+                                    (let ((lines (exhaustion-words c)))
+                                      (when lines
+                                        (setf *panicking* t)
+                                        (return-from exhausted lines))))))
+                   (return-from spawned-outcome (thread-outcome function))))))
+    (settle-stack)
+    (say-exhaustion lines)
+    (err (make-panic-payload (car (last lines))))))
 
 (defun catch-unwind (function)
   "std::panic::catch_unwind(f): call FUNCTION, and drop it. => what
@@ -211,7 +320,7 @@ again, which is then made anew and dropped in its turn.)"
              (*thread-locals* (list nil))
              (outcome (err (make-panic-payload "the thread was stopped"))))
          (unwind-protect
-              (unwind-protect (setf outcome (thread-outcome function))
+              (unwind-protect (setf outcome (spawned-outcome function))
                 ;; what the thread had of its own goes before anyone hears that it is done
                 (setf *panicking* nil)
                 (handler-case (drop-thread-locals)

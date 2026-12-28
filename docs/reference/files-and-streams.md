@@ -66,11 +66,14 @@ What follows from this:
 - **Output is not buffered.** What Rust has written to a `File` is in the
   file, so Lisp and Rust can take turns on one stream, and nothing is lost if
   it is never closed.
-- **A `File` is closed when the garbage collector finds it**, or when Lisp
-  calls `close`: it is not closed at the end of its scope, as
-  [a value with a `Drop` is](drop.md).
-  Should the system run out of descriptors, the collector is run and the file
-  opened again.
+- **A `File` is closed when its owner is done with it**, as
+  [a value with a `Drop` is](drop.md): at the end of its scope, when the
+  struct or the `Vec` that holds it is dropped, when it is given to `drop`.
+  Some are left for the garbage collector, which closes what it finds: a
+  file whose `lines()`, `bytes()` or `split()` was left before the end, a
+  `Stdio` that no `Command` was given, and a `File` that was handed to Lisp
+  and that Lisp did not `close`. Should the system run out of descriptors,
+  the collector is run and the file opened again.
 - **A reader of the program's own is called as rustc's library calls it.**
   `bytes()` asks its `read` for one byte at a time; `read_to_end` for as much
   as the vector has room for, or for 32 bytes when it has none; a `BufReader`

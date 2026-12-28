@@ -377,6 +377,35 @@ fs::write is to put in the file."
 
 ;;; Methods. SELF is the type of the receiver they were found for.
 
+(defun taken-reader-drop (call self)
+  "How the reader that CALL, a method call, is made on is dropped by the
+method, which takes it whole and was found for the type SELF: what DROP-AS
+\(rt-rc.lisp) is told. NIL where there is nothing to do, and where the reader
+is only lent to the call: reached through a reference, an Rc or a guard, as
+`(&mut reader).lines()` is, or named by a path."
+  (and (consp call)
+       (eq (car call) :method-call)
+       (let ((ty (prune (ty-of (second call)))))
+         (loop while (eq (type-head ty) :box)
+               do (setf ty (prune (second ty))))
+         (and (eq ty (prune self))
+              (drop-descriptor ty)))))
+
+(defun reading-method (self params item function)
+  "A method that takes the reader it is called on whole and gives an
+iterator over what is read from it, each ITEM in an io::Result: FUNCTION, of
+rt-io.lisp, makes it. The reader is the iterator's from then on, to drop:
+FUNCTION is told how, after the arguments, where there is something to do."
+  (let ((call nil))
+    (make-bm :value params
+             ;; (asked once the call is checked, and told which call it is)
+             (lambda (node)
+               (setf call node)
+               (list :iter (io-result-type item)))
+             (lambda (reader &rest arguments)
+               (let ((how (taken-reader-drop call self)))
+                 `(,function ,reader ,@arguments ,@(and how `(',how))))))))
+
 (defun reader-method (name self)
   "A method of Read."
   (let ((buffer (list :ref t (list :slice :u8))))
@@ -387,17 +416,17 @@ fs::write is to put in the file."
                          'io-read-to-end))
       ("read_to_string" (rt :mut (list (list :ref t :string)) (io-result-type :usize)
                             'io-read-to-string))
-      ("bytes" (rt :value nil (list :iter (io-result-type :u8)) 'io-bytes))
+      ("bytes" (reading-method self nil :u8 'io-bytes))
       ("by_ref" (builtin :mut nil (list :ref t self) (r) r)))))
 
-(defun buf-reader-method (name)
+(defun buf-reader-method (name self)
   "A method of BufRead."
   (string-case name
     ("read_line" (rt :mut (list (list :ref t :string)) (io-result-type :usize) 'io-read-line))
-    ("lines" (rt :value nil (list :iter (io-result-type :string)) 'io-lines))
+    ("lines" (reading-method self nil :string 'io-lines))
     ("read_until" (rt :mut (list :u8 (list :ref t (list :vec :u8))) (io-result-type :usize)
                       'io-read-until))
-    ("split" (rt :value (list :u8) (list :iter (io-result-type (list :vec :u8))) 'io-split))))
+    ("split" (reading-method self (list :u8) (list :vec :u8) 'io-split))))
 
 (defun writer-method (name self)
   "A method of Write."
@@ -413,7 +442,7 @@ fs::write is to put in the file."
   (let ((traits (io-traits-of ty)))
     (flet ((has (trait) (member trait traits :test #'string=)))
       (or (and (has "Read") (reader-method name ty))
-          (and (has "BufRead") (buf-reader-method name))
+          (and (has "BufRead") (buf-reader-method name ty))
           (and (has "Write") (writer-method name ty))))))
 
 (defun own-io-method (ty name)
@@ -436,7 +465,7 @@ kept. One that takes the reader whole is given its bytes."
   (let* ((inner (prune (third ty)))
          (method (and (not (second ty))
                       (eq (type-head inner) :slice)
-                      (or (reader-method name ty) (buf-reader-method name))
+                      (or (reader-method name ty) (buf-reader-method name ty))
                       ;; (a slice's own `split` is another thing altogether)
                       (not (vec-method inner name))
                       (byte-slice-ref-p (settle-bytes ty))
@@ -505,7 +534,9 @@ reference that such a method borrows mutably, and the File that it uses."
       ("truncate" (flag 'open-options-truncate))
       ("create" (flag 'open-options-create))
       ("create_new" (flag 'open-options-create-new))
-      ("open" (rt :ref (list '(:path-like)) (io-result-type :file) 'open-options-open)))))
+      ;; (a File is shut when it is dropped: see drops.lisp)
+      ("open" (setf (crate-drops *crate*) t)
+              (rt :ref (list '(:path-like)) (io-result-type :file) 'open-options-open)))))
 
 (defun file-type-test (name of)
   "is_file, is_dir or is_symlink, asked of the form that OF makes of the receiver."
@@ -635,9 +666,13 @@ has one."
                                     (list :result (str-ref) :utf8-error)
                                     'str-from-utf8))))
         ("File" (string-case last
-                  ("open" (call like (io-result-type :file) 'file-open))
-                  ("create" (call like (io-result-type :file) 'file-create))
-                  ("create_new" (call like (io-result-type :file) 'file-create-new))
+                  ;; (a File is shut when it is dropped: see drops.lisp)
+                  ("open" (setf (crate-drops *crate*) t)
+                          (call like (io-result-type :file) 'file-open))
+                  ("create" (setf (crate-drops *crate*) t)
+                            (call like (io-result-type :file) 'file-create))
+                  ("create_new" (setf (crate-drops *crate*) t)
+                                (call like (io-result-type :file) 'file-create-new))
                   ("options" (call nil :open-options 'make-open-options))))
         ("OpenOptions" (string-case last
                          ("new" (call nil :open-options 'make-open-options))))

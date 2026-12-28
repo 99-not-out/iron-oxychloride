@@ -262,6 +262,13 @@ among the items of a module it leaves that module's names in doubt, as it
 does for rustc: an item in its place might have been what a name means, so
 nothing is said of a name there that cannot be found.
 
+A failed `assert!` says its condition as rustc says it: the expression as
+rustc prints one, which is not always as it was written, and over several
+lines where it is long. `dbg!` says what it was given as `stringify!` does,
+which is as it was written but for the spaces. One of these macros that is
+called with braces, `println! { "one" }`, is a statement by itself, and
+needs no `;` after it.
+
 Lisp can ask what a macro writes, with its own two names for the question:
 
 ```lisp

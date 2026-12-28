@@ -17,7 +17,10 @@
   "Alist of the type names an impl brings into scope: the trait's type
 parameters and associated types. Inside `impl Mul<f64> for V2`, with
 `type Output = V2`, it is ((\"Rhs\" . :f64) (\"Self::Output\" . (:adt v2))).")
-(defvar *int-literals* nil "(node type negated-p) for range checks after inference.")
+(defvar *int-literals* nil
+  "(node type negation) for each literal of a number, an integer or a float:
+whether it fits its type is asked after inference. NEGATION is the `-` that
+an integer is written after, the node of it, or NIL. See SETTLE-LITERALS.")
 (defvar *repl-level* nil "True while checking statements typed at the rust> prompt.")
 (defvar *new-repl-vars* nil)
 (defvar *or-vars* nil "While checking the later alternatives of `a | b`: the VARs of the first.")
@@ -43,6 +46,9 @@ parameters and associated types. Inside `impl Mul<f64> for V2`, with
 (defvar *scope-bounds* nil
   "The BOUNDs on the type parameters in scope, while a generic item is declared.")
 (defvar *declaring* nil "True during the declaration phases of a compilation.")
+(defvar *from-template* nil
+  "True while the code being checked was made from a template for one set of
+types: see WRITTEN-FOR-ANY-TYPE-P.")
 (defvar *reinstantiate* nil
   "During the declaration phases: (new-template . types) for the impls made
 from a template that has just been redefined.")
@@ -58,6 +64,21 @@ own module."
   `(destructuring-bind (*source-text* *source-name* *line-offset* &optional *module* *block-uses*)
        (or ,context (source-context))
      ,@body))
+
+(defun constant-home ()
+  "Where the constant being declared is written, for a GVAR to keep: what its
+value is, as it is written, can then be worked out wherever the constant is
+named in a pattern. See WITH-CONSTANT-HOME."
+  (list (source-context) *self-type* *type-env*))
+
+(defmacro with-constant-home ((gvar) &body body)
+  "Run BODY where names mean what they mean where the constant GVAR is declared."
+  (let ((home (gensym "HOME")))
+    `(let ((,home (gvar-home ,gvar)))
+       (with-source-context ((first ,home))
+         (let ((*self-type* (second ,home))
+               (*type-env* (third ,home)))
+           ,@body)))))
 
 (defmacro with-generic-scope ((item &optional (params (gensym)) (bounds (gensym))) &body body)
   "Run BODY with the type parameters of ITEM in scope. PARAMS is bound to
@@ -117,7 +138,9 @@ NODE's info under :COERCE, for GEN to carry out."
     (cond ((eq a :never) t)
           ((and (ref-type-p a) (ref-type-p x))
            (let ((am (second a)) (xm (second x))
-                 (ai (prune (third a))) (xi (prune (third x))))
+                 (ai (prune (third a))) (xi (prune (third x)))
+                 (looked-through nil)   ; true once the :DEREF below is noted
+                 (unboxed nil))         ; true once AI is what was in a box
              ;; a `&mut` where a reference is asked for by name is not given
              ;; away: what it refers to is lent anew, as by `&mut *r`, or by
              ;; `&*r` if a `&` is what is wanted. (Nothing is done about that
@@ -140,14 +163,24 @@ NODE's info under :COERCE, for GEN to carry out."
              ;; that is made of the Rc, if the trait is implemented for it,
              ;; and of nothing if not.) And no further than is wanted: a
              ;; `&Ref<Rc<T>>` is looked through once where a `&Rc<T>` is.
-             (loop for layers from 1
-                   while (and (pointee ai) (not (tv-p xi))
-                              (not (and (pointee xi) (eq (second xi) (second ai))))
-                              (not (member (type-head xi) '(:dyn :iter))))
-                   do (when (and xm (not (mut-guard-p ai)))
-                        (type-mismatch node x a))
-                      (setf ai (prune (pointee ai))
-                            (info node :coerce) (list :deref a (and xm t) layers)))
+             ;; &Box<T> -> &T on the way, so that an Rc in a box is come to:
+             ;; a box is what is in it at run time, and there is nothing to
+             ;; note of it.
+             (loop with layers = 0
+                   until (or (tv-p xi) (member (type-head xi) '(:dyn :iter)))
+                   do (cond ((eq (type-head ai) :box)
+                             (when (eq (type-head xi) :box) (return))
+                             (setf ai (prune (second ai))
+                                   unboxed t))
+                            ((pointee ai)
+                             (when (and (pointee xi) (eq (second xi) (second ai)))
+                               (return))
+                             (when (and xm (not (mut-guard-p ai)))
+                               (type-mismatch node x a))
+                             (setf ai (prune (pointee ai))
+                                   (info node :coerce) (list :deref a (and xm t) (incf layers))
+                                   looked-through t))
+                            (t (return))))
              (cond ((and xm (not am)) (type-mismatch node x a))
                    ((and (eq xi :str) (eq ai :string)))             ; &String -> &str
                    ((and (eq xi :path) (eq ai :path-buf)))          ; &PathBuf -> &Path
@@ -157,11 +190,21 @@ NODE's info under :COERCE, for GEN to carry out."
                          (unify (second xi) (second ai))))
                    ((and (member (type-head xi) '(:dyn :iter))      ; &T -> &dyn Trait
                          (unsize-coercion node ai xi))
+                    ;; (a `&mut Box<dyn Trait>` says where the box is kept, and
+                    ;; the trait object is what is kept there)
+                    (when (and (locative-ref-p a)
+                               (eq (type-head ai) :box)
+                               (eq (type-head (prune (second ai))) :dyn))
+                      (setf (info node :coerce) (list :deref a)))
                     (return-from coerce-to t))
                    ((unify ai xi))
-                   ((and (eq (type-head ai) :box) (unify (peel ai) xi))) ; &Box<T> -> &T
+                   ((and (or unboxed (eq (type-head ai) :box)) ; &Box<&T> -> &T
+                         (unify (peel ai) xi)))
                    (t (type-mismatch node x a)))
-             (when (and am (not xm))    ; &mut T -> &T
+             ;; &mut T -> &T. (A node has room for one note. Where an Rc or a
+             ;; guard was looked through, that note stays: what looks through
+             ;; them reads what the `&mut` refers to first, as this would.)
+             (when (and am (not xm) (not looked-through))
                (setf (info node :coerce) :shared))))
           ((and (ref-type-p a)          ; &F is callable where F is: apply(&f), feed(&mut f)
                 (eq (type-head x) :fn)
@@ -858,7 +901,8 @@ which are what the parameters mean in *TYPE-ENV*."
                 :fields (field-specs lname name (getf plist :fields) item)
                 generic))
         (:enum
-         (let ((next-disc 0))
+         (let ((next-disc 0)
+               (keywords '()))          ; alist: the keyword of a unit variant . its name
            (list* :name name :sym sym :kind :enum
                  :copy copy
                  :derives (derived-traits item)
@@ -868,16 +912,27 @@ which are what the parameters mean in *TYPE-ENV*."
                        (let* ((vname (getf v :name))
                               (vlname (format nil "~A-~A" lname (lisp-name vname)))
                               (unit (eq (getf v :style) :unit))
+                              (keyword (and unit (intern (lisp-name vname) :keyword)))
                               (disc (if (getf v :disc)
                                         (const-int (getf v :disc))
                                         next-disc)))
                          (setf next-disc (1+ disc))
+                         ;; A unit variant is its keyword, and nothing else: two
+                         ;; that have one keyword would be one variant. (What a
+                         ;; variant with fields is called is claimed below.)
+                         (when keyword
+                           (let ((other (cdr (assoc keyword keywords))))
+                             (when other
+                               (rust-error item "`~A::~A` and `~A::~A` both map to the Lisp name ~S; ~
+                                                 rename one of them"
+                                           name other name vname keyword)))
+                           (push (cons keyword vname) keywords))
                          (list :name vname :style (getf v :style)
                                :sym (and (not unit)
                                          (claim (global-symbol vlname) :type
                                                 (format nil "~A::~A" name vname) item))
                                :ctor (and (not unit) (internal "%MAKE-~A" vlname))
-                               :keyword (and unit (intern (lisp-name vname) :keyword))
+                               :keyword keyword
                                :disc disc
                                :default (and (attr-named (getf v :attrs) "default") t)
                                :fields (field-specs vlname (format nil "~A::~A" name vname)
@@ -912,6 +967,190 @@ definition are now obsolete, and its methods must be compiled again" (adt-name a
       (set-table (crate-types *crate*) (getf (cdr item) :name) adt)
       (note-generic-definition adt item (and old (not (eq old adt))))
       adt)))
+
+;;; ------------------------------------------------------------------
+;;; A type that would have no size
+;;;
+;;; A value of a struct or an enum has its fields in it, and not pointers to
+;;; them: so a type that has itself for a field, with no pointer in between,
+;;; would have no size. rustc refuses it (E0072), whether or not a value of it
+;;; is ever made; and it has to be refused here, where whatever goes over the
+;;; fields of a type, to ask what its values are made of, would never be done.
+
+(defparameter *std-kinds-holding*
+  '((buf-reader 0) (buf-writer 0) (cursor 0) (map-entry 0) (ref-cell 0) (cell 0)
+    (mutex 0) (rw-lock 0) (poison-error 0) (try-lock-error 0)
+    (send-error 0) (try-send-error 0)
+    (once-lock 0) (once-cell 0) (lazy-lock 0) (lazy-cell 0))
+  "Those of *STD-GENERICS* whose values have a value of a type argument in
+them, each with which of its arguments: a `Cell<T>` has a T in it, where an
+`Rc<T>` and a `HashMap<K, V>` have pointers to what they hold.")
+
+(defun held-types (ty)
+  "The types that a value of the type TY has values of in it, where TY is no
+struct or enum: what a tuple, an array, an Option or a Result is of, and what
+a RefCell holds. A Box, a Vec and a reference have a pointer. TY is pruned."
+  (case (type-head ty)
+    (:tuple (cdr ty))
+    ((:array :option) (list (second ty)))
+    (:result (list (second ty) (third ty)))
+    (:std (loop for i in (cdr (assoc (second ty) *std-kinds-holding*))
+                collect (nth i (cddr ty))))))
+
+(defun held-parameters (def known)
+  "Which of its type parameters the values of DEF, a struct or an enum, have
+values of in them: where each is among the parameters. `struct Case<T> {
+inside: T }` has a T in it, and `struct Stamp<T> { of: PhantomData<T> }` has
+none. KNOWN is a table of what has been asked: a struct or an enum => those."
+  (multiple-value-bind (held asked) (gethash def known)
+    (if asked
+        held
+        (let ((held '()))
+          ;; (a type that is asked about in itself would have no size, which
+          ;; is said; and it has no more in it than it was found to have)
+          (setf (gethash def known) '())
+          (labels ((walk (ty)
+                     (let ((ty (prune ty)))
+                       (case (type-head ty)
+                         (:param (let ((i (position (second ty) (adt-params def) :test #'equal)))
+                                   (when i (pushnew i held))))
+                         (:adt (let ((inner (find-adt (second ty))))
+                                 (when inner
+                                   (dolist (i (held-parameters inner known))
+                                     (when (nth i (cddr ty)) (walk (nth i (cddr ty))))))))
+                         (t (mapc #'walk (held-types ty)))))))
+            (mapc #'walk (adt-field-types def)))
+          (setf (gethash def known) (sort held #'<))))))
+
+(defun library-type-name-p (name)
+  "Has the standard library a type called NAME, as far as it is known here?"
+  (and (or (std-generic-named name)
+           (opaque-type-named name)
+           (gethash name *builtin-types*)
+           (member name '("String" "Vec" "Option" "Result" "Box") :test #'string=))
+       t))
+
+(defun type-said-in-full (key)
+  "The struct or the enum whose key is KEY, as rustc names it when it says
+what is wrong with it: by its name alone, or with the modules it is in where
+that name could be another type's, of the program or of the library."
+  (let ((name (shown-name key)))
+    (if (or (library-type-name-p name)
+            (loop for other being the hash-keys of (crate-types *crate*)
+                    thereis (and (string/= other key) (string= (shown-name other) name))))
+        (subseq key 0 (position #\# key))
+        name)))
+
+(defun check-sizes (items)
+  "Say of the structs and enums among ITEMS, which are all declared, which
+would have no size: E0072, as rustc says it, once for each ring of types that
+hold each other, where the first of them is written. => true if any would.
+
+It goes as rustc goes, which asks each type in turn, and each field of it in
+turn, until one is found that has no size: so a type in two rings is said
+once, and of a type that only holds one that has no size nothing is said.
+
+The compiler goes on after it, to say what names mean nothing: with nothing
+in each field that made a ring, so that the types it goes on with have an end."
+  (let ((state (make-hash-table :test 'eq))   ; a struct or an enum => :ASKING, :SIZED or :UNSIZED
+        (known (make-hash-table :test 'eq))   ; see HELD-PARAMETERS
+        (written (make-hash-table :test 'eq)) ; a struct or an enum => the item that declares it
+        (asking '())                          ; those that are being asked about, the latest first
+        (said nil)
+        (refused nil))
+    (dolist (item items)
+      (when (and (member (car item) '(:struct :enum)) (info item :adt))
+        (setf (gethash (info item :adt) written) item)))
+    (labels ((sized-p (ty)
+               (let ((ty (prune ty)))
+                 (if (eq (type-head ty) :adt)
+                     (let ((def (find-adt (second ty))))
+                       (or (null def)
+                           (and (def-sized-p def)
+                                (loop for i in (held-parameters def known)
+                                      for arg = (nth i (cddr ty))
+                                      always (or (null arg) (sized-p arg))))))
+                     (every #'sized-p (held-types ty)))))
+             (def-sized-p (def)
+               (ecase (gethash def state :unasked)
+                 (:sized t)
+                 (:unsized nil)
+                 (:asking
+                  (unless said
+                    (refuse (reverse (ldiff asking (cdr (member def asking))))))
+                  nil)
+                 (:unasked
+                  (setf (gethash def state) :asking)
+                  (push def asking)
+                  (let ((sized (every #'sized-p (adt-field-types def))))
+                    (pop asking)
+                    (setf (gethash def state) (if sized :sized :unsized))
+                    sized))))
+             (place (item)
+               ;; (the program's own file is before those of its modules)
+               (let ((source (getf (cdr item) :source))
+                     (loc (node-loc item)))
+                 (list (or (and source (position (second source) *module-files* :test #'equal))
+                           -1)
+                       (or (car loc) 0)
+                       (or (cdr loc) 0))))
+             (written-before-p (a b)
+               (let ((x (gethash a written)) (y (gethash b written)))
+                 (cond ((null x) nil)
+                       ((null y) t)
+                       (t (loop for p in (place x)
+                                for q in (place y)
+                                do (cond ((< p q) (return t))
+                                         ((> p q) (return nil))))))))
+             (name (def)
+               (let ((item (gethash def written)))
+                 (if item
+                     (type-said-in-full (getf (cdr item) :name))
+                     (adt-name def))))
+             (names (ring)
+               ;; (rustc names five, and counts the rest)
+               (with-output-to-string (out)
+                 (loop with n = (length ring)
+                       for def in ring
+                       for i from 0
+                       do (format out "`~A`" (name def))
+                          (cond ((and (= i 4) (> n 5))
+                                 (format out " and ~D more" (- n 5))
+                                 (return))
+                                ((< i (- n 2)) (write-string ", " out))
+                                ((= i (- n 2)) (write-string " and " out))))))
+             (refuse (ring)
+               ;; RING: the types that hold each other, each before the one
+               ;; it holds. It is said from the first that is written.
+               (let* ((first (reduce (lambda (a b) (if (written-before-p b a) b a)) ring))
+                      (ring (append (member first ring) (ldiff ring (member first ring))))
+                      (item (gethash first written)))
+                 (setf refused t)
+                 (with-item-scope (item)
+                   (coded-error (node-loc item) "E0072"
+                                "recursive type~P ~A ~:[have~;has~] infinite size"
+                                (length ring) (names ring) (null (cdr ring)))))))
+      (dolist (item items)
+        (when (and (member (car item) '(:struct :enum)) (info item :adt))
+          (def-sized-p (info item :adt))))
+      (when refused
+        (setf said t)
+        (dolist (item items)
+          (let ((def (and (member (car item) '(:struct :enum)) (info item :adt))))
+            (when (and def (eq (gethash def state) :unsized))
+              (flet ((cut (syntax fields)
+                       (loop for written in syntax
+                             for field in fields
+                             unless (sized-p (field-type field))
+                               do (let ((field field) (type (field-type field)))
+                                    (push (lambda () (setf (field-type field) type)) *undo-log*)
+                                    (setf (field-type field) :unit
+                                          (second written) (list :t-tuple '()))))))
+                (cut (getf (cdr item) :fields) (adt-fields def))
+                (loop for syntax in (getf (cdr item) :variants)
+                      for variant in (adt-variants def)
+                      do (cut (getf syntax :fields) (variant-fields variant))))))))
+      refused)))
 
 (defun lisp-function-symbol (name)
   "The Lisp function named by the string NAME (\"gcd\", \"alexandria:flatten\",
@@ -1001,7 +1240,7 @@ then over (:param ...) types."
              (not (equal (list (fsig-all-params old) (fsig-ret old))
                                (list (fsig-all-params new) (fsig-ret new)))))
     (rust-warn item "the signature of `~A` changed:~%    was ~A~%    now ~A~%  ~
-functions compiled against the old one keep calling it the old way until they are recompiled"
+what was compiled to call it the old way has to be compiled again"
                (fsig-name new) (fsig-string old) (fsig-string new))))
 
 (defun type-parameter-mentioned (ast names)
@@ -1115,11 +1354,15 @@ or at the head of a path, as in `T::default()`. NIL if it names none."
                                     mname named))))
                   (let* ((*self-type* self-type)
                          (gvar (make-gvar :name path :kind :const
-                                          :sym (global-symbol (format nil "+~A.~A+" (symbol-name (adt-sym adt))
-                                                                      (lisp-name mname))
-                                                              package)
+                                          ;; (`Mb` and `MB` would be one variable)
+                                          :sym (claim (global-symbol (format nil "+~A.~A+"
+                                                                             (symbol-name (adt-sym adt))
+                                                                             (lisp-name mname))
+                                                                     package)
+                                                      :constant path member)
                                           :type (resolve (resolve-type (getf (cdr member) :type)))
-                                          :value (getf (cdr member) :value))))
+                                          :value (getf (cdr member) :value)
+                                          :home (constant-home))))
                     (note-privacy gvar member)
                     (set-table (adt-consts adt) mname gvar)))))))))
       (:extern-lisp
@@ -1135,12 +1378,14 @@ or at the head of a path, as in `T::default()`. NIL if it names none."
                     (let ((ty (resolve (resolve-type (getf plist :type))))
                           (local (getf plist :thread-local)))
                       (make-gvar :name name :kind (car item) :mutable (getf plist :mut)
-                                 :sym (global-symbol (format nil (if (eq (car item) :const) "+~A+" "*~A*")
-                                                             (lisp-name (key-name name))))
+                                 :sym (claim (global-symbol (format nil (if (eq (car item) :const) "+~A+" "*~A*")
+                                                                    (lisp-name (key-name name))))
+                                             :constant name item)
                                  ;; (what a `thread_local!` declares is the key to a thread's own)
                                  :type (if local (list :std 'local-key ty) ty)
                                  :local local
-                                 :value (getf plist :value))))))
+                                 :value (getf plist :value)
+                                 :home (constant-home))))))
       ((:struct :enum :use :type-alias :trait) nil))))
 
 (defun declare-items (items)
@@ -1149,7 +1394,8 @@ full item list: those of its modules too, and those that are inside its
 functions (see FLATTEN-MODULES)."
   (multiple-value-bind (items uses) (flatten-modules items)
     (let ((*declaring* t)
-          (*reinstantiate* '()))
+          (*reinstantiate* '())
+          (unsized nil))
       (do-items (item items)
         (when (eq (car item) :trait)
           (let ((name (getf (cdr item) :name)))
@@ -1172,6 +1418,7 @@ functions (see FLATTEN-MODULES)."
       (do-items (item items)
         (when (member (car item) '(:struct :enum))
           (setf (info item :adt) (install-adt item))))
+      (setf unsized (check-sizes items))
       (do-items (item items)
         (when (eq (car item) :trait) (declare-trait-members item)))
       (do-items (item items)
@@ -1191,6 +1438,9 @@ functions (see FLATTEN-MODULES)."
       (do-items (item items) (declare-signatures item))
       (finish-traits items)
       (finish-generics)
+      ;; (of a program with a type that has no size, rustc says what is wrong
+      ;; with its items, and with the names in its functions, and no more)
+      (when unsized (setf *tainted* t))
       items)))
 
 ;;; ------------------------------------------------------------------
@@ -1216,6 +1466,47 @@ rest are gone through again, since what it settled may be what they wanted."
                 *before-defaults* nil)))
       (when pending (funcall (pop pending) t)))))
 
+(defun float-literal-infinite-p (value ty)
+  "Is VALUE, what the literal of a float says, too big to be a float of the
+type TY: as near to the power of two that comes after the biggest of them as
+to that one, or nearer, and so an infinity when it is rounded?"
+  (>= value (if (eq ty :f32)
+                (- (expt 2 128) (expt 2 103))
+                (- (expt 2 1024) (expt 2 970)))))
+
+(defun settle-literals ()
+  "Each literal of a number has to fit the type that it turned out to be of.
+That is a lint, `overflowing_literals`, which rustc denies unless the program
+says otherwise: see *LITERAL-LINTS*. Where it does, the number is what is
+left of it in the bits that the type has, and a float is an infinity; that
+is noted as :WRAPPED, for the generator to write in place of what was read.
+Of an integer with a `-` before it, the whole is what has to fit, and the
+note is the negation's: -128 is an i8, though 128 is not."
+  ;; (in the order they were read: the first that does not fit is what is said)
+  (loop for (node ty minus) in (reverse *int-literals*)
+        do (let* ((ty (prune ty))
+                  (value (second node))
+                  (float (eq (car node) :lit-float))
+                  ;; (a `-` before an unsigned number is refused as what it is)
+                  (negation (and minus (not float) (int-type-p ty) (int-signed-p ty) minus))
+                  (whole (if negation (- value) value)))
+             (when (if float
+                       (and (float-type-p ty) (float-literal-infinite-p value ty))
+                       (and (int-type-p ty) (not (<= (int-min ty) whole (int-max ty)))))
+               (let ((where (or negation node))
+                     (level (gethash node *literal-lints*)))
+                 (cond ((and (null level) (info node :cast-to-char) (eq ty :u8))
+                        (rust-error node "only `u8` can be cast into `char`"))
+                       ((null level)
+                        (rust-error where "literal out of range for `~A`" (type-string ty)))
+                       (t
+                        (when (eq level :warn)
+                          (rust-warn where "literal out of range for `~A`" (type-string ty)))
+                        (setf (info where :wrapped)
+                              (cond ((not float) (wrapped-integer whole ty))
+                                    ((eq ty :f32) sb-ext:single-float-positive-infinity)
+                                    (t sb-ext:double-float-positive-infinity))))))))))
+
 (defun finish-inference ()
   ;; `n.into()`, where n is a number and a Knot is wanted: a Knot is made From
   ;; a u32, so that is what n is. And `collect()`, of which what it is to
@@ -1236,13 +1527,7 @@ rest are gone through again, since what it settled may be what they wanted."
       (dolist (check checks) (funcall check))))
   (link-uses)
   (settle-views)
-  (loop for (node ty negated) in *int-literals*
-        do (let ((ty (prune ty)) (value (second node)))
-             (when (and (int-type-p ty)
-                        (> value (if (and negated (int-signed-p ty))
-                                     (1+ (int-max ty))
-                                     (int-max ty))))
-               (rust-error node "literal out of range for `~A`" (type-string ty)))))
+  (settle-literals)
   (setf *tvs* nil *deferred* nil *before-defaults* nil *int-literals* nil *uses* nil
         *view-infos* nil))
 
@@ -1337,8 +1622,133 @@ the fields of what is returned have the types that go with them."
   (or (eq (car pat) :p-rest)
       (and (eq (car pat) :p-bind) (equal (fifth pat) '(:p-rest)))))
 
+(defvar *pattern-names* :none
+  "While a pattern is checked: the names that it has bound so far, each
+\(name . the macro expansions that wrote it), the latest first. :NONE where
+no pattern is being checked. The parameters of a function or of a closure
+are checked as one, with *PARAMETER-NAMES* true: see CHECKING-PARAMETERS.")
+
+(defvar *parameter-names* nil
+  "True while the patterns checked are the parameters of one function.")
+
+(defvar *pattern-faults* nil
+  "Set true when something is found wrong with the patterns of the body being
+checked that is said and gone on after: T for a name bound twice or a `match`
+that leaves a case out, and rustc has gone on to nothing of such a body's
+moves; :UNBOUND where a name that the alternatives of a `|` do not all bind
+is all that is wrong. See PATTERNS-AT-FAULT-P.")
+
+(defmacro checking-parameters (&body body)
+  "Run BODY, which checks the patterns of the parameters of one function or
+closure: a name may be bound once among them all (E0415)."
+  `(let ((*pattern-names* '()) (*parameter-names* t))
+     ,@body))
+
+(defun note-pattern-name (pat name)
+  "The pattern PAT binds NAME. Once is all that a pattern may (E0416), or a
+list of parameters (E0415): rustc says so, at the second, and goes on."
+  (let ((entry (cons name (node-hygiene pat))))
+    (when (and (listp *pattern-names*) (member entry *pattern-names* :test #'equal))
+      (setf *pattern-faults* t)
+      (if *parameter-names*
+          (coded-error (node-loc pat) "E0415"
+                       "identifier `~A` is bound more than once in this parameter list" name)
+          (coded-error (node-loc pat) "E0416"
+                       "identifier `~A` is bound more than once in the same pattern" name)))
+    (when (listp *pattern-names*) (push entry *pattern-names*))))
+
+(defun check-alternatives (pat ty mode)
+  "Check PAT, `a | b | ...`, against a value of type TY. Each alternative has
+to bind the names that the others bind (E0408): what the pattern binds is
+whatever any of them does, and rustc goes on with that."
+  (let* ((before *scope*)
+         (names *pattern-names*)
+         (alts (second pat))
+         (bound '())                    ; of each alternative: the names it binds
+         (extra '()))                   ; the variables of those after the first
+    (flet ((alternative (alt)
+             (let ((*pattern-names* names))
+               (check-pattern alt ty mode)
+               (push (ldiff *pattern-names* names) bound))))
+      (alternative (first alts))
+      (let ((first-vars (ldiff *scope* before)))
+        (dolist (alt (rest alts))
+          ;; a name is the one variable in each of them: and in a `|` inside
+          ;; one of them, which has the variables of this one to bind as well
+          (let ((*scope* before) (*or-vars* (append extra first-vars *or-vars*)))
+            (alternative alt)
+            (setf extra (append (ldiff *scope* before) extra))))))
+    (setf bound (nreverse bound))
+    (let ((all '()))
+      (dolist (entries bound)
+        (dolist (entry (reverse entries))
+          (pushnew entry all :test #'equal)))
+      (dolist (entry (reverse all))
+        (let ((lacking (loop for alt in alts
+                             for entries in bound
+                             unless (member entry entries :test #'equal)
+                               return alt)))
+          (when lacking
+            (unless *pattern-faults* (setf *pattern-faults* :unbound))
+            (coded-error (node-loc lacking) "E0408"
+                         "variable `~A` is not bound in all patterns" (car entry)))))
+      ;; what only a later alternative binds is a variable of the pattern all the same
+      (dolist (var (reverse extra))
+        (unless (find-if (lambda (v) (and (string= (var-name v) (var-name var))
+                                          (equal (var-ctx v) (var-ctx var))))
+                         (ldiff *scope* before))
+          (push var *scope*)))
+      (when (listp names)
+        (setf *pattern-names* (append all names))))))
+
+(defun constant-fits (pat ty type)
+  "PAT names a constant of the type TYPE, and is matched against a value of
+the type TY: or against what that refers to, as far as it takes for the
+types to be one."
+  (let ((ty (prune ty)))
+    (loop
+      (when (could-unify type ty)
+        (return (unify type ty)))
+      (case (type-head ty)
+        (:ref (setf ty (prune (third ty))))
+        (:box (setf ty (prune (second ty))))
+        (t (return (type-mismatch pat ty type)))))))
+
+(defun constant-by-path (pat written)
+  "PAT is a path that names no variant and no struct. If it names a constant
+-- `i32::MAX`, `Self::FULL`, `Gauge::FULL`, or `<Gauge as Limits>::TOP`,
+which the parser keeps as the expression that it is -- that is what PAT
+matches: => true, with the constant noted. Otherwise NIL, and nothing said."
+  (let* ((expr (or (third pat)
+                   (let ((path (list :path written nil)))
+                     (setf (gethash path *locs*) (node-loc pat))
+                     path)))
+         (found (list nil))
+         (tainted *tainted*)
+         (type (handler-case (let ((*move-errors* found)) (check-expr expr))
+                 (rust-compile-error () nil))))
+    (cond ((and type
+                (case (info expr :kind)
+                  (:literal t)
+                  (:global (eq (gvar-kind (info expr :gvar)) :const))))
+           ;; (who may name it, is said of it here as anywhere)
+           (keep-move-errors (car found))
+           (setf (info pat :kind) :const
+                 (info pat :const) expr
+                 (info pat :gvar) (and (eq (info expr :kind) :global) (info expr :gvar)))
+           type)
+          ;; (nothing came of asking: the caller says what is wrong)
+          (t (setf *tainted* tainted)
+             nil))))
+
 (defun check-pattern (pat ty &optional (mode :move))
   "Check PAT against a value of type TY, binding its variables into *SCOPE*."
+  (if (eq *pattern-names* :none)
+      (let ((*pattern-names* '()) (*parameter-names* nil))
+        (check-pattern-1 pat ty mode))
+      (check-pattern-1 pat ty mode)))
+
+(defun check-pattern-1 (pat ty mode)
   (setf (ty-of pat) ty (info pat :mode) mode)
   (ecase (car pat)
     (:p-wild nil)
@@ -1363,6 +1773,7 @@ the fields of what is returned have the types that go with them."
                              (:move ty)
                              (:ref (list :ref nil ty))
                              (:ref-mut (list :ref t ty)))))
+            (note-pattern-name pat name)
             (when sub (check-pattern sub ty mode))
             (setf (info pat :var) (bind-var name var-type mut (node-hygiene pat))
                   (info pat :mode) mode))))))
@@ -1382,13 +1793,7 @@ the fields of what is returned have the types that go with them."
      (let ((inner (fresh)))
        (must-unify pat ty (list :ref (second pat) inner))
        (check-pattern (third pat) inner :move)))
-    (:p-or
-     (let ((before *scope*))
-       (check-pattern (first (second pat)) ty mode)
-       (let ((first-vars (ldiff *scope* before)))
-         (dolist (alt (rest (second pat)))
-           (let ((*scope* before) (*or-vars* first-vars))
-             (check-pattern alt ty mode))))))
+    (:p-or (check-alternatives pat ty mode))
     (:p-tuple
      (multiple-value-bind (inner mode) (peel-for-pattern ty mode)
        (let ((pats (second pat)))
@@ -1421,10 +1826,12 @@ the fields of what is returned have the types that go with them."
                  for i from 0
                  do (cond ((not (eql i rest)) (check-pattern p elt mode))
                           ((eq (car p) :p-bind)
-                           ;; rest @ ..  binds what the others leave over
+                           ;; rest @ ..  binds what the others leave over: lent as
+                           ;; what is matched is lent, a `&mut [T]` out of a `&mut [T]`
                            (let ((rest-type (if (and len (eq mode :move))
                                                 (list :array elt (- len fixed))
-                                                (list :ref nil (list :slice elt)))))
+                                                (list :ref (eq mode :ref-mut) (list :slice elt)))))
+                             (note-pattern-name p (second p))
                              (setf (ty-of p) rest-type
                                    (info p :mode) mode
                                    (info p :var) (bind-var (second p) rest-type (third p)
@@ -1446,12 +1853,20 @@ the fields of what is returned have the types that go with them."
                          (must-unify pat inner adt-type)
                          (setf (info pat :kind) :unit-struct))
                         (t
-                         (let ((g (and (null (cdr segs)) (find-global (first segs)))))
-                           (unless g
-                             (unresolved-path (second pat))
-                             (rust-error pat "cannot find `~{~A~^::~}` in this scope" (second pat)))
-                           (must-unify pat inner (gvar-type g))
-                           (setf (info pat :kind) :const (info pat :gvar) g))))))))))
+                         ;; a constant: matched as its value is, against what is
+                         ;; there or what that refers to, whichever is of its type
+                         (let ((g (and (null (cdr segs)) (null (third pat))
+                                       (find-global (first segs)))))
+                           (cond (g
+                                  (constant-fits pat ty (gvar-type g))
+                                  (setf (info pat :kind) :const (info pat :gvar) g))
+                                 (t
+                                  (let ((type (constant-by-path pat (second pat))))
+                                    (unless type
+                                      (unresolved-path (second pat))
+                                      (rust-error pat "cannot find `~{~A~^::~}` in this scope"
+                                                  (second pat)))
+                                    (constant-fits pat ty type)))))))))))))
     (:p-tuple-struct
      (multiple-value-bind (inner mode) (peel-for-pattern ty mode)
        (let* ((written (second pat))
@@ -1546,6 +1961,8 @@ the fields of what is returned have the types that go with them."
              (unless (eq (prune (check-expr else-block)) :never)
                (rust-error else-block "the `else` block of `let ... else` must diverge (return, break, panic...)"))))
          (check-pattern pat ty)
+         ;; (with no `else` there is nowhere to go if it does not match)
+         (unless else-block (binding-must-match pat ty "local binding"))
          (unless init                   ; `let x;`, `let (a, b);`: given a value later
            (dolist (binder (pattern-binders pat))
              (let ((var (info binder :var)))

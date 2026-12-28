@@ -163,11 +163,13 @@ that wants an `FnMut`.")
                ((:array :option) (never-copy-p (second ty)))
                (:result (or (never-copy-p (second ty)) (never-copy-p (third ty))))
                ;; a struct that was not said to be `Copy` is not, whatever it is a
-               ;; struct of; one that was, is not where something it was made for is not
+               ;; struct of; one that was, is not where something that it was
+               ;; made for had to be, and is not: see COPY-MADE-P
                (:adt (let ((def (find-adt (second ty))))
                        (and def
-                            (or (not (adt-copy-p def))
-                                (cl:some #'never-copy-p (cddr ty))))))
+                            (not (if (cddr ty)
+                                     (copy-made-p def (cddr ty) nil)
+                                     (adt-copy-p def))))))
                ;; what is only said to be an `Fn(..)`: see FN-TRAIT-MARK
                (:fn (and (fourth ty) t))
                ;; what is only said to be an `impl Shape` is Copy if that says so
@@ -797,14 +799,22 @@ the GONEs for those, and which of them rustc holds against the use is settled
 once the body has been gone over (FIRST-FOUND). MARK is what the code is
 known by, if it moves what is there."
   (if (and gone (eq (gone-kind gone) :uninit))
-      (let ((var (car path)))
+      (let* ((var (car path))
+             ;; a name that some alternatives of a pattern bind and others do
+             ;; not (see BIND-PATTERN): and in the pattern's own `if`, where
+             ;; rustc has other words for it
+             (partly (loop for mark in (gone-sites gone)
+                           thereis (eq (car (mark-node mark)) :p-bind)))
+             (in-guard (and partly (member var *lent*) t)))
         ;; (rustc's words: it is "possibly" so wherever the variable is given
         ;; a value at all, whichever way the code gets here)
         (note-finding (gone-sites gone) (list var) site "E0381"
                       (lambda ()
-                        (let ((state (if (assigned-elsewhere-p var site)
-                                         "is possibly-uninitialized"
-                                         "isn't initialized")))
+                        (let ((state (cond (in-guard
+                                            "isn't initialized on any path leading to this point")
+                                           ((or partly (assigned-elsewhere-p var site))
+                                            "is possibly-uninitialized")
+                                           (t "isn't initialized"))))
                           (values (format nil "used binding `~A` ~A" (var-name var) state)
                                   (format nil "`~A` used here but it ~A" (var-name var) state)
                                   (unset-notes gone))))))
@@ -1238,13 +1248,23 @@ but for `let x = a;`, which is `a` being used, where `a` is written."
                (:p-or
                 ;; one of them matches: what is gone afterwards is what would
                 ;; be gone after any of them
-                (let ((start *gone*) (met :dead))
+                (let ((start *gone*) (met :dead)
+                      (binders (first-binders pat)))
                   (loop for alt in (second pat)
                         for first = t then nil
                         do (setf *gone* start)
                            ;; (each is a way of its own for the pattern to match)
                            (when (and *early* (not first)) (incf (cdr *early*)))
                            (bind alt place top)
+                           ;; a name that this one does not bind, as it has been
+                           ;; told that it must (E0408), has nothing in it this way
+                           (unless (eq *gone* :dead)
+                             (let ((mine (first-binders alt)))
+                               (dolist (binder binders)
+                                 (unless (find (info binder :var) mine
+                                               :key (lambda (b) (info b :var)))
+                                   (push (make-gone (list (info binder :var)) :uninit (list binder))
+                                         *gone*)))))
                            (setf met (join met *gone*)))
                   (setf *gone* met)))
                (t
@@ -1287,6 +1307,12 @@ but for `let x = a;`, which is `a` being used, where `a` is written."
                                     (make-leg :element (if (rest-pattern-p sub) :rest i)
                                               from (ty-of sub))))))))))))
       (bind pat place t))))
+
+(defun first-binders (pat)
+  "Of each variable that the pattern PAT binds, the first place where it does."
+  (remove-duplicates (remove nil (pattern-binders pat) :key (lambda (binder) (info binder :var)))
+                     :key (lambda (binder) (info binder :var))
+                     :from-end t))
 
 (defun ways-bind-p (pat)
   "Has the pattern PAT a `|` in it whose sides bind something? Then rustc
@@ -1395,7 +1421,10 @@ struct.) And a variable is dropped where its block ends."
   "Go over the expression NODE, whose value is taken: kept, passed on, or
 thrown away."
   (cond ((place-expr-p node)
-         (use-place node (if (taken-by-use-p node) :move :use)))
+         (let ((taken (taken-by-use-p node)))
+           ;; (the code generator is to agree: see *TAKEN-CHECKED*, in drops.lisp)
+           (when taken (setf (info node :moved-out) t))
+           (use-place node (if taken :move :use))))
         (t (funcall (or (get (car node) 'flow)
                         (error "moves: no way to go over ~S" (car node)))
                     node)
@@ -1712,10 +1741,12 @@ called on RECV, that is written for an `FnMut`; NIL if none is."
         (return (and (consp arg) (eq (car arg) :closure) arg))))))
 
 (defparameter *borrowing-methods*
-  '("all" "any" "by_ref" "find" "find_map" "nth" "position" "rposition" "iter")
+  (cons "iter" *iterator-methods-by-reference*)
   "The methods that the tables of builtins.lisp hand an iterator to, as that
-is how the Lisp for them is written, and that only borrow it in Rust, where
-they take `&mut self`: the iterator is still there afterwards.")
+is how the Lisp for them is written, and that only borrow it in Rust: the
+iterator is still there afterwards. They are `iter`, which takes `&self`, and
+those that take `&mut self`: of which there is one list, and it is not this
+one. (There were two, and `rfind` was in the other.)")
 
 (defun flow-receiver (node recv)
   "Go over RECV, which the method call NODE is made on."

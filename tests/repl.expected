@@ -585,4 +585,41 @@ test tests::at_night::a_neap_is_no_spring ... ok
 
 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in no time
 
+rust> ; fn plumb(n: u64) -> u64  =>  #'RUST-USER::PLUMB
+rust> INFO: Control stack guard page unprotected
+Control stack guard page temporarily disabled: proceed with caution
+INFO: Control stack guard page reprotected
+thread 'main' has overflowed its stack
+rust> 3 : u64
+rust> INFO: Control stack guard page unprotected
+Control stack guard page temporarily disabled: proceed with caution
+INFO: Control stack guard page reprotected
+
+thread '<unknown>' has overflowed its stack
+true : bool
+rust> memory allocation of 4096 bytes failed
+rust> 5 : u64
+rust> ; fn hawser() -> i32  =>  #'RUST-USER::HAWSER
+rust> ; fn payed_out() -> i32  =>  #'RUST-USER::PAYED-OUT
+rust> warning: the signature of `hawser` changed:
+    was fn hawser() -> i32
+    now fn hawser() -> String
+  what was compiled to call it the old way has to be compiled again
+  --> 1:1
+warning: `payed_out` calls `hawser` as it was: it has to be compiled again, and panics until it is
+; fn hawser() -> String  =>  #'RUST-USER::HAWSER
+rust> thread 'main' panicked:
+`fn payed_out() -> i32` was compiled to call `fn hawser() -> i32`, which is `fn hawser() -> String` now: it has to be compiled again
+rust> warning: the signature of `payed_out` changed:
+    was fn payed_out() -> i32
+    now fn payed_out() -> usize
+  what was compiled to call it the old way has to be compiled again
+  --> 1:1
+; fn payed_out() -> usize  =>  #'RUST-USER::PAYED-OUT
+rust> 7 : usize
+rust> ; struct Lead  =>  RUST-USER::LEAD
+rust> warning: `Lead` was redefined with a different shape; values made from the old definition are now obsolete, and its methods must be compiled again
+  --> 1:1
+; struct Lead  =>  RUST-USER::LEAD
+rust> 100 : u32
 rust> 

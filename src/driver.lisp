@@ -32,16 +32,28 @@ and loaded into another image, so type definitions carry their own metadata.")
          (list* 'function *empty-list* (mapcar #'mark-empty-lists (cddr form))))
         (t (cons (mark-empty-lists (car form)) (mark-empty-lists (cdr form))))))
 
+(defun reads-as-constant-p (symbol)
+  "Is SYMBOL a variable of the generated code's own -- it is in no package --
+whose name, written plainly, Lisp would read as the name of a constant?
+`let t = 0.5;` makes such a one, and so do variables called `nil` and `pi`."
+  (and (null (symbol-package symbol))
+       (not (eq symbol *empty-list*))
+       (multiple-value-bind (read there) (find-symbol (symbol-name symbol) *crate-package*)
+         (and there (constantp read)))))
+
 (defun print-symbol-plainly (stream symbol)
   (let ((name (symbol-name symbol))
         (prefix (module-symbol-prefix symbol))) ; `quarry:`, in a module of the crate
     (when (keywordp symbol) (write-char #\: stream))
     (when prefix (write-string prefix stream))
-    (if (and (plusp (length name))
-             (or (eq symbol *empty-list*)
-                 (notany (lambda (c) (or (lower-case-p c) (find c " ()\"';|"))) name)))
-        (write-string (string-downcase name) stream)
-        (format stream "|~A|" name))))
+    (cond ((reads-as-constant-p symbol)
+           ;; (between bars it is a name of its own, and is read back as one)
+           (format stream "|~A|" (string-downcase name)))
+          ((and (plusp (length name))
+                (or (eq symbol *empty-list*)
+                    (notany (lambda (c) (or (lower-case-p c) (find c " ()\"';|"))) name)))
+           (write-string (string-downcase name) stream))
+          (t (format stream "|~A|" name)))))
 
 (defvar *code-pprint-dispatch*
   (let ((table (copy-pprint-dispatch nil)))
@@ -117,7 +129,8 @@ kept, and the rest of it is gone on with: see CONTAINING-ERRORS."
            (containing-errors (check-work (info item :work))) ; impl Trait for Type
            (let ((adt (info item :adt)))
              (dolist (member (getf plist :items))
-               (let ((name (getf (cdr member) :name)))
+               (let ((name (getf (cdr member) :name))
+                     (*item-in-hand* member))
                  (ecase (car member)
                    (:fn (let ((sig (info member :sig)))
                           (when (fsig-p sig) (containing-errors (check-fn member sig)))))
@@ -164,7 +177,10 @@ kept, and the rest of it is gone on with: see CONTAINING-ERRORS."
             (*crate* (ecase (first ,e)
                        (:fn (gfn-crate (fourth ,e)))
                        (:impl (timpl-crate (second ,e)))))
-            (*type-env* nil) (*self-type* nil) (*scope-bounds* nil))
+            (*type-env* nil) (*self-type* nil) (*scope-bounds* nil)
+            (*item-in-hand* (ecase (first ,e)
+                              (:fn (second ,e))
+                              (:impl (timpl-item (second ,e))))))
        (with-source-context ((ecase (first ,e)
                                (:fn (gfn-source (fourth ,e)))
                                (:impl (timpl-source (timpl-template (second ,e))))))
@@ -321,7 +337,8 @@ the entries of *PENDING* to compile with them."
                        (work (info item :work))))
                  (let ((adt (info item :adt)))
                    (dolist (member (getf plist :items))
-                     (let ((name (getf (cdr member) :name)))
+                     (let ((name (getf (cdr member) :name))
+                           (*item-in-hand* member))
                        (ecase (car member)
                          (:fn (let ((sig (info member :sig)))
                                 (if (gfn-p sig)
@@ -459,7 +476,9 @@ value: the line is a statement."
   moves                                 ; what the body moves out of the prompt's variables
   public                                ; the symbols that its modules' packages export
   tests                                 ; the names of the #[test] functions among them
-  warnings)
+  warnings
+  undo)                                 ; puts the crate's tables back as they were before it,
+                                        ; until its definitions are all made: see INSTALL-DEFINITIONS
 
 (defun file-there-p (path)
   "Is there a file at PATH? (A directory is not one.)"
@@ -477,6 +496,16 @@ was read from."
     (values (make-pathname :directory directory :name name :type "rs" :version nil :defaults root)
             (make-pathname :directory (append directory (list name)) :name "mod" :type "rs"
                            :version nil :defaults root))))
+
+(defparameter *not-utf-8-words* "couldn't read `~A`: stream did not contain valid UTF-8"
+  "What rustc says of a file that is not UTF-8, which is named in it.")
+
+(define-condition not-utf-8 (error)
+  ((path :initarg :path :reader not-utf-8-path))
+  (:report (lambda (c stream)
+             (format stream "~?" *not-utf-8-words* (list (not-utf-8-path c)))))
+  (:documentation "A file that was to be read as Rust is not UTF-8, and so is
+no Rust: PATH is the file, as whoever asked for it named it."))
 
 (defun module-file-error (item code notes fmt &rest args)
   "Something is wrong with the file of the module that ITEM, `mod name;`,
@@ -579,7 +608,14 @@ first. STACK is the files being read."
                                      (list shown)))
                             (let* ((ahead (and (listp *files-ahead*)
                                                (assoc true *files-ahead* :test #'equal)))
-                                   (text (if ahead (second ahead) (read-file file))))
+                                   (text (cond (ahead (second ahead))
+                                               ;; (a file that is not UTF-8 is a module with
+                                               ;; nothing in it, of which that has been said)
+                                               (t (handler-case (read-file file)
+                                                    (not-utf-8 ()
+                                                      (module-file-error item nil '()
+                                                                         *not-utf-8-words* shown)
+                                                      ""))))))
                               ;; what was found wrong with its macros, looking ahead
                               (when (cdddr ahead)
                                 (keep-move-errors (shiftf (cdddr ahead) nil)))
@@ -592,11 +628,137 @@ first. STACK is the files being read."
                                   ;; (after the rest: an item starts with its name)
                                   (nconc item (list :source (list text shown 0))))))))))))))))
 
-(defun compile-source (source &key repl (keep t) declare-only)
+;;; ------------------------------------------------------------------
+;;; When it is the compiler that goes wrong
+;;;
+;;; What is wrong with a program is a RUST-COMPILE-ERROR, which the compiler
+;;; signals in rustc's words. Anything else that comes out of the compiler is
+;;; a mistake of its own: a Lisp error that nothing in it was ready for, or a
+;;; walk that never ends and takes all the stack there is. Whoever compiled
+;;; the program is told so, as rustc tells of its own mistakes, and is told
+;;; which item of the program the compiler was at work on.
+
+(define-condition internal-compiler-error (rust-compile-error)
+  ((cause :initarg :cause :initform nil :reader internal-error-cause)) ; what Lisp signalled
+  (:documentation "The compiler went wrong, whether or not the program is."))
+
+(defun item-words (item)
+  "ITEM, an item of a program, in the few words that a person finds it by."
+  (or (ignore-errors
+       (let* ((plist (cdr item))
+              (name (shown-name (getf plist :name)))
+              (home (item-home item)))
+         (ecase (car item)
+           (:fn (format nil "the function `~A`~@[ of ~A~]" name (and home (item-words home))))
+           (:struct (format nil "the struct `~A`" name))
+           (:enum (format nil "the enum `~A`" name))
+           (:trait (format nil "the trait `~A`" name))
+           (:const (format nil "the constant `~A`" name))
+           (:static (format nil "the static `~A`" name))
+           (:type-alias (format nil "the type `~A`" name))
+           (:mod (format nil "the module `~A`" name))
+           (:impl (format nil "`impl ~@[~A for ~]~A`"
+                          (and (getf plist :trait) (type-syntax-string (getf plist :trait)))
+                          (type-syntax-string (getf plist :type))))
+           (:use "a `use` declaration")
+           (:extern-lisp "an `extern \"Lisp\"` block"))))
+      "an item of the program"))
+
+(defun fault-words (cause)
+  "What went wrong in the compiler, on one line: CAUSE is what Lisp signalled."
+  (typecase cause
+    (sb-kernel::heap-exhausted-error "the compiler ran out of memory")
+    (storage-condition "the compiler ran out of stack")
+    (t (let ((text (handler-case (princ-to-string cause)
+                     (error () (format nil "~A (and Lisp could not print what it says)"
+                                       (type-of cause))))))
+         ;; (Lisp breaks its lines, and indents them, for a page of its own)
+         (with-output-to-string (line)
+           (let ((gap nil))
+             (loop for c across (string-trim '(#\Space #\Tab #\Newline) text)
+                   do (cond ((member c '(#\Space #\Tab #\Newline)) (setf gap t))
+                            (t (when gap (write-char #\Space line))
+                               (setf gap nil)
+                               (write-char c line))))))))))
+
+(defun internal-error (cause what)
+  "The INTERNAL-COMPILER-ERROR for CAUSE, which Lisp signalled while the
+compiler was at work on WHAT: an item of the program, or a string that says
+what was being done, or NIL. It is made where *SOURCE-TEXT* and its like say
+which text that item is written in, and is said to be where the item is."
+  (let* ((item (and (consp what) what))
+         (loc (and item (node-loc item)))
+         (line (car loc)))
+    (make-condition 'internal-compiler-error
+                    :cause cause
+                    :message (format nil "internal compiler error: ~A" (fault-words cause))
+                    :line (and line (+ line *line-offset*)) :col (cdr loc)
+                    :source *source-name* :excerpt (source-line line)
+                    :notes (append
+                            (cond (item (list (list (format nil "this happened as ~A was compiled"
+                                                            (item-words item)))))
+                                  ((stringp what) (list (list (format nil "this happened as ~A" what)))))
+                            '(("the mistake is the compiler's, whether or not the program has one"))))))
+
+(defun call-as-the-compiler (thunk &optional (the-compilers-p (constantly t)))
+  "Call THUNK, which is the compiler at work. What comes out of it that is
+neither something wrong with the program nor a panic is the compiler's own
+mistake, and is signalled as an INTERNAL-COMPILER-ERROR: from where it
+happened if it is a Lisp error, so that a debugger still has it all to show;
+and from here if the compiler ran out of stack or of memory, when there is
+no room left to say anything there. Where THUNK does more than compile,
+THE-COMPILERS-P says of a condition whether the compiler was at work when
+it was signalled: it is called there and then."
+  (destructuring-bind (cause what source)
+      (block exhausted
+        (handler-bind
+            ((storage-condition
+               (lambda (c)
+                 (when (funcall the-compilers-p c)
+                   (return-from exhausted
+                     (list c *item-in-hand* (list *source-text* *source-name* *line-offset*))))))
+             (error
+               (lambda (c)
+                 (unless (typep c '(or rust-compile-error rust-panic))
+                   (when (funcall the-compilers-p c)
+                     (error (internal-error c *item-in-hand*)))))))
+          (return-from call-as-the-compiler (funcall thunk))))
+    (settle-stack)
+    (with-source (source)
+      (error (internal-error cause what)))))
+
+(defmacro as-the-compiler (&body body)
+  "Run BODY, which is the compiler at work: see CALL-AS-THE-COMPILER."
+  `(call-as-the-compiler (lambda () ,@body)))
+
+;;; One thread at a time compiles into a crate. What a crate knows is in
+;;; tables that the compiler writes in as it goes, and puts back if it comes
+;;; to nothing; and what was compiled is not kept for good until its
+;;; definitions are made. So a thread has the crate to itself from when it
+;;; begins to compile until those are made: another thread that would compile
+;;; into the same crate waits, and one that compiles into another crate does
+;;; not. Running what was compiled is no part of it: a loop that runs in one
+;;; thread does not keep another from defining its functions again.
+
+(defmacro with-crate-locked ((crate) &body body)
+  "Run BODY with CRATE this thread's alone to compile into, and to make
+definitions in. The thread that has it may ask again, as it does when what
+it compiles has more compiled: a macro written in Lisp, or the value of a
+static, that calls RUST:EVAL."
+  `(sb-thread:with-recursive-lock ((crate-lock ,crate))
+     ,@body))
+
+(defun compile-source (source &rest keys &key repl (keep t) declare-only)
   "Parse, check and generate code for SOURCE in the crate of *CRATE-PACKAGE*.
 Nothing is evaluated. If compilation fails, or KEEP is false, the crate's
 tables are left exactly as they were. With DECLARE-ONLY, stop once the
 crate knows the items' names, types and signatures; returns NIL then."
+  (declare (ignore repl keep declare-only))
+  (with-crate-locked ((crate-for *crate-package*))
+    (apply #'compile-source-1 source keys)))
+
+(defun compile-source-1 (source &key repl (keep t) declare-only)
+  "COMPILE-SOURCE, by the thread that has the crate."
   (let* ((*crate* (crate-for *crate-package*))
          (*node-types* (make-hash-table :test 'eq))
          (*node-info* (make-hash-table :test 'eq))
@@ -611,6 +773,7 @@ crate knows the items' names, types and signatures; returns NIL then."
          (*dropped* nil)
          (*module* nil)
          (*block-uses* nil)
+         (*item-in-hand* nil)
          (*compiled-tests* '())
          (*module-files* '())
          (*scheduled* (and *emit-registration* (scheduled-table)))
@@ -626,56 +789,75 @@ crate knows the items' names, types and signatures; returns NIL then."
                       append (type-vars-in (var-type var))))
          (kept nil))
     (unwind-protect
-         (multiple-value-bind (items stmts tail)
-             (handler-case (if repl (parse-repl-input source) (parse-program source))
+         (as-the-compiler
+           (multiple-value-bind (items stmts tail)
+               (handler-case (let ((*item-in-hand* "the program was read"))
+                               (if repl (parse-repl-input source) (parse-program source)))
+                 (rust-compile-error (e)
+                   ;; what the program could not be read past is said with
+                   ;; what was found wrong with its macros before that
+                   (let ((found (remove-if-not #'found-reading (car *move-errors*))))
+                     (when (or (null found) (compile-error-incomplete-p e))
+                       (error e))
+                     (setf (car *move-errors*) found)
+                     (keep-move-errors (list e))
+                     (report-move-errors))))
+             ;; (a call that matched no rule of its macro: rustc stops here,
+             ;; and says only what is wrong with the macros and their calls)
+             (let ((found (car *move-errors*)))
+               (when (find :stop found :key #'found-reading)
+                 (setf (car *move-errors*) (remove-if-not #'found-reading found))
+                 (report-move-errors)))
+             ;; (a lifetime that had to be written and was not: rustc says so
+             ;; before it looks at anything else. What reading the program found
+             ;; wrong with a #[test] is said with that, or else with what is
+             ;; found from here on.)
+             (let ((unwritten (written-lifetime-errors (list items stmts tail))))
+               (when unwritten
+                 (keep-move-errors unwritten)
+                 (report-move-errors)))
+             (handler-case
+                 (let ((*checking* t))
+                   (compile-parsed items stmts tail declare-only))
                (rust-compile-error (e)
-                 ;; what the program could not be read past is said with
-                 ;; what was found wrong with its macros before that
-                 (let ((found (remove-if-not #'found-reading (car *move-errors*))))
-                   (when (or (null found) (compile-error-incomplete-p e))
-                     (error e))
-                   (setf (car *move-errors*) found)
-                   (keep-move-errors (list e))
-                   (report-move-errors))))
-           ;; (a call that matched no rule of its macro: rustc stops here,
-           ;; and says only what is wrong with the macros and their calls)
-           (let ((found (car *move-errors*)))
-             (when (find :stop found :key #'found-reading)
-               (setf (car *move-errors*) (remove-if-not #'found-reading found))
-               (report-move-errors)))
-           ;; (a lifetime that had to be written and was not: rustc says so
-           ;; before it looks at anything else. What reading the program found
-           ;; wrong with a #[test] is said with that, or else with what is
-           ;; found from here on.)
-           (let ((unwritten (written-lifetime-errors (list items stmts tail))))
-             (when unwritten
-               (keep-move-errors unwritten)
-               (report-move-errors)))
-           (handler-case
-               (let ((*checking* t))
-                 (compile-parsed items stmts tail declare-only))
-             (rust-compile-error (e)
-               ;; what stopped the compiler is said with what was found wrong
-               ;; before it (unless it is only wrong because of that)
-               (let ((found (car *move-errors*)))
-                 (cond ((null found) (error e)) ; nothing was: or this is all of it, already
-                       ((consequence-p e) (report-move-errors))
-                       (t (keep-move-errors (list e))
-                          (report-move-errors)))))
-             (:no-error (result)
-               (setf kept keep)
-               ;; the macros that it defined for all that comes after it
-               (when result
-                 (setf (c-summaries result)
-                       (append (loop for macro in (reverse (ldiff *macro-scope* (crate-macros *crate*)))
-                                     collect (format nil "macro_rules! ~A" (rmacro-name macro)))
-                               (c-summaries result))))
-               (when keep
-                 (sync-module-exports *crate*)
-                 (setf (crate-macros *crate*) (latest-macros *macro-scope*)
-                       (crate-macro-exports *crate*) (latest-macros *macro-exports*)
-                       (crate-recursion-limit *crate*) *recursion-limit*))
-               result)))
+                 ;; what stopped the compiler is said with what was found wrong
+                 ;; before it (unless it is only wrong because of that)
+                 (let ((found (car *move-errors*)))
+                   (cond ((null found) (error e)) ; nothing was: or this is all of it, already
+                         ((consequence-p e) (report-move-errors))
+                         (t (keep-move-errors (list e))
+                            (report-move-errors)))))
+               (:no-error (result)
+                 (setf kept keep)
+                 ;; the macros that it defined for all that comes after it
+                 (when result
+                   (setf (c-summaries result)
+                         (append (loop for macro in (reverse (ldiff *macro-scope* (crate-macros *crate*)))
+                                       collect (format nil "macro_rules! ~A" (rmacro-name macro)))
+                                 (c-summaries result))))
+                 (when keep
+                   ;; What is kept here is kept for good once the definitions
+                   ;; are made, which is not yet: until then the compilation
+                   ;; knows how to put all of it back.
+                   (when result
+                     (let ((crate *crate*)
+                           (log *undo-log*)
+                           (macros (crate-macros *crate*))
+                           (exports (crate-macro-exports *crate*))
+                           (limit (crate-recursion-limit *crate*)))
+                       (setf (c-undo result)
+                             (lambda ()
+                               (mapc #'funcall log)
+                               (dolist (tv loose) (setf (tv-ref tv) nil))
+                               (setf (crate-macros crate) macros
+                                     (crate-macro-exports crate) exports
+                                     (crate-recursion-limit crate) limit)
+                               (sync-module-exports crate)))))
+                   (sync-module-exports *crate*)
+                   (setf (crate-macros *crate*) (latest-macros *macro-scope*)
+                         (crate-macro-exports *crate*) (latest-macros *macro-exports*)
+                         (crate-recursion-limit *crate*) *recursion-limit*))
+                 result))))
       (unless kept
         (mapc #'funcall *undo-log*)
         (dolist (tv loose) (setf (tv-ref tv) nil))))))
@@ -691,13 +873,18 @@ crate knows the items' names, types and signatures; returns NIL then."
       (return-from compile-parsed nil))
     (do-items (item items) (check-item item))
     (multiple-value-bind (type new-vars moves)
-        (if (or stmts tail) (check-repl stmts tail) (values nil nil nil))
+        (if (or stmts tail)
+            (let ((*item-in-hand* "the statements were compiled"))
+              (check-repl stmts tail))
+            (values nil nil nil))
       (let ((instances (check-pending)))
         (report-move-errors)
         ;; (nothing was said of something, and nothing else was said)
         (when *dropped* (error *dropped*))
         (multiple-value-bind (forms groups summaries) (generate-items items instances)
-          (let ((body (and (or stmts tail) (generate-body stmts tail new-vars))))
+          (let ((body (and (or stmts tail)
+                           (let ((*item-in-hand* "the statements were compiled"))
+                             (generate-body stmts tail new-vars)))))
             ;; writing the Lisp may be the first to ask for a `Pair<i32>`,
             ;; and with it for the impls a template gives that
             (loop while *pending*
@@ -722,9 +909,41 @@ crate knows the items' names, types and signatures; returns NIL then."
 ;;; ------------------------------------------------------------------
 ;;; Evaluating what was generated
 
+(defvar *warning-output* nil
+  "Where compiler warnings go; *ERROR-OUTPUT* when NIL.")
+
 (defun struct-redefinition-p (condition)
+  "Is CONDITION what SBCL signals when a DEFSTRUCT would give a structure
+class another shape? It offers to go on with the new definition, and that
+is its CONTINUE restart. (It has a second, to go on as if nothing had
+changed, only where its collector could read the old values as it reads the
+new ones: so that one is not what it is known by.)"
   (and (typep condition 'simple-error)
-       (find 'sb-kernel::recklessly-continue (compute-restarts condition) :key #'restart-name)))
+       (find-restart 'continue condition)
+       (let ((arguments (simple-condition-format-arguments condition)))
+         (and (consp arguments)
+              (eq (first arguments) 'structure-object)
+              (consp (rest arguments))
+              (symbolp (second arguments))
+              (typep (find-class (second arguments) nil) 'structure-class)))))
+
+(defparameter *checked-policy*
+  '(optimize (debug 2) (safety 1) (speed 1) (sb-c::preserve-single-use-debug-variables 0))
+  "How Lisp is asked to compile a build that checks for overflow. (debug 2)
+keeps each frame's arguments and variables for the debugger, and lets a frame
+be returned from or started again. Left to itself it also keeps every
+variable that is used once, which SBCL otherwise puts where it is used; and
+the code that is written here is full of those, in what an index or an
+arithmetic operator is compiled to. SBCL's compiler then keeps track of how
+each is related to every other: a function with a few hundred indexed
+assignments, the rounds of a cipher, took a minute to compile, and one twice
+as long ran the compiler out of memory. So that one thing is turned off.
+(It costs some speed where it need not have been: SBCL knows more of a value
+that has a variable of its own, and two of the nine programs of bench/ run a
+tenth to a sixth slower for it, as builds that check for overflow.)")
+
+(defparameter *wrapping-policy* '(optimize (debug 0) (safety 1) (speed 2))
+  "How Lisp is asked to compile a build in which overflow wraps.")
 
 (defun call-with-lisp-compiler (thunk)
   "Call THUNK, which compiles generated code. SBCL's commentary on that code
@@ -732,9 +951,7 @@ is not the Rust programmer's business."
   (handler-bind ((sb-ext:compiler-note #'muffle-warning)
                  (style-warning #'muffle-warning)
                  (warning (lambda (w) (unless *debug-codegen* (muffle-warning w)))))
-    (with-compilation-unit (:policy (if *overflow-checks*
-                                        '(optimize (debug 2) (safety 1) (speed 1))
-                                        '(optimize (debug 0) (safety 1) (speed 2))))
+    (with-compilation-unit (:policy (if *overflow-checks* *checked-policy* *wrapping-policy*))
       (funcall thunk))))
 
 (defun method-specializer (form)
@@ -754,21 +971,316 @@ generic function arrive one impl at a time, and add up."
                                                 :key #'method-specializer :test #'equal)))
                                  (get name 'lisp-code))
                       forms)
-              forms))))
+              forms))
+    ;; (what had to be compiled again, and has been: see SETTLE-CALLERS)
+    (when (get name 'stale)
+      (setf (get name 'stale)
+            (remove-if-not (lambda (entry) (member (car entry) (get name 'lisp-code) :test #'eq))
+                           (get name 'stale))))))
+
+(defun lisp-written-for (form compilation)
+  "What the compiler is at work on while Lisp compiles FORM, one of the
+definitions of COMPILATION: a string, as *ITEM-IN-HAND* has one."
+  (let ((group (find-if (lambda (group) (member form (cdr group))) (c-groups compilation))))
+    (format nil "Lisp compiled what was written~@[ for `~(~A~)`~]" (car group))))
+
+(defun lisp-compiling-p (condition)
+  "Was CONDITION signalled as Lisp compiled a definition, and not as the
+definition was made? A constant's value is worked out when it is defined,
+and what goes wrong in that is the program's."
+  (or (boundp 'sb-c::*compilation*)
+      (typep condition 'sb-int:compiled-program-error)))
+
+(defun install-form (form what)
+  "Evaluate FORM, a definition that the compiler wrote, or one that it wrote
+before and kept. WHAT says what the compiler is at work on meanwhile, as
+*ITEM-IN-HAND* does."
+  (let ((*item-in-hand* what))
+    (call-as-the-compiler
+     (lambda ()
+       (call-with-lisp-compiler
+        (lambda ()
+          ;; a struct whose fields changed: take the new definition
+          (handler-bind ((error (lambda (e)
+                                  (when (struct-redefinition-p e)
+                                    (invoke-restart (find-restart 'continue e))))))
+            (cl:eval form)))))
+     #'lisp-compiling-p)))
+
+(defun recorded-definitions (crate)
+  "The Lisp names that the definitions of CRATE were made under, for which
+their Lisp is kept: see RECORD-LISP-CODE."
+  (let ((names '()))
+    (dolist (package (remove-duplicates
+                      (cons (crate-package crate)
+                            (mapcar #'module-package (crate-modules crate)))))
+      (when package
+        (do-symbols (sym package)
+          (when (and (eq (symbol-package sym) package) (get sym 'lisp-code))
+            (push sym names)))))
+    names))
+
+(defun defines-function-p (form)
+  (and (consp form) (member (car form) '(defun defmethod))))
+
+(defun struct-forms (forms)
+  (remove-if-not (lambda (form) (and (consp form) (eq (car form) 'defstruct))) forms))
+
+(defun names-of-its-own (forms)
+  "The symbols in FORMS that are neither Lisp's nor the compiler's: the names
+that a definition gives to what it defines."
+  (let ((names '())
+        (ours (list (find-package :cl) (find-package :keyword) (find-package :clrust) nil)))
+    (labels ((walk (tree)
+               (cond ((consp tree) (walk (car tree)) (walk (cdr tree)))
+                     ((and tree (symbolp tree) (not (member (symbol-package tree) ours)))
+                      (pushnew tree names)))))
+      (walk forms))
+    names))
+
+;;; A function tells its callers what it takes and what it gives: Lisp is
+;;; told, in a DECLAIM, and compiles each call on trust. When a function is
+;;; defined again and tells something else, what was compiled to call it as
+;;; it was must not call it any more: it would be handed a string where it
+;;; was promised a number, and would hand on something that is no Lisp object
+;;; at all. The compiler cannot compile the callers again: it has the Lisp
+;;; that it wrote for them, and not the Rust. So each of them is given a
+;;; definition that says, in so many words, that it has to be compiled again;
+;;; and gets its own back if the function it calls comes to tell what it told
+;;; before.
+;;;
+;;; What is kept of this is the property STALE of the Lisp name of a
+;;; definition: an entry (form . reasons) for each of its forms that has to
+;;; be compiled again, a reason being (function . signature): what it was
+;;; compiled to call, and what that told its callers then.
+
+(defun signature-of (name forms)
+  "What the definition FORMS of the function NAME tells its callers: a list
+of its signature in Rust, as its documentation has it, and of its type in
+Lisp. NIL if FORMS do not define NAME with DEFUN."
+  (let ((definition (find-if (lambda (form)
+                               (and (consp form) (eq (car form) 'defun) (eq (second form) name)))
+                             forms)))
+    (when definition
+      (list (and (stringp (fourth definition)) (fourth definition))
+            (loop for form in forms
+                  when (and (consp form) (eq (car form) 'declaim)
+                            (consp (second form)) (eq (car (second form)) 'ftype)
+                            (member name (cddr (second form))))
+                    return (second (second form)))))))
+
+(defun rust-name-in (signature)
+  "The name in SIGNATURE, which is one as a definition's documentation has
+it: `Lead::cast` in \"fn Lead::cast(&self) -> i32\"."
+  (let* ((start (if (uiop:string-prefix-p "fn " signature) 3 0))
+         (depth 0)
+         (end (loop for i from start below (length signature)
+                    do (case (char signature i)
+                         (#\< (incf depth))
+                         (#\> (decf depth))
+                         (#\( (when (zerop depth) (return i))))
+                    finally (return (length signature)))))
+    (subseq signature start end)))
+
+(defun shown-definition (name form)
+  "What the definition FORM, of the Lisp name NAME, is called for a person."
+  (if (stringp (fourth form)) (fourth form) (format nil "~(~A~)" name)))
+
+(defun stale-entry (name form)
+  (assoc form (get name 'stale) :test #'eq))
+
+(defun stale-words (entry)
+  "Why the definition that ENTRY is of is not run, in plain words."
+  (destructuring-bind (form . reasons) entry
+    (format nil "`~A` was compiled to call ~{~A~^, and ~}: it has to be compiled again"
+            (shown-definition (second form) form)
+            (loop for (called . then) in (reverse reasons)
+                  for now = (signature-of called (get called 'lisp-code))
+                  collect (format nil "`~A`, which is `~A` now"
+                                  (or (first then) (format nil "~(~A~)" called))
+                                  (or (first now) (format nil "~(~A~)" called)))))))
+
+(defun stale-call (entry)
+  "What a function does whose definition has to be compiled again: it panics,
+and does not come back, whatever a handler would have it do."
+  (error 'rust-panic :message (stale-words entry)))
+
+(defun stale-stub (entry)
+  "The definition that stands in for the one ENTRY is of, until that is
+compiled again."
+  (destructuring-bind (definer name lambda-list &rest more) (car entry)
+    `(,definer ,name ,lambda-list
+       ,@(when (stringp (first more)) (list (first more)))
+       (declare (ignorable ,@(loop for item in lambda-list
+                                   unless (member item lambda-list-keywords)
+                                     collect (if (consp item) (car item) item))))
+       (stale-call ',entry))))
+
+(defun function-calls (form names)
+  "Those of NAMES, which are symbols, that the Lisp FORM calls or takes the
+function of. FORM is read as Lisp's compiler reads it, so that a variable of
+the same name is not taken for the function."
+  (let ((found '()))
+    (handler-case
+        (sb-walker:walk-form
+         form nil
+         (lambda (subform context env)
+           (declare (ignore env))
+           (when (and (eq context :eval) (consp subform) (symbolp (car subform)))
+             (let ((called (if (and (eq (car subform) 'function) (consp (cdr subform)))
+                               (second subform)
+                               (car subform))))
+               (when (and called (symbolp called) (member called names))
+                 (pushnew called found))))
+           subform))
+      ;; (what cannot be read that way is read as a list of names)
+      (error ()
+        (dolist (name names)
+          (when (mentions-symbol-p name form) (pushnew name found)))))
+    found))
+
+(defun changed-signatures (compilation)
+  "The functions that COMPILATION defines again and that tell their callers
+something else than they did: an entry (name . signature-so-far) for each.
+To be asked before its definitions are recorded."
+  (loop for (name . forms) in (c-groups compilation)
+        for was = (signature-of name (get name 'lisp-code))
+        for now = (and was (signature-of name forms))
+        when (and was now (not (equal was now)))
+          collect (cons name was)))
+
+(defun install-kept (name form)
+  "Evaluate FORM, which is kept as part of the definition of NAME: or what
+stands in for it while it has to be compiled again."
+  (let ((entry (stale-entry name form)))
+    (install-form (if entry (stale-stub entry) form) nil)))
+
+(defun settle-callers (compilation changed)
+  "The definitions of COMPILATION are made, and the functions of CHANGED,
+entries as CHANGED-SIGNATURES gives them, tell their callers something else
+from now on. What was compiled to call one of them as it was is given a
+definition that says so; what was waiting for one of them to tell what it
+told before has its own again. Returns the warnings there are to give."
+  (let ((names (mapcar #'car changed))
+        (fresh (c-definitions compilation))
+        (warnings '()))
+    (dolist (name (recorded-definitions (crate-for *crate-package*)))
+      (dolist (form (get name 'lisp-code))
+        (when (and (defines-function-p form) (not (member form fresh :test #'eq)))
+          (let* ((entry (stale-entry name form))
+                 (reasons (cdr entry))
+                 (known (mapcar #'car reasons)))
+            ;; a reason that there is no more
+            (setf reasons
+                  (remove-if (lambda (reason)
+                               (and (member (car reason) names)
+                                    (equal (cdr reason)
+                                           (signature-of (car reason) (get (car reason) 'lisp-code)))))
+                             reasons))
+            ;; a reason that there was not
+            (dolist (called (function-calls form (set-difference names known)))
+              (let ((then (cdr (assoc called changed))))
+                (push (cons called then) reasons)
+                (push (format nil "warning: `~A` calls `~A` as it was: it has to be compiled again, ~
+                                   and panics until it is"
+                              (rust-name-in (shown-definition name form))
+                              (rust-name-in (or (first then) (format nil "~(~A~)" called))))
+                      warnings)))
+            (cond ((and entry (null reasons))
+                   (setf (get name 'stale) (remove entry (get name 'stale)))
+                   (install-form form nil))
+                  (entry
+                   (setf (cdr entry) reasons))
+                  (reasons
+                   (let ((entry (cons form reasons)))
+                     (push entry (get name 'stale))
+                     (install-form (stale-stub entry) nil))))))))
+    (sort warnings #'string<)))
+
+(defun unmaker (form)
+  "A function that undoes what FORM, which is about to be evaluated, defines:
+it gives the name what it has now, or nothing if it has nothing. NIL if FORM
+is not one that gives a name a function or a value."
+  (when (and (consp form) (consp (cdr form)) (second form) (symbolp (second form)))
+    (let ((name (second form)))
+      (case (car form)
+        ((defun defgeneric defmethod)
+         (if (fboundp name)
+             (let ((was (fdefinition name)))
+               (lambda () (setf (fdefinition name) was)))
+             (lambda () (when (fboundp name) (fmakunbound name)))))
+        ((defparameter defvar)
+         (if (boundp name)
+             (let ((was (symbol-value name)))
+               (lambda () (setf (symbol-value name) was)))
+             (lambda () (makunbound name))))))))
+
+(defun uninstall (compilation begun)
+  "The definitions of COMPILATION could not all be made. BEGUN has an entry
+for each of its forms that was evaluated, or was being, the last of them
+first: (form . unmaker). The crate is put back as it was: its tables, and
+the definitions that Lisp has."
+  (let ((crate (crate-for *crate-package*))
+        (undo (c-undo compilation))
+        (groups '())                    ; those that BEGUN has something of, the first first
+        (reshaped '()))                 ; the names that a struct's definition gave, which changed
+    (when undo
+      (setf (c-undo compilation) nil)
+      (funcall undo))
+    (loop for (form) in begun
+          do (let ((group (find-if (lambda (group) (member form (cdr group)))
+                                   (c-groups compilation))))
+               (when group (pushnew group groups))))
+    (dolist (group groups)
+      (destructuring-bind (name . forms) group
+        (let ((kept (get name 'lisp-code)))
+          (cond (kept
+                 ;; what it was before is defined again
+                 (unless (equal (struct-forms kept) (struct-forms forms))
+                   (setf reshaped (union reshaped
+                                         (names-of-its-own (append (struct-forms kept)
+                                                                   (struct-forms forms))))))
+                 (dolist (form kept)
+                   (ignore-errors (install-kept name form))))
+                (t
+                 ;; it was not there before, and is not now
+                 (loop for (form . unmake) in begun
+                       when (and unmake (member form forms))
+                         do (ignore-errors (funcall unmake))))))))
+    ;; A struct that was given another shape and has its own again is, to
+    ;; Lisp, a third thing: what was compiled with the first has to be
+    ;; compiled again, from the Lisp that it was written as.
+    (when reshaped
+      (dolist (name (recorded-definitions crate))
+        (unless (member name groups :key #'car)
+          (dolist (form (get name 'lisp-code))
+            (when (and (defines-function-p form)
+                       (cl:some (lambda (given) (mentions-symbol-p given form)) reshaped))
+              (ignore-errors (install-kept name form)))))))))
 
 (defun install-definitions (compilation)
-  (let ((*package* *crate-package*))
-    (dolist (form (c-definitions compilation))
-      (when *debug-codegen* (print-lisp form *trace-output*))
-      (call-with-lisp-compiler
-       (lambda ()
-         ;; a struct whose fields changed: take the new definition
-         (handler-bind ((error (lambda (e)
-                                 (when (struct-redefinition-p e)
-                                   (invoke-restart (find-restart 'continue e))))))
-           (cl:eval form))))))
-  (loop for (name . forms) in (c-groups compilation)
-        do (record-lisp-code name forms)))
+  "Make the definitions of COMPILATION: all of them, or none. If one cannot
+be made, those that were are unmade, and the crate is as it was before."
+  (with-crate-locked ((crate-for *crate-package*))
+    (let ((*package* *crate-package*)
+          (begun '())
+          (made nil))
+      (unwind-protect
+           (progn
+             (dolist (form (c-definitions compilation))
+               (when *debug-codegen* (print-lisp form *trace-output*))
+               (push (cons form (unmaker form)) begun)
+               (install-form form (lisp-written-for form compilation)))
+             (let ((changed (changed-signatures compilation)))
+               (loop for (name . forms) in (c-groups compilation)
+                     do (record-lisp-code name forms))
+               (setf (c-undo compilation) nil
+                     made t)
+               (when changed
+                 (format (or *warning-output* *error-output*) "~{~&~A~%~}"
+                         (settle-callers compilation changed)))))
+        (unless made
+          (uninstall compilation begun))))))
 
 (defun run-body (compilation &optional (runner #'funcall))
   "Run the loose statements of COMPILATION; returns their value."
@@ -777,7 +1289,9 @@ generic function arrive one impl at a time, and add up."
            (form `(lambda () ,@(c-body compilation)))
            (function (progn
                        (when *debug-codegen* (print-lisp form *trace-output*))
-                       (call-with-lisp-compiler (lambda () (compile nil form))))))
+                       (let ((*item-in-hand* "Lisp compiled what was written for the statements"))
+                         (as-the-compiler
+                           (call-with-lisp-compiler (lambda () (compile nil form))))))))
       (multiple-value-prog1 (funcall runner function)
         (keep-prompt-vars compilation)))))
 
@@ -785,11 +1299,12 @@ generic function arrive one impl at a time, and add up."
   "The loose statements of COMPILATION have run, or will have: the variables
 they made are the prompt's from here on, and what they moved is gone."
   (let ((crate (crate-for *crate-package*)))
-    ;; oldest first, so a variable bound twice ends up with its last binding
-    (dolist (var (reverse (c-new-vars compilation)))
-      (setf (var-type var) (resolve (var-type var)))
-      (setf (gethash (var-name var) (crate-repl-vars crate)) var))
-    (keep-prompt-moves crate (c-moves compilation))))
+    (with-crate-locked (crate)
+      ;; oldest first, so a variable bound twice ends up with its last binding
+      (dolist (var (reverse (c-new-vars compilation)))
+        (setf (var-type var) (resolve (var-type var)))
+        (setf (gethash (var-name var) (crate-repl-vars crate)) var))
+      (keep-prompt-moves crate (c-moves compilation)))))
 
 (defmacro showing ((value compilation) &body body)
   "Run BODY, which shows VALUE: what the line of COMPILATION ended with. If
@@ -797,9 +1312,6 @@ that was made for the line, and no variable has it, being shown was all it
 was for, and it is dropped."
   `(unwind-protect (progn ,@body)
      (drop-as ,value (c-drop ,compilation))))
-
-(defvar *warning-output* nil
-  "Where compiler warnings go; *ERROR-OUTPUT* when NIL.")
 
 (defun report-warnings (compilation &optional (stream (or *warning-output* *error-output*)))
   (dolist (warning (c-warnings compilation))
@@ -810,20 +1322,37 @@ was for, and it is dropped."
 that it was read from, if it was read from one: the modules that it says are
 in files of their own are looked for beside that. Returns (values value
 compilation)."
-  (let* ((*crate-package* (crate-package (crate-for package)))
+  (let* ((crate (crate-for package))
+         (*crate-package* (crate-package crate))
          (*source-name* name)
          (*source-file* file)
          (*line-offset* (1- line))
-         (compilation (compile-source source :repl repl)))
-    (report-warnings compilation)
-    (install-definitions compilation)
+         ;; (compiled and defined with the crate in hand; run without it)
+         (compilation (with-crate-locked (crate)
+                        (let ((compilation (compile-source source :repl repl)))
+                          (report-warnings compilation)
+                          (install-definitions compilation)
+                          compilation))))
     (values (run-body compilation runner) compilation)))
 
+(defun shown-file-name (file)
+  "What FILE, a file of Rust or one to write, is called where it is shown. Of
+a pathname that is the system's name for it, in which a bracket is a bracket:
+the command line makes pathnames of the names that it is given. A string is
+a name of Lisp's, as it is to every function that is given one."
+  (if (pathnamep file) (sb-ext:native-namestring file) (namestring file)))
+
 (defun read-file (path)
-  (with-open-file (in path :external-format :utf-8)
-    (let* ((text (make-string (file-length in)))
-           (n (read-sequence text in)))
-      (subseq text 0 n))))
+  "What the file at PATH holds, as Rust to read: see SOURCE-TEXT. One that
+is not UTF-8 is not read, by rustc or here: a NOT-UTF-8 is signalled, which
+says so as rustc does."
+  (handler-case
+      (with-open-file (in path :external-format :utf-8)
+        (let* ((text (make-string (file-length in)))
+               (n (read-sequence text in)))
+          (source-text (subseq text 0 n))))
+    (sb-int:stream-decoding-error ()
+      (error 'not-utf-8 :path (if (pathnamep path) (shown-file-name path) path)))))
 
 ;;; ------------------------------------------------------------------
 ;;; The API
@@ -840,13 +1369,14 @@ expression and, as a second value, its Rust type as a string."
   "Compile and load the Rust source file FILE into PACKAGE. Returns the Lisp
 names it defined."
   (multiple-value-bind (value compilation)
-      (process (read-file file) :package package :name (namestring file) :file file)
+      (process (read-file file) :package package :name (shown-file-name file) :file file)
     (declare (ignore value))
     (remove-duplicates (mapcar #'car (c-groups compilation)) :from-end t)))
 
 (defun call-main (&optional (package *crate-package*))
   "Call the Rust `main` of PACKAGE. Returns a process exit code."
-  (let ((sig (gethash "main" (crate-fns (crate-for package)))))
+  (let ((sig (let ((crate (crate-for package)))
+               (with-crate-locked (crate) (gethash "main" (crate-fns crate))))))
     (unless (fsig-p sig)
       (error "there is no `main` function in ~A" (package-name (find-package package))))
     ;; (whichever Lisp thread this is, it is the program's main thread)
@@ -875,7 +1405,7 @@ tests: see RUN-TESTS, which the other arguments are for, and whose values
 these are. The program's `main` is not called."
   (let ((compilation (let ((*cfg* (adjoin "test" *cfg* :test #'equal)))
                        (nth-value 1 (process (read-file file) :package package
-                                                               :name (namestring file) :file file)))))
+                                                               :name (shown-file-name file) :file file)))))
     (run-tests :package package :names (c-tests compilation)
                :filters filters :exact exact :ignored ignored :include-ignored include-ignored
                :stream stream)))
@@ -988,11 +1518,13 @@ final expression is returned."
          (*source-name* nil)
          (*line-offset* 0)
          (source (format nil "~{~A~^~%~}" sources))
-         (compilation (compile-source source :repl t)))
-    (report-warnings compilation)
-    (loop for (name . forms) in (c-groups compilation)
-          do (record-lisp-code name forms))
-    (keep-prompt-vars compilation)
+         (compilation (with-crate-locked ((crate-for *crate-package*))
+                        (let ((compilation (compile-source source :repl t)))
+                          (report-warnings compilation)
+                          (loop for (name . forms) in (c-groups compilation)
+                                do (record-lisp-code name forms))
+                          (keep-prompt-vars compilation)
+                          compilation))))
     `(progn
        ;; a fasl may be loaded where this macro never ran
        (eval-when (:load-toplevel)
@@ -1034,29 +1566,93 @@ listening (as in `| head`) is no cause for comment."
   (flet ((report (fmt &rest args)
            (ignore-errors (finish-output *standard-output*))
            (ignore-errors (format *error-output* "~&~?~%" fmt args))))
-    (handler-case (let ((*panicking* nil))
-                    (handler-bind ((rust-panic
-                                     (lambda (p)
-                                       ;; It is said first, as rustc's program says it.
-                                       ;; Then what the thread held is dropped, by a
-                                       ;; thread that is on its way out with a panic.
-                                       (report "~A" p)
-                                       (setf *panicking* t)
-                                       (return-from call-with-exit-code 101))))
-                      (let ((code (funcall thunk)))
-                        ;; output still buffered may have nowhere to go
-                        (finish-output *standard-output*)
-                        code)))
-      (rust-compile-error (e) (report "~A" e) 1)
-      (sb-sys:interactive-interrupt () 130)
-      (sb-int:broken-pipe ()
-        (cond (quiet-pipe 0)
-              (t ;; println! to a closed pipe is a panic in Rust, too
-               (ignore-errors
-                (format *error-output* "~&thread 'main' panicked:~%failed printing to stdout: ~
-                                        Broken pipe (os error 32)~%"))
-               101)))
-      (error (e) (report "error: ~A" e) 1))))
+    (let ((owned **program-owns-process**)
+          (on-the-way-out nil))
+      (unwind-protect
+           (handler-case (let ((*panicking* nil))
+                           ;; (the process is this program's, in every thread of it)
+                           (setf **program-owns-process** t)
+                           (handler-bind ((rust-panic
+                                            (lambda (p)
+                                              ;; It is said first, as rustc's program says it.
+                                              ;; Then what the thread held is dropped, by a
+                                              ;; thread that is on its way out with a panic:
+                                              ;; and if what is dropped panics in its turn,
+                                              ;; rustc's program gives up, and so does this.
+                                              (report "~A" p)
+                                              (when on-the-way-out (panic-in-cleanup))
+                                              (setf on-the-way-out t
+                                                    *panicking* t)
+                                              (return-from call-with-exit-code 101)))
+                                          ;; out of stack, or of memory: rustc's program
+                                          ;; ends there and then, and so does this one
+                                          (storage-condition #'end-on-exhaustion))
+                             (let ((code (funcall thunk)))
+                               ;; output still buffered may have nowhere to go
+                               (finish-output *standard-output*)
+                               code)))
+             ;; (rustc leaves with 101 when the mistake is its own)
+             (internal-compiler-error (e) (report "~A" e) 101)
+             (rust-compile-error (e) (report "~A" e) 1)
+             (sb-sys:interactive-interrupt () 130)
+             (sb-int:broken-pipe ()
+               (cond (quiet-pipe 0)
+                     (t ;; println! to a closed pipe is a panic in Rust, too
+                      (ignore-errors
+                       (format *error-output* "~&thread 'main' panicked:~%failed printing to stdout: ~
+                                               Broken pipe (os error 32)~%"))
+                      101)))
+             (error (e) (report "error: ~A" e) 1))
+        (setf **program-owns-process** owned)))))
+
+;;; How much stack a thread has. The main thread of rustc's program has 8 MB,
+;;; and each thread that the program starts has 2 MB. A Lisp that was saved
+;;; -- the compiler behind bin/clrust, and a program that was built -- has
+;;; the same. SBCL has the size of the next thread's stack in a variable of
+;;; its runtime, which is saved with the image and is what the main thread is
+;;; given when the image starts: so it is set before the image is saved, and
+;;; again as soon as the image has started, for every thread but the main one.
+;;;
+;;; A stack is not free. Where SBCL's collector knows a pointer from a number
+;;; (ARM64), it clears what is not in use of every thread's stack at every
+;;; collection, so that the cost of one grows with what the stacks are
+;;; allowed, used or not: which is why a thread is not given the main
+;;; thread's 8 MB, let alone more.
+
+(defparameter *main-stack-bytes* (* 8 1024 1024)
+  "How much stack the main thread of a saved Lisp has.")
+
+(defparameter *thread-stack-bytes* (* 2 1024 1024)
+  "How much stack a thread has that is started in a saved Lisp.")
+
+(defun new-thread-stack-bytes ()
+  "How much stack SBCL gives the next thread that it starts."
+  (sb-alien:extern-alien "thread_control_stack_size" sb-alien:unsigned-int))
+
+(defun (setf new-thread-stack-bytes) (bytes)
+  (setf (sb-alien:extern-alien "thread_control_stack_size" sb-alien:unsigned-int) bytes))
+
+(defun stacks-for-running ()
+  "A saved Lisp has started, and its main thread has its stack: the threads
+that are started from here on have *THREAD-STACK-BYTES* each."
+  (setf (new-thread-stack-bytes) *thread-stack-bytes*)
+  nil)
+
+(defun stacks-for-saving ()
+  "This Lisp is about to be saved as an executable: the main thread of that
+is to have *MAIN-STACK-BYTES* of stack, and every other thread of it
+*THREAD-STACK-BYTES*."
+  ;; (On an Intel Mac, SBCL runs the main thread on the stack that the system
+  ;; gave the process, which is 8 MB unless somebody has said otherwise, and
+  ;; will not start at all if it is asked for as much as there is. There the
+  ;; sizes are left as they were.)
+  #-(and darwin x86-64)
+  (progn
+    (setf (new-thread-stack-bytes) *main-stack-bytes*)
+    ;; (what SBCL calls when the image starts, before it starts a thread of
+    ;; its own: the one that runs finalizers)
+    (pushnew 'stacks-for-running sb-ext:*init-hooks*))
+  nil)
 
 (defun main-toplevel ()
   "What a built executable runs."
@@ -1071,12 +1667,16 @@ OUTPUT. Does not return: the image is gone afterwards."
   (let ((*overflow-checks* (not release)))
     (load file))
   (unless (gethash "main" (crate-fns (crate-for *crate-package*)))
-    (error "~A has no `main` function" file))
-  (format *error-output* "clrust: writing ~A~%" output)
-  (finish-output *error-output*)
-  (apply #'sb-ext:save-lisp-and-die output
-         :executable t :toplevel #'main-toplevel :save-runtime-options t
-         (when compress '(:compression t))))
+    (error "~A has no `main` function" (shown-file-name file)))
+  ;; (SBCL takes a string for the system's name of the file to write, and a
+  ;; string is a name of Lisp's here: so it is given a pathname)
+  (let ((output (pathname output)))
+    (format *error-output* "clrust: writing ~A~%" (shown-file-name output))
+    (finish-output *error-output*)
+    (stacks-for-saving)
+    (apply #'sb-ext:save-lisp-and-die output
+           :executable t :toplevel #'main-toplevel :save-runtime-options t
+           (when compress '(:compression t)))))
 
 (defun build (file output &key release compress)
   "Compile the Rust program FILE into the standalone executable OUTPUT. The

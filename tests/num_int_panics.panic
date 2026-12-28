@@ -1,0 +1,39 @@
+attempt to divide by zero
+attempt to calculate the remainder with a divisor of zero
+attempt to divide with overflow
+attempt to calculate the remainder with overflow
+attempt to divide by zero
+attempt to calculate the remainder with a divisor of zero
+attempt to divide by zero
+attempt to calculate the remainder with a divisor of zero
+attempt to divide with overflow
+attempt to calculate the remainder with overflow
+attempt to divide with overflow
+attempt to calculate the remainder with overflow
+attempt to divide by zero
+attempt to calculate the remainder with a divisor of zero
+attempt to exponentiate with overflow
+attempt to exponentiate with overflow
+attempt to exponentiate with overflow
+attempt to exponentiate with overflow
+attempt to exponentiate with overflow
+attempt to negate with overflow
+attempt to negate with overflow
+attempt to negate with overflow
+argument of integer logarithm must be positive
+argument of integer logarithm must be positive
+argument of integer logarithm must be positive
+argument of integer logarithm must be positive
+argument of integer logarithm must be positive
+argument of integer logarithm must be positive
+argument of integer square root cannot be negative
+argument of integer square root cannot be negative
+min > max. min = 5, max = 1
+min > max. min = 200, max = 100
+min > max. min = 170141183460469231731687303715884105727, max = -170141183460469231731687303715884105728
+to_digit: invalid radix -- radix must be in the range 2 to 36 inclusive
+to_digit: invalid radix -- radix must be in the range 2 to 36 inclusive
+to_digit: invalid radix -- radix must be in the range 2 to 36 inclusive
+from_digit: radix is too high (maximum 36)
+from_ascii_bytes_radix: radix must lie in the range `[2, 36]` - found 37
+from_ascii_bytes_radix: radix must lie in the range `[2, 36]` - found 1

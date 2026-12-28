@@ -1,0 +1,18 @@
+E0072 11:1 recursive type `Spring` has infinite size
+E0072 18:1 recursive type `Train` has infinite size
+E0072 24:1 recursive type `Jewel` has infinite size
+E0072 25:1 recursive type `Pallet` has infinite size
+E0072 26:1 recursive type `Barrel` has infinite size
+E0072 27:1 recursive type `Fusee` has infinite size
+E0072 28:1 recursive type `Detent` has infinite size
+E0072 29:1 recursive type `Lever` has infinite size
+E0072 33:1 recursive type `Bezel` has infinite size
+E0072 40:1 recursive type `Fob` has infinite size
+E0072 43:1 recursive types `Hand` and `Arbor` have infinite size
+E0072 46:1 recursive types `Pinion`, `Crown` and `Stem` have infinite size
+E0072 51:1 recursive types `Mon`, `Tue`, `Wed`, `Thu`, `Fri` and 1 more have infinite size
+E0072 60:1 recursive type `Coil` has infinite size
+E0072 66:1 recursive type `Bridge` has infinite size
+E0072 67:1 recursive types `Plate` and `Screw` have infinite size
+E0072 73:5 recursive type `bench::Vice` has infinite size
+E0072 76:5 recursive type `lathe::Vice` has infinite size

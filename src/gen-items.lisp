@@ -10,9 +10,11 @@
   (loop for (key value) on spec by #'cddr
         when (and value (member key keys)) append (list key value)))
 
-(defun format-directive (form ty spec)
+(defun format-directive (form ty spec &optional shown)
   "How FORMAT should print FORM, a value of the (dereferenced) type TY, under
-the format spec SPEC. Returns (values directive argument-form)."
+the format spec SPEC. Returns (values directive argument-form). SHOWN: FORM
+is the items of an iterator, and that is what `{:?}` writes around them: see
+SHOWN-ITERATOR."
   (let* ((ty (prune ty))
          (kind (getf spec :kind :display))
          (debug (member kind '(:debug :pretty-debug)))
@@ -45,16 +47,21 @@ the format spec SPEC. Returns (values directive argument-form)."
          ;; deep inside it: the runtime sees to each (see *DEBUG-SPEC*)
          (let ((asked (spec-options spec :fill :align :width :precision :plus :zero))
                (pretty (eq kind :pretty-debug)))
-           (values "~A" `(debug-string ,form ',(resolve ty)
+           (values "~A" `(debug-string ,form ',(if shown
+                                                   (list :shown (rest shown)
+                                                         (resolve (list :vec (second ty))))
+                                                   (resolve ty))
                                        ,@(cond ((null asked) (and pretty '(t)))
                                                ((every #'constantp asked) `(,pretty ',asked))
                                                ;; (a width that an argument gives)
                                                (t `(,pretty (list ,@asked))))))))
+        ;; (a precision cuts `true` and a char short, as it does a string)
         ((eq ty :bool)
-         (if layout
+         (if (or layout (getf spec :precision))
              (text `(if ,form "true" "false"))
              (values "~:[false~;true~]" form)))
-        ((eq ty :char) (if layout (text `(string ,form)) (values "~A" form)))
+        ((eq ty :char)
+         (if (or layout (getf spec :precision)) (text `(string ,form)) (values "~A" form)))
         ((member ty '(:str :string)) (text form))
         ((char-iter-type-p ty) (text `(iter-collect-string ,form)))
         ((user-display-p ty)
@@ -73,14 +80,17 @@ the format spec SPEC. Returns (values directive argument-form)."
 for what is printed, and its type."
   ;; (a LazyLock is shown as one, whether or not it has made anything yet)
   (multiple-value-bind (form ty) (deref-all (gen expr) (ty-of expr) nil nil nil t)
-    (list expr form ty)))
+    ;; (an iterator that `{:?}` prints is printed by its items, which are taken
+    ;; from it here, once: see SHOWN-ITERATOR)
+    (list expr (if (info expr :shown-iterator) `(iter-collect ,form) form) ty)))
 
 (defun gen-format (node)
   "For a formatting macro. Returns (values control-string argument-forms
 bindings literal-text), where LITERAL-TEXT is non-NIL when nothing is
 interpolated. The arguments are evaluated in the order they are written,
-each of them once, whatever order the string uses them in and however often:
-where the argument forms alone would not do that, BINDINGS does."
+each of them once, whatever order the string uses them in and however often,
+and all of them before any is made into text, which shows what a later one
+did to it: where the argument forms alone would not do that, BINDINGS does."
   (let* ((pieces (info node :format))
          (control (make-string-output-stream))
          (args '()) (temps '())
@@ -107,8 +117,30 @@ where the argument forms alone would not do that, BINDINGS does."
                     (loop for piece in pieces
                           never (and (consp piece)
                                      (loop for expr in (counts piece)
-                                             thereis (assoc expr effects)))))))
-      (let ((bind-all (and (rest effects) (not (in-turn-p)))))
+                                             thereis (assoc expr effects))))))
+             (settled-p (ty)
+               ;; is the text of a value of the type TY settled once the value is
+               ;; worked out? That of a number or of a string is. Anything else
+               ;; may hold a Cell, or have an `impl Display` that looks at one.
+               (let ((ty (prune ty)))
+                 (or (integral-type-p ty) (float-type-p ty)
+                     (member ty '(:bool :char :str :string)))))
+             (overtaken-p ()
+               ;; would an argument be made into text, and one after it then be
+               ;; evaluated, which might change what the text should have been?
+               (loop with unsettled = nil
+                     for piece in pieces
+                     when (consp piece)
+                       do (when (and unsettled
+                                     (loop for expr in (cons (second piece) (counts piece))
+                                             thereis (assoc expr effects)))
+                            (return t))
+                          (unless (settled-p (third (or (assoc (second piece) written)
+                                                        (format-argument (second piece)))))
+                            (setf unsettled t)))))
+      (let ((bind-all (and effects
+                           (or (overtaken-p)
+                               (and (rest effects) (not (in-turn-p)))))))
         (labels ((value (expr)
                    (destructuring-bind (form ty)
                        (rest (or (assoc expr written)
@@ -133,7 +165,8 @@ where the argument forms alone would not do that, BINDINGS does."
                          (write-char c control))
                 (destructuring-bind (expr spec) (cdr piece)
                   (multiple-value-bind (form ty) (value expr)
-                    (multiple-value-bind (directive argument) (format-directive form ty (counted spec))
+                    (multiple-value-bind (directive argument)
+                        (format-directive form ty (counted spec) (info expr :shown-iterator))
                       (write-string directive control)
                       (push argument args))))))
           (values (get-output-stream-string control)
@@ -204,9 +237,12 @@ where the argument forms alone would not do that, BINDINGS does."
        (if (null (rest args))
            `(,write ,target ,(if newline "~%" ""))
            (multiple-value-bind (control arg-forms bindings) (gen-format node)
-             (with-bindings bindings
-               `(,write ,target ,(if newline (concatenate 'string control "~%") control)
-                        ,@arg-forms))))))
+             ;; (what is written to is worked out before the arguments are)
+             (let ((first (and bindings (not (simple-form-p target)) (gensym "TO"))))
+               (with-bindings (if first (cons (list first target) bindings) bindings)
+                 `(,write ,(or first target)
+                          ,(if newline (concatenate 'string control "~%") control)
+                          ,@arg-forms)))))))
     ("panic" `(panic ,(if args (gen-message node) "explicit panic")))
     ("unreachable"
      `(panic ,(gen-message node "internal error: entered unreachable code")))
@@ -230,7 +266,9 @@ where the argument forms alone would not do that, BINDINGS does."
                                    (debug-string ,right ',(resolve right-type))
                                    ,@(when (info node :message)
                                        (list (gen (info node :message))))))))))))
-    ("vec" (if args `(vec ,@(mapcar #'gen-value args)) '(make-vec)))
+    ("vec" (if args
+               (operands-form (mapcar #'value-operand args) (lambda (forms) `(vec ,@forms)))
+               '(make-vec)))
     ("dbg"
      (cond ((null args)                 ; where it is, and no more
             `(progn (format *error-output* "[~A]~%" ,(location-string node)) nil))

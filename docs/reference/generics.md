@@ -69,6 +69,14 @@ What follows from this:
   makes it, and returns it. `:env` at the prompt lists what has been made.
 - **Each is a type of its own.** A `Ring<u8>` is not a `Ring<f64>` to Lisp
   either: `(ring<f64>.push (ring<u8>.new 2) 1d0)` is a type error.
+- **Two types of one name do not share a name here.** What is made for a
+  type is named by the type's short name, whatever module it is in:
+  `TAG<BATCH>`. Where a second type of that name comes along, `loom::Batch`,
+  the first keeps the short name and the second is written with its module,
+  `TAG<LOOM.BATCH>`. A type of the library's that comes second to its name
+  is written with `STD.`, and one of the crate's own root with `CRATE.`.
+  Where there is nothing else to tell two apart by, the second has a number:
+  `TAG<&I32~2>`.
 - **Redefining remakes.** Compile `tally` again and every function made from
   it is compiled again, so its callers get the new definition, as they do
   with any other function.

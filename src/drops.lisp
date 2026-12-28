@@ -39,6 +39,11 @@ for the temporaries that last as long as the block the `let` is in.")
 (defvar *kept-nodes* '()
   "And the expressions whose values those are: see KEPT-TEMPORARIES.")
 
+(defvar *taken-checked* nil
+  "NIL, or a function that is told how the code generator wrote out each
+place that the checker of moves took for moved out of: see TAKEN-CHECK. It is
+for testing the compiler, and tests/interop.lisp uses it.")
+
 (defun drop-impl-p (ty)
   "Has the struct or enum type TY an `impl Drop` of its own?"
   (let ((adt (adt-of ty)) (drop (std-trait "Drop")))
@@ -51,7 +56,8 @@ for the temporaries that last as long as the block the `let` is in.")
                 append (mapcar #'field-type (variant-fields variant)))))
 
 (defun adt-needs-drop-p (ty seen)
-  "SEEN: the struct and enum types being looked into, of which TY may be a part."
+  "SEEN: the types being looked into, of which TY may be a part: structs and
+enums, and trait objects (see DYN-NEEDS-DROP-P)."
   (let ((ty (resolve ty)) (adt (adt-of ty)))
     (cond ((or (null adt) (member ty seen :test #'equal)) nil)
           ((and *drop-memo* (nth-value 1 (gethash ty *drop-memo*)))
@@ -69,15 +75,20 @@ for the temporaries that last as long as the block the `let` is in.")
                  (setf (gethash ty *drop-memo*) result))
                result)))))
 
-(defun dyn-needs-drop-p (ty)
+(defun dyn-needs-drop-p (ty seen)
   "A trait object: does anything that could be behind it need dropping? Behind
 one of a trait of the standard library there could be anything, the library
-having implemented it for types of its own: a `dyn Display` may be an Rc."
-  (cl:some (lambda (trait)
-             (or (and (trait-std trait) (drops-in-use-p))
-                 (cl:some (lambda (impl) (needs-drop-p (timpl-self-type impl)))
-                          (trait-impls trait))))
-           (trait-closure (second ty))))
+having implemented it for types of its own: a `dyn Display` may be an Rc.
+SEEN: the types being looked into, of which TY may be a part. What is behind
+a trait object may own one of the same trait, as a convoy of vessels is a
+vessel: the trait object is then among them, and is not looked into again."
+  (and (not (member ty seen :test #'equal))
+       (let ((inside (cons ty seen)))
+         (cl:some (lambda (trait)
+                    (or (and (trait-std trait) (drops-in-use-p))
+                        (cl:some (lambda (impl) (needs-drop-p (timpl-self-type impl) inside))
+                                 (trait-impls trait))))
+                  (trait-closure (second ty))))))
 
 (defun drops-in-use-p ()
   "Has the crate an Rc, a RefCell that is borrowed, or an `impl Drop`? Until
@@ -111,7 +122,7 @@ declares is never dropped itself: each thread drops its own, as it ends."
           (:tuple (cl:some (lambda (part) (needs-drop-p part seen)) (cdr ty)))
           (:adt (adt-needs-drop-p ty seen))
           ;; (nothing that is Copy has a `drop`)
-          (:dyn (and (not (copy-type-p ty)) (dyn-needs-drop-p ty)))
+          (:dyn (and (not (copy-type-p ty)) (dyn-needs-drop-p ty seen)))
           ((:fn :param) (drops-in-use-p))
           (t nil)))))
 
@@ -146,12 +157,16 @@ closure; otherwise the parts of it that are owned, by their own types."
            (:tuple (cons :tuple (mapcar #'drop-descriptor (cdr ty))))
            (t t)))))
 
+(defun drop-how-form (form how)
+  "A form that drops the value of FORM as HOW says: what DROP-DESCRIPTOR made
+of its type."
+  (if (eq how t)
+      `(drop-value ,form)
+      `(drop-as ,form ',how)))
+
 (defun drop-form (form type)
   "A form that drops the value of FORM, which is of the type TYPE."
-  (let ((how (drop-descriptor type)))
-    (if (eq how t)
-        `(drop-value ,form)
-        `(drop-as ,form ',how))))
+  (drop-how-form form (drop-descriptor type)))
 
 (defun drop-plan-form (type-sym fields)
   "A form that says, for the struct or enum variant TYPE-SYM, which of its
@@ -239,10 +254,37 @@ of a temporary? (Nothing is moved out of a static.)"
       (:unary (setf expr (third expr)))
       (t (return t)))))
 
+(defun made-box-root (node)
+  "If NODE is `*made`, or `**made`, where MADE is a Box that is in no place,
+having just been made or been handed back by a call: MADE. What such a Box
+holds is nowhere but in the Box, and a Box here is what it holds: so there is
+no place that NODE is taken out of, and its value is the value of MADE."
+  (let ((root node))
+    (loop while (and (eq (car root) :unary) (eq (second root) :deref)
+                     (eq (type-head (prune (ty-of (third root)))) :box)
+                     (or (eq root node) (atom (info root :coerce))))
+          do (setf root (third root)))
+    (and (not (eq root node)) (not (place-expr-p root)) root)))
+
 (defun moved-p (node)
   "Is the expression NODE, where its value is taken, a move out of a place
 that then has nothing left to drop?"
-  (and (place-expr-p node) (place-root-own-p node) (needs-drop-p (ty-of node))))
+  (and (place-expr-p node) (place-root-own-p node) (needs-drop-p (ty-of node))
+       (not (made-box-root node))))
+
+(defun taken-check (node taken)
+  "NODE is being written out: with TAKEN, as a value that is taken out of
+where it is, and otherwise as one that stays there. The checker of moves went
+over the same expression first (moves.lisp), and where it took NODE for a
+place that is moved out of by being named, it said so. If it did, and the
+value is one that has to be dropped, the two had better agree: a place that
+the checker has as moved and that is written out as one that stays is dropped
+by its owner as well as by whoever was given the value, as what `for` went
+through by value once was. That would be a fault in the compiler, and not in
+the program: so nothing is refused for it. Whoever tests the compiler is told,
+through *TAKEN-CHECKED*."
+  (when (and *taken-checked* (info node :moved-out) (moved-p node))
+    (funcall *taken-checked* node taken)))
 
 (defun temporary-p (node)
   "Does the expression NODE make a value that somebody has to drop?"
@@ -530,6 +572,127 @@ made in them are dropped after them."
   "The forms of BLOCK, the body of an `if`, of a loop or of a match arm:
 temporaries made in its last line are dropped with it."
   (call-with-temps (lambda () (block-forms block))))
+
+;;; ------------------------------------------------------------------
+;;; Operands
+;;;
+;;; What a call is given, and what a tuple, an array or a struct is made of,
+;;; is worked out a part at a time. A part that was moved out of a variable,
+;;; or made for this, is nobody's until the whole takes it: and in Rust the
+;;; expression owns it meanwhile. When a later part leaves, by `?`, `return`,
+;;; `break`, `continue` or a panic, the parts that were ready are dropped, the
+;;; last of them first, and before anything else that the statement made. So
+;;; a part that will need dropping, and has a part after it that may leave, is
+;;; given a variable of its own, which drops it unless the whole took it:
+;;;
+;;;   (let ((cask (fill "the first")))
+;;;     (unwind-protect
+;;;          (let ((by (measure known)))           ; which may leave
+;;;            (rack (shiftf cask '%moved) by))
+;;;       (drop-value cask)))
+;;;
+;;; Where no later part can leave, the forms are what they always were.
+
+(defun cannot-leave-p (node)
+  "Is NODE an expression that only looks at what is there already: one that
+nothing can go wrong in, and that nothing leaves? No more is asked than is
+seen at a glance: of a call, of arithmetic and of an index the answer is no."
+  (and (atom (info node :coerce))       ; (a conversion may be the program's own code)
+       (not (info node :items-copied))
+       (case (car node)
+         ((:lit-int :lit-float :lit-bool :lit-char :lit-str :lit-bytes :closure) t)
+         (:path (or (info node :var)
+                    (not (eq (info node :kind) :global))
+                    ;; (a `const` that is not `Copy` is cloned where it is named)
+                    (let ((g (info node :gvar)))
+                      (not (and (eq (gvar-kind g) :const) (not (copy-type-p (gvar-type g))))))))
+         ;; (what a LazyLock holds is made when it is first looked at)
+         (:field (and (cannot-leave-p (second node))
+                      (notany #'lazy-inner (deref-chain (ty-of (second node))))))
+         (:unary (and (eq (second node) :deref)
+                      (not (info node :op-method))
+                      (cannot-leave-p (third node))
+                      (notany #'lazy-inner (deref-chain (ty-of (third node))))))
+         (:ref (cannot-leave-p (third node)))
+         (:cast (cannot-leave-p (second node)))
+         ((:tuple :array) (every #'cannot-leave-p (second node)))
+         (:call (and (member (info node :call) '(:some :ok :err :variant :struct))
+                     (every #'cannot-leave-p (third node))))
+         (:struct-lit (and (null (fourth node))
+                           (every (lambda (field) (cannot-leave-p (second field))) (third node))))
+         (t nil))))
+
+(defun const-rooted-p (expr)
+  "Is the place EXPR a `const`, or part of one? Each time that a `const` is
+named it is a value of its own."
+  (loop
+    (case (car expr)
+      (:path (return (let ((g (info expr :gvar)))
+                       (and g (eq (gvar-kind g) :const)))))
+      ((:field :index) (setf expr (second expr)))
+      (:unary (setf expr (third expr)))
+      (t (return nil)))))
+
+(defun operand-how (node)
+  "How the value that GEN-VALUE makes of NODE is dropped, if it is one that
+whoever is given it has to drop: what DROP-AS is told. NIL if there is nothing
+to drop, or if the value is not NODE's own any more: an iterator made of it,
+or what the program's `Into` made of it."
+  (let ((coerce (info node :coerce)) (ty (ty-of node)))
+    (and (needs-drop-p ty)
+         (not (info node :items-copied))
+         (if (place-expr-p node)
+             (or (place-root-own-p node) (const-rooted-p node))
+             (temporary-p node))
+         (cond ((atom coerce) (drop-descriptor ty))
+               ;; (a trait object knows how it is dropped)
+               ((member (first coerce) '(:dyn :upcast)) t)
+               (t nil)))))
+
+(defun value-operand (node)
+  "NODE as a part that is taken by value, for OPERANDS-FORM: (form node how)."
+  (list (gen-value node) node (operand-how node)))
+
+(defun operands-form (operands build)
+  "The form of a whole that is made of parts: a call, a tuple, an array, a
+struct. OPERANDS has (form node how) for each part, in the order that they
+are worked out: the form of its value, the expression, and how the value is
+dropped if it is nobody's until the whole takes it (NIL if it has an owner, or
+needs nothing). BUILD makes the form of the whole from a form for each part.
+
+Where a part that is nobody's has a part after it that may leave, it is kept
+in a variable until the whole takes it, and dropped if that never happens;
+and every part before the last that may leave is worked out in its turn."
+  (let* ((last (position-if-not #'cannot-leave-p operands :key #'second :from-end t))
+         (first (and last (position-if #'third operands :end last))))
+    (if (null first)
+        (funcall build (mapcar #'first operands))
+        (let* ((names (loop for (form nil how) in operands
+                            for i from 0
+                            collect (cond ((> i last) nil)
+                                          ((and how (< i last)) (gensym "OPERAND"))
+                                          ((constantp form) nil)
+                                          (t (gensym "PART")))))
+               (body (funcall build
+                              (loop for (form nil how) in operands
+                                    for name in names
+                                    for i from 0
+                                    collect (cond ((null name) form)
+                                                  ((and how (< i last)) `(shiftf ,name '%moved))
+                                                  (t name)))))
+               (bindings '()))
+          ;; from the last part that is kept back to the first: each that is
+          ;; nobody's guards all that comes after it
+          (loop for i from last downto 0
+                for (form nil how) = (nth i operands)
+                for name = (nth i names)
+                do (when name
+                     (when (and how (< i last))
+                       (setf body `(unwind-protect ,(if bindings `(let* ,bindings ,body) body)
+                                     ,(drop-how-form name how))
+                             bindings '()))
+                     (push (list name form) bindings)))
+          (if bindings `(let* ,bindings ,body) body)))))
 
 ;;; ------------------------------------------------------------------
 ;;; Owners

@@ -89,6 +89,12 @@ The standard library's traits that a program can implement are `Display`,
 With `Error` come `Box<dyn Error>`, `?` converting an error through `From`,
 and `source()`. Printed with `~A`, a boxed error is its message.
 
+A closure is made into a trait object wherever one is asked for: a
+`Box<dyn Fn(u8) -> u8>`, a `&dyn Fn(u8) -> u8`, a `&mut dyn FnMut()`, an
+`Rc<dyn Fn(u8) -> u8>` and a `Box<dyn FnOnce() -> String>` are each the Lisp
+function that the closure is. A `&mut Box<dyn Solid>` is a place that holds
+one, so that `*solid = Box::new(Cube { side: 2.0 });` puts another there.
+
 `IntoIterator` is what a `for` loop asks of a value. Implemented for a type
 of the program's, the loop takes the value; implemented for a reference to
 the type, the loop borrows it. What `into_iter` makes is one of the

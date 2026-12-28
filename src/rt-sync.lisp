@@ -209,6 +209,12 @@ for. => a BarrierWaitResult: true for the one of them that came last."
                            (:copier nil))
   (full nil :read-only t))
 
+;;; Why nothing was received: TryRecvError and RecvTimeoutError, which are
+;;; enums (types.lisp). A function that takes one declares its parameter to
+;;; be of these types.
+(deftype try-recv-error () '(member :empty :disconnected))
+(deftype recv-timeout-error () '(member :timeout :disconnected))
+
 (defun channel-pair (&optional bound)
   "mpsc::channel(), and sync_channel(BOUND) => (a Sender, the Receiver)"
   (let ((channel (make-channel bound)))
@@ -389,50 +395,153 @@ goes back to that Sender."
         "receiving on a closed channel"))
 
 ;;; ------------------------------------------------------------------
-;;; std::sync::atomic: a place that is changed by compare-and-swap, so that
-;;; no change is lost between two threads. (The orderings that a program asks
-;;; for say how little it needs. Here it always gets the most.)
+;;; std::sync::atomic: a place that is read and written whole, and changed by
+;;; compare-and-swap, so that no change is lost between two threads.
+;;;
+;;; The ordering that an operation is given says what the threads may count
+;;; on about the order in which they see things, and here each gets what it
+;;; asks for:
+;;;
+;;;   Relaxed   the value, whole, and nothing more
+;;;   Release   of a store: whoever reads it with Acquire sees everything
+;;;             that the thread did before it stored
+;;;   Acquire   of a load: the other half of that
+;;;   AcqRel    both, of what reads and writes at once
+;;;   SeqCst    both, and all such operations happened in one order, which
+;;;             every thread agrees on
+;;;
+;;; A processor runs what a thread reads and writes in an order of its own,
+;;; where the thread by itself could not tell. Another thread can tell: it is
+;;; kept from that by a barrier (SB-THREAD:BARRIER), which the earlier reads
+;;; or writes do not cross. An Acquire load is a read and then a barrier for
+;;; reads. A Release store is a barrier and then a write. A SeqCst store has a
+;;; barrier after it as well, since a write may otherwise still be on its way
+;;; when the thread reads something else: and then each of two threads can
+;;; write its own flag, look for the other's, and not find it.
+;;;
+;;; Lisp's compare-and-swap is AcqRel on the machines this runs on (an
+;;; instruction with a lock on x86-64, CASAL or a pair of exclusive ones on
+;;; ARM64), and on x86-64 it is SeqCst too.
+
+(deftype atomic-ordering () '(member :relaxed :release :acquire :acq-rel :seq-cst))
 
 (defstruct (atomic (:constructor make-atomic (value)) (:copier nil))
   (value nil))
 
-(defmacro atomic-change ((old atomic) new)
+(defmacro where-writes-overtake (&body body)
+  "BODY, on a machine where one thread's writes can reach another out of
+order, or after what the thread read before them: any but x86, which keeps
+the order of all that except a read that follows a write."
+  #+(or x86 x86-64) (declare (ignore body))
+  #-(or x86 x86-64) `(progn ,@body))
+
+(defmacro released (place value)
+  "Put VALUE in PLACE as a store with Release puts it: a thread that finds it
+there, with ACQUIRED, finds everything that this thread did before."
+  (let ((v (gensym "VALUE")))
+    `(let ((,v ,value))
+       (where-writes-overtake (sb-thread:barrier (:memory)))
+       (setf ,place ,v))))
+
+(defmacro acquired (place)
+  "What is in PLACE, as a load with Acquire reads it: whatever this thread
+reads from here on, it reads after that."
+  `(sb-thread:barrier (:read) ,place))
+
+(defun no-such-ordering (what)
+  "An operation was given an ordering that it cannot have. Rust finds that
+out when the program runs, too, where the ordering is not written at the call."
+  (error 'rust-panic :message (format nil "there is no such thing as ~A" what)))
+
+(declaim (inline atomic-load atomic-read atomic-written held-in-place-p))
+
+(defun atomic-read (order)
+  "ATOMIC-VALUE has just read what an atomic holds, for an operation whose
+ordering is ORDER: what this thread reads from here on, it reads after that."
+  (unless (eq order :relaxed)
+    (sb-thread:barrier (:read)))
+  nil)
+
+(defun atomic-written (order)
+  "A compare-and-swap has just put something into an atomic, for an operation
+whose ordering is ORDER. With SeqCst, what this thread reads from here on, it
+reads after every thread can see that."
+  (when (eq order :seq-cst)
+    (where-writes-overtake (sb-thread:barrier (:memory))))
+  nil)
+
+(defun atomic-load (atomic order)
+  "load(ORDER) => what ATOMIC holds."
+  (case order
+    (:relaxed (atomic-value atomic))
+    ((:acquire :seq-cst) (acquired (atomic-value atomic)))
+    (:release (no-such-ordering "a release load"))
+    (t (no-such-ordering "an acquire-release load"))))
+
+(defun held-in-place-p (value)
+  "Is VALUE all there in the word that holds it? A small integer is, and true
+and false are. A wider integer is an object of its own, which the word points to."
+  (typep value '(or fixnum boolean)))
+
+(defun atomic-store (atomic new order)
+  "store(NEW, ORDER)"
+  (yield-output)
+  (case order
+    (:relaxed
+     ;; (whoever finds a pointer there has to find what it points to)
+     (unless (held-in-place-p new)
+       (sb-thread:barrier (:write)))
+     (setf (atomic-value atomic) new))
+    (:release (released (atomic-value atomic) new))
+    (:seq-cst (sb-thread:barrier (:memory)
+                (released (atomic-value atomic) new)))
+    (:acquire (no-such-ordering "an acquire store"))
+    (t (no-such-ordering "an acquire-release store")))
+  nil)
+
+(defmacro atomic-change ((old atomic order) new)
   "Put NEW into ATOMIC, a form: NEW is computed from OLD, which is what
 ATOMIC holds, and again from what it holds then if another thread got in
-between. => what it held."
-  (let ((a (gensym "ATOMIC")))
-    `(let ((,a ,atomic))
+between. ORDER is a form for the ordering of that. => what it held."
+  (let ((a (gensym "ATOMIC")) (o (gensym "ORDER")))
+    `(let ((,a ,atomic) (,o ,order))
        (yield-output)
        (loop (let ((,old (atomic-value ,a)))
                (when (eq (sb-ext:cas (atomic-value ,a) ,old ,new) ,old)
+                 (atomic-written ,o)
                  (return ,old)))))))
 
-(defun atomic-store (atomic new)
-  (yield-output)
-  (setf (atomic-value atomic) new)
-  nil)
+(defun atomic-swap (atomic new order)
+  (atomic-change (old atomic order) new))
 
-(defun atomic-swap (atomic new)
-  (atomic-change (old atomic) new))
-
-(defun atomic-compare-exchange (atomic current new)
+(defun atomic-compare-exchange (atomic current new success failure)
   "compare_exchange => Ok(what ATOMIC held) if that was CURRENT, and now it
-holds NEW; otherwise Err(what it holds)."
+holds NEW; otherwise Err(what it holds). SUCCESS is the ordering of the one,
+and FAILURE of the other, which has only read."
+  (case failure
+    (:release (no-such-ordering "a release failure ordering"))
+    (:acq-rel (no-such-ordering "an acquire-release failure ordering")))
   (yield-output)
   (loop (let ((old (atomic-value atomic)))
-          (cond ((not (eql old current)) (return (err old)))
-                ((eq (sb-ext:cas (atomic-value atomic) old new) old) (return (ok old)))))))
+          (cond ((not (eql old current))
+                 (atomic-read failure)
+                 (return (err old)))
+                ((eq (sb-ext:cas (atomic-value atomic) old new) old)
+                 (atomic-written success)
+                 (return (ok old)))))))
 
-(defun atomic-fetch-update (atomic change)
+(defun atomic-fetch-update (atomic set-order fetch-order change)
   "fetch_update: CHANGE is given what ATOMIC holds, and gives an Option:
 what to put there, if anything. => Ok(what it held), or Err(what it holds)
-if CHANGE gave None."
+if CHANGE gave None. FETCH-ORDER is the ordering of reading it, and SET-ORDER
+of changing it."
   (declare (type function change))
   (yield-output)
-  (loop (let* ((old (atomic-value atomic))
+  (loop (let* ((old (atomic-load atomic fetch-order))
                (new (funcall change old)))
           (cond ((not (some-p new)) (return (err old)))
                 ((eq (sb-ext:cas (atomic-value atomic) old (some-value new)) old)
+                 (atomic-written set-order)
                  (return (ok old)))))))
 
 (setf (get 'poison-error 'debug-writer)

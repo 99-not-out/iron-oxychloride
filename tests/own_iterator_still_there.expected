@@ -1,0 +1,16 @@
+Some(3), and before it [4, 9, 2, 7, 6]
+Some(8) Some(9) [2, 7, 6, 3]
+Some(9) Some(3)
+Some(2) Some(6)
+1 left
+Some(2)
+Some(9)
+true
+false
+Some(120)
+[14] Some(13) None
+Some('t') Some('e')
+Some('1') Some('2')
+" fathoms, 30 fe"
+Some(14) Some(5) 6..14
+exit: 0

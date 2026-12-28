@@ -1,0 +1,2 @@
+E0072 6:1 recursive types `Frame` and `Panel` have infinite size
+E0072 11:1 recursive type `Hinge` has infinite size

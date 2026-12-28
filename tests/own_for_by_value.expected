@@ -1,0 +1,98 @@
+an ordered map, to its end
+  1 holds 1
+  bale 1 is gone
+  2 holds 2
+  bale 2 is gone
+  3 holds 3
+  bale 3 is gone
+and left early
+  bale 4 is gone
+  stopping at 5
+  bale 5 is gone
+  bale 6 is gone
+  bale 7 is gone
+a `continue` drops what the turn had
+  kept 8 for a while
+  bale 8 is gone
+  bale 9 is gone
+  kept 10 for a while
+  bale 10 is gone
+a map and a set with one thing in each
+  only is 11
+  bale 11 is gone
+  12 was in the set
+  bale 12 is gone
+an ordered set
+  13 came first
+  bale 13 is gone
+  bale 14 is gone
+  bale 15 is gone
+a queue that a function is given
+  stacked 3
+  the last is 18
+  bale 16 is gone
+  bale 17 is gone
+  bale 18 is gone
+a list and a heap
+  19 off the list
+  bale 19 is gone
+  20 off the list
+  bale 20 is gone
+  22 off the heap
+  bale 22 is gone
+  bale 21 is gone
+the fields of a struct, one after the other
+  rack 23
+  bale 23 is gone
+  rack 24
+  bale 24 is gone
+  25 off the floor
+  bale 25 is gone
+  bale 26 is gone
+  the sign is 27
+what a function hands back
+  28 holds 28
+  bale 28 is gone
+  29 holds 29
+  bale 29 is gone
+  one of the queue
+  bale 30 is gone
+  one of the queue
+  bale 31 is gone
+  bale 32 is gone
+  bale 33 is gone
+  bale 34 is gone
+  bale 35 is gone
+  bale 36 is gone
+  bale 37 is gone
+  bale 38 is gone
+  first heavy: Some(36)
+one inside another
+  north has 40
+  bale 40 is gone
+  north has 41
+  bale 41 is gone
+  south has 42
+  bale 42 is gone
+  leaving south at 43
+  bale 43 is gone
+  bale 44 is gone
+shares are counted once
+  3 owners
+  6 of 5
+  3 owners
+  alone again: true
+and what was moved out of the loop is still there
+  bale 50 is still here
+an array that is Copy is copied: the loop has its own
+  3
+  5
+  8
+  [3, 5, 0]
+  (11, 'a')
+  (12, 'b')
+  [(1, 'a'), (2, 'b')]
+the end
+  bale 50 is gone
+  bale 27 is gone
+exit: 0

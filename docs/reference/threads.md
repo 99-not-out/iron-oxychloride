@@ -97,9 +97,18 @@ and a thread that panics.
   which it holds to write. Rust promises only that such a thread will not
   return: there it may wait for ever. One that holds an `RwLock` to read, and
   asks to write to it, waits for ever here as well.
-- **An atomic does everything in one order.** `Relaxed`, `Acquire`,
-  `Release`, `AcqRel` and `SeqCst` are all accepted, and all are `SeqCst`.
-  `compare_exchange_weak` does not fail by chance.
+- **An atomic is given the ordering that it is asked for.** `Relaxed` reads
+  or writes and no more. `Acquire`, `Release`, `AcqRel` and `SeqCst` put the
+  barriers around it that they call for, which are SBCL's
+  (`sb-thread:barrier`). An ordering that an operation cannot have, a store
+  with `Acquire` or a load with `Release`, is a panic when it runs: `there is
+  no such thing as an acquire store`. rustc refuses that as it compiles,
+  where the ordering is written at the call. `compare_exchange_weak` does not
+  fail by chance.
+- **A thread has 2 MB of stack**, and the main thread 8 MB, as under rustc:
+  [the compiler guide](../compiler-guide.md#how-deep-a-program-can-go) says
+  what running out looks like. `Builder::stack_size` is taken and ignored,
+  and so is `RUST_MIN_STACK`.
 
 From Lisp:
 
@@ -173,7 +182,14 @@ written to by one thread. It is what Rust promises, and so:
   `thread::spawn` or a `Builder` is given cannot borrow a variable of the
   function, nor hold a reference to one, and from then on the variable counts
   as lent for good. That holds through a closure that the thread is started
-  in, too. What a scope's `spawn` is given may borrow: the scope waits.
+  in, too.
+- **What a thread of a scope is lent, it keeps until the scope is over**
+  (E0499, E0502, E0505, E0506). What a scope's `spawn` is given may borrow
+  what the code around the scope has, since the scope waits. It keeps that
+  until the scope's closure has been left: nothing in the closure may touch
+  what a thread was lent to change, nor change what one was lent to read,
+  even after the thread was joined. And a thread may not borrow what that
+  closure makes for itself (E0373, E0597, E0716).
 - **What a thread is given has to be safe to give it** (E0277): `Send`, to
   be moved there, and `Sync`, to be borrowed from there. An `Rc`, its `Weak`,
   a `Ref`, a `RefMut` and the guard of a lock are not `Send`. A `Cell`, a
@@ -188,7 +204,7 @@ written to by one thread. It is what Rust promises, and so:
   `move` closure took, what was sent down a channel, a `JoinHandle` that was
   joined.
 
-`tests/refuse/` has five programs of this kind, with 91 mistakes between
+`tests/refuse/` has six programs of this kind, with 109 mistakes between
 them. As with [what is lent](borrows.md), a program that
 rustc compiles must never be refused, so these are left out:
 
@@ -205,6 +221,13 @@ rustc compiles must never be refused, so these are left out:
   could make use of the promise.
 - **A reference that the function was handed**, and that it moves into a
   thread which may outlive whoever lent it (E0521).
+- **Three ways that a thread of a scope borrows what it may not.** What the
+  scope's closure owns because it is a `move` closure (E0373). What a thread
+  borrows that is started through another closure,
+  `let mut start = || { s.spawn(|| tally += 1); };` (E0521, E0597): called
+  twice, that is two threads changing one thing at once. And what a thread's
+  closure only copies a field out of with a `let` pattern,
+  `let Gauge { mark } = gauge;` (E0373).
 
 - **A reference that the closure given to `with` hands back**, as in
   `LABEL.with(|label| label)`: rustc refuses it, since the reference could
@@ -212,12 +235,18 @@ rustc compiles must never be refused, so these are left out:
 
 And these are not there: `available_parallelism`, `Builder::spawn_scoped`,
 `AtomicPtr`, `Condvar::wait_timeout_while`, `LocalKey::try_with`,
-`Once::call_once_force`, and an `Arc<dyn Trait>` or an `Arc<str>`. Where a
+`Once::call_once_force`, and an `Arc<dyn Trait>` or an `Arc<str>`. A closure
+in a `Box`, a `Box<dyn FnOnce() -> u32 + Send>`, cannot be given to `spawn`.
+Where a
 `LazyCell` is shared between threads, the error names `LazyCell<T>`, and
 rustc's a type inside it. A
 `SendError`, a `TrySendError`, a `PoisonError` and a `TryLockError` can be
 shown, unwrapped and matched as `Err(_)`, and a `PoisonError` gives up its
 guard; but a pattern cannot take one apart, as in `Err(SendError(back))`.
+A `SendError` and a `TrySendError` are cloned, compared and made into a
+`String` as well, and that is all: what was sent is not had back from one
+(`lost.0`), none is made (`SendError(5)`, `TrySendError::Full("rope")`),
+none is `Copy`, and none goes into a `Box<dyn Error>`.
 
 ---
 

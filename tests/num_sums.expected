@@ -1,0 +1,51 @@
+most + 1 - 1: a panic
+-1 + most + 1: 2147483647
+most * 2 * 0: a panic
+0 * most * 2: 0
+least - 1 + 1: a panic
+200 + 55 in a u8: 255
+200 + 56 in a u8: a panic
+15 * 17 in a u8: 255
+16 * 16 in a u8: a panic
+-100 - 28 in an i8: -128
+-100 - 29 in an i8: a panic
+-64 * 2 in an i8: -128
+64 * 2 in an i8: a panic
+up to the most i64: 9223372036854775807
+past the most i64: a panic
+down to the least i64: -9223372036854775808
+past the least i64: a panic
+up to the most u64: 18446744073709551615
+two halves of a u64: a panic
+20 factorial: 2432902008176640000
+21 factorial: a panic
+21 factorial in an i64: a panic
+a billion cubed: a panic
+33 factorial in an i128: 8683317618811886495518194401280000000
+34 factorial in an i128: a panic
+34 factorial in a u128: 295232799039604140847618609643520000000
+35 factorial in a u128: a panic
+two halves of a u128: a panic
+1 to 100: 5050
+1 to 92681: 4294930221
+1 to 92682: a panic
+the squares to 1000: 333833500
+the lengths: 13
+the odd ones under 8: 105
+the odd ones under 10: a panic
+of none: 0 1
+of no floats: -0.0 1.0
+of no f32s: -0.0 1.0
+0.0
+-0.0
+-0.0
+0.0
+-0.0
+-0.0
+inf
+NaN
+inf
+0.9999999999999999
+1.0000001
+2.5937428
+exit: 0

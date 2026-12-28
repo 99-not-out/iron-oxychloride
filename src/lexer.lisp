@@ -272,6 +272,103 @@ there because the variable is."
 (defun lex-error (line col incomplete fmt &rest args)
   (signal-compile-error line col incomplete (apply #'format nil fmt args)))
 
+(defun lex-unterminated (line col code what &optional (incomplete t))
+  "Signal that WHAT, which starts at LINE and COL, has no end in the text: in
+rustc's words, and with its number CODE. INCOMPLETE: more text could end it,
+so the prompt goes on reading."
+  (error (compile-error line col (format nil "unterminated ~A" what)
+                        :incomplete incomplete :code code)))
+
+(defun lex-fault (line col fmt &rest args)
+  "Something is wrong with a literal, at LINE and COL, and the text can be
+read in spite of it, as rustc reads it: this is said with whatever else is
+wrong with the program (see KEEP-EXPANSION-ERROR). Where the errors of a
+program are not kept, it is signalled here and now."
+  (keep-expansion-error (compile-error line col (apply #'format nil fmt args))))
+
+(defun escaped-char (c)
+  "The character C as rustc writes it where it says what is wrong with it:
+itself, or how Rust would have it escaped."
+  (let ((code (char-code c)))
+    (cond ((<= #x20 code #x7e) (string c))
+          ((char= c #\Tab) "\\t")
+          ((char= c #\Newline) "\\n")
+          ((char= c #\Return) "\\r")
+          (t (format nil "\\u{~(~X~)}" code)))))
+
+(defun hex-digit (c)
+  "What the character C is worth as a hexadecimal digit of Rust's, which is
+one of ASCII's: NIL if it is none, or if C is NIL."
+  (and c (< (char-code c) 128) (digit-char-p c 16)))
+
+;;; ------------------------------------------------------------------
+;;; The text of a file
+;;;
+;;; This is the one step between a file and the lexer, and it is rustc's: a
+;;; text that went through it has plain line ends and nothing before its
+;;; first token that is not Rust, so that nothing after this has to know of
+;;; either.
+
+(defun script-line-p (text)
+  "Does TEXT begin with a line for whoever runs the file as a script,
+`#!/usr/bin/env ...`? Not if a `[` is the first thing after the `#!`, whatever
+white space and comments there are between: that is an attribute, which is
+Rust. (A comment that documents something is something, to rustc, and so the
+line before it is for a script.)"
+  (let ((n (length text)) (pos 2))
+    (flet ((at (i) (and (< i n) (char text i))))
+      (and (eql (at 0) #\#)
+           (eql (at 1) #\!)
+           (loop
+             (let ((c (at pos)))
+               (cond ((null c) (return t))
+                     ((member c '(#\Space #\Tab #\Newline #\Return #\Page)) (incf pos))
+                     ((and (char= c #\/) (eql (at (1+ pos)) #\/))
+                      (when (or (eql (at (+ pos 2)) #\!)
+                                (and (eql (at (+ pos 2)) #\/) (not (eql (at (+ pos 3)) #\/))))
+                        (return t))
+                      (setf pos (or (position #\Newline text :start pos) n)))
+                     ((and (char= c #\/) (eql (at (1+ pos)) #\*))
+                      (when (or (eql (at (+ pos 2)) #\!)
+                                (and (eql (at (+ pos 2)) #\*)
+                                     (not (member (at (+ pos 3)) '(#\* #\/)))))
+                        (return t))
+                      ;; (one comment may be inside another)
+                      (let ((depth 0))
+                        (loop
+                          (cond ((null (at (1+ pos))) (return-from script-line-p t))
+                                ((and (char= (at pos) #\/) (char= (at (1+ pos)) #\*))
+                                 (incf depth)
+                                 (incf pos 2))
+                                ((and (char= (at pos) #\*) (char= (at (1+ pos)) #\/))
+                                 (incf pos 2)
+                                 (when (zerop (decf depth)) (return)))
+                                (t (incf pos))))))
+                     (t (return (char/= c #\[))))))))))
+
+(defun source-text (text)
+  "TEXT is all that a file holds. => the text to read as Rust, which is what
+rustc reads of the file: without the byte-order mark that it may begin with;
+with every CR LF made a plain line end; and with nothing on a first line
+that is for whoever runs the file as a script (see SCRIPT-LINE-P). That line
+is still there, so that every other line has the number it has in the file.
+=> TEXT itself, where none of this is to be done."
+  (let* ((marked (and (plusp (length text)) (char= (char text 0) (code-char #xFEFF))))
+         (text (if marked (subseq text 1) text))
+         (text (if (script-line-p text)
+                   (subseq text (or (position-if (lambda (c) (member c '(#\Newline #\Return))) text)
+                                    (length text)))
+                   text)))
+    (if (search '(#\Return #\Newline) text)
+        (with-output-to-string (out)
+          (let ((n (length text)) (start 0))
+            (loop
+              (let ((cr (search '(#\Return #\Newline) text :start2 start)))
+                (write-string text out :start start :end (or cr n))
+                (unless cr (return))
+                (setf start (1+ cr))))))
+        text)))
+
 ;;; ------------------------------------------------------------------
 ;;; Tables
 
@@ -298,7 +395,10 @@ there because the variable is."
 
 (defun tokenize (src)
   "Turn the string SRC into a vector of TOKs, ending with an :eof token."
-  (let ((pos 0) (line 1) (col 1) (n (length src)) (toks '()))
+  (let ((pos 0) (line 1) (col 1) (n (length src)) (toks '())
+        ;; in a string that has an escape which is wrong: where what the
+        ;; string spells goes on, past the rest of that escape
+        (mute 0))
     (labels
         ((peek (&optional (k 0))
            (let ((i (+ pos k))) (if (< i n) (char src i) nil)))
@@ -322,92 +422,221 @@ there because the variable is."
            (adv) (adv)
            (let ((depth 1))
              (loop
-               (cond ((>= pos n) (lex-error l c t "unterminated block comment"))
+               (cond ((>= pos n) (lex-unterminated l c "E0758" "block comment"))
                      ((looking-at "/*") (adv) (adv) (incf depth))
                      ((looking-at "*/") (adv) (adv)
                       (when (zerop (decf depth)) (return)))
                      (t (adv))))))
-         (read-escape (l c)
-           ;; just past the backslash; returns a character, or NIL for a
-           ;; line continuation
-           (when (>= pos n) (lex-error l c t "unterminated escape"))
-           (let ((e (adv)))
-             (case e
-               (#\n #\Newline) (#\r #\Return) (#\t #\Tab) (#\\ #\\) (#\0 (code-char 0))
-               (#\' #\') (#\" #\")
-               (#\x (let ((h (make-string 2)))
-                      (setf (char h 0) (adv) (char h 1) (adv))
-                      (code-char (parse-integer h :radix 16))))
-               (#\u (unless (eql (peek) #\{) (lex-error line col nil "expected { after \\u"))
-                (adv)
-                (let ((start pos))
-                  (loop until (or (>= pos n) (eql (peek) #\})) do (adv))
-                  (prog1 (code-char (parse-integer (remove #\_ (subseq src start pos)) :radix 16))
-                    (adv))))
-               (#\Newline (loop while (and (peek) (member (peek) '(#\Space #\Tab #\Newline #\Return)))
-                                do (adv))
-                nil)
-               (t (lex-error line col nil "unknown character escape: \\~A" e)))))
+         (scan-escape (mode limit bl bc)
+           ;; Just past a backslash, which is at line BL and column BC, in a
+           ;; literal that ends at LIMIT of the text. MODE is what the literal
+           ;; is: :STR, :CHAR, :BYTES or :BYTE. => the character that the
+           ;; escape spells, which for the last two has the code of a byte;
+           ;; or NIL where it is no escape of Rust's, and then that has been
+           ;; said. This goes as rustc's `scan_escape` does, so that what is
+           ;; said, where, and how much of the text was taken for the escape
+           ;; are all as they are there.
+           (let ((at-l line) (at-c col)
+                 (bytes (and (member mode '(:bytes :byte)) t)))
+             (labels ((take ()
+                        ;; the next character of the literal, if it has one
+                        (when (< pos limit)
+                          (setf at-l line at-c col)
+                          (adv)))
+                      (wrong (fmt &rest args) ; at the backslash
+                        (apply #'lex-fault bl bc fmt args)
+                        nil)
+                      (wrong-char (fmt c) ; at the character that was just taken
+                        (lex-fault at-l at-c fmt (escaped-char c))
+                        nil))
+               (let ((e (take)))
+                 (case e
+                   ((nil) (wrong "invalid trailing slash in literal"))
+                   (#\n #\Newline) (#\r #\Return) (#\t #\Tab) (#\\ #\\) (#\0 (code-char 0))
+                   (#\' #\') (#\" #\")
+                   (#\x
+                    (let ((hi (take)))
+                      (cond ((null hi) (wrong "numeric character escape is too short"))
+                            ((not (hex-digit hi))
+                             (wrong-char "invalid character in numeric character escape: `~A`" hi))
+                            (t
+                             (let ((lo (take)))
+                               (cond ((null lo) (wrong "numeric character escape is too short"))
+                                     ((not (hex-digit lo))
+                                      (wrong-char "invalid character in numeric character escape: `~A`"
+                                                  lo))
+                                     (t
+                                      (let ((value (+ (* 16 (hex-digit hi)) (hex-digit lo))))
+                                        ;; (a byte may be any; a character of
+                                        ;; this kind is one of ASCII's)
+                                        (if (or bytes (< value 128))
+                                            (code-char value)
+                                            (wrong "out of range hex escape"))))))))))
+                   (#\u
+                    (if (not (eql (take) #\{))
+                        (wrong "incorrect unicode escape sequence")
+                        (let ((c (take)))
+                          (flet ((skip-it ()
+                                   ;; what is left of it, up to its brace, is
+                                   ;; no part of what the literal spells
+                                   (let ((close (position #\} src :start pos :end limit)))
+                                     (when close (setf mute (1+ close))))))
+                            (cond ((null c) (wrong "unterminated unicode escape"))
+                                  ((char= c #\_)
+                                   (skip-it)
+                                   (wrong-char "invalid start of unicode escape: `~A`" c))
+                                  ((char= c #\}) (wrong "empty unicode escape"))
+                                  ((not (hex-digit c))
+                                   (skip-it)
+                                   (wrong-char "invalid character in unicode escape: `~A`" c))
+                                  (t
+                                   (let ((value (hex-digit c)) (digits 1))
+                                     (loop
+                                       (let ((c (take)))
+                                         (cond ((null c)
+                                                (return (wrong "unterminated unicode escape")))
+                                               ((char= c #\_))
+                                               ((char= c #\})
+                                                (return
+                                                  (cond ((> digits 6) (wrong "overlong unicode escape"))
+                                                        (bytes (wrong "unicode escape in byte string"))
+                                                        ((or (> value #x10FFFF) (<= #xD800 value #xDFFF))
+                                                         (wrong "invalid unicode character escape"))
+                                                        (t (code-char value)))))
+                                               ((not (hex-digit c))
+                                                (skip-it)
+                                                (return (wrong-char "invalid character in unicode ~
+                                                                     escape: `~A`"
+                                                                    c)))
+                                               (t (incf digits)
+                                                  (when (<= digits 6)
+                                                    (setf value (+ (* value 16) (hex-digit c)))))))))))))))
+                   (t (wrong-char (if bytes
+                                      "unknown byte escape: `~A`"
+                                      "unknown character escape: `~A`")
+                                  e)))))))
          (emit-text (text bytes l c p)
            ;; a string, or for b"..." the bytes it spells: every character of
            ;; one is ASCII or came from a \x escape, so its code is its byte
            (if bytes
                (emit :bytes (map 'simple-vector #'char-code text) l c p)
                (emit :str text l c p)))
-         (byte-string-char (ch)
-           (when (> (char-code ch) 127)
-             (lex-error line col nil "non-ASCII character in a byte string literal: `~A` (write its ~
-                                      bytes, as in \\xc3\\xa9)"
-                        ch)))
          (lex-string (l c p &optional bytes)
            (adv)                        ; opening quote
-           (let ((out (make-string-output-stream)))
-             (loop
-               (when (>= pos n) (lex-error l c t "unterminated string literal"))
-               (let ((ch (adv)))
-                 (cond ((char= ch #\") (return))
-                       ((char= ch #\\)
-                        (when (and bytes (eql (peek) #\u))
-                          (lex-error line col nil "unicode escape in a byte string literal: write the ~
-                                                   bytes, as in \\xe2\\x82\\xac"))
-                        (let ((e (read-escape l c))) (when e (write-char e out))))
-                       (t (when bytes (byte-string-char ch))
-                          (write-char ch out)))))
+           ;; It ends at the first quote that has no backslash of its own
+           ;; before it; and then what is between the two is gone over.
+           (let ((limit (let ((i pos))
+                          (loop
+                            (cond ((>= i n) (return nil))
+                                  ((char= (char src i) #\") (return i))
+                                  ((and (char= (char src i) #\\) (< (1+ i) n)
+                                        (member (char src (1+ i)) '(#\\ #\")))
+                                   (incf i 2))
+                                  (t (incf i))))))
+                 (out (make-string-output-stream)))
+             (unless limit (lex-unterminated l c "E0765" "double quote string"))
+             (setf mute 0)
+             (loop while (< pos limit)
+                   do (let* ((at pos) (cl line) (cc col) (ch (adv)))
+                        (cond ((char/= ch #\\)
+                               (cond ((and bytes (> (char-code ch) 127))
+                                      (lex-fault cl cc "non-ASCII character in byte string literal"))
+                                     ((>= at mute) (write-char ch out))))
+                              ;; a backslash at the end of a line spells nothing, and
+                              ;; nor does the white space that the next lines start with
+                              ((eql (peek) #\Newline)
+                               (loop while (and (< pos limit)
+                                                (member (peek) '(#\Space #\Tab #\Newline #\Return)))
+                                     do (adv)))
+                              (t (let ((e (scan-escape (if bytes :bytes :str) limit cl cc)))
+                                   (when (and e (>= at mute)) (write-char e out)))))))
+             (adv)                      ; closing quote
              (emit-text (get-output-stream-string out) bytes l c p)))
          (lex-raw-string (l c p &optional bytes)
            (adv)                        ; the r
            (let ((hashes 0))
              (loop while (eql (peek) #\#) do (adv) (incf hashes))
+             (cond ((null (peek)) (lex-unterminated l c "E0748" "raw string"))
+                   ((char/= (peek) #\")
+                    (lex-error l c nil "found invalid character; only `#` is allowed in raw string ~
+                                        delimitation: ~A"
+                               (escaped-char (peek)))))
              (adv)                      ; opening quote
              (let* ((closer (concatenate 'string "\"" (make-string hashes :initial-element #\#)))
-                    (start pos))
-               (loop
-                 (when (>= pos n) (lex-error l c t "unterminated raw string literal"))
-                 (when (looking-at closer)
-                   (let ((s (subseq src start pos)))
-                     (dotimes (i (length closer)) (adv))
-                     (emit-text s bytes l c p)
-                     (return)))
-                 (let ((ch (adv)))
-                   (when bytes (byte-string-char ch)))))))
-         (lex-quote (l c p)
-           ;; a char literal or a lifetime
-           (cond ((eql (peek 1) #\\)
-                  (adv) (adv)
-                  (let ((ch (read-escape l c)))
-                    (unless (eql (peek) #\') (lex-error l c nil "unterminated character literal"))
-                    (adv)
-                    (emit :char ch l c p)))
-                 ((and (peek 1) (eql (peek 2) #\'))
-                  (adv)
-                  (let ((ch (adv))) (adv) (emit :char ch l c p)))
-                 ((ident-start-p (peek 1))
-                  (adv)
-                  (let ((start pos))
-                    (loop while (ident-char-p (peek)) do (adv))
-                    (emit :lifetime (subseq src start pos) l c p)))
-                 ((null (peek 1)) (lex-error l c t "unterminated character literal"))
-                 (t (lex-error l c nil "stray ' in program"))))
+                    (start pos)
+                    (end (search closer src :start2 pos))
+                    (clean t))
+               (unless end (lex-unterminated l c "E0748" "raw string"))
+               (loop while (< pos end)
+                     do (let ((cl line) (cc col) (ch (adv)))
+                          (when (and bytes (> (char-code ch) 127))
+                            (setf clean nil)
+                            (lex-fault cl cc "non-ASCII character in raw byte string literal"))))
+               (dotimes (i (length closer)) (adv))
+               (emit-text (if clean
+                              (subseq src start end)
+                              (remove-if (lambda (ch) (> (char-code ch) 127)) (subseq src start end)))
+                          bytes l c p))))
+         (lex-quote (l c p &optional byte)
+           ;; At the quote of a character or of a lifetime; or, with BYTE, of
+           ;; a byte, whose `b` was at L and C. Which it is, and where it
+           ;; ends, are told as rustc tells them.
+           (let ((first (peek 1)) (second (peek 2)))
+             (if (and (not byte) first (not (eql second #\'))
+                      (or (ident-start-p first) (char<= #\0 first #\9)))
+                 ;; a lifetime; or more than one character between quotes
+                 (progn
+                   (adv) (adv)
+                   (loop while (ident-char-p (peek)) do (adv))
+                   (cond ((eql (peek) #\')
+                          (adv)
+                          (lex-fault l c "character literal may only contain one codepoint")
+                          (emit :char first l c p))
+                         (t (unless (ident-start-p first)
+                              (lex-fault l c "lifetimes cannot start with a number"))
+                            (emit :lifetime (subseq src (1+ p) pos) l c p))))
+                 (multiple-value-bind (limit ended)
+                     (if (and (eql second #\') (not (eql first #\\)))
+                         (+ pos 2)       ; one character
+                         (let ((i (1+ pos)))
+                           (loop
+                             (cond ((>= i n) (return (values nil t)))
+                                   ((char= (char src i) #\') (return i))
+                                   ((or (char= (char src i) #\/)
+                                        (and (char= (char src i) #\Newline)
+                                             (not (and (< (1+ i) n) (char= (char src (1+ i)) #\')))))
+                                    (return nil))
+                                   ((char= (char src i) #\\) (incf i 2))
+                                   (t (incf i))))))
+                   (unless limit
+                     (if byte
+                         (lex-unterminated line col "E0763" "byte constant" ended)
+                         (lex-unterminated l c "E0762" "character literal" ended)))
+                   (adv)                ; opening quote
+                   (let ((value nil))
+                     (if (= pos limit)
+                         (lex-fault line col "empty character literal")
+                         (let* ((cl line) (cc col) (ch (adv)))
+                           (setf value
+                                 (cond ((char= ch #\\) (scan-escape (if byte :byte :char) limit cl cc))
+                                       ((member ch '(#\Newline #\Tab #\'))
+                                        (lex-fault cl cc "~:[character~;byte~] constant must be escaped: `~A`"
+                                                   byte (escaped-char ch))
+                                        nil)
+                                       ((and byte (> (char-code ch) 127))
+                                        (lex-fault cl cc "non-ASCII character in byte literal")
+                                        nil)
+                                       (t ch)))
+                           ;; (of one that goes on, this is said only if
+                           ;; there was nothing else to say)
+                           (when (and value (< pos limit))
+                             (lex-fault l c "character literal may only contain one codepoint"))
+                           (loop while (< pos limit) do (adv))))
+                     (adv)              ; closing quote
+                     ;; (what stands for one that is wrong is of no account)
+                     (if byte
+                         (emit :int (cons (char-code (or value #\?)) :u8) l c p)
+                         (emit :char (or value #\?) l c p)))))))
          (digits (radix)
            (let ((start pos))
              (loop while (and (peek) (or (digit-char-p (peek) radix) (char= (peek) #\_)))
@@ -463,23 +692,18 @@ there because the variable is."
             ((looking-at "//") (loop until (or (>= pos n) (eql (peek) #\Newline)) do (adv)))
             ((looking-at "/*") (skip-block-comment l c))
             ((char= ch #\") (lex-string l c p))
+            ;; (`r#` begins a raw string wherever it does not begin a name, as
+            ;; in `r#type`: see below)
             ((and (char= ch #\r) (or (eql (peek 1) #\")
-                                     (and (eql (peek 1) #\#) (member (peek 2) '(#\" #\#)))))
+                                     (and (eql (peek 1) #\#) (not (ident-start-p (peek 2))))))
              (lex-raw-string l c p))
             ;; byte strings: b"..." and br"..." are the bytes of their text
             ((and (char= ch #\b) (eql (peek 1) #\")) (adv) (lex-string l c p t))
-            ((and (char= ch #\b) (eql (peek 1) #\r)
-                  (or (eql (peek 2) #\")
-                      (and (eql (peek 2) #\#) (member (peek 3) '(#\" #\#)))))
+            ((and (char= ch #\b) (eql (peek 1) #\r) (member (peek 2) '(#\" #\#)))
              (adv)
              (lex-raw-string l c p t))
-            ((and (char= ch #\b) (eql (peek 1) #\') (peek 2))
-             ;; byte literal: b'a' is a u8
-             (adv) (adv)
-             (let ((b (if (eql (peek) #\\) (progn (adv) (read-escape l c)) (adv))))
-               (unless (eql (peek) #\') (lex-error l c nil "unterminated byte literal"))
-               (adv)
-               (emit :int (cons (char-code b) :u8) l c p)))
+            ;; byte literal: b'a' is a u8
+            ((and (char= ch #\b) (eql (peek 1) #\')) (adv) (lex-quote l c p t))
             ((char= ch #\') (lex-quote l c p))
             ((digit-char-p ch)
              (lex-number l c p (let ((prev (first toks)))
@@ -503,7 +727,7 @@ there because the variable is."
                    (emit :ident word l c p))))
             (t
              (let ((punct (find-if #'looking-at *puncts*)))
-               (unless punct (lex-error l c nil "unexpected character `~A`" ch))
+               (unless punct (lex-error l c nil "unknown start of token: ~A" (escaped-char ch)))
                (dotimes (i (length punct)) (adv))
                (emit :punct punct l c p)))))))
     (coerce (nreverse toks) 'simple-vector)))

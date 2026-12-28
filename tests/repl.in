@@ -258,4 +258,19 @@ struct Logged<T: Display> { entry: T }
 Logged { entry: 4 }.entry
 struct Lashed<T: Belayed> { line: T }
 :test tests/unit/tides.rs spring
+fn plumb(n: u64) -> u64 { if n == u64::MAX { 0 } else { plumb(n + 1) + 1 } }
+plumb(0)
+plumb(u64::MAX - 3)
+std::thread::spawn(|| plumb(0)).join().is_err()
+lisp!("(sb-kernel::heap-exhausted-error 0 2048)");
+plumb(u64::MAX - 5)
+fn hawser() -> i32 { 12 }
+fn payed_out() -> i32 { hawser() + 1 }
+fn hawser() -> String { String::from("twelve") }
+payed_out()
+fn payed_out() -> usize { hawser().len() + 1 }
+payed_out()
+struct Lead { line: u32 }
+struct Lead { name: String, line: u32 }
+Lead { name: String::from("deep sea"), line: 100 }.line
 :quit

@@ -29,13 +29,16 @@ compiles to
                (type (signed-byte 32) casts))
       (loop for depth of-type double-float across depths
             do (setq sum (+ sum depth)) (setq casts (i32+ casts 1)))
-      (/ sum (float casts 0.0d0)))))
+      (f64/ sum (float casts 0.0d0)))))
 ```
 
 The loop in it allocates nothing. `sum` is a float in a register, and adding
 to it is one instruction of the machine's, as `(disassemble 'mean)` shows.
 (`with-rust-floats` lets a float overflow, or be divided by zero, as Rust's
-are: the answer is an infinity or a NaN, where Lisp would signal an error.)
+are: the answer is an infinity or a NaN, where Lisp would signal an error.
+`f64/` is the machine's division and no more. Lisp's own `/` is that too,
+but of it the compiler reasons that `x / x` is 1, which a nought divided by
+itself is not.)
 
 `bench/` has nine small programs, each a different kind of work, and
 `bench/run.py` times them as rustc builds them and as clrust does:
@@ -55,23 +58,24 @@ rustc's time clrust's is:
 
 | | `rustc -O` | `clrust build --release` | | `rustc` | `clrust build` | |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `mandel`: floats in local variables | 0.298 | 0.317 | 1.1 | 0.615 | 0.318 | 0.5 |
-| `trees`: boxes made, walked and thrown away | 0.236 | 0.270 | 1.1 | 0.437 | 0.302 | 0.7 |
-| `mix`: 64-bit integers that wrap, shift and rotate | 0.151 | 0.475 | 3.1 | 0.599 | 0.500 | 0.8 |
-| `sieve`: a `Vec<bool>`, indexed | 0.040 | 0.221 | 5.6 | 0.204 | 0.235 | 1.2 |
-| `sorting`: `sort` and `binary_search` over a `Vec<u64>` | 0.092 | 0.535 | 5.8 | 1.365 | 0.537 | 0.4 |
-| `words`: strings counted in a `HashMap` | 0.140 | 0.874 | 6.3 | 0.842 | 0.918 | 1.1 |
-| `shapes`: calls through `dyn` | 0.121 | 0.808 | 6.7 | 0.256 | 0.837 | 3.3 |
-| `orbits`: floats in a `Vec` of structs | 0.188 | 2.713 | 14.4 | 2.624 | 2.723 | 1.0 |
-| `chains`: iterator adaptors and closures | 0.113 | 2.338 | 20.7 | 1.358 | 2.454 | 1.8 |
-| geometric mean | | | 4.9 | | | 1.0 |
+| `mandel`: floats in local variables | 0.298 | 0.318 | 1.1 | 0.614 | 0.319 | 0.5 |
+| `trees`: boxes made, walked and thrown away | 0.239 | 0.273 | 1.1 | 0.436 | 0.338 | 0.8 |
+| `mix`: 64-bit integers that wrap, shift and rotate | 0.151 | 0.475 | 3.1 | 0.598 | 0.476 | 0.8 |
+| `sieve`: a `Vec<bool>`, indexed | 0.040 | 0.221 | 5.5 | 0.203 | 0.233 | 1.1 |
+| `sorting`: `sort` and `binary_search` over a `Vec<u64>` | 0.092 | 0.539 | 5.9 | 1.278 | 0.545 | 0.4 |
+| `words`: strings counted in a `HashMap` | 0.139 | 0.869 | 6.2 | 0.846 | 0.907 | 1.1 |
+| `shapes`: calls through `dyn` | 0.121 | 0.801 | 6.6 | 0.256 | 0.828 | 3.2 |
+| `orbits`: floats in a `Vec` of structs | 0.186 | 2.717 | 14.6 | 2.592 | 3.181 | 1.2 |
+| `chains`: iterator adaptors and closures | 0.113 | 2.079 | 18.3 | 1.393 | 2.408 | 1.7 |
+| geometric mean | | | 4.8 | | | 1.0 |
 
 A time of clrust's is good to about a tenth, and not only because a machine
 has other things to do: the same compiled code runs that much faster or
 slower with where it comes to lie in the executable. `chains` was built
 eight times with nothing changed but how many functions that are never
 called stood at the end of the file, and its `clrust build --release` took
-from 2.18 to 2.36 seconds.
+from 2.02 to 2.11 seconds; in the two runs of all nine that were made the
+same day, 1.94 and 2.08.
 
 So clrust's code runs about as fast as what rustc makes when it is not asked
 to optimize, and rustc's optimizer is some five times ahead: hardly at all
@@ -94,10 +98,19 @@ is lost:
 - **A call through `dyn` is a call of a generic function**, which finds its
   method by the class of the value (`shapes`).
 - **A `&mut` to a variable is an object** that is made for the purpose, with
-  two closures in it (`words`).
+  two closures in it (`words`). A `for` over `iter_mut()` makes none for
+  an item that its body only reads and writes: it goes to each where it
+  lies in the row.
 
-`--release` changes little here: it leaves out the overflow checks, and those
-are cheap. Lisp's own checks stay in either way, so `(mean "fathom")` is a
+`--release` changes little for six of the nine: it leaves out the overflow
+checks, and those are cheap. `chains`, `orbits` and `trees` are a sixth to a
+quarter slower as builds that check, and some of that is not the checks. A
+build that checks keeps more for the debugger, and so that SBCL does not
+hold on to every variable that is used once, which made some functions take
+a minute to compile, [it is told not to](contributing.md#how-it-works).
+Where it would have known more of a value for having had the variable, the
+code is slower: `orbits` loses a sixth to that and `trees` a tenth. Lisp's
+own checks stay in either way, so `(mean "fathom")` is a
 type error, and the Lisp goes on. Compiling without them was tried: two of
 the nine programs ran an eighth faster and the rest the same.
 

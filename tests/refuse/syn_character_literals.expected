@@ -1,0 +1,19 @@
+E---- 6:17 empty character literal
+E---- 7:15 character literal may only contain one codepoint
+E---- 8:18 character literal may only contain one codepoint
+E---- 9:16 character constant must be escaped: `\t`
+E---- 10:18 character constant must be escaped: `'`
+E---- 11:17 out of range hex escape
+E---- 12:16 character literal may only contain one codepoint
+E---- 13:17 invalid unicode character escape
+E---- 14:21 unknown character escape: `d`
+E---- 15:17 unterminated unicode escape
+E---- 18:23 non-ASCII character in byte literal
+E---- 19:24 unicode escape in byte string
+E---- 20:27 unknown byte escape: `q`
+E---- 21:20 character literal may only contain one codepoint
+E---- 22:23 empty character literal
+E---- 23:22 byte constant must be escaped: `\t`
+E---- 24:24 numeric character escape is too short
+E---- 30:10 lifetimes cannot start with a number
+E---- 30:24 lifetimes cannot start with a number

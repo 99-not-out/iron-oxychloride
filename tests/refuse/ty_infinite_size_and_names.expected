@@ -1,0 +1,4 @@
+E0072 4:1 recursive type `Pendulum` has infinite size
+E0425 8:14 cannot find type `Ratchet` in this scope
+E0425 9:5 cannot find function `escapement` in this scope
+E0425 13:15 cannot find type `Beats` in this scope

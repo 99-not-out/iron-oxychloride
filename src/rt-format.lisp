@@ -184,8 +184,9 @@ its digits but the zeros at the end. With PRECISION, to that many decimals."
   (or (float-special x)
       (if (zerop x)
           (float-plain x nil)
+          ;; (in full from 1e-4, which has the exponent -4, up to 1e16)
           (let ((e (1- (nth-value 1 (shortest-digits (abs x))))))
-            (if (or (< e -5) (>= e 16))
+            (if (or (< e -4) (>= e 16))
                 (float-exp x nil)
                 (float-plain x nil))))))
 
@@ -419,9 +420,17 @@ then padded to the width."
            (cond (writer              ; a struct of the library's that shows itself its own way
                   (funcall writer value type stream indent))
                  (custom              ; an `impl Debug` of yours sees what was asked for
-                  (funcall custom value
-                           (make-formatter stream (append (and indent '(:alternate t))
-                                                          *debug-spec*))))
+                  (let ((spec (append (and indent '(:alternate t)) *debug-spec*)))
+                    (if (and indent (plusp indent))
+                        ;; inside something that {:#?} is laying out, each line
+                        ;; that the impl goes on to is set in as far as its first
+                        (let ((text (with-output-to-string (s)
+                                      (funcall custom value (make-formatter s spec)))))
+                          (loop for c across text
+                                do (write-char c stream)
+                                   (when (char= c #\Newline)
+                                     (dotimes (i indent) (write-char #\Space stream)))))
+                        (funcall custom value (make-formatter stream spec)))))
                  ((null adt) (format stream "~S" value))
                  ((eq (adt-kind adt) :struct)
                   (write-fields stream indent (adt-name adt) (adt-style adt) (adt-fields adt) value))
@@ -435,7 +444,28 @@ then padded to the width."
                         (write-fields stream indent (variant-name variant) (variant-style variant)
                                       (variant-fields variant) value)
                         (format stream "~S" value)))))))
+        ;; the items of an iterator that the compiler knew by the call that made
+        ;; it, and what rustc writes around those: `Iter([1, 2])`, and
+        ;; `Bytes(Copied { it: Iter([104]) })`
+        (:shown
+         (destructuring-bind (around items) (cdr type)
+           (let ((outer (first around)))
+             (flet ((inside (stream indent)
+                      (write-debug value (list :shown (rest around) items) stream indent)))
+               (cond ((null around) (write-debug value items stream indent))
+                     ((stringp outer)   ; a tuple struct of the one field
+                      (write-items stream indent (format nil "~A(" outer) ")"
+                                   (list (cons nil #'inside))))
+                     ((eq (first outer) :flat) ; its name, and the items in brackets as they are
+                      (format stream "~A(" (second outer))
+                      (inside stream indent)
+                      (write-char #\) stream))
+                     (t                 ; a struct of the one field
+                      (write-items stream indent (first outer) "}"
+                                   (list (cons (second outer) #'inside)) :braces t)))))))
         (:fn (write-string "<closure>" stream))
+        ;; (only at the prompt, which shows the value of anything: a program
+        ;; that would print one is refused when it is compiled)
         (:iter (write-string "<iterator>" stream)))))
 
 (setf (get :try-from-slice-error 'debug-writer)
@@ -465,20 +495,17 @@ SPEC is what else the braces asked for, as in {:8.2?}: see *DEBUG-SPEC*."
   "The {} rendering of VALUE, a Rust value of TYPE. Only types with a Display
 impl have one. SPEC is what the braces asked for, as in {:>8}: a plist."
   (when (loc-p value) (setf value (loc-value value)))
-  (flet ((laid-out (string &optional numeric)
+  (flet ((laid-out (string)
            (if spec
-               (pad (if (and (getf spec :precision) (not numeric)
-                             (< (getf spec :precision) (length string)))
-                        (subseq string 0 (getf spec :precision))
-                        string)
-                    (getf spec :width) (or (getf spec :align) (if numeric :right :left))
-                    (getf spec :fill))
+               (format-text string :precision (getf spec :precision) :width (getf spec :width)
+                                   :align (getf spec :align) :fill (getf spec :fill))
                string)))
     (cond ((member type '(:f32 :f64))
-           (laid-out (if (getf spec :precision)
-                         (format-float value :precision (getf spec :precision))
-                         (display-float value))
-                     t))
+           ;; a number behind a `dyn Display` is asked for a sign and for noughts
+           ;; as one whose type the compiler knew
+           (if spec
+               (apply #'format-float value (spec-less spec :alternate))
+               (display-float value)))
           ((eq type :bool) (laid-out (if value "true" "false")))
           ((member type '(:str :string)) (laid-out value))
           ((eq type :char) (laid-out (string value)))
@@ -488,7 +515,10 @@ impl have one. SPEC is what the braces asked for, as in {:>8}: a plist."
            (laid-out "an error occurred when formatting"))
           ((and (keywordp type) (get type 'display-text))
            (laid-out (funcall (get type 'display-text) value)))
-          ((keywordp type) (laid-out (format nil "~D" value) t))
+          ((keywordp type)
+           (if spec
+               (apply #'format-int value (spec-less spec :precision :alternate))
+               (format nil "~D" value)))
           ((member (car type) '(:ref :box))
            (display-string value (if (eq (car type) :ref) (third type) (second type)) spec))
           ((eq (car type) :dyn) (display-string (dyn-value value) (dyn-type value) spec))

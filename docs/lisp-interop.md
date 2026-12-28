@@ -209,7 +209,7 @@ finds out when it uses an element.
 | what `thread_local!` declares | a key: `(rust:local-key-value *hails*)` is the calling thread's own |
 | `impl Drop`, and the end of a scope | `(rust:drop-value x)`, when Lisp is done with what Rust gave it; see [drops](reference/drop.md) |
 | closures, `impl Fn`, `Box<dyn Fn>` | functions; pass `#'1+` where Rust wants an `impl Fn(i32) -> i32` |
-| `&mut i32` | a locative: `(bump (rust:locative x))` |
+| `&mut i32`, and a `&mut` to anything else that is put another in the place of, and not changed where it is: an enum, an `Option`, an `Rc`, a `Box<dyn Trait>` | a locative: `(bump (rust:locative x))`. A `&mut Vec<u32>` or a `&mut` to a struct is the vector or the struct |
 | `std::cmp::Ordering` | `:less`, `:equal`, `:greater` |
 | `Duration`, `Instant`, `SystemTime` | integers, counting nanoseconds: `(lingered 1500000000)`. A `SystemTime` counts them from `UNIX_EPOCH`, which is 0 |
 | `File`, `io::stdout()`, `impl Read`, `&mut dyn Write` | Lisp streams; see [files and streams](reference/files-and-streams.md) |
@@ -221,6 +221,12 @@ finds out when it uses an element.
 
 Rust functions declare their parameter types, so a Lisp caller that passes
 the wrong thing gets SBCL's type error at the call.
+
+A Lisp symbol has one case, so two Rust names can come to one Lisp name:
+`tide_table` and `TideTable` are both `TIDE-TABLE`. The second of two such
+functions is refused, and so it is with types, fields, methods and
+constants: ``error: `tide_table` and `TideTable` both map to the Lisp name
+TIDE-TABLE; rename one of them``.
 
 The ordered collections are clrust's own, so they have functions of their
 own. A `BTreeMap` that Lisp made is one that Rust can fill and read:
@@ -367,6 +373,9 @@ and is what `join` hands back. One that Lisp handles, in a thread of
 Lisp's, poisons no lock: no Rust thread ended.
 [What clrust adds to Rust](beyond-rust.md#a-panic-you-can-answer) has the
 same from the debugger's side.
+
+Rust can be compiled from any Lisp thread. One thread at a time compiles
+into a crate's package, and another that asks meanwhile waits its turn.
 
 ## Macros written in Lisp
 

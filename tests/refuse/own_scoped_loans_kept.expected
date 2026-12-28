@@ -1,0 +1,18 @@
+E0499 19:17 cannot borrow `landed` as mutable more than once at a time
+E0502 29:17 cannot borrow `manifest` as immutable because it is also borrowed as mutable
+E0502 38:24 cannot borrow `manifest` as immutable because it is also borrowed as mutable
+E0502 48:9 cannot borrow `depths` as mutable because it is also borrowed as immutable
+E0499 58:21 cannot borrow `marks` as mutable more than once at a time
+E0499 70:25 cannot borrow `marks` as mutable more than once at a time
+E0502 83:19 cannot borrow `quay` as immutable because it is also borrowed as mutable
+E0502 97:13 cannot borrow `swell` as mutable because it is also borrowed as immutable
+E0373 106:17 closure may outlive the current function, but it borrows `chart`, which is owned by the current function
+E0373 115:17 closure may outlive the current function, but it borrows `half`, which is owned by the current function
+E0373 125:17 closure may outlive the current function, but it borrows `row`, which is owned by the current function
+E0373 139:17 closure may outlive the current function, but it borrows `*ballast`, which is owned by the current function
+E0597 148:22 `copy` does not live long enough
+E0597 161:22 `name` does not live long enough
+E0716 168:23 temporary value dropped while borrowed
+E0716 174:38 temporary value dropped while borrowed
+E0373 180:13 closure may outlive the current function, but it borrows `count`, which is owned by the current function
+E0373 187:61 closure may outlive the current function, but it borrows `load`, which is owned by the current function

@@ -1,0 +1,7 @@
+there is no such thing as a release load
+there is no such thing as an acquire-release load
+there is no such thing as an acquire store
+there is no such thing as an acquire-release store
+there is no such thing as a release failure ordering
+there is no such thing as an acquire-release failure ordering
+there is no such thing as a release load

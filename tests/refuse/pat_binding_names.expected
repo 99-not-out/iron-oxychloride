@@ -1,0 +1,32 @@
+E0408 20:23 variable `count` is not bound in all patterns
+E0381 20:31 used binding `count` is possibly-uninitialized
+E0408 26:9 variable `count` is not bound in all patterns
+E0381 26:31 used binding `count` is possibly-uninitialized
+E0408 33:9 variable `_count` is not bound in all patterns
+E0408 39:9 variable `bad` is not bound in all patterns
+E0408 39:20 variable `good` is not bound in all patterns
+E0381 39:32 used binding `good` is possibly-uninitialized
+E0381 39:39 used binding `bad` is possibly-uninitialized
+E0408 45:9 variable `height` is not bound in all patterns
+E0408 45:66 variable `miles` is not bound in all patterns
+E0408 51:26 variable `miles` is not bound in all patterns
+E0381 51:37 used binding `miles` is possibly-uninitialized
+E0408 57:26 variable `count` is not bound in all patterns
+E0381 58:16 used binding `count` is possibly-uninitialized
+E0408 64:24 variable `count` is not bound in all patterns
+E0381 65:5 used binding `count` is possibly-uninitialized
+E0408 70:23 variable `count` is not bound in all patterns
+E0381 70:31 used binding `count` isn't initialized on any path leading to this point
+E0408 77:9 variable `count` is not bound in all patterns
+E0381 81:17 used binding `count` is possibly-uninitialized
+E0408 89:9 variable `count` is not bound in all patterns
+E0381 89:42 used binding `count` is possibly-uninitialized
+E0416 94:17 identifier `watch` is bound more than once in the same pattern
+E0416 99:44 identifier `angle` is bound more than once in the same pattern
+E0416 104:20 identifier `first` is bound more than once in the same pattern
+E0416 110:22 identifier `count` is bound more than once in the same pattern
+E0416 117:16 identifier `mast` is bound more than once in the same pattern
+E0416 125:32 identifier `miles` is bound more than once in the same pattern
+E0415 130:32 identifier `lookout` is bound more than once in this parameter list
+E0415 134:56 identifier `port` is bound more than once in this parameter list
+E0415 139:30 identifier `hand` is bound more than once in this parameter list

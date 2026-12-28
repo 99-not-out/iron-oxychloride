@@ -1,0 +1,179 @@
+a call
+  the floor is filled
+  the keeper is filled
+  the roof is filled
+  the first is filled
+  the first is racked
+  the first is emptied
+  the keeper is racked
+  the keeper is emptied
+  the roof is emptied
+  the floor is emptied
+Some(8)
+  the floor is filled
+  the keeper is filled
+  the roof is filled
+  the first is filled
+  the first is emptied
+  the roof is emptied
+  the keeper is emptied
+  the floor is emptied
+None
+  the floor is filled
+  the keeper is filled
+  the roof is filled
+  the first is filled
+  the first is racked
+  the first is emptied
+  the keeper is emptied
+  the roof is emptied
+  the floor is emptied
+None
+in the order they came
+  the last is filled
+  the lower is filled
+  the label is filled
+  the lower under the last, by the label
+  the last is emptied
+  the lower is emptied
+  the label is emptied
+Some(4)
+  the last is filled
+  the lower is filled
+  the label is filled
+  the lower is emptied
+  the last is emptied
+  the label is emptied
+None
+a struct
+  the door is filled
+  the right is filled
+  the left is filled
+  the door is emptied
+  the left is emptied
+  the right is emptied
+Ok(24)
+  the door is filled
+  the right is filled
+  the left is filled
+  the left is emptied
+  the right is emptied
+  the door is emptied
+Err("\"seven\" is no measure")
+  an old left is filled
+  an old right is filled
+  a new left is filled
+  an old left is emptied
+  a new left is emptied
+  an old right is emptied
+Ok(7)
+  an old left is filled
+  an old right is filled
+  a new left is filled
+  a new left is emptied
+  an old left is emptied
+  an old right is emptied
+Err("\"seven\" is no measure")
+a tuple, an array, a Vec
+  one of a pair is filled
+  one of a pair is emptied
+2
+  one of a pair is filled
+  one of a pair is emptied
+0
+  a is filled
+  b is filled
+  a is emptied
+  b is emptied
+  c is emptied
+Some(3)
+  a is filled
+  b is filled
+  b is emptied
+  a is emptied
+None
+  high is filled
+  low is filled
+  high is emptied
+  low is emptied
+  c is emptied
+Some(3)
+  high is filled
+  low is filled
+  low is emptied
+  high is emptied
+None
+  the boxed is filled
+  the boxed is emptied
+Some(4)
+  the boxed is filled
+  the boxed is emptied
+None
+a receiver, an operand
+  the topped is filled
+  the topped is emptied
+  the added is filled
+  the added is emptied
+Some(27)
+  the topped is filled
+  the topped is emptied
+None
+a loop that is left
+  one more is filled
+  one more is filled
+  one more is emptied
+  one more is filled
+  one more is filled
+  one more is emptied
+2
+  one more is emptied
+  one more is emptied
+guards
+Some(()) None
+true
+[1, 4, 9]
+Some(()) None
+true Some(5)
+counts
+  3 of the house, held by 2
+  "three" is no measure
+  4 of the house, held by 2
+  "four" is no measure
+1
+Some("the house")
+each in its turn
+  the early is filled
+  the late is filled
+  turn 1
+  the upper is filled
+  the early under the upper, by no label
+  the upper is emptied
+  the early is emptied
+  no label is emptied
+  the late is still here
+  turn 2
+  the late is emptied
+Some(7)
+  the early is filled
+  the late is filled
+  turn 1
+  the early is emptied
+  no label is emptied
+  the late is emptied
+None
+a panic
+  the ground is filled
+  the unlucky is filled
+  the unlucky is emptied
+  the ground is emptied
+true
+  x is filled
+  y is filled
+  y is emptied
+  x is emptied
+true
+  the west is filled
+  the west is emptied
+true
+the end
+exit: 0

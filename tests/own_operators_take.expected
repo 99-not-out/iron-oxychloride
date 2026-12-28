@@ -1,0 +1,20 @@
+added to, with `+=`:
+  40 acres, the meadow held 2 times
+  80 acres, the meadow held 3 times
+  120 acres, the meadow held 4 times
+added, with `+`:
+  41 acres, the meadow held 4 times
+  81 acres, the meadow held 4 times
+  a plot of 9 acres is given up
+  90 acres
+taken off, with `-`, which is only shown it:
+  4050, the meadow held 4 times
+kept, by an operator that takes anything:
+  2 in the bundle, the meadow held 6 times
+  the meadow held 4 times
+handed back, by `-` in front:
+  40 acres, the meadow held 5 times
+the estate is broken up:
+  the meadow held 1 time
+  a plot of 40 acres is given up
+exit: 0

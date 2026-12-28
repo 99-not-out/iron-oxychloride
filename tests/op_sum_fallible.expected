@@ -1,0 +1,19 @@
+Some(12) None Some(0)
+Some(42) None Some(1)
+Some(3.75)
+None
+Ok(40)
+Ok(0)
+no total: invalid digit found in string
+Ok(15) Err("-1 is above the water")
+Ok(240) Err("too wide")
+Ok(48) true
+None after 3 of 5
+Err("snag") Err("weed") [Ok(6)]
+Some(60) None
+Some(Some(3)) Some(None) None
+Ok(None) Err('y')
+Some(90.5s)
+60 2432902008176640000 20 3s
+10 2
+exit: 0

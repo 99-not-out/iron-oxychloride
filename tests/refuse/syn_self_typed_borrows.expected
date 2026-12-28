@@ -1,0 +1,2 @@
+E0502 27:5 cannot borrow `hold` as mutable because it is also borrowed as immutable
+E0382 31:32 borrow of moved value: `hold`

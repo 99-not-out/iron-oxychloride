@@ -16,3 +16,29 @@ expand
 nosuch
 tset nosuch.rs
 ?
+eval lisp!("(sb-kernel::heap-exhausted-error 0 2048)");
+build nosuch.rs extra
+build nosuch.rs --frobnicate
+build nosuch.rs -o
+build nosuch.rs -o one -o two
+build -o hull
+build --compress nosuch.rs -o hull
+expand nosuch.rs extra
+expand --frobnicate nosuch.rs
+run --frobnicate nosuch.rs
+repl --frobnicate
+repl nosuch.rs --frobnicate
+test nosuch.rs --frobnicate
+--compress nosuch.rs
+run --compress nosuch.rs
+eval --compress 1
+--compress
+--frobnicate nosuch.rs
+eval struct Flare; impl Drop for Flare { fn drop(&mut self) { panic!("the flare went off in its locker"); } } { let _f = Flare; panic!("fire in the galley"); }
+eval struct Flare; impl Drop for Flare { fn drop(&mut self) { panic!("the flare went off"); } } std::thread::spawn(|| { let _f = Flare; panic!("fire below"); }).join().is_err()
+eval struct Calm; impl Drop for Calm { fn drop(&mut self) { let _ = std::panic::catch_unwind(|| panic!("kept in hand")); } } { let _c = Calm; panic!("only this one gets out"); }
+[aft]/wake.rs
+run [aft]/wake.rs
+test [aft]/wake.rs
+expand [aft]/wake.rs
+build [aft]/wake.rs -o [aft]/wake

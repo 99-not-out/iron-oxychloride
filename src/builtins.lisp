@@ -13,8 +13,10 @@
 ;;; KEEPS, of a function that is given a closure: it keeps the closure, which
 ;;; is then not dropped when the call is over (see WITH-CLOSURES-DROPPED).
 ;;; :STATIC, where it keeps it for as long as the program may run, as
-;;; `thread::spawn` does: see GIVEN-TO-A-THREAD, in borrows.lisp. :OWN, where
-;;; it keeps it and no other thread is started with it, as `LazyLock::new` does.
+;;; `thread::spawn` does, and :SCOPE, where it keeps it until a scope of
+;;; threads is over, as `Scope::spawn` does: see GIVEN-TO-A-THREAD, in
+;;; borrows.lisp. :OWN, where it keeps it and no other thread is started with
+;;; it, as `LazyLock::new` does.
 
 (defmacro builtin (self params ret lambda-list &body body)
   `(make-bm ,self ,params ,ret (lambda ,lambda-list ,@body)))
@@ -112,7 +114,10 @@ how, after its other arguments (see DROP-DESCRIPTOR)."
                (:tuple (let ((parts (mapcar #'default-form (cdr ty)))) `(vector ,@parts)))
                (:array `(array-repeat ,(default-form (second ty)) ,(third ty)))
                (:box (default-form (second ty)))
-               (:ref (and (eq (prune (third ty)) :str) ""))
+               ;; `&str`, and `&[T]` or `&mut [T]`: of nothing
+               (:ref (let ((of (prune (third ty))))
+                       (cond ((eq of :str) "")
+                             ((eq (type-head of) :slice) '(vector)))))
                (:adt (adt-default-form ty)) ; `impl Default`, or #[derive(Default)]
                (:std (case (second ty)
                        (hash-map '(make-hash-map))
@@ -140,7 +145,8 @@ how, after its other arguments (see DROP-DESCRIPTOR)."
                ((:vec :option) t)
                (:tuple (every #'has-default-p (cdr ty)))
                ((:array :box) (has-default-p (second ty)))
-               (:ref (eq (prune (third ty)) :str))
+               (:ref (let ((of (prune (third ty))))
+                       (or (eq of :str) (eq (type-head of) :slice))))
                (:adt (let ((adt (adt-of ty)))
                        (and (or (default-impl ty)
                                 (and adt (member "Default" (adt-derives adt) :test #'string=)))
@@ -157,7 +163,11 @@ how, after its other arguments (see DROP-DESCRIPTOR)."
 
 (defun int-method (ty name)
   (flet ((bits () (int-bits (final-int ty)))
-         (signed () (int-signed-p (final-int ty))))
+         (signed () (int-signed-p (final-int ty)))
+         (least () (int-min (final-int ty)))
+         ;; the `/` and the `%` of the type, which panic as Rust's do in any build
+         (divide () (int-op (final-int ty) "/"))
+         (remainder () (int-op (final-int ty) "-REM")))
     (flet ((wrapping (op)
              (builtin :value (list ty) ty (a b)
                (if (signed)
@@ -179,11 +189,11 @@ how, after its other arguments (see DROP-DESCRIPTOR)."
         ("overflowing_sub" (overflowing '-))
         ("overflowing_mul" (overflowing '*))
         ("wrapping_pow" (builtin :value (list :u32) ty (a b)
-                          `(wrap-int (expt ,a ,b) ,(bits) ,(signed))))
+                          `(int-wrapping-pow ,a ,b ,(bits) ,(signed))))
         ("checked_pow" (builtin :value (list :u32) (list :option ty) (a b)
-                         `(checked (expt ,a ,b) ,(bits) ,(signed))))
+                         `(int-checked-pow ,a ,b ,(bits) ,(signed))))
         ("saturating_pow" (builtin :value (list :u32) ty (a b)
-                            `(saturate (expt ,a ,b) ,(bits) ,(signed))))
+                            `(int-saturating-pow ,a ,b ,(bits) ,(signed))))
         ("checked_neg" (builtin :value nil (list :option ty) (a) `(checked (- ,a) ,(bits) ,(signed))))
         ("checked_abs" (builtin :value nil (list :option ty) (a) `(checked (abs ,a) ,(bits) ,(signed))))
         ("wrapping_abs" (builtin :value nil ty (a) `(wrap-int (abs ,a) ,(bits) ,(signed))))
@@ -201,9 +211,9 @@ how, after its other arguments (see DROP-DESCRIPTOR)."
         ("trailing_ones" (builtin :value nil :u32 (a)
                            `(let ((x (ldb (byte ,(bits) 0) (lognot ,a))))
                               (if (zerop x) ,(bits) (1- (integer-length (logand x (- x))))))))
-        ("isqrt" (builtin :value nil ty (a) `(isqrt ,a)))
-        ("ilog2" (builtin :value nil :u32 (a) `(1- (integer-length ,a))))
-        ("ilog10" (builtin :value nil :u32 (a) `(1- (length (princ-to-string ,a)))))
+        ("isqrt" (builtin :value nil ty (a) (if (signed) `(int-isqrt ,a) `(isqrt ,a))))
+        ("ilog2" (rt :value nil :u32 'int-ilog2))
+        ("ilog10" (rt :value nil :u32 'int-ilog10))
         ("wrapping_add" (wrapping '+))
         ("wrapping_sub" (wrapping '-))
         ("wrapping_mul" (wrapping '*))
@@ -213,19 +223,33 @@ how, after its other arguments (see DROP-DESCRIPTOR)."
         ("checked_mul" (checked-op '*))
         ("checked_div" (builtin :value (list ty) (list :option ty) (a b)
                          `(let ((d ,b)) (if (zerop d) :none (checked (truncate ,a d) ,(bits) ,(signed))))))
+        ;; (the least of a signed type has no remainder by -1 that Rust will give, as it
+        ;; has no quotient)
         ("checked_rem" (builtin :value (list ty) (list :option ty) (a b)
-                         `(let ((d ,b)) (if (zerop d) :none (some (rem ,a d))))))
+                         `(let ((n ,a) (d ,b))
+                            (if (or (zerop d) ,@(when (signed) `((and (= d -1) (= n ,(least))))))
+                                :none
+                                (some (rem n d))))))
         ("saturating_add" (saturating '+))
         ("saturating_sub" (saturating '-))
         ("saturating_mul" (saturating '*))
-        ("pow" (builtin :value (list :u32) ty (a b) `(int-pow ,a ,b ,(bits) ,(signed))))
+        ;; `pow` and `abs` can overflow as `*` and `-` can, and do then what those do: a
+        ;; panic, or in a release build the number that is left
+        ("pow" (builtin :value (list :u32) ty (a b)
+                 `(,(if *overflow-checks* 'int-pow 'int-wrapping-pow) ,a ,b ,(bits) ,(signed))))
         ("abs" (builtin :value nil ty (a)
-                 `(let ((x ,a)) (if (minusp x) (,(int-op (final-int ty) "-NEG") x) x))))
-        ("abs_diff" (builtin :value (list ty) ty (a b) `(abs (- ,a ,b))))
+                 `(let ((x ,a)) (if (minusp x) ,(negate-form (final-int ty) 'x) x))))
+        ;; (how far apart, which is of the unsigned type: two i8s can be 255 apart)
+        ("abs_diff" (flet ((apart (ty) (if (int-signed-p ty) (unsigned-type ty) ty)))
+                      (make-bm :value (list ty)
+                               (if (int-type-p (prune ty))
+                                   (apart (prune ty))
+                                   (lambda (node) (declare (ignore node)) (apart (final-int ty))))
+                               (lambda (a b) `(abs (- ,a ,b))))))
         ("signum" (builtin :value nil ty (a) `(signum ,a)))
         ("min" (builtin :value (list ty) ty (a b) `(min ,a ,b)))
         ("max" (builtin :value (list ty) ty (a b) `(max ,a ,b)))
-        ("clamp" (builtin :value (list ty ty) ty (a lo hi) `(max ,lo (min ,hi ,a))))
+        ("clamp" (rt :value (list ty ty) ty 'int-clamp))
         ("is_positive" (builtin :value nil :bool (a) `(plusp ,a)))
         ("is_negative" (builtin :value nil :bool (a) `(minusp ,a)))
         ("is_power_of_two" (builtin :value nil :bool (a) `(= (logcount ,a) 1)))
@@ -236,9 +260,16 @@ how, after its other arguments (see DROP-DESCRIPTOR)."
         ("trailing_zeros" (builtin :value nil :u32 (a)
                             `(let ((x (ldb (byte ,(bits) 0) ,a)))
                                (if (zerop x) ,(bits) (1- (integer-length (logand x (- x))))))))
-        ("rem_euclid" (builtin :value (list ty) ty (a b) `(mod ,a (abs ,b))))
+        ;; the remainder that is not below nought, and how many times the divisor goes to
+        ;; leave it: by way of `%` and `/`, as Rust has them, so with their panics
+        ("rem_euclid" (builtin :value (list ty) ty (a b)
+                        `(let* ((n ,a) (d ,b) (r (,(remainder) n d)))
+                           (if (minusp r) (+ r (abs d)) r))))
         ("div_euclid" (builtin :value (list ty) ty (a b)
-                        `(let ((x ,a) (d ,b)) (/ (- x (mod x (abs d))) d))))
+                        `(let* ((n ,a) (d ,b) (q (,(divide) n d)))
+                           (cond ((not (minusp (rem n d))) q)
+                                 ((plusp d) (- q 1))
+                                 (t (+ q 1))))))
         ;; (of the unsigned types alone, as in Rust; and only nought is a multiple of nought)
         ("is_multiple_of" (and (not (signed))
                                (builtin :value (list ty) :bool (a b)
@@ -291,14 +322,6 @@ how, after its other arguments (see DROP-DESCRIPTOR)."
 ;;; ------------------------------------------------------------------
 ;;; Floats
 
-(defun float-rem (a b)
-  "Rust's % on floats: the remainder has the sign of the dividend, and
-dividing by zero gives NaN rather than an error."
-  (cond ((or (zerop b) (sb-ext:float-infinity-p a) (sb-ext:float-nan-p a) (sb-ext:float-nan-p b))
-         (let ((zero (float 0 a))) (/ zero zero)))
-        ((sb-ext:float-infinity-p b) a)
-        (t (rem a b))))
-
 (defun float-rem-euclid (a b)
   "f.rem_euclid(g): the remainder that is not below nought."
   (let ((r (float-rem a b)))
@@ -319,20 +342,64 @@ gives where it can give no number, which is what dividing nought by nought gives
 ;; (inline, so that where the Lisp compiler knows the kind of float, the root is one instruction)
 (declaim (inline float-sqrt))
 (defun float-sqrt (x) (if (minusp x) (invalid-nan x) (sqrt x)))
-(defun float-ln (x)
-  (cond ((minusp x) (/ (float 0 x) (float 0 x)))
-        ((zerop x) (- (/ (float 1 x) (float 0 x))))
-        (t (log x))))
-(defun float-powf (x y)
-  (if (and (minusp x) (/= y (ffloor y))) (/ (float 0 x) (float 0 x)) (expt x y)))
-(defun float-round (x)
-  "Round half away from zero, as Rust does."
-  (if (minusp x) (- (ffloor (+ (- x) 1/2))) (ffloor (+ x 1/2))))
+
+(declaim (inline float-signum float-min float-max))
+(defun float-signum (x)
+  "f.signum(): one with the sign of X, which a nought has as well; and of NaN, NaN."
+  (cond ((not (sb-ext:float-nan-p x)) (float-sign x))
+        ((typep x 'double-float) (sb-kernel:make-double-float #x7ff80000 0))
+        (t (sb-kernel:make-single-float #x7fc00000))))
+
+;;; The smaller and the larger of two floats, as Rust has them: NaN is not a number to be
+;;; either, so the other one is given, and NaN only where both are. Of a nought and a
+;;; negative nought Rust lets either be given; here the negative one is the smaller.
+(defun float-min (a b)
+  (cond ((sb-ext:float-nan-p a) b)
+        ((sb-ext:float-nan-p b) a)
+        ((< a b) a)
+        ((< b a) b)
+        ((minusp (float-sign a)) a)
+        (t b)))
+(defun float-max (a b)
+  (cond ((sb-ext:float-nan-p a) b)
+        ((sb-ext:float-nan-p b) a)
+        ((> a b) a)
+        ((> b a) b)
+        ((plusp (float-sign a)) a)
+        (t b)))
+
+(defun float-clamp (x low high)
+  "f.clamp(low, high): X, or the end of the two that it is beyond. NaN is beyond neither,
+and ends that are the wrong way round, or are not numbers, are a panic."
+  (unless (<= low high)
+    (panic (format nil "min > max, or either was NaN. min = ~A, max = ~A"
+                   (debug-float low) (debug-float high))))
+  (cond ((< x low) low)
+        ((> x high) high)
+        (t x)))
+
+(defun powi-form (x n)
+  "X to the power N, a whole number that is written in the program: the multiplications
+of FLOAT-POWI set out one after another, which is what the Lisp compiler makes best of."
+  (let ((steps (list (list 'x x))) (square 'x) (result nil))
+    (loop for k = (abs n) then (ash k -1)
+          do (when (oddp k)
+               (setf result (if result `(* ,result ,square) square)))
+          until (<= k 1)
+          do (let ((next (gensym "X")))
+               (push `(,next (* ,square ,square)) steps)
+               (setf square next)))
+    `(let* ,(reverse steps)
+       ,(cond ((null result) `(float 1 x))
+              ((minusp n) `(/ ,result))
+              (t result)))))
 
 (defun float-method (ty name &optional targs)
   (flet ((unary (fn) (make-bm :value nil ty (lambda (a) `(,fn ,a))))
-         (coerced (fn) (make-bm :value nil ty
-                                (lambda (a) `(float (,fn ,a) ,(float-zero ty)))))
+         (scaled (double single)
+           ;; (by a number of the float's own kind: an f32 is not made an f64 on the way)
+           (make-bm :value nil ty
+                    (lambda (a) `(* ,a ,(if (eq (final-float ty) :f32) single double)))))
          (binary (fn) (make-bm :value (list ty) ty (lambda (a b) `(,fn ,a ,b)))))
     (string-case name
       ("sqrt" (unary 'float-sqrt))
@@ -342,25 +409,26 @@ gives where it can give no number, which is what dividing nought by nought gives
       ("trunc" (unary 'ftruncate))
       ("round" (unary 'float-round))
       ("fract" (builtin :value nil ty (a) `(let ((x ,a)) (- x (ftruncate x)))))
-      ("sin" (unary 'sin)) ("cos" (unary 'cos)) ("tan" (unary 'tan))
-      ("asin" (unary 'asin)) ("acos" (unary 'acos)) ("atan" (unary 'atan))
-      ("exp" (unary 'exp))
-      ("ln" (unary 'float-ln))
-      ("log10" (builtin :value nil ty (a) `(/ (float-ln ,a) (log ,(float 10 (float-zero ty))))))
-      ("log2" (builtin :value nil ty (a) `(/ (float-ln ,a) (log ,(float 2 (float-zero ty))))))
-      ("signum" (builtin :value nil ty (a) `(float-sign ,a)))
-      ("recip" (builtin :value nil ty (a) `(/ ,a)))
-      ("to_degrees" (coerced '(lambda (x) (* x (/ 180 pi)))))
-      ("to_radians" (coerced '(lambda (x) (* x (/ pi 180)))))
-      ("powi" (builtin :value (list :i32) ty (a n) `(expt ,a ,n)))
-      ("powf" (binary 'float-powf))
-      ("atan2" (binary 'atan))
-      ("hypot" (builtin :value (list ty) ty (a b) `(let ((x ,a) (y ,b)) (sqrt (+ (* x x) (* y y))))))
-      ("min" (binary 'min))
-      ("max" (binary 'max))
-      ("clamp" (builtin :value (list ty ty) ty (a lo hi) `(max ,lo (min ,hi ,a))))
-      ("mul_add" (builtin :value (list ty ty) ty (a b c) `(+ (* ,a ,b) ,c)))
       ;; as the C library has them, which is where Rust gets them too
+      ("sin" (unary 'float-sin)) ("cos" (unary 'float-cos)) ("tan" (unary 'float-tan))
+      ("asin" (unary 'float-asin)) ("acos" (unary 'float-acos)) ("atan" (unary 'float-atan))
+      ("exp" (unary 'float-exponential))
+      ("ln" (unary 'float-ln)) ("log10" (unary 'float-log10)) ("log2" (unary 'float-log2))
+      ("signum" (unary 'float-signum))
+      ("recip" (builtin :value nil ty (a) `(/ ,a)))
+      ;; (an f32 by the f32 that is nearest to the number of degrees in a radian, and by
+      ;; the f32 that pi over 180 comes to when both of them are f32s: as Rust does)
+      ("to_degrees" (scaled (/ 180 pi) (float (/ 572957795130823208767981548141051703 (expt 10 34)) 1f0)))
+      ("to_radians" (scaled (/ pi 180) (/ (float pi 1f0) 180f0)))
+      ("powi" (builtin :value (list :i32) ty (a n)
+                (if (typep n '(integer -64 64)) (powi-form a n) `(float-powi ,a ,n))))
+      ("powf" (binary 'float-powf))
+      ("atan2" (binary 'float-atan2))
+      ("hypot" (binary 'float-hypot))
+      ("min" (binary 'float-min))
+      ("max" (binary 'float-max))
+      ("clamp" (builtin :value (list ty ty) ty (a low high) `(float-clamp ,a ,low ,high)))
+      ("mul_add" (builtin :value (list ty ty) ty (a b c) `(float-mul-add ,a ,b ,c)))
       ("sinh" (unary 'float-sinh)) ("cosh" (unary 'float-cosh)) ("tanh" (unary 'float-tanh))
       ("asinh" (unary 'float-asinh)) ("acosh" (unary 'float-acosh)) ("atanh" (unary 'float-atanh))
       ("cbrt" (unary 'float-cbrt)) ("exp2" (unary 'float-exp2))
@@ -369,7 +437,8 @@ gives where it can give no number, which is what dividing nought by nought gives
       ("copysign" (binary 'float-copysign))
       ("rem_euclid" (binary 'float-rem-euclid))
       ("div_euclid" (binary 'float-div-euclid))
-      ("sin_cos" (builtin :value nil (list :tuple ty ty) (a) `(let ((x ,a)) (vector (sin x) (cos x)))))
+      ("sin_cos" (builtin :value nil (list :tuple ty ty) (a)
+                   `(let ((x ,a)) (vector (float-sin x) (float-cos x)))))
       ("midpoint" (binary 'float-midpoint))
       ("to_bits" (if (eq (final-float ty) :f32)
                      (builtin :value nil :u32 (a) `(ldb (byte 32 0) (sb-kernel:single-float-bits ,a)))
@@ -417,7 +486,7 @@ gives where it can give no number, which is what dividing nought by nought gives
       ("is_ascii_whitespace" (ascii '(member c '(#\Space #\Tab #\Newline #\Return #\Page))))
       ("is_ascii_punctuation" (ascii '(and (graphic-char-p c) (not (alphanumericp c))
                                        (char/= c #\Space))))
-      ("is_digit" (builtin :value (list :u32) :bool (c radix) (bool `(ascii-digit ,c ,radix))))
+      ("is_digit" (builtin :value (list :u32) :bool (c radix) (bool `(char-digit ,c ,radix))))
       ("to_digit" (rt :value (list :u32) (list :option :u32) 'char-to-digit))
       ("to_ascii_uppercase" (rt :value nil :char 'char-ascii-upcase))
       ("to_ascii_lowercase" (rt :value nil :char 'char-ascii-downcase))
@@ -442,8 +511,93 @@ gives where it can give no number, which is what dividing nought by nought gives
         ((eq (type-head (prune expected)) :result) (second (prune expected)))
         (t (fresh))))
 
+;;; What a method of `str` is given to look for is a `Pattern`: a char, a
+;;; `&str`, a `&String`, a `&&str`, an array of chars or a reference to one, a
+;;; `&[char]`, or whatever can be called with a char to say whether it is one.
+;;; The parameter is written (:PATTERN) in the table below, and CHECK-ARG holds
+;;; the argument to it: at run time the text functions tell the kinds apart
+;;; by what the value is (MATCH-AT), and one that is none of them would only
+;;; be found out there.
+
+(defun behind-references (ty)
+  "TY without the references that it is behind => (values type how-many
+any-mut)."
+  (let ((ty (prune ty)) (layers 0) (mut nil))
+    (loop while (ref-type-p ty)
+          do (incf layers)
+             (when (second ty) (setf mut t))
+             (setf ty (prune (third ty))))
+    (values ty layers mut)))
+
+(defun text-pattern-p (ty)
+  "Is a value of the type TY a `Pattern`? :YES, :NO, or NIL where not enough
+of TY is known yet to say. One that is behind more `&` than rustc has a
+pattern for (a `&char`, a `&&String`) is let through: it is the same char, or
+the same text, when the program runs."
+  (multiple-value-bind (core layers mut) (behind-references ty)
+    (flet ((unknown-p (ty) (and (tv-p ty) (eq (tv-kind ty) :any))))
+      (cond ((eq (type-head (peel core)) :fn) :yes) ; a closure, a function; or one in a Box
+            ((or (unknown-p core) (unknown-p (peel core)) (eq core :never)) nil)
+            (mut :no)
+            ((eq core :char) :yes)
+            ((member core '(:str :string)) (if (plusp layers) :yes :no))
+            ((or (eq (type-head core) :array)
+                 (and (eq (type-head core) :slice) (plusp layers)))
+             (let ((elt (prune (second core))))
+               (cond ((eq elt :char) :yes) ((unknown-p elt) nil) (t :no))))
+            (t :no)))))
+
+(defun not-a-pattern (ty)
+  "What rustc says of a value of the type TY that is given for a pattern, and
+is none. A pattern may be anything that can be called with a char, and a
+reference to that, and a Box of it: so where TY is a Box, what rustc has
+found by the time it gives up is that what is in the Box cannot be called."
+  (let ((in ty) (wanted "FnMut") (boxed nil))
+    (loop
+      (setf in (prune in))
+      (cond ((eq (type-head in) :box) (setf boxed t in (second in)))
+            ((not (ref-type-p in)) (return))
+            ((not (second in)) (setf wanted "Fn" in (third in)))
+            ((string= wanted "FnMut") (setf in (third in)))
+            (t (return))))
+    (if boxed
+        (format nil "expected an `~A(char)` closure, found `~A`" wanted (type-string in))
+        (format nil "the trait bound `~A: Pattern` is not satisfied" (type-string ty)))))
+
+(defun require-text-pattern (node ty)
+  "A value of the type TY is given, by NODE, where a method of `str` takes
+what it is to look for."
+  (flet ((verdict ()
+           (let ((is (text-pattern-p ty)))
+             (when (eq is :no)
+               (coded-error (expr-start node) "E0277" "~A" (not-a-pattern ty)))
+             ;; a test of a char that is lent to be changed, a `&mut dyn
+             ;; FnMut(char) -> bool`, is a locative: the function to call is
+             ;; what is in it
+             (when (and (eq is :yes) (locative-ref-p ty) (eq (type-head (peel ty)) :fn))
+               (setf (info node :coerce) (list :lent-fn)))
+             is)))
+    (unless (verdict)
+      ;; once more is known; and what is never known is let through
+      (before-defaults (final) (or (verdict) final)))))
+
+(defun open-patterns (params)
+  "PARAMS, the parameters of a built-in function, for when it stands as a
+value: its type has to say what it takes, so a pattern becomes a type still
+to be found out, and held to being one."
+  (mapcar (lambda (param)
+            (if (equal param '(:pattern))
+                (let ((ty (fresh)))
+                  (before-defaults (final)
+                    (let ((is (text-pattern-p ty)))
+                      (when (eq is :no) (rust-error nil "~A" (not-a-pattern ty)))
+                      (or is final)))
+                  ty)
+                param))
+          params))
+
 (defun string-method (ty name targs expected)
-  (let ((owned (eq ty :string)) (pat (fresh)))
+  (let ((owned (eq ty :string)) (pat '(:pattern)))
     (string-case name
       ("len" (rt :ref nil :usize 'str-len))
       ("is_empty" (builtin :ref nil :bool (s) `(zerop (length ,s))))
@@ -574,6 +728,50 @@ gives where it can give no number, which is what dividing nought by nought gives
 ;;; ------------------------------------------------------------------
 ;;; Vec<T>, [T; N] and [T]
 
+;;; `join`, with a `&str` between: `Join<&str> for [S]` is there for an S that
+;;; is `Borrow<str>`, which is a String, a `&str` or a `&mut str`, and a str in
+;;; a Box, an Rc or an Arc. VEC-JOIN is given the things as they are, so that
+;;; anything else would be found out when the program runs.
+
+(defun joined-text-p (elt)
+  "Can things of the type ELT be joined with a `&str` between them? :YES, :NO,
+or NIL where ELT is not known yet. Text behind more `&` than rustc joins (a
+`&String`) is let through: it is the same text when the program runs."
+  (let* ((elt (prune elt))
+         (text (if (or (eq (type-head elt) :box) (rc-inner elt))
+                   (prune (or (rc-inner elt) (second elt)))
+                   (behind-references elt))))
+    (cond ((tv-p text) (if (eq (tv-kind text) :any) nil :no))
+          ((member text '(:str :string)) :yes)
+          (t :no))))
+
+(defun require-joined-text (node elt)
+  "NODE is `row.join(text)`, the things of the row being of the type ELT."
+  (flet ((verdict ()
+           (let ((is (joined-text-p elt)))
+             (when (eq is :no)
+               (let ((elt (prune elt))
+                     (row (prune (ty-of (second node)))))
+                 (if (or (member (type-head elt) '(:vec :array))
+                         (and (ref-type-p elt) (eq (type-head (prune (third elt))) :slice)))
+                     ;; rows can be joined, with one of their things between, or
+                     ;; a row of them: it is the `&str` that will not do
+                     (coded-error (expr-start (first (fifth node))) "E0277"
+                                  "the trait bound `[~A]: Join<&str>` is not satisfied"
+                                  (type-string elt))
+                     (coded-error (name-loc node) "E0599"
+                                  "the method `join` exists for ~A `~A`, but its trait bounds were ~
+                                   not satisfied"
+                                  (cond ((not (ref-type-p row))
+                                         (case (type-head row)
+                                           (:array "array") (:slice "slice") (t "struct")))
+                                        ((second row) "mutable reference")
+                                        (t "reference"))
+                                  (type-string row)))))
+             is)))
+    (unless (verdict)
+      (before-defaults (final) (or (verdict) final)))))
+
 (defun vec-method (ty name)
   (let* ((elt (second ty))
          (growable (eq (car ty) :vec))
@@ -691,7 +889,9 @@ gives where it can give no number, which is what dividing nought by nought gives
                      (builtin :ref nil ty (v) (clone-form v ty))))
         ("as_slice" (builtin :ref nil (list :ref nil (list :slice elt)) (v) v))
         ("capacity" (builtin :ref nil :usize (v) `(array-dimension ,v 0)))
-        ("join" (rt :ref (list (str-ref)) :string 'vec-join))
+        ("join" (make-bm :ref (list (str-ref))
+                         (lambda (node) (require-joined-text node elt) :string)
+                         (lambda (v between) `(vec-join ,v ,between))))
         ("concat" (let ((e (peel elt))) ; of vectors, or of slices borrowed from them
                     (cond ((member (type-head e) '(:vec :array :slice))
                            (rt :ref nil (list :vec (second e)) 'vec-concat))
@@ -900,6 +1100,81 @@ Vec, what is in it for a Box. NIL for any other type."
 ;;; ------------------------------------------------------------------
 ;;; Iterators
 
+;;; `sum` and `product`. What can be made of what is `Sum` and `Product`:
+;;; a number of numbers of its own type, or of references to them; a Duration
+;;; of Durations, summed; an Option or a Result of Options or Results, whose
+;;; value is made of theirs for as long as they are Some or Ok. The Lisp for
+;;; each is chosen by the type that is made, so anything else would be found
+;;; out when the program runs.
+
+(defun sum-fits (ret item product)
+  "Can a value of the type RET be made by summing things of the type ITEM
+(by multiplying them, where PRODUCT)? :YES; or (values :NO ret item), the
+types being those it fails for, which are the parts of RET and ITEM where
+those are Options or Results; or NIL where not enough is known yet, and
+(values NIL T) where it is RET that is not known, and nothing at all is made
+of such things. A type that is still to be found out is found out here,
+where there is one answer. Things behind more references than rustc sums (a
+`&&i32`) are let through: they are the same numbers when the program runs."
+  (let ((ret (prune ret)) (of (behind-references item)))
+    (flet ((unknown-p (ty) (and (tv-p ty) (eq (tv-kind ty) :any))))
+      (cond ((unknown-p of) nil)
+            ((member (type-head of) '(:option :result))
+             (when (unknown-p ret)
+               (unify ret (if (eq (car of) :option)
+                              (list :option (fresh))
+                              (list :result (fresh) (third of))))
+               (setf ret (prune ret)))
+             (if (and (eq (type-head ret) (car of))
+                      (or (eq (car of) :option)
+                          (and (could-unify (third ret) (third of))
+                               (unify (third ret) (third of)))))
+                 (sum-fits (second ret) (second of) product)
+                 (values :no ret item)))
+            ((or (numeric-type-p of) (and (eq of :duration) (not product)))
+             (if (could-unify ret of)
+                 (progn (unify ret of) :yes)
+                 (values :no ret item)))
+            ((unknown-p ret) (values nil t))
+            (t (values :no ret item))))))
+
+(defun require-summed (node ret item product expected)
+  "NODE is `it.sum()`, or `it.product()` where PRODUCT: of things of the type
+ITEM, to make a value of the type RET. EXPECTED is the type that is wanted of
+NODE where it stands, if one is."
+  (labels ((cannot (made of)
+             ;; (rustc points at the type between `::<` and `>`, where there is one)
+             (coded-error (or (node-loc (first (fourth node))) (name-loc node)) "E0277"
+                          (if product
+                              "a value of type `~A` cannot be made by multiplying all elements of ~
+                               type `~A` from an iterator"
+                              "a value of type `~A` cannot be made by summing an iterator over ~
+                               elements of type `~A`")
+                          (type-string made) (type-string of)))
+           (verdict ()
+             (multiple-value-bind (fits made of) (sum-fits ret item product)
+               (when (eq fits :no) (cannot made of))
+               (values fits made))))
+    (multiple-value-bind (fits hopeless) (verdict)
+      (cond (fits)
+            ;; nothing is made of such things, whatever is wanted. What is
+            ;; wanted is in what rustc says of it: so that is said now, where
+            ;; it is known
+            ((and hopeless expected (not (tv-p (prune expected))))
+             (if (unify ret expected)
+                 (verdict)
+                 (cannot expected item)))
+            ;; or once it is known, by what is done with the sum afterwards
+            (t (before-defaults (final)
+                 (multiple-value-bind (fits hopeless) (verdict)
+                   (cond (fits)
+                         ((and final hopeless)
+                          ;; it never was said; and what is said from here on of
+                          ;; a type that was not found out is said of nothing
+                          (coded-error (name-loc node) "E0283" "type annotations needed")
+                          (setf *tainted* t))
+                         (t final)))))))))
+
 (defun iter-method (ty name targs expected)
   (let* ((item (second ty)) (u (fresh)) (item-ref (list :ref nil item)))
     (flet ((adaptor (params ret fn) (rt :value params ret fn))
@@ -913,13 +1188,33 @@ Vec, what is in it for a Box. NIL for any other type."
                         ret)
                       emit))
            (numeric-fold (fn identity)
-             (let ((ret (if targs (first targs) (peel item))))
-               (builtin :value nil ret (it)
-                 (let ((final (prune ret)))
-                   (cond ((float-type-p final) `(,fn ,it ,(float identity (float-zero final))))
-                         ((and (eq final :duration) (eq fn 'iter-sum)) `(duration-sum ,it))
-                         (t (let ((int (final-int final)))
-                              `(,fn ,it ,identity ,(int-bits int) ,(int-signed-p int))))))))))
+             ;; into what: the turbofish says, or else what the items say
+             (let ((ret (if targs (first targs) (fresh)))
+                   (product (eq fn 'iter-product)))
+               (labels ((fold-form (it final)
+                          (let ((final (prune final)))
+                            ;; (a sum of floats starts from the nought that leaves a negative
+                            ;; nought as it is: so that is what the sum of none is, as in Rust)
+                            (cond ((float-type-p final)
+                                   `(,fn ,it ,(if (eql identity 0)
+                                                  (- (float-zero final))
+                                                  (float identity (float-zero final)))))
+                                  ((and (eq final :duration) (not product)) `(duration-sum ,it))
+                                  ;; the same of what the Somes or the Oks hold, for
+                                  ;; as long as they come
+                                  ((member (type-head final) '(:option :result))
+                                   (let ((held (gensym "HELD")))
+                                     `(iter-fold-while ,it
+                                                       (lambda (,held) ,(fold-form held (second final)))
+                                                       ,(eq (car final) :option))))
+                                  ;; (of integers each step can overflow, as `+` and `*` can: a
+                                  ;; panic, or in a release build the number that is left)
+                                  (t (let ((int (final-int final)))
+                                       `(,fn ,it ,identity ,(int-bits int) ,(int-signed-p int)
+                                             ,@(unless *overflow-checks* '(t)))))))))
+                 (make-bm :value nil
+                          (lambda (node) (require-summed node ret item product expected) ret)
+                          (lambda (it) (fold-form it ret)))))))
       (string-case name
         ("map" (adaptor (list (list :fn (list item) u)) (list :iter u) 'iter-map))
         ("filter" (adaptor (list (list :fn (list item-ref) :bool)) ty 'iter-filter))
@@ -1229,7 +1524,12 @@ type that is wanted of the call, if that is known."
   (let ((inner (second ty)))
     (string-case name
       (("as_ref" "deref") (builtin :ref nil (list :ref nil inner) (b) b))
-      (("as_mut" "deref_mut") (builtin :mut nil (list :ref t inner) (b) b)))))
+      ;; (the `&mut` to a `Box<dyn Trait>` says where the box is kept, and the
+      ;; one to what is in the box is that itself: see CONTAINER-TYPE-P)
+      (("as_mut" "deref_mut") (builtin :mut nil (list :ref t inner) (b)
+                                (if (and (container-type-p inner) (not (container-type-p ty)))
+                                    `(loc-value ,b)
+                                    b))))))
 
 (defun error-object-method (name)
   "Methods of `dyn Error`."
@@ -1312,7 +1612,11 @@ name that its trait gives it. It does what the operator does."
                        (local-key (local-key-method ty name))
                        ;; (what it makes answers, the next step along)
                        ((lazy-lock lazy-cell) nil)
-                       (t (std-generic-method ty name))))
+                       ((buf-reader buf-writer cursor) (std-generic-method ty name))
+                       ;; (a SendError and a TrySendError have no methods of
+                       ;; their own: what a trait gives them is found as a
+                       ;; trait's is)
+                       (t nil)))
                (:ref (or (slice-reader-method ty name) ; `impl Read for &[u8]`
                          (shared-handle-method ty name)))
                (:dyn (or (and (error-object-p ty) (error-object-method name))
@@ -1465,10 +1769,13 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
                  (bm-params bm))
          (cond ((member '(:path-like) (bm-params bm) :test #'equal)
                 (make-bm nil (open-path-likes (bm-params bm)) (bm-ret bm) (bm-emit bm)))
-               ;; .map(u64::from): of integers, there
-               ((member '(:int-or-bool) (bm-params bm) :test #'equal)
-                (make-bm nil (substitute-if (fresh :int) (lambda (p) (equal p '(:int-or-bool)))
-                                            (bm-params bm))
+               ;; .any(|word| ..), where it is `str::contains` that is handed over
+               ((member '(:pattern) (bm-params bm) :test #'equal)
+                (make-bm nil (open-patterns (bm-params bm)) (bm-ret bm) (bm-emit bm)))
+               ;; .map(u64::from): of what the conversion turns out to be applied to
+               ((member :source (bm-params bm) :key #'type-head)
+                (make-bm nil (mapcar (lambda (p) (if (eq (type-head p) :source) (second p) p))
+                                     (bm-params bm))
                          (bm-ret bm) (bm-emit bm)))
                (t bm)))))
 
@@ -1581,19 +1888,16 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
                                               :none
                                               (some (code-char x)))))))
            ("from_digit" (fn (list :u32 :u32) (list :option :char)
-                             (lambda (d radix)
-                               `(let ((c (digit-char ,d ,radix)))
-                                  (if c (some (char-downcase c)) :none)))))))
+                             (lambda (d radix) `(char-from-digit ,d ,radix))))))
         ((and prim (int-type-p prim)
               (member last '("from_be_bytes" "from_le_bytes" "from_ne_bytes") :test #'string=))
          (fn (list (list :array :u8 (floor (int-bits prim) 8))) prim
              (lambda (bytes)
                `(int-from-bytes ,bytes ,(int-bits prim) ,(int-signed-p prim)
                                 ,(string= last "from_be_bytes")))))
-        ((and prim (int-type-p prim) (string= last "from"))
-         ;; from a narrower integer, or from a bool: 1 for true
-         (fn (list '(:int-or-bool)) prim
-             (lambda (x) `(let ((x ,x)) (if (integerp x) x (if x 1 0))))))
+        ;; a number from one of a type that it holds every value of, or from a bool
+        ((and prim (or (int-type-p prim) (float-type-p prim)) (string= last "from"))
+         (primitive-from prim))
         ((and prim (int-type-p prim) (string= last "try_from")) ; from another integer type
          (fn (list (fresh :int)) (list :result prim :try-from-int-error)
              (lambda (x) `(int-try-from ,x ,(int-bits prim) ,(int-signed-p prim)))))
@@ -1606,8 +1910,6 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
         ((and prim (int-type-p prim) (string= last "from_str_radix"))
          (fn (list (str-ref) :u32) (list :result prim :parse-int-error)
              (lambda (s radix) `(parse-int ,s ,(int-bits prim) ,(int-signed-p prim) ,radix))))
-        ((and prim (float-type-p prim) (string= last "from"))
-         (fn (list a) prim (lambda (x) `(float ,x ,(float-zero prim)))))
         ((and (eq prim :f32) (string= last "from_bits"))
          (fn (list :u32) :f32 (lambda (bits) `(sb-kernel:make-single-float (wrap-int ,bits 32 t)))))
         ((and (eq prim :f64) (string= last "from_bits"))
@@ -1641,8 +1943,12 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
 
 (defun builtin-const (segs)
   "i32::MAX, f64::EPSILON, std::f64::consts::PI ... => (values type value) or
-NIL. SEGS is the path as written, or as a `use` lets it be written."
-  (dolist (path (cons segs (import-expansions segs)))
+NIL. SEGS is the path as written, or as a `use` lets it be written: what a
+`use` says its first name stands for comes before what that name would be
+taken for by itself, so that `consts::PI` is an f32 after `use
+std::f32::consts;`."
+  (dolist (path (remove-duplicates (list* (imported-path segs) segs (import-expansions segs))
+                                   :test #'equal :from-end t))
     (multiple-value-bind (type value) (builtin-const-at path)
       (when type (return (values type value))))))
 
@@ -1682,7 +1988,8 @@ NIL. SEGS is the path as written, or as a `use` lets it be written."
                 (library-time-path-p segs))
            (values :system-time 0))
           ((equal head "consts")
-           (let* ((single (member "f32" segs :test #'string=))
+           ;; (of the module that `consts` is in: std::f32::consts, or f32::consts)
+           (let* ((single (and (> n 2) (string= (nth (- n 3) segs) "f32")))
                   (prototype (if single 1f0 1d0))
                   (ty (if single :f32 :f64)))
              (string-case last

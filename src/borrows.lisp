@@ -284,6 +284,18 @@ used: NIL if it holds nothing, and need not be kept track of."
                    when temp append (all-held (held-by temp)))))
     (and all (cons nil all))))
 
+(defun either (temps)
+  "What a value holds that is one of the values in TEMPS, whichever: what
+each of them holds, as that one holds it. (Put TOGETHER, what two references
+hold is inside a value: and a reference to a String has nothing inside it.)"
+  (let ((own '()) (inner '()))
+    (dolist (temp temps)
+      (when temp
+        (let ((held (held-by temp)))
+          (setf own (append own (car held))
+                inner (append inner (cdr held))))))
+    (and (or own inner) (cons own inner))))
+
 (defun rehomed (flat from to)
   "FLAT, what a value of the type FROM holds, as what a value of the type TO
 holds that was a part of it, or is made of it and nothing else: NIL unless
@@ -580,6 +592,10 @@ is there: what it holds is lent still when the place is written to.)"
            (note :use root lhs)
            (note :access root (spot-legs spot) :write node spot)
            (used (list temp) node)
+           ;; what was lent of the place is lent of what it was, and that is
+           ;; no more: see WRITTEN-OVER
+           (unless (spot-behind spot)
+             (note :over root (spot-legs spot)))
            ;; what is put in a part of a variable, the variable holds from
            ;; then on. (What is put behind a reference is held by what the
            ;; reference was lent, and that is not kept track of.)
@@ -1251,11 +1267,11 @@ they are for ends."
          (after (fresh-block))
          (dest (result-place node))
          (candidate *bblock*)
-         (all (type-heads (subject-type subject)))
-         (covered '()))
+         ;; the first arm that, with those before it, leaves nothing unmatched
+         (last-come-to (arms-covered-at node)))
     (loop for (pat guard body) in arms
+          for i from 0
           do (let ((arm (fresh-block)) (next (fresh-block))
-                   (full (and (not guard) (covered-heads pat)))
                    (scope (make-bscope (block-of body))))
                (link candidate arm)
                (setf *bblock* arm)
@@ -1270,10 +1286,8 @@ they are for ends."
                (link *bblock* after)
                ;; the arms after those that leave nothing unmatched are not
                ;; come to
-               (unless (eq full :any)
-                 (setf covered (append full covered))
-                 (unless (and all (every (lambda (name) (member name covered :test #'string=)) all))
-                   (link candidate next)))
+               (unless (and last-come-to (>= i last-come-to))
+                 (link candidate next))
                (setf candidate next)))
     (setf *bblock* after)
     (result-of dest)))
@@ -1521,10 +1535,12 @@ goes? It has if that owns what it gives out: `for x in v`, `v.into_iter()`,
              ((member segs '(("Box" "new") ("Rc" "new") ("Arc" "new") ("RefCell" "new")
                              ("Cell" "new") ("Mutex" "new") ("RwLock" "new")
                              ("OnceLock" "from") ("OnceCell" "from")
-                             ("LazyLock" "new") ("LazyCell" "new")
-                             ("cmp" "max") ("cmp" "min"))
+                             ("LazyLock" "new") ("LazyCell" "new"))
                       :test #'equal)
               (together temps))
+             ;; the greater of two is one of them
+             ((member segs '(("cmp" "max") ("cmp" "min")) :test #'equal)
+              (either temps))
              ;; what is taken out of a place, or copied out of one, holds what
              ;; was in it
              ((member segs '(("mem" "replace") ("mem" "take") ("Rc" "clone") ("Arc" "clone"))
@@ -1551,10 +1567,10 @@ goes? It has if that owns what it gives out: `for x in v`, `v.into_iter()`,
     (:text "as_str" "as_bytes" "as_ref" "borrow" "deref" "deref_mut" "trim" "trim_start" "trim_end" "trim_matches"
      "trim_start_matches" "trim_end_matches" "strip_prefix" "strip_suffix" "split_once"
      "rsplit_once" "split_at" "splitn" "rsplit" "matches" "chars" "bytes" "char_indices" "split"
-     "split_whitespace" "lines")
+     "split_whitespace" "lines" "escape_default")
     (:option "as_ref" "as_mut" "as_deref" "as_deref_mut" "iter" "insert" "get_or_insert"
      "get_or_insert_with")
-    (:result "as_ref")
+    (:result "as_ref" "as_deref")
     (hash-map "get" "get_mut" "get_key_value" "keys" "values" "values_mut" "iter" "iter_mut" "entry")
     (map-entry "key")
     (hash-set "get" "iter" "union" "intersection" "difference" "symmetric_difference")
@@ -1576,17 +1592,49 @@ goes? It has if that owns what it gives out: `for x in v`, `v.into_iter()`,
     (arc "as_ref")
     (:box "as_ref" "as_mut" "deref" "deref_mut")
     (:path "parent" "file_name" "extension" "file_stem" "to_str" "as_os_str" "iter" "ancestors"
-     "strip_prefix")
+     "strip_prefix" "as_ref" "borrow")
     (:path-buf "parent" "file_name" "extension" "file_stem" "to_str" "as_os_str" "as_path" "iter"
-     "ancestors" "strip_prefix")
-    (:os-str "to_str")
-    (:os-string "to_str" "as_os_str"))
+     "ancestors" "strip_prefix" "as_ref" "borrow")
+    (:os-str "to_str" "as_ref" "borrow")
+    (:os-string "to_str" "as_os_str" "as_ref" "borrow")
+    (:from-utf8-error "as_bytes")
+    (join-handle "thread")
+    (scoped-join-handle "thread")
+    (:thread "name")
+    (:atomic-bool "get_mut")
+    (:atomic-i8 "get_mut") (:atomic-i16 "get_mut") (:atomic-i32 "get_mut") (:atomic-i64 "get_mut")
+    (:atomic-isize "get_mut")
+    (:atomic-u8 "get_mut") (:atomic-u16 "get_mut") (:atomic-u32 "get_mut") (:atomic-u64 "get_mut")
+    (:atomic-usize "get_mut")
+    ;; a reader or a writer, lent as one: `by_ref`
+    (buf-reader "get_ref" "get_mut" "by_ref")
+    (buf-writer "get_ref" "get_mut" "by_ref")
+    (cursor "get_ref" "get_mut" "by_ref")
+    (:file "by_ref")
+    (:stdin "by_ref") (:stdout "by_ref") (:stderr "by_ref")
+    (:stdin-lock "by_ref") (:stdout-lock "by_ref") (:stderr-lock "by_ref")
+    (:child-stdin "by_ref") (:child-stdout "by_ref") (:child-stderr "by_ref")
+    ;; (`impl Read for &[u8]`, and for `&File`)
+    (:ref "by_ref")
+    ;; (a struct of the program's own that is a reader or a writer; and the
+    ;; ends of a `RangeInclusive`)
+    (:adt "by_ref" "start" "end")
+    (:dyn "by_ref" "source")
+    ;; what is set up a step at a time, each step handing back the `&mut self`
+    ;; that it was lent
+    (:open-options "read" "write" "append" "truncate" "create" "create_new")
+    (:command "get_program" "arg" "args" "env" "envs" "env_remove" "env_clear" "current_dir"
+     "stdin" "stdout" "stderr"))
   "(family name ...): methods that take `&self` or `&mut self`, and hand back
 a reference into what they were lent, or something that holds one. In Rust
-each is declared so that what comes back has the lifetime of the loan.")
+each is declared so that what comes back has the lifetime of the loan.
+tests/interop.lisp checks this list and the ones below against the tables of
+the library's methods: a method that is in the tables and lends, and is in
+none of the lists, is found there.")
 
 (defparameter *lent-to-empty*
-  '((:row "drain") (hash-map "drain") (hash-set "drain") (vec-deque "drain") (binary-heap "drain"))
+  '((:row "drain") (hash-map "drain") (hash-set "drain") (vec-deque "drain") (binary-heap "drain")
+    (receiver "iter" "try_iter"))
   "The same, where what comes back is an iterator that holds the loan, and
 gives values and not references.")
 
@@ -1595,7 +1643,7 @@ gives values and not references.")
      "xor" "or_else" "ok_or" "ok_or_else" "take" "replace" "flatten")
     (:result "unwrap" "expect" "unwrap_or" "unwrap_or_default" "unwrap_or_else" "ok" "err"
      "unwrap_err")
-    (:row "pop" "remove" "swap_remove" "split_off" "to_vec")
+    (:row "pop" "remove" "swap_remove" "split_off" "to_vec" "repeat" "concat" "join")
     (hash-map "insert" "remove" "remove_entry")
     (hash-set "take" "replace")
     (btree-map "insert" "remove" "remove_entry" "pop_first" "pop_last" "split_off")
@@ -1616,7 +1664,7 @@ called on, or a part of it: and so something that holds what that held. (It
 is said only where both have one lifetime, which is then the same one.)")
 
 (defparameter *put-in*
-  '((:row "push" "insert" "resize" "fill" "push_back" "push_front")
+  '((:row "push" "insert" "resize" "fill")
     (:option "insert" "replace" "get_or_insert")
     (hash-map "insert" "entry")
     (hash-set "insert" "replace")
@@ -1821,7 +1869,10 @@ is known to be so."
          nil)
         (t (multiple-value-bind (how temp spot) (lower-receiver node recv)
              (let* ((held (and (eq how :to-lend) (reserve spot node)))
-                    (waiting (lower-arguments args)))
+                    (waiting (lower-arguments args))
+                    ;; (`r.into_iter()`, of a `&Vec<T>`, is `iter()`, and it is
+                    ;; by that name that the tables here know what it hands back)
+                    (name (or (info node :known-as) name)))
                ;; a place that is lent to be written to is lent when the
                ;; arguments have been worked out, and not before
                (when (and (eq how :to-lend) (spot-root spot))
@@ -2296,30 +2347,70 @@ where it is wanted. And nothing reads the value of a statement.)"
                (setf set (logior set (ash 1 (loan-index loan))))))
     set))
 
+(defun surely-same-leg-p (a b)
+  "Are the legs A and B the same step from the same place, for certain? (Of
+two elements of an array, or of a slice, only the running program can say.)"
+  (and (eq (leg-kind a) (leg-kind b))
+       (ecase (leg-kind a)
+         (:deref t)
+         (:field (string= (field-name (leg-what a)) (field-name (leg-what b))))
+         (:tuple (eql (leg-what a) (leg-what b)))
+         (:variant (equal (leg-what a) (leg-what b)))
+         (:payload (eq (leg-what a) (leg-what b)))
+         (:element (and (integerp (leg-what a)) (eql (leg-what a) (leg-what b))))
+         (:index nil))))
+
+(defun written-over (local legs)
+  "The loans that are no more once the place at the end of LEGS from LOCAL
+has been given a new value: those of that place, of what it is a part of, and
+of what is in it or behind it. `walker.at = walker.at.next.as_mut().unwrap();`
+puts in `walker.at` a reference to what `walker.at` referred to: and that is
+lent to nothing that can be come to any more, since the reference that it was
+lent through is not there. (rustc ends such a loan where the place is
+assigned to, and only where the two are the same place for certain, or one a
+part of the other: a loan of `rows[i].first` is not ended by a new value for
+`rows[j]`. A loan that is of concern still, and that the new value would
+leave nothing of, was an error where the place was written to: see
+PLACES-MEET-P.)"
+  (let ((set 0))
+    (loop for loan across *bloans*
+          do (when (and (eq (loan-root loan) local)
+                        (loop for a in (loan-legs loan)
+                              for b in legs
+                              always (surely-same-leg-p a b)))
+               (setf set (logior set (ash 1 (loan-index loan))))))
+    set))
+
 (defun after-event (event own inner)
   "What each local holds once EVENT has happened: OWN and INNER are changed."
-  (case (car event)
-    (:def
-     (destructuring-bind (local own-sources inner-sources fresh) (cdr event)
-       (declare (ignore fresh))
-       (let ((new-own (loans-of own-sources own inner))
-             (new-inner (loans-of inner-sources own inner))
-             (n (local-number local)))
-         ;; what was lent of the variable is lent of what it was, and that is
-         ;; no more
-         (let ((gone (rooted-at local)))
-           (unless (zerop gone)
-             (setf new-own (logandc2 new-own gone)
-                   new-inner (logandc2 new-inner gone))
-             (dotimes (i (length own))
-               (setf (aref own i) (logandc2 (aref own i) gone)
-                     (aref inner i) (logandc2 (aref inner i) gone)))))
-         (setf (aref own n) new-own
-               (aref inner n) new-inner))))
-    (:add
-     (destructuring-bind (local sources) (cdr event)
-       (let ((n (local-number local)))
-         (setf (aref inner n) (logior (aref inner n) (loans-of sources own inner))))))))
+  (flet ((no-more (gone)
+           (dotimes (i (length own))
+             (setf (aref own i) (logandc2 (aref own i) gone)
+                   (aref inner i) (logandc2 (aref inner i) gone)))))
+    (case (car event)
+      (:def
+       (destructuring-bind (local own-sources inner-sources fresh) (cdr event)
+         (declare (ignore fresh))
+         (let ((new-own (loans-of own-sources own inner))
+               (new-inner (loans-of inner-sources own inner))
+               (n (local-number local)))
+           ;; what was lent of the variable is lent of what it was, and that
+           ;; is no more
+           (let ((gone (rooted-at local)))
+             (unless (zerop gone)
+               (setf new-own (logandc2 new-own gone)
+                     new-inner (logandc2 new-inner gone))
+               (no-more gone)))
+           (setf (aref own n) new-own
+                 (aref inner n) new-inner))))
+      (:over
+       ;; (what is put there comes after, in an :ADD: and holds none of them)
+       (let ((gone (written-over (second event) (third event))))
+         (unless (zerop gone) (no-more gone))))
+      (:add
+       (destructuring-bind (local sources) (cdr event)
+         (let ((n (local-number local)))
+           (setf (aref inner n) (logior (aref inner n) (loans-of sources own inner)))))))))
 
 (defun work-out-holders (blocks)
   "What each local holds where each block begins."
@@ -2366,8 +2457,10 @@ if they lead to different parts of it; NIL if that cannot be told."
          (:index :same)
          (:variant (if (equal (leg-what a) (leg-what b)) :same :apart))
          (:payload (if (eq (leg-what a) (leg-what b)) :same :apart))
-         (:element (if (and (integerp (leg-what a)) (integerp (leg-what b))
-                            (/= (leg-what a) (leg-what b)))
+         ;; (what a slice pattern names one by one is apart from what its
+         ;; `rest @ ..` takes, as from each other)
+         (:element (if (and (or (integerp (leg-what a)) (integerp (leg-what b)))
+                            (not (eql (leg-what a) (leg-what b))))
                        :apart
                        :same)))))
 
@@ -2458,7 +2551,10 @@ to something else in the same block."
                                                                        holders)))
                                                        (append (third event) (fourth event)))
                                               (logior holders (ash 1 n))
-                                              (logandc2 holders (ash 1 n)))))))))
+                                              (logandc2 holders (ash 1 n))))))
+                            ;; (and nothing holds it, once it is no more)
+                            (:over (when (logtest bit (written-over (second event) (third event)))
+                                     (setf holders 0))))))
                (dolist (next (bblock-next block))
                  (unless (member next seen)
                    (push next seen)
@@ -2634,11 +2730,11 @@ lent for as long as the caller keeps it. The words are rustc's."
           (when (and later (car later))
             (push (later-note noun later again) notes)))
         (when blame
-          (push (note-at (if (for-good-p blame)
-                             (format nil "argument requires that ~A is borrowed for `'static`" lent)
-                             (format nil "returning this value requires that ~A stays borrowed" lent))
-                         blame)
-                notes))
+          (if (kept-until blame)
+              (setf notes (append (kept-notes lent blame) notes))
+              (push (note-at (format nil "returning this value requires that ~A stays borrowed" lent)
+                             blame)
+                    notes)))
         (loc-error loc message
                        :code code :label label
                        :notes (sort-notes (nreverse notes)))))))
@@ -2658,14 +2754,20 @@ lent for as long as the caller keeps it. The words are rustc's."
 
 (defun gone-error (loan event later &optional kept)
   "The error that LOAN is, of a local that goes at EVENT while it is lent
-still. KEPT: the call that keeps what holds the loan for as long as the
-program may run (see GIVEN-TO-A-THREAD). The words are rustc's."
+still. KEPT: the call that keeps what holds the loan, for as long as the
+program may run or until a scope is over (see GIVEN-TO-A-THREAD). The words
+are rustc's."
   (destructuring-bind (local end way) (cdr event)
     (declare (ignore way))
     (let* ((capture (spot-capture (loan-spot loan)))
-           ;; (of what a closure borrowed, rustc points at where its body names it)
-           (loc (expr-start (if capture (capture-use capture) (loan-site loan))))
            (lost (btemp-p local))
+           (site (loan-site loan))
+           ;; (of what a closure borrowed, rustc points at where its body names
+           ;; it; and of a value in no variable, at the value: not at the `&`
+           ;; before it)
+           (loc (expr-start (cond (capture (capture-use capture))
+                                  ((and lost (eq (car site) :ref)) (third site))
+                                  (t site))))
            (text (spot-text (loan-spot loan)))
            ;; (rustc does not say where the variable is declared, of what a
            ;; pattern borrowed)
@@ -2677,10 +2779,7 @@ program may run (see GIVEN-TO-A-THREAD). The words are rustc's."
                         (place-note (format nil "binding `~A` declared here" (var-name local))
                                     (node-loc binder)))
                    (and capture (list (note-at "value captured here" (loan-site loan))))
-                   (and kept
-                        (list (note-at (format nil "argument requires that ~A is borrowed for `'static`"
-                                               text)
-                                       kept)))
+                   (and kept (kept-notes text kept))
                    (place-note (if lost
                                    "temporary value is freed at the end of this statement"
                                    (format nil "~A dropped here while still borrowed" text))
@@ -2750,7 +2849,7 @@ keeps what it is given for as long as the program may run?"
 what does not last so long? It is not where what the call is given is a
 closure that borrowed what was lent: rustc speaks of the closure then."
   (or (loan-for-good loan)
-      (and (for-good-p blame) (not (spot-capture (loan-spot loan))))))
+      (and (kept-until blame) (not (spot-capture (loan-spot loan))))))
 
 (defun outer-variable-p (local)
   "Is LOCAL a variable of the code around the closure whose body is gone over?"
@@ -2925,16 +3024,62 @@ hand back: a closure that can be told is looked at (see THREAD-CLOSURE), and
 what is wrong is an error of the types, in rustc's words. And `thread::spawn`
 keeps what it is given for as long as the program may run: what that holds is
 lent for good, which is noted as it is of what the body hands back, (:return
-temp node nil), with NODE marked."
-  (when (and (bm-p callee) (member (bm-keeps callee) '(t :static)))
+temp node nil), with NODE marked. A thread of a scope keeps what it is given
+until the scope is over, which is not before the body has been left that
+starts it: that is noted in the same way, and NODE marked as such a call. So
+what the thread borrowed is lent for the rest of the body, and is nothing
+that goes when the body is left; and it may be anything of the code around a
+closure, which is what a scope is for."
+  (when (and (bm-p callee) (member (bm-keeps callee) '(:scope :static)))
     (dolist (arg args)
       (let ((closure (thread-closure arg)))
         (when closure
           (note-thread-faults node arg closure))))
-    (when (eq (bm-keeps callee) :static)
-      (setf (info node :kept-for-good) t)
-      (dolist (temp temps)
-        (when temp (note :return temp node nil))))))
+    (if (eq (bm-keeps callee) :static)
+        (setf (info node :kept-for-good) t)
+        (setf (info node :kept-for-scope) (or (scope-binder node) t)))
+    (dolist (temp temps)
+      (when temp (note :return temp node nil)))))
+
+(defun scope-binder (node)
+  "NODE is `s.spawn(..)`, `s` being the scope that a thread is started in. If
+`s` is what the closure was given whose body this is, with no type written for
+it, the pattern that declares it: rustc then writes the lifetime of the scope
+as `'1`, and says of that pattern what the type of `s` is."
+  (let* ((recv (and (eq (car node) :method-call) (second node)))
+         (var (and recv (eq (car recv) :path) (info recv :var)))
+         (binder (and var (gethash var *bbinders*))))
+    (and *bclosure* binder
+         (member var *bparams*)
+         (let ((param (find binder (second *bclosure*) :key #'first)))
+           (and param (null (second param))))
+         binder)))
+
+(defun kept-until (blame)
+  "How long BLAME keeps what it is given, as rustc writes that lifetime, if
+BLAME is a call that keeps it (see GIVEN-TO-A-THREAD): `'static`; or `'1`, of
+a thread of a scope that the closure being gone over was given. T where it
+keeps it for a time that has no name here; NIL of any other expression."
+  (cond ((null blame) nil)
+        ((info blame :kept-for-good) "'static")
+        ((consp (info blame :kept-for-scope)) "'1")
+        ((info blame :kept-for-scope) t)))
+
+(defun kept-notes (text blame)
+  "The notes that TEXT is lent for as long as the call BLAME keeps it: where
+rustc has a name for how long that is."
+  (let ((until (kept-until blame)))
+    (and (stringp until)
+         (cons (note-at (format nil "argument requires that ~A is borrowed for `~A`" text until)
+                        blame)
+               (scope-notes blame)))))
+
+(defun scope-notes (blame)
+  "The note about the scope that BLAME starts a thread in, if it is such a
+call: where it is declared, and what its type is."
+  (let ((binder (info blame :kept-for-scope)))
+    (and (consp binder)
+         (list (note-at "has type `&'1 Scope<'1, '_>`" binder)))))
 
 (defun escape-route (returned closure)
   "A closure that borrowed something of the body's own is in what the body
@@ -2958,7 +3103,7 @@ is here is what rustc was seen to do."
            (case (car node)
              (:struct-lit t)
              (:call (and (member (info node :call) '(:some :ok :err :variant :struct)) t)))))
-    (cond ((for-good-p returned) (values :argument returned))
+    (cond ((kept-until returned) (values :argument returned))
           ((or (null *bimpl*) (eq returned closure)) (values :returned returned))
           (t (let* ((above (nodes-down-to returned closure))
                     (call (if above
@@ -2989,12 +3134,17 @@ are rustc's."
                            :label (format nil "may outlive borrowed value ~A" text)
                            :notes (append
                                    (sort-notes
-                                    (list (note-at (format nil "~A is borrowed here" text)
-                                                   (capture-use capture))
-                                          (note-at (if (eq how :returned)
-                                                       "closure is returned here"
-                                                       "function requires argument type to outlive `'static`")
-                                                   at)))
+                                    (list* (note-at (format nil "~A is borrowed here" text)
+                                                    (capture-use capture))
+                                           (let ((until (or (kept-until at) "'static")))
+                                             (cond ((eq how :returned)
+                                                    (list (note-at "closure is returned here" at)))
+                                                   ((stringp until)
+                                                    (cons (note-at (format nil "function requires argument ~
+                                                                                type to outlive `~A`"
+                                                                           until)
+                                                                   at)
+                                                          (scope-notes at)))))))
                                    (list (list (format nil "help: to force the closure to take ~
                                                             ownership of ~A (and any other referenced ~
                                                             variables), use the `move` keyword"
@@ -3046,6 +3196,7 @@ that hand it back, rustc speaks of the first.)"
             (logior (logandc2 reach (rooted-at local))
                     (logand wanted (logior (direct-loans own) (direct-loans inner))))))
     (:add (logior reach (logand wanted (direct-loans (third event)))))
+    (:over (logandc2 reach (written-over (second event) (third event))))
     (:gone (logandc2 reach (rooted-at (second event))))
     (t reach)))
 
@@ -3175,7 +3326,7 @@ run.)"
         when (and blame (notany #'reference-leg-p (loan-legs loan)))
           append (cond ((not (var-p root))
                         (and (btemp-p root) (btemp-lost root) (not *bopaque*)
-                             (list (if (for-good-p blame)
+                             (list (if (kept-until blame)
                                        (gone-error loan (list :gone root nil nil) nil blame)
                                        (handed-back-error loan blame)))))
                        ((outer-variable-p root)

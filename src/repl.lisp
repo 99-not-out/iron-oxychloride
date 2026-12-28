@@ -568,20 +568,39 @@ debugger, restarts and all; without, it is reported and the loop carries on."
                        (values (with-simple-restart (abort "Return to the rust> prompt.")
                                  (funcall thunk)))
                        (block panicked
-                         (handler-case
-                             (let ((*panicking* nil))
-                               (handler-bind
-                                   ((rust-panic
-                                      (lambda (p)
-                                        ;; It is said first. Then what the line held is
-                                        ;; dropped, as by a thread on its way out with a
-                                        ;; panic: a lock that it had is left poisoned.
-                                        (format t "~&~A~%" p)
-                                        (setf *panicking* t)
-                                        (return-from panicked nil))))
-                                 (funcall thunk)))
-                           (rust-compile-error (e) (error e))
-                           (error (e) (format t "~&Lisp error: ~A~%" (condition-text e)) nil))))
+                         ;; Out of stack, or of memory: rustc's program ends on
+                         ;; that. Here the line is unwound as on a panic, what
+                         ;; rustc's says first is said, and the prompt goes on.
+                         (let ((exhausted
+                                 (block exhausted
+                                   (return-from panicked
+                                     (handler-case
+                                         (let ((*panicking* nil))
+                                           (handler-bind
+                                               ((rust-panic
+                                                  (lambda (p)
+                                                    ;; It is said first. Then what the line
+                                                    ;; held is dropped, as by a thread on its
+                                                    ;; way out with a panic: a lock that it
+                                                    ;; had is left poisoned.
+                                                    (format t "~&~A~%" p)
+                                                    (setf *panicking* t)
+                                                    (return-from panicked nil)))
+                                                (storage-condition
+                                                  (lambda (c)
+                                                    (let ((lines (remove "" (exhaustion-words c)
+                                                                         :test #'string=)))
+                                                      (when lines
+                                                        (setf *panicking* t)
+                                                        (return-from exhausted lines))))))
+                                             (funcall thunk)))
+                                       (rust-compile-error (e) (error e))
+                                       (error (e)
+                                         (format t "~&Lisp error: ~A~%" (condition-text e))
+                                         nil))))))
+                           (settle-stack)
+                           (format t "~&~{~A~%~}" exhausted)
+                           nil)))
                  (rust-compile-error (e)
                    (cond ((compile-error-incomplete-p e) (values :incomplete e))
                          (t (format t "~&~A~%" e) nil)))))

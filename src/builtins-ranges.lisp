@@ -82,8 +82,8 @@ takes a range is given them. See SLICE-RANGE."
 
 (defun sliced-by-range-form (object form ty text)
   "`row[range]`: OBJECT is a row, or text where TEXT, and FORM a range of
-indices of the type TY."
-  `(slice-by-range ,object ,form ,(and text t)
+indices of the type TY. TEXT is :IN-PLACE for text that is taken to be changed."
+  `(slice-by-range ,object ,form ,(if (eq text :in-place) :in-place (and text t))
                    ,@(mapcar (lambda (accessor) `',accessor) (range-accessors ty))))
 
 (defparameter *iterator-methods-by-reference*

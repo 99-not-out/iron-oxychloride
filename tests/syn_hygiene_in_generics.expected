@@ -1,0 +1,9 @@
+105 105 105 105
+(2, 1) ("starboard", "port")
+1011 1012
+(2, 'x') (2, 0.5)
+the macro's mark / the caller's mark: 12
+the macro's mark / the caller's mark: a dozen
+7 4
+9 42
+exit: 0

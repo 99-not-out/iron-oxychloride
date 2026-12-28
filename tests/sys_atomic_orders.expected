@@ -1,0 +1,35 @@
+7
+8
+9
+Relaxed: 9 20 18446744073709551605 30
+Release: 30 20 18446744073709551605 30
+Acquire: 30 20 18446744073709551605 30
+AcqRel: 30 20 18446744073709551605 30
+SeqCst: 30 20 18446744073709551605 30
+Relaxed: true
+Ok(18446744073709551610)
+true
+Release: true
+Ok(18446744073709551610)
+true
+SeqCst: true
+Ok(18446744073709551610)
+true
+48 48
+Ok(48) Ok(24)
+Ok(12) Ok(6)
+Err(3) true
+120 -126
+true false
+Ok(false)
+Err(true)
+true
+true
+true
+true
+true
+true
+true
+3
+places where neither thread saw the other: 0
+exit: 0

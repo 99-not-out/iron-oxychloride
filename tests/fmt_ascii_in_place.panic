@@ -1,0 +1,1 @@
+end byte index 3 is not a char boundary; it is inside 'è' (bytes 2..4 of string)

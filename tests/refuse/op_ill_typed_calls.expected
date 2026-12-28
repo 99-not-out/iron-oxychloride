@@ -1,0 +1,56 @@
+E0277 14:18 the trait bound `{integer}: Pattern` is not satisfied
+E0277 18:21 the trait bound `{float}: Pattern` is not satisfied
+E0277 22:19 the trait bound `bool: Pattern` is not satisfied
+E0277 26:14 the trait bound `String: Pattern` is not satisfied
+E0277 30:17 the trait bound `u8: Pattern` is not satisfied
+E0277 34:18 the trait bound `Buoy: Pattern` is not satisfied
+E0277 38:15 the trait bound `Vec<char>: Pattern` is not satisfied
+E0277 42:22 the trait bound `(): Pattern` is not satisfied
+E0277 46:22 the trait bound `Option<char>: Pattern` is not satisfied
+E0277 50:18 the trait bound `&[&str; 2]: Pattern` is not satisfied
+E0277 54:18 the trait bound `[{integer}; 2]: Pattern` is not satisfied
+E0277 58:18 the trait bound `(char, char): Pattern` is not satisfied
+E0277 62:20 the trait bound `i64: Pattern` is not satisfied
+E0277 66:18 the trait bound `&mut String: Pattern` is not satisfied
+E0277 70:18 the trait bound `&BTreeMap<char, u8>: Pattern` is not satisfied
+E0277 74:18 the trait bound `&{integer}: Pattern` is not satisfied
+E0277 78:21 the trait bound `&[u8]: Pattern` is not satisfied
+E0277 82:28 the trait bound `&Vec<char>: Pattern` is not satisfied
+E0277 86:18 expected an `FnMut(char)` closure, found `str`
+E0277 90:19 expected an `Fn(char)` closure, found `String`
+E0277 94:18 the trait bound `&Rc<str>: Pattern` is not satisfied
+E0277 98:33 the trait bound `u16: Pattern` is not satisfied
+E0277 102:24 the trait bound `{integer}: Pattern` is not satisfied
+E0599 108:19 the method `join` exists for struct `Vec<{integer}>`, but its trait bounds were not satisfied
+E0599 112:12 the method `join` exists for reference `&[u32]`, but its trait bounds were not satisfied
+E0599 116:13 the method `join` exists for struct `Vec<char>`, but its trait bounds were not satisfied
+E0599 120:11 the method `join` exists for reference `&[bool; 2]`, but its trait bounds were not satisfied
+E0599 124:14 the method `join` exists for struct `Vec<f64>`, but its trait bounds were not satisfied
+E0599 128:11 the method `join` exists for struct `Vec<Buoy>`, but its trait bounds were not satisfied
+E0599 132:11 the method `join` exists for struct `Vec<Option<&str>>`, but its trait bounds were not satisfied
+E0599 136:15 the method `join` exists for array `[{integer}; 3]`, but its trait bounds were not satisfied
+E0599 140:12 the method `join` exists for reference `&Vec<i32>`, but its trait bounds were not satisfied
+E0599 144:12 the method `join` exists for mutable reference `&mut Vec<i32>`, but its trait bounds were not satisfied
+E0599 148:11 the method `join` exists for struct `Vec<(i32, i32)>`, but its trait bounds were not satisfied
+E0599 152:12 the method `join` exists for struct `Box<[i32]>`, but its trait bounds were not satisfied
+E0599 156:12 the method `join` exists for struct `Rc<Vec<i32>>`, but its trait bounds were not satisfied
+E0277 160:15 the trait bound `[Vec<char>]: Join<&str>` is not satisfied
+E0277 164:15 the trait bound `[&[u8]]: Join<&str>` is not satisfied
+E0277 170:31 a value of type `i32` cannot be made by summing an iterator over elements of type `char`
+E0277 174:20 a value of type `i32` cannot be made by summing an iterator over elements of type `&char`
+E0277 178:18 a value of type `usize` cannot be made by summing an iterator over elements of type `&&str`
+E0277 182:23 a value of type `u8` cannot be made by multiplying all elements of type `bool` from an iterator
+E0277 186:23 a value of type `String` cannot be made by summing an iterator over elements of type `String`
+E0277 190:18 a value of type `u32` cannot be made by summing an iterator over elements of type `char`
+E0277 194:23 a value of type `u8` cannot be made by summing an iterator over elements of type `Buoy`
+E0277 198:29 a value of type `i32` cannot be made by summing an iterator over elements of type `(i32, i32)`
+E0277 202:24 a value of type `f64` cannot be made by summing an iterator over elements of type `&u8`
+E0277 206:25 a value of type `String` cannot be made by summing an iterator over elements of type `&i32`
+E0277 210:29 a value of type `u8` cannot be made by multiplying all elements of type `&i32` from an iterator
+E0277 214:31 a value of type `i32` cannot be made by summing an iterator over elements of type `char`
+E0277 218:23 a value of type `i32` cannot be made by multiplying all elements of type `bool` from an iterator
+E0277 222:18 a value of type `Duration` cannot be made by multiplying all elements of type `&Duration` from an iterator
+E0277 226:35 a value of type `usize` cannot be made by summing an iterator over elements of type `&bool`
+E0277 231:44 a value of type `u32` cannot be made by summing an iterator over elements of type `char`
+E0277 237:30 a value of type `u32` cannot be made by summing an iterator over elements of type `char`
+E0283 243:33 type annotations needed

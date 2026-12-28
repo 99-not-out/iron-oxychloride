@@ -9,7 +9,7 @@ which this page condenses.
 clrust compiles Rust to Common Lisp. Each Rust `fn` becomes an ordinary Lisp
 function, which SBCL compiles to machine code. The compiler is written in
 Common Lisp, runs on SBCL only, and has no dependencies. `src/` is about
-37,000 lines.
+44,000 lines.
 
 rustc is the judge of everything. A Rust program in the tests is run by
 rustc and by clrust, and the two have to agree.
@@ -22,7 +22,7 @@ bin/clrust test FILE.rs           # run its #[test] functions
 bin/clrust expand FILE.rs         # print the Lisp it compiles to
 bin/clrust eval 'RUST'            # one expression or some statements
 
-tests/run.sh                      # the whole suite: 350 checks, about half a minute
+tests/run.sh                      # the whole suite: 459 checks, about forty seconds
 tests/run.sh NAME                 # one Rust program of the suite
 tests/run.sh --rustc NAME         # write NAME's expected output again, from rustc
 sbcl --noinform --non-interactive --load tests/interop.lisp    # the Lisp-side checks alone
@@ -111,6 +111,13 @@ Read the decision that covers a part before redesigning it.
   are clrust's own.** The package shadows them: write `cl:eval` for Lisp's.
 - **The `rust>` prompt checks each line when it is entered**, so a test of
   the prompt cannot lean on a later line to settle a type.
+- **A table that is keyed on a node of the syntax tree is made with
+  `define-node-table`** (`src/parser.lisp`). Generic code is checked on
+  copies of its tree, and a table made with a plain `defvar` knows nothing
+  of a copy.
+- **`tests/syn_text_crlf.rs` and `tests/files/syn_ledger/mod.rs` begin with
+  a byte-order mark and end their lines with CR LF on purpose.** Do not
+  write them again with a tool that tidies either.
 
 ## The documentation
 

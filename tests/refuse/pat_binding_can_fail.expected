@@ -1,0 +1,24 @@
+E0005 20:9 refutable pattern in local binding
+E0005 25:9 refutable pattern in local binding
+E0005 30:9 refutable pattern in local binding
+E0005 35:9 refutable pattern in local binding
+E0005 40:9 refutable pattern in local binding
+E0005 45:9 refutable pattern in local binding
+E0005 50:9 refutable pattern in local binding
+E0005 55:9 refutable pattern in local binding
+E0005 60:9 refutable pattern in local binding
+E0005 66:21 refutable pattern in function argument
+E0005 70:37 refutable pattern in function argument
+E0005 75:17 refutable pattern in closure argument
+E0005 81:9 refutable pattern in `for` loop binding
+E0005 89:9 refutable pattern in `for` loop binding
+E0005 98:21 refutable pattern in function argument
+E0005 121:9 refutable pattern in local binding
+E0005 122:9 refutable pattern in local binding
+E0005 129:10 refutable pattern in local binding
+E0005 130:11 refutable pattern in local binding
+E0005 131:9 refutable pattern in local binding
+E0005 132:10 refutable pattern in local binding
+E0005 133:10 refutable pattern in `for` loop binding
+E0005 134:18 refutable pattern in closure argument
+E0005 138:32 refutable pattern in function argument

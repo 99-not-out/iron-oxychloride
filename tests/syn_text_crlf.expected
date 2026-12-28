@@ -1,0 +1,9 @@
+(1, 37)
+8 "tide\nout"
+9 "low water"
+8 "ebb\nflow" 11 [112, 10, 115]
+["one", "two", "three"]
+one
+three
+line 44 column 44
+exit: 0

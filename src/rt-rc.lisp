@@ -258,8 +258,10 @@ fields are. All that is in X is taken to be X's own."
              (drop-value (slot-value x name)))
            (loop for (reader . how) in plan
                  do (drop-as (funcall reader x) how)))))
-    ;; this program's end of a pipe to one it started: see rt-process.lisp
-    (sb-sys:fd-stream (when (child-pipe-p x) (shut-pipe x)))
+    ;; this program's end of a pipe to one it started: see rt-process.lisp.
+    ;; Or a File that Rust opened: see rt-io.lisp.
+    (sb-sys:fd-stream (cond ((child-pipe-p x) (shut-pipe x))
+                            ((opened-file-p x) (shut-file x))))
     ;; something of the library's that is not just memory: see rt-threads.lisp
     (structure-object (let ((drop (get (type-of x) 'dropped-by)))
                         (when drop (funcall (the function drop) x)))))

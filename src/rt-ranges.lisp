@@ -126,10 +126,11 @@ short of its end, as the library's `end_bound` has it."
 (defun slice-by-range (object range text start end &optional exhausted)
   "`row[range]`, and `text[range]` where TEXT: the part of OBJECT that RANGE
 is of. A RangeInclusive that has given its last is the nothing after its end,
-where there is such a place."
+where there is such a place. TEXT is :IN-PLACE where the part is taken to be
+changed: see STR-SLICE-MUT."
   (let ((first (funcall (the symbol start) range))
         (last (funcall (the symbol end) range))
-        (cut (if text #'str-slice #'slice)))
+        (cut (cond ((eq text :in-place) #'str-slice-mut) (text #'str-slice) (t #'slice))))
     (cond ((null exhausted) (funcall cut object first last))
           ((and (funcall (the symbol exhausted) range)
                 (< last (if text (str-len object) (length object))))

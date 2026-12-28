@@ -217,10 +217,10 @@ builtins-io.lisp for what can be done with each.")
     :wait-timeout-result :recv-error :exit-status)
   "Those of *OPAQUE-TYPES* that are Copy, or might as well be: nothing changes one.")
 
-(defparameter *dropped-opaque-types* '(:command :child-stdin :child-stdout :child-stderr)
+(defparameter *dropped-opaque-types* '(:file :command :child-stdin :child-stdout :child-stderr)
   "Those of *OPAQUE-TYPES* that have something done to them when their owner
-is done with them: the end of a pipe to another program is shut, and a
-Command shuts what it was given to hand on. See drops.lisp.")
+is done with them: a File is shut, and the end of a pipe to another program,
+and a Command shuts what it was given to hand on. See drops.lisp.")
 
 (defparameter *std-generics*
   '((buf-reader "BufReader" 1) (buf-writer "BufWriter" 1) (cursor "Cursor" 1)
@@ -497,7 +497,10 @@ For these, `&mut T` is simply the object. For everything else it is a locative."
                ((:vec :tuple :array :slice :iter :dyn) t)
                ;; (an Rc is the pointer, and it is the pointer that `*r = ..` replaces)
                (:std (not (member (second ty) '(rc weak arc sync-weak))))
-               (:box (container-type-p (second ty)))
+               ;; (and so is a `Box<dyn Trait>`: what is put in its place may be
+               ;; of another type than what was there, and so another object)
+               (:box (and (not (eq (type-head (prune (second ty))) :dyn))
+                          (container-type-p (second ty))))
                (:adt (let ((adt (adt-of ty))) (and adt (eq (adt-kind adt) :struct))))
                ;; a `&mut &File` is the File still
                (:ref (shared-handle-p ty))
@@ -563,10 +566,17 @@ out of a place has to duplicate it to keep Rust's value semantics."
                ((:vec :slice) 'vector)
                (:option '(or (member :none) some))
                (:result '(or ok err))
-               (:adt (if (cddr ty)
-                         (let ((adt (adt-of ty)))
-                           (if (or (null adt) (adt-view adt)) t (adt-sym adt)))
-                         (second ty)))
+               (:adt (let ((adt (adt-of ty)))
+                       (cond
+                         ;; (an enum with no variants has no values, and its
+                         ;; Lisp type is the empty one. To declare that a
+                         ;; function takes that is to say that it is never
+                         ;; called, and SBCL's compiler does not get through
+                         ;; such a function. Nothing is lost by not saying.)
+                         ((and adt (eq (adt-kind adt) :enum) (null (adt-variants adt))) t)
+                         ((null (cddr ty)) (second ty))
+                         ((or (null adt) (adt-view adt)) t)
+                         (t (adt-sym adt)))))
                (:fn 'function)
                (:iter 'iter)
                (:std (case (second ty)
@@ -621,7 +631,8 @@ out of a place has to duplicate it to keep Rust's value semantics."
   assoc)                                ; alist: associated type name -> type
 
 (defstruct gvar name sym type mutable kind value   ; consts and statics
-  local)                                ; one of a `thread_local!`: VALUE makes a thread's own
+  local                                 ; one of a `thread_local!`: VALUE makes a thread's own
+  home)                                 ; where it is declared: see CONSTANT-HOME
 (defstruct var
   name sym type mut
   ctx                                   ; the macro expansions that wrote its name: see LOOKUP-VAR
@@ -663,21 +674,31 @@ out of a place has to duplicate it to keep Rust's value semantics."
   (repl-vars (make-hash-table :test 'equal)) ; "x" -> VAR
   repl-moves                                 ; which of them have nothing in them: see moves.lisp
   (owners (make-hash-table :test 'equal))    ; (symbol . namespace) -> Rust path
+  (key-names (make-hash-table :test 'equal)) ; "RC<MODE>" -> the type named so: see TYPE-KEY-NAME
   drops                                      ; has it an Rc or an `impl Drop`? See drops.lisp
   macros                                     ; the macro_rules! macros that what is compiled next
                                              ; may call by name, the latest first: see macros.lisp
   macro-exports                              ; and those that it may call as `crate::name!`
-  (recursion-limit 128))                     ; and how deep, one from another: #![recursion_limit]
+  (recursion-limit 128)                      ; and how deep, one from another: #![recursion_limit]
+  ;; held by the thread that compiles into it: see WITH-CRATE-LOCKED, in driver.lisp
+  (lock (sb-thread:make-mutex :name "a crate of Rust") :read-only t))
 
 (defvar *crate-package* (find-package :rust-user)
   "The package Rust definitions are compiled into by default.")
-(defvar *crates* (make-hash-table :test 'eq))
+(defvar *crates* (make-hash-table :test 'eq :synchronized t))
 (defvar *crate* nil "The crate being compiled.")
 
 (defun crate-for (package)
-  (let ((package (or (find-package package) (make-package package :use '(:cl)))))
-    (or (gethash package *crates*)
-        (setf (gethash package *crates*) (make-crate :package package)))))
+  "The crate of PACKAGE, a package or the name of one. Neither has to be
+there yet. Threads that ask at the same moment are given the one crate."
+  (flet ((known ()
+           (let ((there (find-package package)))
+             (and there (gethash there *crates*)))))
+    (or (known)
+        (sb-ext:with-locked-hash-table (*crates*)
+          (or (known)
+              (let ((package (or (find-package package) (make-package package :use '(:cl)))))
+                (setf (gethash package *crates*) (make-crate :package package))))))))
 
 (defun call-with-crate-macros (thunk)
   "Call THUNK with the macros of the crate of *CRATE-PACKAGE* there for the

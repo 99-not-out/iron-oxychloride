@@ -53,8 +53,13 @@
 (clrust-demo-configure)
 (clrust-slime)
 (clrust-test-wait "the Lisp to start and SLIME to connect" #'slime-connected-p 180)
-(clrust-test-check "connected, and the REPL is in the Rust package"
-                   (equal (slime-lisp-package) "RUST-USER"))
+;; (SLIME is connected a moment before it has run what is hooked onto the
+;; connection, and one of those hooks is what puts the REPL in the Rust
+;; package. To go on before they are done is to have the REPL appear, and
+;; take the cursor, in the middle of a later check.)
+(clrust-test-wait "the REPL to be put in the Rust package"
+                  (lambda () (equal (slime-lisp-package) "RUST-USER")))
+(princ "ok   connected, and the REPL is in the Rust package\n")
 
 (find-file (expand-file-name "examples/demo.rs" clrust-home))
 (clrust-test-check "a .rs file gets rust-mode and clrust-mode"

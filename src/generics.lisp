@@ -359,6 +359,66 @@ type has fresh type arguments, and ADT and VARIANT are a view for them."
           (values view (and variant (nth (variant-index variant) (adt-variants view))) ty))
         (values adt variant ty))))
 
+;;; Which of the types made from a generic definition are Copy.
+;;;
+;;; `#[derive(Clone, Copy)] struct Pair<T>` is Rust's way of writing `impl<T:
+;;; Copy> Copy for Pair<T>`: a Pair is Copy where what it is a pair of is. An
+;;; `impl` that is written out says what it says, and that may be less:
+;;; `impl<T> Copy for Slot<T> {}` makes every Slot Copy, whatever it is a slot
+;;; for, and `impl<V: Copy, L> Copy for Labelled<V, L> {}` asks nothing of L.
+;;; So the definition says only that something made from it may be Copy
+;;; (ADT-COPY-P), and of each thing made from it the question is asked here.
+
+(defun copy-impls-of (def)
+  "The `impl Copy`s written out for what is made from the definition DEF."
+  (let ((copy (std-trait "Copy")))
+    (and copy
+         (remove-if-not (lambda (impl)
+                          (let ((self (prune (timpl-self-type impl))))
+                            (and (eq (type-head self) :adt) (eq (second self) (adt-sym def)))))
+                        (trait-impls copy)))))
+
+(defun phantom-data-p (def)
+  "Is DEF the standard library's `PhantomData<T>`? That is Copy whatever T is."
+  (and (string= (adt-name def) "PhantomData")
+       (eq (second (get (adt-sym def) 'generic-definition)) *std-crate*)))
+
+(defun copy-made-p (def args &optional (surely t))
+  "Is what is made from the generic definition DEF for the type arguments
+ARGS Copy? With SURELY, is it for certain, as far as ARGS are known. Without,
+may it be, for all that is known of them: then the answer is no only where
+something that has to be Copy never is (see NEVER-COPY-P)."
+  (and (adt-copy-p def)
+       (let ((copy (std-trait "Copy"))
+             (impls (copy-impls-of def))
+             (ty (list* :adt (adt-sym def) args)))
+         (flet ((copy-p (ty) (if surely (copy-type-p ty) (not (never-copy-p ty)))))
+           (or
+            ;; by `derive`, which asks it of every type argument
+            (and (or (null impls) (member "Copy" (adt-derives def) :test #'string=))
+                 (or (phantom-data-p def) (every #'copy-p args)))
+            ;; by an `impl` that is written out, which asks what its bounds do
+            (let ((unknown (type-vars-in ty)))
+              (cl:some
+               (lambda (impl)
+                 (let* ((bindings (fresh-bindings (timpl-params impl)))
+                        (pattern (subst-params (timpl-self-type impl) bindings)))
+                   (with-trial-unification
+                     (and (unify pattern ty)
+                          ;; (`impl Copy for Pair<u8> {}` says nothing of a Pair
+                          ;; of what is not known yet)
+                          (or (not surely) (every (lambda (v) (tv-p (prune v))) unknown))
+                          (every (lambda (bound)
+                                   (let ((subject (resolve (subst-params (bound-subject bound)
+                                                                         bindings))))
+                                     (cond ((eq (bound-trait bound) copy) (copy-p subject))
+                                           ((not surely) t)
+                                           (t (and (concrete-type-p subject)
+                                                   (bound-holds-p subject (bound-trait bound)))))))
+                                 (timpl-bounds impl))))))
+               impls)))))
+       t))
+
 (defun make-view (def args)
   "The generic definition DEF with ARGS, which are not all known, for its
 type parameters: what the checker looks at until they are."
@@ -374,7 +434,7 @@ type parameters: what the checker looks at until they are."
       (setf (adt-view view) t
             (adt-instance-of view) (cons (adt-sym def) args)
             (adt-params view) nil
-            (adt-copy-p view) (and (adt-copy-p def) (every #'copy-type-p args))
+            (adt-copy-p view) (copy-made-p def args)
             (adt-fields view) (fields (adt-fields def) (list view))
             (adt-variants view)
             (mapcar (lambda (variant)
@@ -437,7 +497,11 @@ arguments ARGS, which are known in full."
                  (*block-uses* (getf (cdr item) :frames))
                  (*type-env* (mapcar #'cons (adt-params def) args))
                  (*self-type* nil)
-                 (description (adt-description item (cons (adt-sym def) args)))
+                 (description (let ((description (adt-description item (cons (adt-sym def) args))))
+                                ;; (in what is written down of it too: that is all
+                                ;; that a Lisp which loads the compiled file has)
+                                (setf (getf description :copy) (copy-made-p def args))
+                                description))
                  (sym (getf description :sym))
                  (old (get sym 'adt))
                  (adt (register-adt description)))
@@ -446,9 +510,7 @@ arguments ARGS, which are known in full."
                     (setf (get sym 'adt) old))
                   *undo-log*)
             (setf (adt-methods adt) (adt-methods def)
-                  (adt-consts adt) (adt-consts def)
-                  ;; `impl<T> Copy for Pair<T>` says so of the definition
-                  (adt-copy-p adt) (and (adt-copy-p def) (every #'copy-type-p args) t))
+                  (adt-consts adt) (adt-consts def))
             (schedule-p adt)
             (push adt *new-adts*)
             (unless *declaring* (ensure-standard-impls adt))

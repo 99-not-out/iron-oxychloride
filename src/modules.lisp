@@ -389,6 +389,9 @@ all of it has to name something, so the variant of an enum is gone on to."
              (wanted (if last ns :type)))
         (multiple-value-bind (binding use)
             (cond (base (module-member base name wanted seen))
+                  ;; `::core::cmp::max` starts outside the crate, where
+                  ;; nothing of the program's is
+                  ((rooted-p segs) nil)
                   (t (or (dolist (frame frames)
                            (multiple-value-bind (binding use) (uses-lookup frame name wanted seen)
                              (when binding (return (values binding use)))))
@@ -575,6 +578,13 @@ sense of, and that has been said."
            (return-from fold-path (values segs t)))
           (:unresolved
            (destructuring-bind (n base) (rest trouble)
+             ;; `::helper::turn`: outside the crate there are the standard
+             ;; library's crates, and no other
+             (when (and (rooted-p segs) (zerop n) (null base) (not (library-root-p (first segs))))
+               (coded-error (segment-loc segs 0) (if (cdr segs) "E0433" "E0425")
+                            "cannot find ~:[crate ~;~]`~A` in the list of imported crates"
+                            (cdr segs) (first segs))
+               (return-from fold-path (values segs t)))
              ;; with no module named, the name may yet be the standard library's
              (when (or base (plusp n))
                (report-unresolved segs n base)
@@ -735,11 +745,17 @@ for an item that is inside a function. => the USE-DECLs that it is, for a
   "The module that ITEM is written in."
   (or (getf (cdr item) :module) (root-module)))
 
+(defvar *item-in-hand* nil
+  "The item of the program that the compiler is at work on, when it is at
+work on one. Where the compiler itself goes wrong, this is what it says it
+was compiling: see INTERNAL-ERROR in driver.lisp.")
+
 (defmacro with-item-scope ((item) &body body)
   "Run BODY where names mean what they mean where ITEM is written, and what
 is wrong is said of the text that it is written in."
   (let ((i (gensym "ITEM")))
     `(let* ((,i ,item)
+            (*item-in-hand* ,i)
             (*module* (item-module ,i))
             (*block-uses* (getf (cdr ,i) :frames)))
        (with-source ((getf (cdr ,i) :source))
@@ -752,7 +768,7 @@ item is written."
      (with-item-scope (,item)
        ,@body)))
 
-(defvar *block-frames* (make-hash-table :test 'eq :weakness :key :synchronized t)
+(define-node-table *block-frames*
   "The statements of a block that has `use` declarations in it => those, as
 a list of USE-DECLs. (The list of the statements stands for the block.)")
 

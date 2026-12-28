@@ -1,0 +1,22 @@
+5 5
+6
+7 0
+1
+1 9
+Stamp(101) Stamp(101)
+Stamp(1) Stamp(1)
+2
+8
+[Stamp(1), Stamp(1)]
+[Stamp(101), Stamp(101)]
+28
+["ink", "pad"]
+["day", "night"] 2
+["ink", "pad"]
+2 4 6 8
+2 1 2
+90
+2 1
+1 2
+90 2
+exit: 0

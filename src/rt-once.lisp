@@ -10,6 +10,12 @@
 ;;;; closure made from then on. Looking at it is a dereference, `*TABLE` or
 ;;;; `TABLE.len()`: the compiler writes LAZY-VALUE wherever it looks through
 ;;;; one, as it writes RC-CELL-VALUE to look through an Rc. See POINTEE.
+;;;;
+;;;; Each of these is made under a lock, and looked at without it once it has
+;;;; been made. So what says that it has been made is put there as a store
+;;;; with Release puts it, and read as a load with Acquire reads it (see
+;;;; RELEASED and ACQUIRED, in rt-sync.lisp): a thread that finds the thing
+;;;; made finds all that the closure did in making it.
 
 (in-package :clrust)
 
@@ -23,7 +29,8 @@
 
 (defun once-get (cell)
   "OnceLock::get => the Option"
-  (if (once-unset-p cell) :none (some (ref-cell-value cell))))
+  (let ((value (acquired (ref-cell-value cell))))
+    (if (eq value '%unset) :none (some value))))
 
 (defun once-get-mut (cell)
   "OnceLock::get_mut, of a value that a `&mut` cannot simply be: => the
@@ -34,7 +41,7 @@ Option, of a locative to where the value is kept."
   "OnceLock::set => Ok(()), or Err(VALUE) if something was there already."
   (sb-thread:with-mutex ((once-cell-lock cell))
     (cond ((once-unset-p cell)
-           (setf (ref-cell-value cell) value)
+           (released (ref-cell-value cell) value)
            (ok nil))
           (t (err value)))))
 
@@ -42,10 +49,10 @@ Option, of a locative to where the value is kept."
   "OnceLock::get_or_init: what CELL holds, which MAKE is called for if it
 holds nothing yet. Another thread that comes meanwhile waits, and finds it
 there. MAKE is dropped."
-  (when (once-unset-p cell)
+  (when (eq (acquired (ref-cell-value cell)) '%unset)
     (sb-thread:with-mutex ((once-cell-lock cell))
       (when (once-unset-p cell)
-        (setf (ref-cell-value cell) (funcall make))))
+        (released (ref-cell-value cell) (funcall make))))
     (yield-output))
   (drop-value make)
   (ref-cell-value cell))
@@ -89,16 +96,16 @@ that panicked leaves it with nothing, for good: to look again is a panic."
           (let ((init (shiftf (lazy-init lazy) nil)))
             (unless init
               (panic "~A instance has previously been poisoned" (lazy-name lazy)))
-            (setf (lazy-held lazy)
-                  (unwind-protect (funcall init)
-                    (drop-value init)))))
+            (released (lazy-held lazy)
+                      (unwind-protect (funcall init)
+                        (drop-value init)))))
         (lazy-held lazy))
     (yield-output)))
 
 (declaim (inline lazy-value))
 (defun lazy-value (lazy)
   "What LAZY holds: `*lazy`."
-  (let ((held (lazy-held lazy)))
+  (let ((held (acquired (lazy-held lazy))))
     (if (eq held '%unset) (lazy-force lazy) held)))
 
 (defun lazy-release (lazy how)
@@ -120,19 +127,31 @@ closure that never was called."
 ;;; Once
 
 (defstruct (once (:constructor make-once ()) (:copier nil))
-  (done nil)
+  (state nil)                           ; T once its closure has been called and has returned;
+                                        ; :POISONED if that one panicked; NIL until then
   (lock (sb-thread:make-mutex :name "a Once")))
+
+(defun once-completed-p (once)
+  "Once::is_completed"
+  (eq (acquired (once-state once)) t))
 
 (defun once-call (once function)
   "Once::call_once: FUNCTION is called if nothing was, through ONCE, before;
-and is dropped. A thread that comes while it runs waits until it is over."
-  (unless (once-done once)
-    (sb-thread:with-mutex ((once-lock once))
-      (unless (once-done once)
-        (funcall function)
-        (setf (once-done once) t)))
-    (yield-output))
-  (drop-value function)
+and is dropped, called or not. A thread that comes while it runs waits until
+it is over. If it panics, ONCE is poisoned: nothing was done, and nothing will
+be, for to come to it again is a panic."
+  (unwind-protect
+       (unless (once-completed-p once)
+         (sb-thread:with-mutex ((once-lock once))
+           (case (once-state once)
+             ((t))
+             (:poisoned (panic "Once instance has previously been poisoned"))
+             (t (let ((state :poisoned))
+                  (unwind-protect (progn (funcall function)
+                                         (setf state t))
+                    (released (once-state once) state))))))
+         (yield-output))
+    (drop-value function))
   nil)
 
 (setf (get :once 'debug-writer)

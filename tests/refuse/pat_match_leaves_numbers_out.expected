@@ -1,0 +1,27 @@
+E0004 14:11 non-exhaustive patterns: `2_u8..=u8::MAX` not covered
+E0004 21:11 non-exhaustive patterns: `i32::MIN..=-1_i32` not covered
+E0004 29:11 non-exhaustive patterns: `i8::MIN..=-2_i8` and `1_i8..=i8::MAX` not covered
+E0004 36:11 non-exhaustive patterns: `10_u16..=19_u16` and `30_u16..=39_u16` not covered
+E0004 44:11 non-exhaustive patterns: `0_u8`, `2_u8`, `4_u8` and 2 more not covered
+E0004 53:11 non-exhaustive patterns: `u64::MAX` not covered
+E0004 59:11 non-exhaustive patterns: `0_u64` not covered
+E0004 65:11 non-exhaustive patterns: `2_usize..` not covered
+E0004 72:11 non-exhaustive patterns: `usize::MAX..` not covered
+E0004 78:11 non-exhaustive patterns: `11_usize..=18446744073709551614_usize` and `usize::MAX..` not covered
+E0004 85:11 non-exhaustive patterns: `..=-1_isize` not covered
+E0004 92:11 non-exhaustive patterns: `..isize::MIN` and `isize::MAX..` not covered
+E0004 98:11 non-exhaustive patterns: `10_u128..` not covered
+E0004 104:11 non-exhaustive patterns: `i128::MIN..=-1_i128` and `1_i128..` not covered
+E0004 110:11 non-exhaustive patterns: `'\0'..='`'`, `'{'..='\u{d7ff}'` and `'\u{e000}'..='\u{10ffff}'` not covered
+E0004 116:11 non-exhaustive patterns: `'\0'..='p'`, `'r'..='\u{d7ff}'` and `'\u{e000}'..='\u{10ffff}'` not covered
+E0004 122:11 non-exhaustive patterns: `false` not covered
+E0004 128:11 non-exhaustive patterns: `0_u8..=u8::MAX` not covered
+E0004 135:11 non-exhaustive patterns: `true` and `false` not covered
+E0004 142:11 non-exhaustive patterns: `10_u8..=u8::MAX` not covered
+E0004 148:11 non-exhaustive patterns: `0_u8..=96_u8` and `98_u8..=u8::MAX` not covered
+E0004 154:11 non-exhaustive patterns: `1_u32..=9_u32` and `11_u32..=u32::MAX` not covered
+E0004 161:11 non-exhaustive patterns: `i32::MIN..=-6_i32` and `-4_i32..=-1_i32` not covered
+E0004 168:11 non-exhaustive patterns: `13_u8..=19_u8` and `24_u8..=u8::MAX` not covered
+E0004 175:11 non-exhaustive patterns: `(0_u8, 1_u8..=u8::MAX)`, `(1_u8, 0_u8)` and `(1_u8, 2_u8..=u8::MAX)` not covered
+E0004 183:11 non-exhaustive patterns: `&1_u8..=u8::MAX` not covered
+E0004 189:11 non-exhaustive patterns: `(true, 1_u8..=u8::MAX)` not covered

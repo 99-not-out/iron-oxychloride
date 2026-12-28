@@ -1,0 +1,74 @@
+--- "tin"
+replace  "|t|i|n|"
+matches  ["", "", "", ""] 4
+split    ["", "t", "i", "n", ""]
+rsplit   ["", "n", "i", "t", ""]
+splitn   ["", "tin"] ["", "t", "in"]
+find     Some(0) Some(3)
+has      true true true
+strip    Some("tin") Some("tin")
+once     Some(("", "tin")) Some(("tin", ""))
+trim     "tin" "tin"
+--- ""
+replace  "|"
+matches  [""] 1
+split    ["", ""]
+rsplit   ["", ""]
+splitn   ["", ""] ["", ""]
+find     Some(0) Some(0)
+has      true true true
+strip    Some("") Some("")
+once     Some(("", "")) Some(("", ""))
+trim     "" ""
+--- "z"
+replace  "|z|"
+matches  ["", ""] 2
+split    ["", "z", ""]
+rsplit   ["", "z", ""]
+splitn   ["", "z"] ["", "z", ""]
+find     Some(0) Some(1)
+has      true true true
+strip    Some("z") Some("z")
+once     Some(("", "z")) Some(("z", ""))
+trim     "z" "z"
+--- "née 水"
+replace  "|n|é|e| |水|"
+matches  ["", "", "", "", "", ""] 6
+split    ["", "n", "é", "e", " ", "水", ""]
+rsplit   ["", "水", " ", "e", "é", "n", ""]
+splitn   ["", "née 水"] ["", "n", "ée 水"]
+find     Some(0) Some(8)
+has      true true true
+strip    Some("née 水") Some("née 水")
+once     Some(("", "née 水")) Some(("née 水", ""))
+trim     "née 水" "née 水"
+W I D E
+..2..0..2..6..
+5 letters
++r+o+w+!
+"only" [""]
+"abc" "bb"
+["aa", "aa"] 2
+"ton" "tincan"
+["one", "two", "three"]
+"plain\nlines\n" -> ["plain", "lines"]
+"dos\r\nlines\r\n" -> ["dos", "lines"]
+"left\r" -> ["left\r"]
+"kept\rinside\nnext" -> ["kept\rinside", "next"]
+"two\r\r\nreturns" -> ["two\r", "returns"]
+"\r\n" -> [""]
+"\r" -> ["\r"]
+"\n\rafter" -> ["", "\rafter"]
+"last\r\nline\r" -> ["last", "line\r"]
+"blank\n\n" -> ["blank", ""]
+"" -> []
+"\n" -> [""]
+"ends\n\r\n" -> ["ends", ""]
+"a\r\nb\r\n\r\n" -> ["a", "b", ""]
+"\r\r" -> ["\r\r"]
+0 ["name", "qty"] 8
+1 ["nail", "40"] 7
+2 ["screw", "12\r"] 9
+["y\r", "x"]
+[false, true]
+exit: 0

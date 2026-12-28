@@ -27,6 +27,24 @@ There is no separate build step, and nothing is left on disk. The file is
 compiled to machine code in memory, which takes a fraction of a second for a
 program of a few hundred lines, and its `main` is called.
 
+What comes after the file's name is the program's. A command that is given
+a word or an option which it has no use for says so, and how it is called,
+and its status is 1 (from `clrust test` 101, which is what Rust's own test
+runner leaves with when it is given an option that it does not know):
+
+```
+$ bin/clrust build examples/hold.rs hold
+error: build: `hold` is a word too many: it takes one file
+usage: clrust build FILE.rs [-o OUT] [--compress]
+$ bin/clrust expand examples/hold.rs --compress
+error: `--compress` is for `clrust build` alone
+usage: clrust build FILE.rs [-o OUT] [--compress]
+```
+
+`bin/clrust --frobnicate` and `bin/clrust frobnicate`, where there is no
+such option and no such command, print everything that there is, and the
+status is 2.
+
 `examples/hold.rs` is a small program with everything this page needs: an
 enum, a method, arguments, a panic and two tests.
 
@@ -88,10 +106,11 @@ so it can stand in a pipe. Its exit status is what Rust's would be:
 | Status | When |
 | --- | --- |
 | 0 | `main` returned |
-| 1 | the program was refused, or its file is not there, or `main` returned an `Err`, which is printed as `Error: ...` |
+| 1 | the program was refused, or its file is not there, or a command was given what it does not take, or `main` returned an `Err`, which is printed as `Error: ...` |
 | 101 | the program panicked, or a test failed |
+| 134 | the program [ran out of stack](#how-deep-a-program-can-go), or panicked a second time while a panic was on its way out |
 | what it asked for | `std::process::exit(n)` |
-| 2 | clrust did not know the command |
+| 2 | clrust did not know the command, or the option that stood in its place |
 
 A file that is not there is turned down in rustc's words, whichever command
 was to read it:
@@ -186,6 +205,71 @@ for with `RUST_BACKTRACE`. To see where a panic came from, run the program
 at [the `rust>` prompt](repl.md) instead: there a panic stops in the
 debugger with the stack still standing.
 
+A second panic, while the first is on its way out, ends the program as it
+ends rustc's. With a `Flare` whose `drop` panics:
+
+```
+$ bin/clrust twice.rs
+thread 'main' panicked:
+aground
+thread 'main' panicked:
+the flare went out
+thread 'main' panicked:
+panic in a destructor during cleanup
+thread caused non-unwinding panic. aborting.
+$ echo $?
+134
+```
+
+Those are rustc's lines, without the backtrace that it prints between them.
+And should clrust itself go wrong while it compiles, it says `error:
+internal compiler error`, names the function that it was compiling, and the
+status is 101, as rustc's is.
+
+## How deep a program can go
+
+```rust
+fn fathom(depth: u64) -> u64 {
+    if depth == 0 { 0 } else { 1 + fathom(depth - 1) }
+}
+
+fn main() {
+    println!("sounding");
+    println!("{}", fathom(100_000_000));
+}
+```
+
+```
+$ bin/clrust deep.rs
+sounding
+INFO: Control stack guard page unprotected
+Control stack guard page temporarily disabled: proceed with caution
+
+thread 'main' has overflowed its stack
+fatal runtime error: stack overflow, aborting
+$ echo $?
+134
+```
+
+The main thread has 8 MB of stack, and each thread that the program starts
+has 2 MB: what rustc gives them. A program that runs out says what rustc's
+says, after two lines that are SBCL's, and its status is 134, which is what
+a shell shows for rustc's: that one is stopped by a signal, and this one
+exits. An executable that `clrust build` made does the same. At the `rust>`
+prompt the line is given up, and the session goes on.
+
+How deep that is depends on what is called, as it does under rustc, and it
+is not the same depth. `fathom` goes past 250,000 calls here, where what
+rustc builds without `-O` stops short of that; a derived `==` over a chain
+of boxes gives out before 30,000 links here, and goes past 60,000 there.
+Built with `-O`, rustc's program does either a million deep.
+
+`thread::Builder::stack_size` and the variable `RUST_MIN_STACK` are taken
+and ignored. The sizes are those of `bin/clrust` and of the executables that
+it builds: clrust that is loaded into a Lisp of your own has the stacks
+which that Lisp was started with. And the heap is SBCL's: 1 GB, for
+everything that the program and the compiler have between them.
+
 ## Integer overflow, and `--release`
 
 Integer arithmetic is checked, as in a debug build of Rust:
@@ -208,6 +292,9 @@ $ bin/clrust --release wrap.rs
 
 `--release` makes overflow wrap, as `rustc -O` does. A shift by more bits
 than the type has goes round with it: a `u32` shifted by 33 is shifted by 1.
+The methods that overflow as the operators do, `pow`, `abs`, `sum` and
+`product`, wrap with them. What panics in either build of Rust panics in
+either here: dividing by zero, and `i32::MIN / -1`.
 To run a file that way, `--release` goes before the file's name, since what
 comes after is the program's.
 It is not an optimization level: the checks are cheap, and the code is
@@ -363,6 +450,7 @@ Each of these has a page that says what is supported and what is not:
 | traits, `impl`, `dyn`, operators | [Traits are generic functions](reference/traits.md) |
 | type parameters, bounds, `where` | [Generics are a function for each set of types](reference/generics.md) |
 | `mod`, `pub`, `use`, files | [A module is a package](reference/modules.md) |
+| `match`, `if let`, patterns | [A `match` is a `cond`](reference/patterns.md) |
 | `macro_rules!` | [A macro writes Rust as the program is read](reference/macros.md) |
 | `#[test]`, `#[should_panic]`, `#[ignore]` | [A test is a function](reference/tests.md) |
 | `#[cfg]`, `cfg!` | [`#[cfg]` is answered by Lisp](reference/cfg.md) |
