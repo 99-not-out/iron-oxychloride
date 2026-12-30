@@ -1,0 +1,18 @@
+Some(7) None Ok(1) Err("")
+Some(Weight(9))
+true false
+true true
+Weight(9)
+5 3 12
+(Some(1), Some(3)) 2
+Weight(12) false true
+4.5 elm
+Weight(0) ""
+4 Weight(9)
+[10, 5, 2, 1, 0]
+[2, 1, 0]
+1 4
+1 1
+a sack of 3 is emptied
+done
+exit: 0

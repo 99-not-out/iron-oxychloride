@@ -235,7 +235,7 @@ rustc compiles must never be refused, so these are left out:
 
 And these are not there: `available_parallelism`, `Builder::spawn_scoped`,
 `AtomicPtr`, `Condvar::wait_timeout_while`, `LocalKey::try_with`,
-`Once::call_once_force`, and an `Arc<dyn Trait>` or an `Arc<str>`. A closure
+`Once::call_once_force`, and an `Arc<dyn Trait>`. A closure
 in a `Box`, a `Box<dyn FnOnce() -> u32 + Send>`, cannot be given to `spawn`.
 Where a
 `LazyCell` is shared between threads, the error names `LazyCell<T>`, and
@@ -243,10 +243,8 @@ rustc's a type inside it. A
 `SendError`, a `TrySendError`, a `PoisonError` and a `TryLockError` can be
 shown, unwrapped and matched as `Err(_)`, and a `PoisonError` gives up its
 guard; but a pattern cannot take one apart, as in `Err(SendError(back))`.
-A `SendError` and a `TrySendError` are cloned, compared and made into a
-`String` as well, and that is all: what was sent is not had back from one
-(`lost.0`), none is made (`SendError(5)`, `TrySendError::Full("rope")`),
-none is `Copy`, and none goes into a `Box<dyn Error>`.
+What was sent is not had back from a `SendError` or a `TrySendError`
+(`lost.0`), and none is made (`SendError(5)`, `TrySendError::Full("rope")`).
 
 ---
 

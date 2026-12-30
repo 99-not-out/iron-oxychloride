@@ -1,0 +1,12 @@
+keel rib
+rib mast
+sail yard yard
+tide "tide " 0
+3 0
+4 neap 0
+[2, 3, 5]
+{"bay", "ness"} [{"bay", "ness"}, {}]
+["ness", "ness"] {"ness": 4}
+(3, 30)
+20 [4, 6, 10, 20]
+exit: 0

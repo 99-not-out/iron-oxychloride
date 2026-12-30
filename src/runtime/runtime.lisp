@@ -1500,6 +1500,17 @@ one, Rust lets nothing make its Vec longer or shorter."
           do (loop for x across inner do (vector-push-extend (clone-value x) out)))
     out))
 
+(defun rows-join (v between)
+  "[V]::join: a Vec of clones of what the rows in V hold, with clones of what
+the row BETWEEN holds after each but the last."
+  (let ((out (make-vec)))
+    (flet ((add (row)
+             (loop for x across row do (vector-push-extend (clone-value x) out))))
+      (loop for row across v for first = t then nil
+            do (unless first (add between))
+               (add row)))
+    out))
+
 (defun vec-sort (v &optional less)
   "Sort V where it is, leaving what is alike in the order it came in: by
 LESS, or as Rust orders what is in it."

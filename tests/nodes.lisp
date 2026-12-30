@@ -119,7 +119,7 @@
              (fault '(:use :imports ((("std" "fmt") nil nil)) :imports nil) 'clrust::item)
              (fault '(:type-alias :params nil :type (:t-infer) :pub nil) 'clrust::item))
        '(nil
-         "(:USE :IMPORTS (((\"std\" \"fmt\") NIL NIL)) :PUB NIL :GLOB T) has :GLOB, where a :USE has IMPORTS and PUB"
+         "(:USE :IMPORTS (((\"std\" \"fmt\") NIL NIL)) :PUB NIL :GLOB T) has :GLOB, where a :USE has IMPORTS, PUB and EXTERN-CRATE"
          "(:USE :IMPORTS (((\"std\" \"fmt\") NIL NIL)) :PUB) is to be its kind and then its fields, each after its name"
          "(:USE :IMPORTS (((\"std\" \"fmt\") NIL NIL)) :IMPORTS NIL) has :IMPORTS twice"
          "NIL stands where a string is to be, in the NAME of (:TYPE-ALIAS :PARAMS NIL :TYPE (:T-INFER) :PUB NIL)"))

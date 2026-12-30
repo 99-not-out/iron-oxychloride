@@ -1,0 +1,41 @@
+E0433 8:17 cannot find type `HashMap` in this scope
+E0433 13:5 cannot find type `Duration` in this scope
+E0433 17:6 cannot find type `Rc` in this scope
+E0433 22:5 cannot find module or crate `mem` in this scope
+E0425 27:5 cannot find function `swap` in this scope
+E0425 31:5 cannot find function `min` in this scope
+E0433 35:18 cannot find type `Ordering` in this scope
+E0425 39:18 cannot find value `Less` in this scope
+E0425 43:5 cannot find value `PI` in this scope
+E0433 47:5 cannot find module or crate `consts` in this scope
+E0425 50:24 cannot find type `HashMap` in this scope
+E0425 54:32 cannot find type `Duration` in this scope
+E0425 58:28 cannot find type `Rc` in this scope
+E0433 62:30 cannot find module or crate `fmt` in this scope
+E0425 67:15 cannot find type `VecDeque` in this scope
+E0425 72:25 cannot find type `BTreeSet` in this scope
+E0433 78:9 cannot find type `Ordering` in this scope
+E0422 84:16 cannot find struct, variant or union type `Range` in this scope
+E0405 88:15 cannot find trait `Display` in this scope
+E0404 94:8 cannot find trait `Hash` in this scope
+E0404 99:39 cannot find trait `Debug` in this scope
+E0405 103:31 cannot find trait `Error` in this scope
+E0405 107:45 cannot find trait `Any` in this scope
+E0405 111:6 cannot find trait `FromStr` in this scope
+E0405 118:6 cannot find trait `Display` in this scope
+E0405 124:13 cannot find trait `Borrow` in this scope
+E0433 127:5 cannot find type `Debug` in this scope
+E0433 131:5 cannot find type `Add` in this scope
+E0405 135:12 cannot find trait `FromStr` in this scope
+E0433 139:26 cannot find type `Rc` in this scope
+E0433 143:26 cannot find type `Cell` in this scope
+E0425 147:11 cannot find type `Arc` in this scope
+E0433 151:5 cannot find type `Duration` in this scope
+E0433 156:16 cannot find type `Mutex` in this scope
+E0425 160:14 cannot find type `AtomicUsize` in this scope
+E0433 160:28 cannot find type `AtomicUsize` in this scope
+E0425 162:13 cannot find type `Duration` in this scope
+E0433 162:24 cannot find type `Duration` in this scope
+E0425 165:11 cannot find type `BTreeMap` in this scope
+E0425 169:11 cannot find type `PathBuf` in this scope
+E0425 172:13 cannot find type `HashSet` in this scope

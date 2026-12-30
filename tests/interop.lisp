@@ -444,10 +444,30 @@ tokens they were)."
        "error[E0405]: cannot find trait `Portable` in this scope")
 (check "one of Rust's prelude that is not known here is refused, but not as unknown to Rust"
        (compile-error "struct Lamp; impl Unpin for Lamp {}")
-       "error: cannot find trait `Unpin` in this scope")
+       "error: the standard library's `std::marker::Unpin` is not supported")
 (check "nor is one that a `use` brought in"
        (compile-error "use std::hash::BuildHasher; fn trimmed<T: BuildHasher>(lamp: T) -> T { lamp }")
-       "error: cannot find trait `BuildHasher` in this scope")
+       "error: the standard library's `std::hash::BuildHasher` is not supported")
+
+;; What a type of the program's lends by an `impl Borrow` of its own is not what
+;; a map is asked for one of its keys by, nor what a row of them is joined as.
+;; Rust has both, so they are not said to be mistakes.
+(let ((name "#[derive(PartialEq, Eq, Hash, PartialOrd, Ord)]
+             struct Name(String);
+             impl std::borrow::Borrow<str> for Name { fn borrow(&self) -> &str { &self.0 } }
+             ")
+      (refused "error: `Name` is to be taken for the `str` that it lends by an `impl Borrow` of the program's, and clrust does not carry that out yet"))
+  (loop for (what text)
+          in '(("a HashMap" "fn age(m: &std::collections::HashMap<Name, u8>) -> Option<&u8> { m.get(\"ada\") }")
+               ("a BTreeSet" "fn there(s: &std::collections::BTreeSet<Name>) -> bool { s.contains(\"ada\") }")
+               ("a row" "fn all(row: &[Name]) -> String { row.join(\", \") }"))
+        do (check (format nil "~A is not asked for what a program's `impl Borrow` lends" what)
+                  (compile-error (concatenate 'string name text))
+                  refused))
+  (check "but by the key itself it is"
+         (compile-error (concatenate 'string name
+                                     "fn age(m: &std::collections::HashMap<Name, u8>, of: &Name) -> Option<u8> { m.get(of).copied() }"))
+         :compiled))
 
 ;; A function of a trait that is kept as a value is typed where it stands, which
 ;; rustc leaves to the call that comes after. Where several types have the trait
@@ -471,17 +491,52 @@ tokens they were)."
        "error: type annotations needed: `Tally::spent(..)` does not say whose implementation it means; write `<Type as Tally>::spent(..)`")
 (check "nor one that a `use` of all that a module has may have brought in"
        (compile-error "use std::ops::*; fn trimmed<T: RangeBounds<u8>>(lamp: T) -> T { lamp }")
-       "error: cannot find trait `RangeBounds` in this scope")
+       "error: the standard library's `std::ops::RangeBounds` is not supported")
 (check "nor one that is named by its path"
        (compile-error "fn carried(lamp: &dyn std::fmt::Binary) {}")
-       "error: cannot find trait `Binary` in this scope")
+       "error: the standard library's `std::fmt::Binary` is not supported")
 (check "an impl that is refused for a reason of this compiler's own is all that is said"
        (compile-errors "struct Lamp; impl Unpin for Lamp {} fn trimmed() -> u32 { no_such_wick }")
-       '("error: cannot find trait `Unpin` in this scope"))
+       '("error: the standard library's `std::marker::Unpin` is not supported"))
 (check "and so is a trait that asks for one that is not known here"
        (compile-errors "use std::hash::BuildHasher; trait Keyed: BuildHasher {}
                         fn trimmed() -> u32 { no_such_wick }")
-       '("error: cannot find trait `BuildHasher` in this scope"))
+       '("error: the standard library's `std::hash::BuildHasher` is not supported"))
+
+;; What Rust's library has and this one has not is declared for its name: a
+;; module with all that is in it, or one thing. A `use` may bring it in, and
+;; the program is refused where it makes something of it: in this compiler's
+;; words, since rustc has nothing to say against it.
+(check "a `use` of something in a module that is not made here is no mistake by itself"
+       (compile-errors "use std::net::{self, TcpStream}; use std::arch::asm; fn idle() -> u8 { 3 }")
+       '())
+(check "what is made of it is refused, and not as unknown to Rust"
+       (compile-error "use std::net::TcpStream; fn dialled() { let _line = TcpStream::connect(\"quay\"); }")
+       "error: the standard library's `std::net` is not supported")
+(check "and so is something in such a module that is named by its path, as a type"
+       (compile-error "fn dialled(line: std::net::TcpStream) {}")
+       "error: the standard library's `std::net` is not supported")
+(check "and by the path of a module in it that a `use` brought in"
+       (compile-error "use std::os::unix::net; fn dialled(line: net::UnixStream) {}")
+       "error: the standard library's `std::os::unix::net` is not supported")
+(check "one type of a module that is made here, and that is not"
+       (compile-error "use std::num::Wrapping; fn turned() -> u8 { Wrapping(250u8).0 }")
+       "error: the standard library's `std::num::Wrapping` is not supported")
+(check "one function, by its path"
+       (compile-error "fn rowed() -> [u8; 3] { std::array::from_fn(|at| at as u8) }")
+       "error: the standard library's `std::array::from_fn` is not supported")
+(check "and one that `core` has, by that path"
+       (compile-error "fn alone(one: &u8) -> &[u8] { core::slice::from_ref(one) }")
+       "error: the standard library's `std::slice::from_ref` is not supported")
+(check "one that `core` has and `std` hands on, by `core`'s path"
+       (compile-error "fn spelled(text: &core::ffi::CStr) -> usize { 0 }")
+       "error: the standard library's `std::ffi::CStr` is not supported")
+(check "and what `std` has there and `core` has not is no name of `core`'s"
+       (compile-error "fn spelled(text: &core::ffi::OsStr) -> usize { 0 }")
+       "error[E0425]: cannot find type `OsStr` in module `core::ffi`")
+(check "a name that neither library has is refused as rustc refuses it"
+       (compile-error "fn dialled() { let _line = std::fs::TcpStream::connect(\"quay\"); }")
+       "error[E0433]: cannot find `TcpStream` in `fs`")
 
 ;; compile_error! in a statement of the prompt's: it is at the head of one
 ;; that it leaves the prompt's names in doubt, as where an item stands
@@ -972,7 +1027,7 @@ NIL when there is no rustc to ask."
             t))
 (check "size_of of nothing in particular"
        (compile-error "fn no_bytes() -> usize { std::mem::size_of() }")
-       "error: type annotations needed: `size_of` of what? Write `size_of::<T>()`")
+       "error[E0282]: type annotations needed")
 (check "a size is a constant in the Lisp that is made"
        (let ((rust:*crate-package* (find-package :clrust-interop-test)))
          (and (search "(progn pair 16)"
@@ -4519,14 +4574,21 @@ fn main() { let a: std::rc::Rc<Lamp> = std::rc::Rc::default(); }")
                    (prin1-to-string (there "WEEKS"))
                    (prin1-to-string (there "SPENT"))
                    (string (type-of beds))
-                   (clrust-std::range<usize>-start beds)
+                   (rust.std.ops::range<usize>-start beds)
                    (there "WIDTH" beds)
                    ;; a `&mut Range` is the range itself
                    (there "FIRST-OF" beds)
-                   (progn (setf (clrust-std::range<usize>-end beds) 12)
+                   (progn (setf (rust.std.ops::range<usize>-end beds) 12)
                           (prin1-to-string beds))
-                   (there "WIDTH" (clrust-std::make-range<usize> :start 4 :end 10))))))
-       (list "#<2..9>" "#<1..=4>" "#<4..=4 (exhausted)>" "RANGE<USIZE>" 2 7 (rust:some 2) "#<3..12>" 6))
+                   (there "WIDTH" (rust.std.ops::make-range<usize> :start 4 :end 10))
+                   ;; `Range` is `pub` in `std::ops`, so the package of that
+                   ;; module exports what was made of it: once it is made, a
+                   ;; person writes RUST.STD.OPS:MAKE-RANGE<USIZE>
+                   (mapcar (lambda (name) (nth-value 1 (find-symbol name "RUST.STD.OPS")))
+                           '("MAKE-RANGE<USIZE>" "RANGE<USIZE>-START" "RANGE<USIZE>"
+                             "%MAKE-RANGE<USIZE>"))))))
+       (list "#<2..9>" "#<1..=4>" "#<4..=4 (exhausted)>" "RANGE<USIZE>" 2 7 (rust:some 2) "#<3..12>" 6
+             '(:external :external :external :internal)))
 (check "one that is written at the prompt is that value; one that is gone through there is an iterator"
        (list (prin1-to-string (rust:eval "let n = 5; 0..n"))
              (prin1-to-string (rust:eval "'a'..='e'"))
@@ -5374,260 +5436,6 @@ fn own_pegs() -> usize {
          (cl:list (own-pails) (own-pegs)
                   (said "OWN-PAIL<I32>") (said "OWN-PAIL<STRING>") (said "OWN-PEG<STRING>")))
        '(534 34 t nil t))
-
-;;; What a method of the library does with what it is lent is written down
-;;; twice: in the tables of src/library/builtins*.lisp, where each method says how it
-;;; takes `self` and what it hands back, and in lists of names that the
-;;; checkers of moves and of borrows go by. A name that is in the tables and
-;;; missing from a list is not noticed until a program is wrongly refused, or
-;;; wrongly let through: `rfind` was in one of two lists that were to say the
-;;; same thing. So the tables are asked here about every name in the lists,
-;;; and the lists about every method in the tables.
-
-(defun library-names ()
-  "Every text in src/library/builtins*.lisp that may be the name of a method: the
-tables are `string-case` forms, and that is how they name their methods."
-  (let ((names '())
-        (sources (merge-pathnames "../src/library/builtins*.lisp"
-                                  (or *load-truename* *default-pathname-defaults*))))
-    ;; (files that have moved would make every check below pass on nothing)
-    (unless (directory sources)
-      (error "there is no file of the library's methods at ~A" sources))
-    (dolist (file (directory sources) names)
-      (let ((text (uiop:read-file-string file))
-            (word nil))
-        (loop with i = 0
-              while (< i (length text))
-              do (let ((c (char text i)))
-                   (cond (word
-                          (cond ((char= c #\\) (incf i) (setf word :no))
-                                ((char= c #\")
-                                 (when (and (stringp word) (plusp (length word))
-                                            (not (digit-char-p (char word 0))))
-                                   (pushnew word names :test #'string=))
-                                 (setf word nil))
-                                ((eq word :no))
-                                ((or (char<= #\a c #\z) (digit-char-p c) (char= c #\_))
-                                 (setf word (concatenate 'string word (string c))))
-                                (t (setf word :no))))
-                         ;; (a character: `#\"` opens no text)
-                         ((and (char= c #\#) (< (1+ i) (length text))
-                               (char= (char text (1+ i)) #\\))
-                          (incf i 2))
-                         ((char= c #\") (setf word "")))
-                   (incf i)))))))
-
-(defun library-types ()
-  "Types to ask the tables about: each type of the library that is a thing of
-its own, holding a String where it holds anything, and the ones that the
-language has, in the shapes that the tables tell apart. An iterator is not
-among them: see LIBRARY-ITERATORS."
-  (let ((shapes (let ((*package* (find-package :clrust)))
-                  (read-from-string
-                   "((:vec :string) (:slice :string) (:array :string 3)
-                     (:vec :u8) (:slice :u8) (:array :u8 4) (:vec :i32) (:vec :f64) (:vec :char)
-                     (:vec (:vec :string)) (:vec (:tuple :string :i32)) (:vec (:option :string))
-                     (:vec (:ref nil :str)) (:vec (:vec (:ref nil :str)))
-                     :string :str
-                     (:option :string) (:option :i32) (:option (:option :string))
-                     (:option (:box :string)) (:option (:ref nil :string)) (:option (:ref t :string))
-                     (:option (:tuple :string :i32)) (:option (:vec :string))
-                     (:option (:result :string :i32))
-                     (:result :string :i32) (:result :string :string) (:result :i32 :io-error)
-                     (:result (:option :string) :i32) (:result (:ref nil :string) :i32)
-                     (:box :string) (:box :i32) (:box :str) (:box (:vec :string))
-                     (:box (:slice :string))
-                     :i32 :u8 :u64 :usize :i64 :f64 :f32 :char :bool :formatter
-                     (:tuple :string :i32)
-                     (:ref nil (:slice :u8)) (:ref nil :file) (:ref nil :stdout) (:ref nil :stderr)
-                     (:std cell :i32) (:std once-lock :i32) (:std join-handle :i32)
-                     (:std hash-map :i32 (:vec :string)) (:std btree-map :i32 :string)
-                     (:std hash-set :i32) (:std btree-set :i32)
-                     (:std vec-deque :i32) (:std binary-heap :i32)
-                     (:std rc (:std ref-cell :string)) (:std rc (:vec :string)) (:std rc :str)
-                     (:std arc (:std mutex :string))
-                     (:std ref-cell (:vec :string)) (:std mutex (:vec :string))
-                     (:std local-key (:std ref-cell :string)) (:std local-key (:std cell :i32))
-                     (:std buf-reader :stdin) (:std buf-reader :file)
-                     (:std buf-reader (:std cursor (:vec :u8)))
-                     (:std buf-reader (:ref nil (:slice :u8)))
-                     (:std buf-writer :stdout) (:std buf-writer :file) (:std buf-writer (:vec :u8))
-                     (:std cursor (:vec :u8)) (:std cursor (:ref nil (:slice :u8)))
-                     (:std cursor :string) (:std cursor (:ref nil :str)))")))
-        (generic (loop for (symbol nil count) in clrust::*std-generics*
-                       collect (list* :std symbol (make-list count :initial-element :string))))
-        (opaque (mapcar #'car clrust::*opaque-types*))
-        ;; (a struct of the library's: no instance of a generic one can be
-        ;; made outside a compilation, so it is asked as it is, of nothing)
-        (structs (loop for definition being the hash-values of clrust::*builtin-types*
-                       collect (cl:list :adt (clrust::adt-sym definition))))
-        (objects (loop for trait in '("Error" "Read" "BufRead" "Write")
-                       collect (clrust::trait-object-type (clrust::std-trait trait))))
-        ;; (a struct of the program's own that is a writer)
-        (own (cl:list (cl:list :adt (find-symbol "OWN-TALLY" :clrust-interop-test)))))
-    (append shapes generic opaque structs objects own)))
-
-(defun library-iterators ()
-  (let ((*package* (find-package :clrust)))
-    (read-from-string "((:iter :string) (:iter :i32) (:iter (:ref nil :string))
-                        (:iter (:ref t :string)) (:iter (:tuple :usize :string)))")))
-
-(defun library-method (type name)
-  "The method NAME of TYPE in the tables, if it has one."
-  (let ((method (ignore-errors (clrust::find-builtin-method type name nil nil))))
-    (and (clrust::bm-p method) method)))
-
-(defun library-result (method)
-  "The type of what METHOD hands back; :UNKNOWN where that is worked out from
-the call."
-  (let ((result (clrust::bm-ret method)))
-    (if (functionp result) :unknown (ignore-errors (clrust::resolve result)))))
-
-(defun may-hold-a-loan-p (type)
-  "Has TYPE a reference in it, or one of the library's types that hold one:
-an iterator, a guard, the entry of a map?"
-  (let ((type (ignore-errors (clrust::prune type))))
-    (and (consp type)
-         (or (member (car type) '(:ref :iter))
-             (and (eq (car type) :std)
-                  (member (second type) (cons 'clrust::map-entry clrust::*guard-kinds*)))
-             (cl:some (lambda (part)
-                        (and (or (consp part) (clrust::tv-p part)) (may-hold-a-loan-p part)))
-                      (cdr type))
-             nil)
-         t)))
-
-(defun in-a-list-of-lenders-p (family name)
-  "Is the method NAME of the types of FAMILY one that the checker of borrows
-takes to hand back what holds a loan? The four names at the end are the ones
-that METHOD-RESULT itself knows."
-  (or (clrust::listed-p clrust::*views* family name)
-      (and (member name clrust::*views-of-any* :test #'string=) t)
-      (clrust::listed-p clrust::*lent-to-empty* family name)
-      (clrust::listed-p clrust::*handed-on* family name)
-      (and (member name '("clone" "to_owned" "max" "min") :test #'string=) t)))
-
-(rust:rust "
-use std::io::{self, Write};
-
-struct OwnTally { written: usize }
-
-impl Write for OwnTally {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.written += bytes.len();
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> io::Result<()> { Ok(()) }
-}
-
-fn own_tally() -> usize {
-    let mut tally = OwnTally { written: 0 };
-    tally.by_ref().write_all(b\"four\").unwrap();
-    write!(tally.by_ref(), \"{}\", 56).unwrap();
-    tally.written
-}
-")
-
-(check "the methods of an iterator that only borrow it are the same in both lists"
-       (cl:list (set-difference clrust::*iterator-methods-by-reference* clrust::*borrowing-methods*
-                                :test #'string=)
-                (set-difference clrust::*borrowing-methods*
-                                (cons "iter" clrust::*iterator-methods-by-reference*)
-                                :test #'string=)
-                ;; each is a method of an iterator
-                (remove-if (lambda (name)
-                             (cl:some (lambda (type) (library-method type name))
-                                      (library-iterators)))
-                           clrust::*borrowing-methods*)
-                ;; and of nothing else that the tables hand over whole: the
-                ;; list is gone by whatever the method is called on
-                (let ((clrust::*crate* (clrust::crate-for :clrust-interop-test)))
-                  (loop for type in (library-types)
-                        append (loop for name in clrust::*borrowing-methods*
-                                     for method = (library-method type name)
-                                     when (and method (eq (clrust::bm-self method) :value))
-                                       collect (cl:list (clrust::type-string type) name)))))
-       '(() () () ()))
-
-(check "every method that the lists of the checker of borrows name is in the tables"
-       (let ((clrust::*crate* (clrust::crate-for :clrust-interop-test))
-             (types (library-types)))
-         (cl:list
-          (own-tally)
-          (loop for lists in (cl:list clrust::*views* clrust::*lent-to-empty* clrust::*handed-on*
-                                      clrust::*put-in* clrust::*poured-in* clrust::*views-of-both*)
-                append (loop for (family . names) in lists
-                             append (loop for name in names
-                                          unless (cl:some (lambda (type)
-                                                            (and (eq (clrust::type-family type) family)
-                                                                 (library-method type name)))
-                                                          types)
-                                            collect (cl:list family name))))
-          (loop for names in (cl:list clrust::*same-items* clrust::*an-item*)
-                append (remove-if (lambda (name)
-                                    (or (cl:some (lambda (type) (library-method type name))
-                                                 (library-iterators))
-                                        ;; (an iterator's `clone` is the trait's)
-                                        (string= name "clone")))
-                                  names))
-          (remove-if (lambda (name) (cl:some (lambda (type) (library-method type name)) types))
-                     clrust::*with-arguments*)))
-       '(6 () () ()))
-
-(check "no method is listed as lending what its signature says it does not"
-       (let ((clrust::*crate* (clrust::crate-for :clrust-interop-test))
-             (types (library-types)))
-         (loop for (family . names) in (append clrust::*views* clrust::*lent-to-empty*)
-               append (loop for name in names
-                            append (loop for type in types
-                                         for method = (and (eq (clrust::type-family type) family)
-                                                           (library-method type name))
-                                         for result = (and method (library-result method))
-                                         unless (or (null method)
-                                                    (and (member (clrust::bm-self method) '(:ref :mut))
-                                                         (or (eq result :unknown)
-                                                             (may-hold-a-loan-p result))))
-                                           collect (cl:list (clrust::type-string type) name)))))
-       '())
-
-;;; A method that takes `&self` or `&mut self`, and hands back something that
-;;; can hold a loan, is one that the checker of borrows has to know: listed,
-;;; what it hands back holds the loan of what it was lent, or what that held.
-;;; Not listed, what it hands back holds nothing, and a program that rustc
-;;; refuses is let through. Those that are in no list are these:
-;;;
-;;; `read_dir` hands back an iterator that owns what it gives, and the path is
-;;; free again at once: it is rightly in none.
-;;;
-;;; A Condvar's `wait`, `wait_while` and `wait_timeout` hand back the guard
-;;; that they were given, and not a view of the Condvar. No list says that of
-;;; a method: and it would change nothing as things are, since the guard that
-;;; comes out of the Result of `lock` holds nothing here (that type has the
-;;; lifetime of the guard in it twice). It is a difference from rustc that
-;;; stays, of the kind that lets a program through.
-(check "every method of the library that hands back what holds a loan is in a list"
-       (let ((clrust::*crate* (clrust::crate-for :clrust-interop-test))
-             (names (library-names))
-             (found 0)
-             (lend 0)
-             (unlisted '()))
-         (dolist (type (library-types))
-           (let ((family (clrust::type-family type)))
-             (dolist (name names)
-               (let ((method (library-method type name)))
-                 (when method
-                   (incf found)
-                   (when (and (member (clrust::bm-self method) '(:ref :mut))
-                              (let ((result (library-result method)))
-                                (or (eq result :unknown) (may-hold-a-loan-p result))))
-                     (incf lend)
-                     (unless (in-a-list-of-lenders-p family name)
-                       (pushnew (cl:list family name) unlisted :test #'equal))))))))
-         ;; (many are asked, so that it is the tables that are being gone through)
-         (cl:list (> found 2500) (> lend 600)
-                  (sort unlisted #'string< :key (lambda (entry) (format nil "~{~A ~A~}" entry)))))
-       '(t t ((:condvar "wait") (:condvar "wait_timeout") (:condvar "wait_while")
-              (:path "read_dir") (:path-buf "read_dir"))))
 
 ;;; ------------------------------------------------------------------
 ;;; The checks of the driver and the system

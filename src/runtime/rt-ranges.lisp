@@ -1,9 +1,8 @@
 ;;;; rt-ranges.lisp -- a range that is a value of its own, at run time.
 ;;;;
 ;;;; `Range<T>` and `RangeInclusive<T>` are structs of the library's that are
-;;;; written in Rust (see *STD-TYPES-SOURCE*, in generics.lisp): a range has
-;;;; its two ends for fields, and the one that has its last has a flag beside
-;;;; them, `exhausted`. Such a range is an iterator as it stands: what is
+;;;; written in Rust, in src/library/std/ops.rs: a range has its two ends for
+;;;; fields, and the one that has its last has a flag beside them, `exhausted`. Such a range is an iterator as it stands: what is
 ;;;; taken from it moves an end along in the struct, where the program can
 ;;;; see it. There is a struct for each T, so the functions here are told the
 ;;;; names of the functions that read its fields: START, END and EXHAUSTED.
@@ -138,14 +137,20 @@ changed: see STR-SLICE-MUT."
           (t (funcall cut object first last t)))))
 
 (defun write-range-debug (value type stream indent)
-  "`2..7`, `'a'..='e'`; each end as `{:?}` shows it, and ` (exhausted)` after
-a RangeInclusive whose flag is set."
-  (destructuring-bind (start end &optional exhausted) (adt-fields (type-adt type))
-    (write-debug (funcall (field-accessor start) value) (field-type start) stream indent)
-    (write-string (if exhausted "..=" "..") stream)
-    (write-debug (funcall (field-accessor end) value) (field-type end) stream indent)
-    (when (and exhausted (funcall (field-accessor exhausted) value))
-      (write-string " (exhausted)" stream))))
+  "`2..7`, `'a'..='e'`, `2..`; each end that there is as `{:?}` shows it, and
+` (exhausted)` after a RangeInclusive whose flag is set."
+  (let* ((adt (type-adt type))
+         (fields (adt-fields adt)))
+    (flet ((field (name) (find name fields :key #'field-name :test #'string=))
+           (show (field)
+             (when field
+               (write-debug (funcall (field-accessor field) value) (field-type field)
+                            stream indent))))
+      (show (field "start"))
+      (write-string (if (search "Inclusive" (adt-name adt)) "..=" "..") stream)
+      (show (field "end"))
+      (when (and (field "exhausted") (funcall (field-accessor (field "exhausted")) value))
+        (write-string " (exhausted)" stream)))))
 
 (defun str-replace-range (s bounds with)
   "String::replace_range: BOUNDS are in bytes, as SLICE-RANGE takes them."

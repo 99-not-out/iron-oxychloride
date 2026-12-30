@@ -1,0 +1,8 @@
+E0597 11:31 `short` does not live long enough
+E0597 21:31 `short` does not live long enough
+E0597 31:28 `short` does not live long enough
+E0597 41:29 `short` does not live long enough
+E0597 50:55 `short` does not live long enough
+E0599 58:22 the method `as_deref` exists for enum `Option<{integer}>`, but its trait bounds were not satisfied
+E0277 65:10 the trait bound `Plain: Default` is not satisfied
+E0277 70:10 the trait bound `Plain: Copy` is not satisfied

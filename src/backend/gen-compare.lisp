@@ -202,6 +202,7 @@ other: text of two kinds, or rows of two kinds."
                   (btree-map `(sorted-maps-equal ,a ,b ,@(own-tests (held #'third) (held #'fourth))))
                   (btree-set `(sorted-maps-equal ,a ,b ,@(own-tests (held #'third))))
                   ((ref-cell cell) `(ref-cell-equal ,a ,b ,@(own-tests (held #'third))))
+                  ((once-cell once-lock) `(once-equal ,a ,b ,@(own-tests (held #'third))))
                   (t `(rust-equal ,a ,b))))
                (t `(rust-equal ,a ,b)))))))))
 

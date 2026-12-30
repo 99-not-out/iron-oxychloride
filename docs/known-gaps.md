@@ -27,27 +27,21 @@ programs, which is the most honest list of all.
 ## The language
 
 - **No `async`**, and of `unsafe` Rust no raw pointers (so no `NonNull`), no
-  unions and no functions of C's. A `use` of the standard library's brings in the
-  functions, constants and types that are known here, under other names if it
-  says so (`use std::fmt::Result as Written;`); one that names something
-  there that is not known is accepted and ignored, where rustc would say that
-  it names nothing.
-- **A few things are taken that rustc refuses.** What `collect()` makes, if
-  nothing ever says, is a `Vec`: `let v = (1..3).collect();` compiles, and so
-  does `let x = y.into();` where nothing says what `x` is to be: it is what
-  `y` is. (So a `bool` that a closure turns `into()` a number, with nothing
-  to say which number, stays a `bool`: summed,
-  `flags.into_iter().map(|f| f.into()).sum()`, it stops the program with an
-  error of Lisp's.) `a.eq(b)`
-  looks through any number of `&`s on `b`. A method is called on a number
-  that nothing gave a type to, `2.pow(2)`, which is an `i32` then.
-  `consts::PI` is known with no `use` of `std::f64::consts`, and an unsigned
-  number has `signum`. `catch_unwind` takes any closure, whether or not it is
+  unions and no functions of C's.
+- **A few things are taken that rustc refuses.** `let x = y.into();` compiles
+  where nothing says what `x` is to be: it is what `y` is. (So a `bool` that
+  a closure turns `into()` a number, with nothing to say which number, stays a
+  `bool`, and `flags.into_iter().map(|f| f.into()).sum::<u32>()` is refused
+  for that, E0277, and not because nothing says, E0283.) A method is called
+  on a number that nothing gave a type to, `2.pow(2)`, which is an `i32` then.
+  A method of a trait of the library's is called without the `use` of the
+  trait, `v.write_all(b"ahoy")` of a `Vec<u8>`; and so `v.split(10)` of one is
+  the `split` of `BufRead`, where rustc wants the closure of a slice's.
+  `catch_unwind` takes any closure, whether or not it is
   `UnwindSafe`: `AssertUnwindSafe(f)` is `f`. (What a panic was raised with
   comes back as the `Box<dyn Any + Send>` that it is in Rust, but cannot be
   downcast.) And a function can have the name of something that a `use`
-  brings in beside it: the name is then the function's. A path can start at
-  `alloc` with no `extern crate alloc;` to say that there is one, and a crate
+  brings in beside it: the name is then the function's. A crate
   that is `#![no_std]` can name `std` all the same. Two impls of one trait
   that both fit a type (E0119) are both taken, and which of them is called is
   not promised; a trait that one type derives twice is taken as well. And a
@@ -116,8 +110,10 @@ programs, which is the most honest list of all.
   words. Every iterator is taken to be `Clone` and `Debug`, and a closure to
   be what a `fn` pointer is: so a closure is shown with `{:?}`, and two
   closures or two functions are compared with `==`, where rustc refuses.
-  `Sized` and `?Sized` are read and not asked, so a `dyn Error` meets
-  `Into<Box<dyn Error>>`, which asks in Rust for a type that has a size.
+  Whether a type has a size is asked of the type parameters of an impl, so
+  `impl<T: Shape> Shape for Box<T>` is not for a `Box<dyn Shape>`, and not of
+  a function's: a `fn area<T: Shape>(shape: &T)` takes a `&dyn Shape`, where
+  rustc wants `T: ?Sized`.
   `Send` and `Sync` are
   [not asked in a bound](reference/threads.md), and a `dyn` type does not
   keep them: a `Box<dyn Error + Send + Sync>` is a `Box<dyn Error>`, is
@@ -131,13 +127,6 @@ programs, which is the most honest list of all.
   it shows where the conversion prints, or the body returns before it. A
   type parameter is converted where the body says, as in Rust:
   `fn tagged<L: Into<Label>>(label: L)`.
-- **A method of the type's own comes before a trait's, however each takes
-  `self`.** rustc looks first for a method that takes the value as it is,
-  among the type's own and then among its traits', and only then for one
-  that takes a reference to it. Here the type's own come first. Where a
-  `Sack` has a `weigh(&self)` of its own, and a trait gives it a
-  `weigh(self)`, `sack.weigh()` is the type's own here and the trait's in
-  Rust. In something generic the bound says which is meant, as in Rust.
 - **Where the library puts values in order, it asks `Ord::cmp`.** `sort`,
   `sort_by_key`, `min`, `max`, `max_by_key`, `clamp`, a `BinaryHeap` and
   `collect` into a `BTreeSet` call the `cmp` of the type, as `binary_search`
@@ -145,23 +134,16 @@ programs, which is the most honest list of all.
   places, which is `partial_cmp`. The two are one order in any type that Rust
   calls right. A type whose `PartialOrd` and `Ord` disagree is sorted by its
   `cmp` here and by its `partial_cmp` under rustc.
-- **`ne`, `lt`, `le`, `gt` and `ge` can be written again, and no other
-  method that a trait of the library's provides.** Where an impl of
+- **What a program's impl writes again of a method that the library
+  provides is what a call of the method runs,** but not always what the
+  library itself asks. Where an impl of
   `PartialEq` writes an `ne` of its own, or one of `PartialOrd` an `lt`, the
   `!=` or the `<` between two such values calls it, as the method called by
   its name does. Inside a `Vec`, an array, a slice or a tuple it is `eq`
   that is asked of what is held, where rustc's library asks `ne`: of what a
   `Vec`, an array or a slice holds even for `==`, and of what a tuple holds
   for `!=`. The two differ for a type whose `ne` is not the opposite of its
-  `eq`. A `max` beside a `cmp`, or a `clone_from` beside a `clone`, is
-  refused: ``method `max` is not a member of trait `Ord` ``.
-- **The `eq` and `ne` of a type of the library's, called as methods, go by
-  a list of their own** and not by the table of impls, which is what `==`
-  and `!=` go by. So `[1u8, 2].eq(&vec![1u8, 2])` is taken, which rustc
-  refuses as it does `[1u8, 2] == vec![1u8, 2]` (E0277: a `Vec` is compared
-  with an array, and not an array with a `Vec`). And where a program has an
-  `impl PartialEq<u32> for Feet`, `vec![Feet(3)] == vec![3u32]` is carried
-  out and `vec![Feet(3)].eq(&vec![3u32])` is `mismatched types`.
+  `eq`.
 - **A trait with an associated constant can be made a trait object.** rustc
   refuses `&dyn Rated` for such a trait, ``error[E0038]: the trait `Rated`
   is not dyn compatible``. clrust makes the object, and a method that reads
@@ -185,48 +167,52 @@ programs, which is the most honest list of all.
   `&mut T` (so `for cell in &mut grid` is for the library's types alone), for
   a `dyn` type, for a closure or for every iterator at once,
   `impl<I: Iterator> Tally for I`; nor can a method of an impl for a
-  reference take `&mut self`. An
-  `impl` for `Box<T>` is never the one
-  called: a `Box` is the value that it holds, and what `T` implements is what
-  is found. (So what a `where` asks of a box, `where Box<T>: Pack`, gives the
-  box no method in the body.) So a `&Box<Slate>` is taken where a `&dyn Shape` is wanted and
-  only `Slate` is a `Shape`, and `Shape::area(&boxed)` is a call of
-  `Slate`'s method, both of which rustc refuses. (A bound is held to it:
-  `Box<Slate>` is not handed over for a `T: Shape`.) A trait object is a
+  reference take `&mut self`. And of `impl<I: Iterator> Paced<I>` the
+  methods are found where the `I` is one of the library's iterators; where it
+  is a range as it stands or an iterator of the program's, there is ``no
+  method named `step` found``. An
+  `impl Shape for Box<T>` is called for what is known to be a `Box`,
+  `boxed.area()`, and not where the box is behind a `&dyn Shape`, or handed to
+  `Shape::area(&boxed)`: a `Box` is the value that it holds, and it is what
+  `T` implements that is found there. So both are taken as well where only
+  `Slate` is a `Shape` and no `Box<Slate>` is, which rustc refuses. (A bound
+  is held to it: `Box<Slate>` is not handed over for a `T: Shape`.) A trait object is a
   `&dyn Trait`, a
   `Box<dyn Trait>` or an `impl Trait`: there is no `Rc<dyn Trait>`, but for
   a closure, where an `Rc<dyn Fn(u8) -> u8>` is one.
   `Iterator` can be implemented by structs only. A program's own
   `impl Deref` is found by a bound and called by its name, `hold.deref()`:
   a `*hold` is not that call, and neither a method nor a field is looked for
-  through it, nor is it indexed through. Of the library's types, a `&str`
-  and a `&[u8]` have no `deref` to call by its name, which a
-  `T: Deref<Target = str>` that is one of them would need.
+  through it, nor is it indexed through.
   Of [a function that is named by a path](reference/traits.md#by-a-path), a
-  few things differ. A method that a type of the library's has only through
-  what it dereferences to is found by the type's own path, `String::trim(&s)`
-  or `Vec::first(&v)`, where rustc finds none. `Named::made()`, by the
+  few things differ. `Named::made()`, by the
   trait's path, has to be told its type where it stands: where only what is
   done with the value afterwards says which type it is, it is
   `type annotations needed`. A function of a trait is not called by the
   path of an associated type, `Self::Unit::default()`: it is
-  `<Self::Unit as Default>::default()`, or `Default::default()`. A function
-  that is handed on is typed where it
-  stands, as the closure that calls it: `let shown = ToString::to_string;`,
-  which rustc types by the call that comes after, is refused. Of a trait of
+  `<Self::Unit as Default>::default()`, or `Default::default()`. Of a trait of
   the program's, `let count = Tally::count;` is the function of the one type
   that has the trait, and where several have it, it is
   `type annotations needed`, until the type is said:
   `<Tin as Tally>::count`. And `f64::from`
   is not handed on in a program that has an `impl From` for `f64` of its own.
+  `.map(Into::into)` and `.map(T::into)` are what they are in Rust, and
+  `.map(<T as Into<f64>>::into)` is not there; nor does the `u32` of
+  `Into::<u32>::into(7u8)` say what comes of it, where nothing else does. A
+  number whose type nothing says is an `i32` where a program's one impl would
+  say it: with `impl TryFrom<u32> for Even` alone, `Even::try_from(4)` is
+  E0277, and `Even::try_from(4u32)` is not. (`Even::from(4)` is what it is
+  in Rust.)
   `f.debug_struct()` and the other `Formatter`
   builders are not there; `write!` is. Of the traits that formatting asks
   for, a program implements `Display` and `Debug`: `LowerHex`, `Binary` and
-  the others are not known, and a `fmt` cannot hand on to that of a number,
-  `self.0.fmt(f)`. Of the two traits named `Write`, a program implements the
-  one of `std::io` and not the one of `std::fmt`. A trait with a method
-  that asks more of `Self` in a `where` of its own, `where Self: Laden`, can
-  be made a trait object, which rustc refuses (E0038).
+  the others are known by name only, and a `fmt` cannot hand on to that of a
+  type of the library's, `self.0.fmt(f)`. Of the two traits named `Write`, a
+  program implements the one of `std::io` and not the one of `std::fmt`, and
+  cannot ask for that in a bound either, `W: fmt::Write`: a `String` has its
+  `write_str` and `write_char`, and `write!` writes to one. A
+  trait with a method that asks more of `Self` in a `where` of its own, `where
+  Self: Laden`, can be made a trait object, which rustc refuses (E0038).
 - **`#[derive]` writes the impl that it names, with the bounds that rustc
   gives it**, so a type that does not derive `Debug`, `Clone` or `PartialEq`
   is not shown, cloned or compared. Some mistakes with one are said
@@ -310,8 +296,7 @@ programs, which is the most honest list of all.
   is lent. Nor is an error dropped by the `unwrap` or the `expect` that
   panics with it, nor a constant that is only looked into, `LIMIT.0`. A
   `Copy` type that writes its own `clone` has it called by `[mark; 2]` and
-  by `copied()`, where Rust copies. `mem::forget` and `ManuallyDrop` are not
-  there.
+  by `copied()`, where Rust copies.
 
 ## Macros
 
@@ -444,28 +429,45 @@ programs, which is the most honest list of all.
   `set_var`, `remove_var`, `current_dir` and `temp_dir` from `std::env`;
   [the threads, locks, channels and atomics](reference/threads.md) of
   `std::thread` and `std::sync`; and
-  [`std::process`](reference/processes.md). A missing one is a
-  compile error naming the method. `std::num::Wrapping` is not there: the
+  [`std::process`](reference/processes.md). A missing method is a
+  compile error naming it. `std::num::Wrapping` is not there: the
   numbers have `wrapping_add` and its kin. Nor are `Cow`, `Box::leak`,
-  `ilog`, `String::as_mut_str` and `into_boxed_str`, `Vec::as_mut_slice`,
-  `mem::discriminant`, a slice's `is_sorted`, `partition_point`,
-  `starts_with` and `ends_with`, `std::fmt::Error` written as a value,
-  and `into_iter` on an `Option`, so that a `for` cannot go over one. A
+  `ilog`, `String::as_mut_str` and `into_boxed_str`, `Vec::as_mut_slice` and
+  `dedup_by_key`, the `get` of a slice or of text by a range, `row.get(1..)`,
+  `mem::discriminant` and `mem::forget`, `convert::identity`, any constant of
+  `f64::consts` but `PI`, `TAU`, `E`, `SQRT_2`, `LN_2` and `LN_10`, and
+  `std::fmt::Error` written as a value. An `Option` has `into_iter`, and yet a
+  `for` does not go over one. A
   `PhantomData<String>` is shown by `{:?}` as that, and by rustc with the
   whole path of the type, `PhantomData<alloc::string::String>`. Of
   `std::any::Any` there is the type of what a panic was raised with,
   `Box<dyn Any + Send>`, and no more: a program puts nothing in such a box,
-  and `downcast`, `is` and `type_id` are not there. And a function of the
-  library's that is named with its types and kept as a value loses them:
-  `iter::repeat_with(Vec::<u8>::new)` is asked for the type, and
-  `iter::repeat_with(|| Vec::<u8>::new())` is not.
+  and `downcast`, `is` and `type_id` are not there.
+- **Every name of Rust's library is known, and some are only known by
+  name.** A `use` of what Rust has nothing of is rustc's E0432, and so is any
+  path that leads nowhere. Of what Rust has and clrust has not, some hundreds
+  of names, the `use` is let through and what goes on to need it is refused,
+  in clrust's own words: ``the standard library's `std::borrow::Cow` is not
+  supported``. Of a few names the two do not say the same. [A check of the
+  suite](contributing.md#the-test-suite) lists them. Five of the kinds of an
+  `io::ErrorKind` that rustc keeps for its nightly build, such as
+  `Uncategorized`, can be named here. And rustc lets a `use` name what is no
+  item of a module: a macro (`use vec as list;`), a derive, an attribute, or a
+  type of the language's (`use u8 as Byte;`), none of which clrust does.
 - **A few of the library's impls are known and not carried out.** A bound
   that names one is met, and the program that uses one is refused in
   clrust's words: ``trying a `&[u8]` as a `&[u8; 4]` is in Rust's library,
   and clrust does not carry it out yet``. A slice is tried as an array,
   `[u8; 4]`, and not as a reference to one. A `LazyCell` and a `LazyLock`
   are not made `From` a value, and what one has made is read through it and
-  not changed. Nothing is written into a `&mut [u8]` as it is into a file.
+  not changed; nor is the type of what makes it ever written,
+  `LazyLock<u8, fn() -> u8>`. An `Option` of a `&mut` has no `as_deref_mut`.
+  A path's `to_string_lossy()` gives a `String`, and so does
+  `String::from_utf8_lossy`: there is no `into_owned` to call on either. The
+  `args` and the `envs` of a `Command` take the library's own kinds of text,
+  and not what a type of the program's lends by its `impl AsRef<OsStr>`, which
+  `arg` does take. `{:?}` of the `Entry` that `map.entry(key)` gives, or of a
+  `thread::Builder`, is let through and is an error of Lisp's when it runs.
   What a panic was raised with is not dereferenced, and a `Box` of a trait
   object is not made a `&dyn Any`. `()` is not extended, and a pair of
   collections is neither extended by pairs nor collected into: `unzip` makes
@@ -479,9 +481,11 @@ programs, which is the most honest list of all.
   the answers are Rust's, and the order of everything that can be seen, but
   a queue of a million, or a map filled a key at a time in no order, costs
   more here than there. A `BinaryHeap` is a heap in a vector, as Rust's is.
-  `map[key]` takes the key with or
-  without its `&`, `BTreeMap::range` takes a range that is written out and
-  no other, and `BinaryHeap::peek_mut` is not there.
+  `BTreeMap::range` takes a range that is written out and
+  no other, and `BinaryHeap::peek_mut` is not there. What `map.entry(key)`
+  gives has its methods, `or_insert` and the others, and is not looked into by
+  a `match`: `Entry::Occupied` and `Entry::Vacant` are not there, nor are the
+  variants of a `TryLockError` and of a `TrySendError`.
 - **There is one hasher.** `DefaultHasher` is the one, and
   [its numbers are rustc's](reference/hashmap.md#hashing). An `impl Hasher`
   of a program's own is refused, and `BuildHasher`, `RandomState`,
@@ -493,7 +497,7 @@ programs, which is the most honest list of all.
   for a key by what the library's types lend, a `&str` for a `String` or a
   `&Plot` for an `Rc<Plot>`, and not by what an `impl Borrow` of the
   program's lends: `ages.get("ada")` of a `HashMap<Name, u32>` beside
-  `impl Borrow<str> for Name` is `mismatched types`.
+  `impl Borrow<str> for Name` is refused, as is the `join` of a row of them.
 - **A range is a value where it is kept, and only an iterator where it is
   gone through.** `let beds = 2..6;` is a `Range`, as it is in Rust: a
   struct with its `start` and `end`, that can be kept in a field or a `Vec`,
@@ -505,9 +509,10 @@ programs, which is the most honest list of all.
   it is counted through as it stands. What is left out: `a..`, `..b`, `..=b`
   and `..` are written where an index or a method wants them, `row[2..]` or
   `drain(..)`, and `a..` is an iterator, but they are not values with fields.
-  `RangeFrom`, `RangeTo`, `RangeToInclusive` and `RangeFull` can be named,
-  and nothing is of those types: `let rest = 2..;` is an iterator and no
-  index, and `RangeFrom { start: 2 }` is refused. And `len()` is there for a
+  `let rest = 2..;` is an iterator and no index. Written out by its name,
+  `RangeFrom { start: 2 }` is a struct, as `RangeTo` and `RangeToInclusive`
+  are, which can be kept, compared and shown, and is neither gone through nor
+  an index; `RangeFull` is not made. And `len()` is there for a
   range of any integers, where rustc has it for the smaller ones alone.
 - **Whether an iterator has a back, and knows its length, is found out as the
   program runs.** A range, the iterators of a `Vec`, `chars()`,
@@ -518,10 +523,13 @@ programs, which is the most honest list of all.
   the count is certain. Asked of an iterator that has no back (`from_fn`,
   `take_while`, a `HashMap`'s, one of the program's own) or does not know its
   length (a `filter`), these are a panic when the program runs, where rustc
-  refuses to compile it. And `text.split(' ').enumerate().rev()`, which rustc
-  refuses because a `Split` does not know its length, runs here. A program
-  cannot say either of an iterator of its own: `DoubleEndedIterator` and
-  `ExactSizeIterator` are not there to implement.
+  refuses to compile it. So they are of a `flatten()` and a `flat_map()`,
+  which rustc does take from the back, and of a `peekable()`, which it takes
+  from the back and counts. And `text.split('
+  ').enumerate().rev()`, which rustc refuses because a `Split` does not know
+  its length, runs here. A program cannot say either of an iterator of its
+  own: `DoubleEndedIterator` and `ExactSizeIterator` are not there to
+  implement.
 - **An iterator and its clone fetch each item once.** Rust copies whatever
   makes the items, a closure and what it captured with the rest, and each of
   the two then makes its own. Here the two share what makes them, and what
@@ -532,18 +540,10 @@ programs, which is the most honest list of all.
   each of the two is handed a clone of an item when it comes to it: so a
   `Clone` of yours is called for both, and later, and what they were cloned
   from is never dropped.
-- **What is looked for in text, joined or summed is checked, a little more
-  freely than rustc checks it.** `text.contains(5)`, `vec![1, 2].join(",")`
-  and a sum of `char`s are refused, with rustc's numbers and words. But a
-  `&char` is taken as something to look for, and so is a pattern behind more
-  `&`s than Rust allows; a `Vec<&String>` is joined; and numbers behind more
-  than one `&` are summed. `trim_matches("x")` is accepted, where rustc will not look for a
-  string from both ends. A closure that is to say of each `char` whether it
-  is the one, and takes something else, `|n: u8| n > 1`, is not refused
-  (E0631): it is a Lisp type error when it is called. Rows are not joined
-  with anything between them, `rows.join(&0)`: `concat()` is there. And
-  `println!("{}", depths.iter().sum())`, where nothing says what the sum is
-  to be, is accepted (E0283).
+- **A closure of another shape than a method of the library's asks for is
+  refused in clrust's words.** `text.find(|n: u8| n > 1)` is ``mismatched
+  types: expected `fn(char) -> bool`, found `fn(u8) -> bool` ``, where rustc has
+  E0631, and one of the wrong number of arguments is said so too (E0593).
 - **`{:?}` shows an iterator only where it is made.**
   `println!("{:?}", depths.iter())` prints `Iter([1, 2, 3])`, as rustc does,
   and so do the iterators of the other collections, `chars()` and `bytes()`,
@@ -578,7 +578,8 @@ programs, which is the most honest list of all.
   neither. A `File` cannot be put in another's place through a reference:
   `*file = File::open(..)?`, where `file` is a `&mut File`, is an error when
   it runs. `write!` gives a writer of your own its text in one piece, where
-  Rust gives it part by part.
+  Rust gives it part by part, and gives it to the writer's `write` even where
+  its impl has a `write_all` of its own.
 - **Nothing is held back in a buffer**, since a `BufWriter` is not flushed
   when it goes out of scope. It passes every write straight on, and a
   `BufReader` around a file, a Lisp stream or bytes reads nothing ahead:
@@ -663,13 +664,12 @@ programs, which is the most honest list of all.
   `Flint: Clone`. Where a function is handed on that asks something of its
   type, `.map(Clone::clone)` over what is no `Clone`, rustc says so where
   the path is and twice more where the chain begins, and clrust where the
-  path is. `ToOwned::to_owned(&x)` and `Add::add(x, y)` of a type that has
-  neither are two errors to rustc and one here. By a trait's path, a method
-  of the iterators is said not to be there (E0599), where rustc says that
-  the type is no iterator (E0277). What an expression is after one of these
-  errors is not known, so what rustc goes on to say of the result is not
-  said; and in a function where a name was not found, a method that is not
-  there is not said either.
+  path is. By its trait's path, a method
+  of the iterators, `Iterator::count(5u8)`, is said not to be there, where
+  rustc says that the type is no iterator (E0277). What an expression is after
+  one of these errors is not known, so what rustc goes on to say of the result
+  is not said; and in a function where a name was not found, a method that is
+  not there is not said either.
 - **A constant that cannot be worked out is a panic as the program starts**:
   `const PARTS: u32 = 10 / (2 - 2);` is `attempt to divide by zero` and an
   exit with 101, where rustc refuses to compile it (E0080).

@@ -1,5 +1,5 @@
-;;;; builtins-ranges.lisp -- a range that is a value of its own: what can be
-;;;; done with one, for the checker and for codegen. rt-ranges.lisp does it.
+;;;; builtins-ranges.lisp -- a range that is a value of its own: what a call
+;;;; of each of its functions becomes. rt-ranges.lisp does the work.
 ;;;;
 ;;;; A range written out, `a..b`, is an iterator here (see RANGE-ITER), and
 ;;;; where it says which part of a row is meant it is no value at all. Where
@@ -67,14 +67,6 @@ is. FOLDING: for a method that Rust makes from `try_fold`."
            `(range-inclusive-iter ,form ',start ',end ',exhausted ,@(range-limits item) ,chars
                                   ,@(when folding '(t)))))))))
 
-(defun flattened-form (it each)
-  "IT is an iterator, and EACH the type of what it gives: the iterator of
-what those hold, one after another. A range among them is gone through."
-  (if (range-kind each)
-      (let ((range (gensym "RANGE")))
-        `(iter-flatten (iter-map ,it (lambda (,range) ,(range-iter-form range each)))))
-      `(iter-flatten ,it)))
-
 (defun range-bounds-form (form ty)
   "FORM is a range of indices, of the type TY: its bounds as a method that
 takes a range is given them. See SLICE-RANGE."
@@ -86,88 +78,58 @@ indices of the type TY. TEXT is :IN-PLACE for text that is taken to be changed."
   `(slice-by-range ,object ,form ,(if (eq text :in-place) :in-place (and text t))
                    ,@(mapcar (lambda (accessor) `',accessor) (range-accessors ty))))
 
-(defparameter *iterator-methods-by-reference*
-  '("next" "next_back" "nth" "nth_back" "by_ref" "find" "find_map" "position" "rposition"
-    "rfind" "any" "all")
-  "The methods of an iterator that take it as `&mut self`: it is still there
-afterwards, less what they took from it.")
-
 (defparameter *iterator-methods-that-fold*
   '("find" "find_map" "position" "rposition" "rfind" "any" "all")
-  "Those of them that Rust makes from `try_fold`: see rt-ranges.lisp.")
+  "The methods of an iterator that Rust makes from `try_fold`: see rt-ranges.lisp.")
 
-(defparameter *not-an-iterator-method*
-  '("clone" "clone_from" "hash" "to_owned" "borrow" "borrow_mut" "as_ref" "as_mut" "into"
-    "try_into" "fmt" "to_string")
-  "What a range is asked as the struct it is, though an iterator has a method
-of the name too. `eq`, `lt`, `cmp` and their kin are not among them: a range
-that is an iterator is asked those as one, by value, which is where rustc
-finds them first. (`==` is another matter, and so is a range of floats.)")
+;;; What they have of their own is declared in src/library/std/ops.rs. Here is
+;;; what a call of one becomes.
 
-(defun range-method (ty name targs expected)
-  "The method NAME of a `Range<T>` or a `RangeInclusive<T>`, TY: its own, or
-the one that it has as an iterator."
+(defemit "std::ops::Range::contains" ((range "Self") (each "T") (asked "U")) (form x)
+  (destructuring-bind (start end) (range-accessors range)
+    `(let ((range ,form) (x ,x))
+       (and ,(compare-values :le `(,start range) 'x each asked)
+            ,(compare-values :lt 'x `(,end range) asked each)))))
+(defemit "std::ops::RangeInclusive::contains" ((range "Self") (each "T") (asked "U")) (form x)
+  (destructuring-bind (start end exhausted) (range-accessors range)
+    `(let ((range ,form) (x ,x))
+       (and ,(compare-values :le `(,start range) 'x each asked)
+            (if (,exhausted range)
+                ,(compare-values :lt 'x `(,end range) asked each)
+                ,(compare-values :le 'x `(,end range) asked each))))))
+
+(defemit "std::ops::Range::is_empty" ((range "Self") (each "T")) (form)
+  (destructuring-bind (start end) (range-accessors range)
+    `(let ((range ,form))
+       (not ,(compare-values :lt `(,start range) `(,end range) each)))))
+(defemit "std::ops::RangeInclusive::is_empty" ((range "Self") (each "T")) (form)
+  (destructuring-bind (start end exhausted) (range-accessors range)
+    `(let ((range ,form))
+       (or (,exhausted range)
+           (not ,(compare-values :le `(,start range) `(,end range) each))))))
+
+(defemit "std::ops::RangeInclusive::new" ((range "Self")) (start end)
+  `(,(adt-ctor (adt-of range)) ,start ,end nil))
+(defemit "std::ops::RangeInclusive::start" ((range "Self")) (form)
+  `(,(first (range-accessors range)) ,form))
+(defemit "std::ops::RangeInclusive::end" ((range "Self")) (form)
+  `(,(second (range-accessors range)) ,form))
+(defemit "std::ops::RangeInclusive::into_inner" ((range "Self")) (form)
+  (destructuring-bind (start end exhausted) (range-accessors range)
+    (declare (ignore exhausted))
+    `(let ((range ,form)) (vector (,start range) (,end range)))))
+
+(defun range-method-emitter (ty name emit)
+  "What makes the form of a call of NAME, a method that every iterator has, of
+a range of the type TY, where EMIT makes it of an iterator: the range is made
+one. A RangeInclusive counts on by itself, since where it stops is a value of
+its own."
   (multiple-value-bind (kind item) (range-kind ty)
-    (when kind
-      (note-range-struct ty)
-      (let ((item-ref (list :ref nil item))
-            (inclusive (eq kind :inclusive)))
-        (flet ((field (n) (nth n (range-accessors ty)))
-               (compared (op a b) (compare-values op a b item)))
-          (or (string-case name
-                ("contains"
-                 (builtin :ref (list item-ref) :bool (range x)
-                   `(let ((range ,range) (x ,x))
-                      (and ,(compared :le `(,(field 0) range) 'x)
-                           ,(if inclusive
-                                `(if (,(field 2) range)
-                                     ,(compared :lt 'x `(,(field 1) range))
-                                     ,(compared :le 'x `(,(field 1) range)))
-                                (compared :lt 'x `(,(field 1) range)))))))
-                ("is_empty"
-                 (builtin :ref nil :bool (range)
-                   `(let ((range ,range))
-                      ,(if inclusive
-                           `(or (,(field 2) range)
-                                (not ,(compared :le `(,(field 0) range) `(,(field 1) range))))
-                           `(not ,(compared :lt `(,(field 0) range) `(,(field 1) range)))))))
-                (("start" "end")
-                 (and inclusive
-                      (builtin :ref nil item-ref (range)
-                        `(,(field (if (string= name "start") 0 1)) ,range))))
-                ("into_inner"
-                 (and inclusive
-                      (builtin :value nil (list :tuple item item) (range)
-                        `(let ((range ,range)) (vector (,(field 0) range) (,(field 1) range))))))
-                (("nth" "nth_back")
-                 (and inclusive (stepped-type-p item)
-                      (builtin :mut (list :usize) (list :option item) (range n)
-                        `(range-inclusive-nth ,range ,@(mapcar (lambda (a) `',a) (range-accessors ty))
-                                              ,@(range-limits item) ,(eq (prune item) :char) ,n
-                                              ,@(when (string= name "nth_back") '(t)))))))
-              ;; map, rev, sum and the rest: the range is the iterator
-              (and (stepped-type-p item)
-                   (not (member name *not-an-iterator-method* :test #'string=))
-                   (let ((bm (iter-method (list :iter item) name targs expected)))
-                     (and bm
-                          (make-bm (if (member name *iterator-methods-by-reference* :test #'string=)
-                                       :mut
-                                       (bm-self bm))
-                                   (bm-params bm) (bm-ret bm)
-                                   (let ((folding (and (member name *iterator-methods-that-fold*
-                                                               :test #'string=)
-                                                       t)))
-                                     (lambda (range &rest args)
-                                       (apply (bm-emit bm) (range-iter-form range ty folding) args)))
-                                   (bm-keeps bm)))))))))))
-
-(defun range-function (segs)
-  "`RangeInclusive::new(a, b)`."
-  (when (and (equal (last segs 2) '("RangeInclusive" "new"))
-             (gethash "RangeInclusive" *builtin-types*))
-    (let* ((definition (gethash "RangeInclusive" *builtin-types*))
-           (item (fresh))
-           (ty (list :adt (adt-sym definition) item)))
-      (make-bm nil (list item item)
-               (lambda (node) (declare (ignore node)) (note-range-struct ty) ty)
-               (lambda (start end) `(,(adt-ctor (adt-of ty)) ,start ,end nil))))))
+    (if (and (eq kind :inclusive) (member name '("nth" "nth_back") :test #'string=))
+        (lambda (range n)
+          `(range-inclusive-nth ,range ,@(mapcar (lambda (a) `',a) (range-accessors ty))
+                                ,@(range-limits item) ,(eq (prune item) :char) ,n
+                                ,@(when (string= name "nth_back") '(t))))
+        (let ((folding (and (member name *iterator-methods-that-fold* :test #'string=) t)))
+          (lambda (range &rest forms)
+            (apply emit (range-iter-form range ty folding) forms))))))

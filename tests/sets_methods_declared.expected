@@ -1,0 +1,56 @@
+empty: (true, 0)
+insert: (true, false)
+contains: (true, false)
+get: (Some("flow"), None)
+replace: (Some("flow"), None)
+take: (Some("neap"), None)
+remove: (true, false)
+retain: ["a", "bc"]
+into_iter: ["a", "bc"]
+drain: (["a", "bc"], 0)
+clear: 0
+union: [1, 2, 3, 4, 5]
+intersection: [3, 4]
+difference: [1, 2]
+symmetric_difference: [1, 2, 5]
+within: (true, true, true)
+without: (false, false, false)
+empty: (true, None, None)
+insert: (false, 5, {1, 2, 3, 4, 5})
+ends: (Some(1), Some(5), Some(4), false)
+range: ([2, 3], 2)
+pop: (Some(1), Some(5))
+split_off: ({2}, {3, 4})
+append: ({2, 3, 4}, 0)
+take: (Some(2), false, Some(3), None)
+iter: [7, 3]
+into_iter: [6, 14]
+clear: 0
+union: "abcd"
+intersection: "c"
+difference: "ab"
+symmetric_difference: "abd"
+with: (false, true, false)
+own order: (false, Some(Berth(1, "one")))
+replace: (Some(Berth(1, "one")), Some(Berth(1, "uno")))
+range: [Berth(2, "two")]
+intersection: [Berth(2, "two")]
+union: ["uno", "two", "tres"]
+reverse: (Some(Reverse(3)), true)
+insert
+  emptied 1
+remove
+  emptied 1
+  emptied 1
+ordered
+retain
+  emptied 3
+append
+  emptied 5
+clear
+  emptied 2
+  emptied 4
+  emptied 5
+  emptied 6
+over
+exit: 0

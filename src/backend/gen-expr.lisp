@@ -28,6 +28,24 @@
         ((number-type (gvar-type g)) `(the ,(number-type (gvar-type g)) ,(gvar-sym g)))
         (t (gvar-sym g))))
 
+(defun note-floats (sig)
+  "SIG is of one of the library's functions whose call is a form in line. If it
+takes a float or gives one, the function that the form is in works on floats."
+  (when (cl:some #'mentions-float-p (cons (fsig-ret sig) (fsig-all-params sig)))
+    (setf *uses-floats* t)))
+
+(defun fn-value-form (sig)
+  "The form of the function that SIG is the signature of, handed over."
+  (cond ((in-line-p sig)
+         ;; one of the library's whose call is a form: the function that is
+         ;; that form
+         (note-floats sig)
+         (let ((vars (loop repeat (length (fsig-all-params sig))
+                           collect (gensym "X"))))
+           `(lambda ,vars ,(apply (fsig-emit sig) vars))))
+        (t (setf *calls-functions* t)
+           `(function ,(fsig-sym sig)))))
+
 (defgen (:path segs targs &optional type-targs)
   (let ((var (info node :var)))
     (if var
@@ -39,18 +57,13 @@
           (:none :none)
           (:global (global-form (info node :gvar)))
           ;; (a global that is given a function has to wait for it, as one that calls it)
-          (:fn (setf *calls-functions* t)
-           `(function ,(fsig-sym (info node :fsig))))
+          (:fn (fn-value-form (info node :fsig)))
           (:unit-struct `(,(adt-ctor (info node :adt))))
           (:struct-fn `(function ,(adt-ctor (info node :adt))))
           (:variant (variant-keyword (info node :variant)))
           (:variant-fn `(function ,(variant-ctor (info node :variant))))
           (:ctor-fn (ecase (info node :ctor) (:some '#'some) (:ok '#'ok) (:err '#'err)))
           (:literal (float-constant-form (info node :value)))
-          (:builtin-fn
-           (let* ((bm (info node :bm))
-                  (vars (loop repeat (length (bm-params bm)) collect (gensym "X"))))
-             `(lambda ,vars ,(apply (bm-emit bm) vars))))
           ;; Clone::clone, handed over: the closure that calls it (PATH-AS-CLOSURE)
           (:rewrite (gen-forward (info node :rewrite)))))))
 
@@ -82,13 +95,17 @@ harmless, converted) to be a value of the Rust type TY."
       (let ((operands (mapcar #'value-operand args)))
         (ecase (info node :call)
           (:fn (let ((sig (info node :fsig)))
-                 (setf *calls-functions* t)
+                 (if (in-line-p sig) (note-floats sig) (setf *calls-functions* t))
                  (operands-form
                   operands
                   (lambda (arg-forms)
-                    (if (eq (fsig-kind sig) :extern)
-                        (from-lisp `(,(fsig-sym sig) ,@arg-forms) (fsig-ret sig))
-                        `(,(fsig-sym sig) ,@arg-forms))))))
+                    (cond ((in-line-p sig)
+                           (with-closures-dropped node (fsig-all-params sig) (fsig-keeps sig)
+                                                  args arg-forms
+                             (lambda (forms) (apply (fsig-emit sig) forms))))
+                          ((eq (fsig-kind sig) :extern)
+                           (from-lisp `(,(fsig-sym sig) ,@arg-forms) (fsig-ret sig)))
+                          (t `(,(fsig-sym sig) ,@arg-forms)))))))
           (:funcall
            (if (consumed-callee-p callee)
                ;; an FnOnce: the call is the end of the closure, and of what it owned
@@ -110,12 +127,7 @@ harmless, converted) to be a value of the Rust type TY."
                      (lambda (arg-forms) `(,(variant-ctor (info node :variant)) ,@arg-forms))))
           (:struct (operands-form
                     operands
-                    (lambda (arg-forms) `(,(adt-ctor (info node :adt)) ,@arg-forms))))
-          (:builtin (operands-form
-                     operands
-                     (lambda (arg-forms)
-                       (with-closures-dropped node (info node :bm) args arg-forms
-                         (lambda (forms) (apply (bm-emit (info node :bm)) forms))))))))))
+                    (lambda (arg-forms) `(,(adt-ctor (info node :adt)) ,@arg-forms))))))))
 
 (defun consumed-callee-p (callee)
   "Is CALLEE, the function of a call, a closure that the call uses up?"
@@ -125,24 +137,24 @@ harmless, converted) to be a value of the Rust type TY."
            (let ((var (and (eq (car callee) :path) (info callee :var))))
              (and var (var-once var))))))
 
-(defun with-closures-dropped (node bm args arg-forms call)
-  "The form of NODE, a call to BM, which is something of the library's: CALL
-makes it from the forms of its arguments. A closure written among ARGS for
-the library to call, and which owns what it captured, is dropped when the
+(defun with-closures-dropped (node params keeps args arg-forms call)
+  "The form of NODE, a call of something of the library's that takes PARAMS:
+CALL makes it from the forms of its arguments. A closure written among ARGS
+for the library to call, and which owns what it captured, is dropped when the
 call is over, for the library will not do it; unless the result is an
-iterator, which goes on calling the closure, or BM keeps what it is given, as
-`thread::spawn` does, for the thread to drop."
+iterator, which goes on calling the closure, or the function KEEPS what it is
+given, as `thread::spawn` does, for the thread to drop."
   (let ((bindings '()) (forms '()))
     (loop for arg in args
           for form in arg-forms
-          for spec in (bm-params bm)
+          for spec in params
           do (cond ((and (eq (car arg) :closure) (info arg :owning)
                          (consp spec) (eq (car spec) :fn)) ; (not `Box::new(|| ..)`, which keeps it)
                     (let ((closure (gensym "CLOSURE")))
                       (push (list closure form) bindings)
                       (push closure forms)))
                    (t (push form forms))))
-    (if (or (null bindings) (bm-keeps bm) (eq (type-head (prune (ty-of node))) :iter))
+    (if (or (null bindings) keeps (eq (type-head (prune (ty-of node))) :iter))
         (funcall call arg-forms)
         `(let ,(reverse bindings)
            (unwind-protect ,(funcall call (reverse forms))
@@ -151,39 +163,41 @@ iterator, which goes on calling the closure, or BM keeps what it is given, as
 (defun gen-receiver (recv self-kind self-type)
   "The form passed as `self`. And, where the method is given a value that is
 nobody's until the call takes it, how that value is dropped: see OPERAND-HOW."
-  (let ((recv-type (prune (ty-of recv)))
-        ;; a method of the Rc itself, `rc.clone()`, is given the Rc
-        (to-rc (and self-type (rc-inner (prune self-type)) t)))
+  (let ((recv-type (prune (ty-of recv))))
     (ecase self-kind
-      ;; (a method of a `&T`, as `<&T as Clone>::clone` is, is given the `&T`
-      ;; that the receiver is or leads to, and not what is behind it)
-      (:ref (values (deref-all (gen recv) recv-type to-rc nil nil nil
-                               (and self-type
-                                    (let ((self (prune self-type)))
-                                      (and (ref-type-p self) (not (second self)) self))))
-                    nil))
+      ;; (a method of the Rc itself, `rc.clone()`, is given the Rc; and one of
+      ;; a `&T`, as `<&T as Clone>::clone` is, the `&T` that the receiver is or
+      ;; leads to, and not what is behind it)
+      (:ref (values (deref-all (gen recv) recv-type nil nil nil nil self-type) nil))
       (:value
        ;; taken by value, the receiver is the method's now, unless it is
        ;; reached through a reference, an Rc or a guard (and so is a copy
        ;; of what is there)
        (let ((lent (or (ref-type-p recv-type) (guard-inner recv-type)
-                       (and (rc-inner recv-type) (not to-rc)))))
+                       (and (rc-inner recv-type)
+                            (not (equal (resolve recv-type) (resolve self-type)))))))
          (multiple-value-bind (form inner)
-             (deref-all (if lent (gen recv) (gen-value recv)) recv-type to-rc)
+             (deref-all (if lent (gen recv) (gen-value recv)) recv-type nil nil nil nil self-type)
            (values (if (and (needs-copy-p inner) (or (place-expr-p recv) (ref-type-p recv-type)))
                        `(copy-value ,form)
                        form)
                    ;; (what a Box holds is the Box: but nothing further in is
                    ;; the value that was taken)
                    (and (not lent)
-                        (let ((held recv-type))
-                          (loop while (eq (type-head held) :box)
+                        (let ((held recv-type) (inner (resolve inner)))
+                          (loop until (equal (resolve held) inner)
+                                while (eq (type-head held) :box)
                                 do (setf held (prune (second held))))
-                          (equal (resolve held) (resolve inner)))
+                          (equal (resolve held) inner))
                         (operand-how recv))))))
       (:mut
-       (values (cond ((container-type-p self-type) (values (deref-all (gen-to-change recv) recv-type)))
-                     ((locative-ref-p recv-type) (gen recv))
+       (values (cond ((container-type-p self-type)
+                      (values (deref-all (gen-to-change recv) recv-type nil nil nil nil self-type)))
+                     ;; (unless it is the `&mut` itself that is lent, to a
+                     ;; method of a trait that `&mut W` has)
+                     ((and (locative-ref-p recv-type)
+                           (not (equal (resolve recv-type) (resolve self-type))))
+                      (gen recv))
                      ((guard-layer-p recv-type) (guarded-locative (gen recv) recv-type))
                      (t (gen-locative recv)))
                nil)))))
@@ -213,18 +227,18 @@ nobody's until the call takes it, how that value is dropped: see OPERAND-HOW."
              (operands (cons receiver (mapcar #'value-operand args))))
         (when (or (mentions-float-p (ty-of recv)) (mentions-float-p (ty-of node)))
           (setf *uses-floats* t))
-        (when (fsig-p callee)
-          (setf *calls-functions* t))
+        (unless (in-line-p callee) (setf *calls-functions* t))
         ;; (the receiver, and then each argument: what was ready when a later
         ;; one left is dropped)
         (operands-form
          operands
          (lambda (forms)
            (destructuring-bind (recv-form &rest arg-forms) forms
-             (if (fsig-p callee)
-                 `(,(fsig-sym callee) ,recv-form ,@arg-forms)
-                 (with-closures-dropped node callee args arg-forms
-                   (lambda (forms) (apply (bm-emit callee) recv-form forms))))))))))
+             (if (in-line-p callee)
+                 (with-closures-dropped node (fsig-params callee) (fsig-keeps callee)
+                                        args arg-forms
+                   (lambda (forms) (apply (fsig-emit callee) recv-form forms)))
+                 `(,(fsig-sym callee) ,recv-form ,@arg-forms))))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Fields, indexing, references

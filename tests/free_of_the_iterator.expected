@@ -1,0 +1,11 @@
+[3, 4, 5] ""
+Some(3) ebb flow slack
+Some(1)
+["ebb", "flow", "slack"]
+["ebb", "flow", "slack"]
+Some("ebb")
+["b", "b", "k"]
+ebbbbe [(0, 'e'), (1, 'b'), (2, 'b')] Some(98)
+Some("e")
+""
+exit: 0

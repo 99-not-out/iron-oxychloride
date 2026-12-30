@@ -1,0 +1,13 @@
+E0597 9:9 `line` does not live long enough
+E0597 17:20 `by` does not live long enough
+E0597 25:22 `marks` does not live long enough
+E0597 33:22 `mark` does not live long enough
+E0502 41:9 cannot borrow `line` as mutable because it is also borrowed as immutable
+E0502 48:5 cannot borrow `line` as mutable because it is also borrowed as immutable
+E0716 53:17 temporary value dropped while borrowed
+E0382 60:32 borrow of moved value: `line`
+E0599 64:13 no associated function or constant named `trim` found for struct `String` in the current scope
+E0599 68:30 no associated function or constant named `trim_end` found for struct `String` in the current scope
+E0277 72:15 the trait bound `&char: Pattern` is not satisfied
+E0277 78:23 the trait bound `for<'a> StrSearcher<'a, '_>: DoubleEndedSearcher<'a>` is not satisfied
+E0277 82:23 the trait bound `{integer}: Pattern` is not satisfied

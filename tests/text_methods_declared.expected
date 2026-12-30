@@ -1,0 +1,89 @@
+len                   26
+len by path           26
+is_empty              false
+is_empty of nothing   true
+is_ascii              true
+is_ascii              false
+trim                  [Kestrel, merlin,, Hobby]
+trim_start            [Kestrel, merlin,, Hobby	]
+trim_end              [  Kestrel, merlin,, Hobby]
+trim by path          [Kestrel, merlin,, Hobby]
+trim_matches          [=perch=]
+trim_matches          [perch]
+trim_start_matches    [cab]
+trim_end_matches      [ababc]
+trim_end_matches      [wing]
+contains              true
+contains              false
+starts_with           true
+starts_with           true
+ends_with             true
+find                  Some(9) None
+rfind                 Some(18) Some(20)
+strip_prefix          Some("ringed") None
+strip_suffix          Some("nest") None
+split_once            Some(("tag", "17=b")) None
+rsplit_once           Some(("tag=17", "b")) None
+split_at              ("wind", "hover")
+split                 ["  Kestrel", " merlin", "", " Hobby\t"]
+split                 ["a", "b", "", "c"]
+split back to front   ["c", "b", "a"]
+rsplit                ["c", "b", "a"]
+splitn                ["a", "b", "c d"]
+split_whitespace      ["Kestrel,", "merlin,,", "Hobby"]
+lines                 ["one", "two", "", "four"]
+matches               ["1", "2", "2"]
+chars                 ['h', 'é', 'r', 'o', 'n']
+chars back to front   "noréh"
+char_indices          [(0, 'h'), (1, 'é'), (3, 'r')]
+bytes                 [104, 195, 169, 114]
+as_bytes              [104, 195, 169, 114]
+escape_default        tab\t \u{e9}
+replace               [  Kestrel; merlin;; Hobby	]
+replace               [up and fro and up]
+repeat                [ki-ki-ki-]
+to_uppercase          [STRASSE]
+to_lowercase          [kestrel é]
+to_ascii_uppercase    [KESTREL é]
+to_ascii_lowercase    [kestrel É]
+eq_ignore_ascii_case  true
+parse                 Ok(42) true
+String::is_empty      true
+push, push_str        [falcons fly]
+pop                   Some('y')
+pop of nothing        None
+insert, insert_str    [>> falcons fl]
+remove                '>'
+truncate              [> falco]
+retain                [>faco]
+replace_range         [>ALco]
+replace_range         [ALco]
+replace_range         [AL!]
+make_ascii_lowercase  [al!]
+make_ascii_uppercase  [AL!]
+as_str                [AL!]
+String::len           3
+String::as_bytes      [65, 76, 33]
+into_bytes            [65, 76, 33]
+clear                 []
+capacity              true
+reserve               true
+shrink_to_fit         true
+and it is still       [snug]
+Ok("ké")
+Ok("ki")
+k�i
+1 Some(1)
+[107, 255, 105] Utf8Error { valid_up_to: 1, error_len: Some(1) }
+[107, 255, 105]
+1 None incomplete utf-8 byte sequence from index 1
+[7, 8, 4]
+["osprey", "harrier", "kite"]
+17
+[" OSPREY", "HARRIER ", "KITE"]
+[7, 8, 4]
+[true, false]
+"updwn"
+kee! Some('!')
+Some(2)
+exit: 0

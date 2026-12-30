@@ -1,0 +1,14 @@
+  the trait's, for a Vec of 3
+false
+  the trait's, for a Vec
+false
+the trait's, at 5
+true true
+1
+true true
+true false
+the trait's, for a slice
+Some(40) None
+false
+8 9
+exit: 0

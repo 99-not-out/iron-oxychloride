@@ -153,12 +153,12 @@ that no bound promises is refused here, used or not."
        (let ((trait (info item :trait)))
          (when (and trait (not (trait-std trait)))
            (dolist (member (getf plist :items))
+             ;; (one that the trait does not provide is its signature, or
+             ;; its type, and that names something too)
              (case (car member)
-               (:fn (when (getf (cdr member) :body)
-                      (refusing-as-written member (lambda () (check-provided-fn trait member)))))
-               (:const (when (getf (cdr member) :value)
-                         (refusing-as-written
-                          member (lambda () (check-provided-const trait member)))))))))))))
+               (:fn (refusing-as-written member (lambda () (check-provided-fn trait member))))
+               (:const (refusing-as-written
+                        member (lambda () (check-provided-const trait member))))))))))))
 
 (defun check-item (item)
   "Check ITEM, where it is written. What is wrong with a function of it is
@@ -315,7 +315,7 @@ of a module exports what is `pub` in it then, and nothing else."
 evaluated; GROUPS maps each defined Lisp name to its forms. INSTANCES are
 the entries of *PENDING* to compile with them."
   (let ((types '()) (functions '()) (globals '()) (groups '()) (summaries '())
-        (*shown-public* (public-symbols *crate*)))
+        (*shown-public* (public-symbols-in-sight)))
     (labels ((group (sym forms) (push (cons sym forms) groups) forms)
              (note (fmt &rest args) (push (apply #'format nil fmt args) summaries))
              (fn (item sig &optional told)
@@ -919,8 +919,8 @@ crate knows the items' names, types and signatures; returns NIL then."
                                (setf (crate-macros crate) macros
                                      (crate-macro-exports crate) exports
                                      (crate-recursion-limit crate) limit)
-                               (sync-module-exports crate)))))
-                   (sync-module-exports *crate*)
+                               (sync-exports-in-sight crate)))))
+                   (sync-exports-in-sight *crate*)
                    (setf (crate-macros *crate*) (latest-macros *macro-scope*)
                          (crate-macro-exports *crate*) (latest-macros *macro-exports*)
                          (crate-recursion-limit *crate*) *recursion-limit*))
@@ -970,7 +970,7 @@ crate knows the items' names, types and signatures; returns NIL then."
              :drop (and body tail (temporary-p tail)
                         (drop-descriptor (ty-of tail)))
              :new-vars new-vars :moves moves
-             :public (public-symbols *crate*)
+             :public (public-symbols-in-sight)
              :tests (reverse *compiled-tests*)
              :warnings (reverse *warnings*))))))))
 

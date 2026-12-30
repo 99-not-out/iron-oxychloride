@@ -1,0 +1,68 @@
+Some("/charts/north") Some("ebb.tar.gz") Some("ebb.tar")
+Some("gz") Some("/charts/north/ebb.tar.gz") /charts/north/ebb.tar.gz
+true false true
+"/charts/north/ebb.tar.gz/south" "/a/b"
+"/charts/north/flood" "/charts/north/ebb.tar.zip"
+true true
+Ok("north/ebb.tar.gz") true
+["/", "charts", "north", "ebb.tar.gz"]
+["/charts/north/ebb.tar.gz", "/charts/north", "/charts", "/"]
+24 true
+charts/south "charts/south"
+true "charts"
+true "tides.txt"
+"tides.txt"
+"" false
+[Some("x"), Some("y")]
+["a/c", "b/c"]
+"/charts/north/ebb.tar.gz/bay"
+4 false Some("Neap") Neap
+true "Neap"
+"spring" 6 Ok("spring")
+""
+"ebb\nflood\n" 10
+10 true
+"tide.txt"
+"tide.txt"
+true
+true true
+10 true false false
+true false false
+10 10
+"a" true false true
+"linked" false false true
+"moved" false false true
+"soft" false true true
+"tide.txt" false false true
+5
+true true true
+true
+4
+Some(AlreadyExists)
+"one\nthree\n"
+0
+true
+[true, false]
+false
+"ebb\n" ["flood"]
+[1, 2, 3] 0
+[1, 2, 3]
+4
+Ok([116, 105, 100, 101, 33])
+[49, 45, 50]
+[101, 102] 6
+7
+9 Ok("from here")
+"all of it"
+locked
+straight
+9
+0
+0
+true
+too deep InvalidData None
+adrift Other
+invalid digit found in string Other
+No such file or directory (os error 2) NotFound Some(2)
+true
+exit: 0

@@ -50,7 +50,18 @@
 #    something, and has every type that is not Copy moved. Before any of
 #    that it looks at what reading the library's declarations has left in
 #    the compiler, which every executable would carry. It takes half a
-#    minute, and goes on beside the programs.
+#    minute, and goes on beside the programs. tests/std_paths.lisp asks the
+#    compiler of every path that the library's own modules give a program:
+#    whether a `use` of it names anything, by each of `std`, `core` and
+#    `alloc` and by the name alone, and compares with what rustc says, which
+#    tests/std_paths.expected holds (tests/std_paths.py writes that file, and needs
+#    rustc; the check does not). tests/std_sigs.lisp makes a line of Rust of
+#    every function that the library declares, which compiles only if Rust's
+#    library has that function taking and giving those types under those
+#    bounds, and of each bound a line without it, which must not compile; and
+#    compares what the declarations need with what rustc says of each line,
+#    which tests/std_sigs.expected holds (tests/std_sigs.py writes that file,
+#    and needs rustc; the check does not).
 # 5. tests/repl.in is fed to the rust> prompt and compared with tests/repl.expected.
 #    tests/cli.in has command lines, one to a line. Each is run in a directory
 #    that holds an empty directory, `berth`, a program in a directory whose
@@ -377,10 +388,12 @@ if [ -z "$only" ]; then
 
   # what compiled code uses of the runtime, and the runtime by itself: the
   # first writes the names down for the second. Then every tree against the
-  # declarations of its nodes.
+  # declarations of its nodes, and every path of the library's modules
+  # against what rustc says of it, and every function that the library
+  # declares against what rustc says of its signature.
   CLRUST_CONTRACT="$tmp/contract.names"
   export CLRUST_CONTRACT
-  for check in contract runtime-alone nodes; do
+  for check in contract runtime-alone nodes std_paths std_sigs; do
     if limited "$tmp/$check.late" "$longer" "${SBCL:-sbcl}" --noinform --non-interactive \
          --load "$here/tests/$check.lisp" > "$tmp/$check.out" 2>&1 < /dev/null; then
       grep "^ok" "$tmp/$check.out"; pass=$((pass + 1))

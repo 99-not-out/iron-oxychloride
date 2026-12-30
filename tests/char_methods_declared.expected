@@ -1,0 +1,55 @@
+'a': true true false false true false false
+'Z': true true false true false false false
+'7': false true true false false false false
+' ': false false false false false true false
+'\n': false false false false false true true
+'é': true true false false true false false
+'ß': true true false false true false false
+'中': true true false false false false false
+'\u{7f}': false false false false false false true
+'-': false false false false false false false
+'٣': false true true false false false false
+'a': true true false true false true false false false true true
+'F': true true false true true false false false false true true
+'g': true true false true false true false false false false true
+'7': true false true true false false false false false true true
+' ': true false false false false false true false false false false
+'\t': true false false false false false true false true false false
+'é': false false false false false false false false false false false
+'\u{7f}': true false false false false false false false true false false
+'-': true false false false false false false true false false true
+'\u{c}': true false false false false false true false true false false
+true false true
+Some(7) Some(15) None
+Some(35) true
+[4, 0, 12]
+Q q
+é 3
+true false
+SS é Ǆ
+SS Some('a')
+É 2
+STRASSE
+\t \' \u{e9}
+\u{71} \u{1f600}
+['\\', 'n'] 1
+1 2 3 4
+2
+70430 10 5
+true false
+true true
+['A', 'B']
+Some(12)
+true true K
+true M
+true Some(4)
+97: true true false true false true false false false true true 65 97
+81: true true false true true false false false false false true 81 113
+53: true false true true false false false false false true true 53 53
+32: true false false false false false true false false false false 32 32
+126: true false false false false false false true false false true 126 126
+127: true false false false false false false false true false false 127 127
+233: false false false false false false false false false false false 233 233
+[52, 50, 57]
+[82, 69, 69, 70] true
+exit: 0

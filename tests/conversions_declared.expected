@@ -1,0 +1,39 @@
+7 1 2.5
+97 b 9
+-4 (3, 7) (3.0, 7.0)
+Err(TryFromIntError(PosOverflow)) Ok(200)
+Some(12) None
+Ok('A') Ok(233)
+[1, 2]
+Draught { feet: 12 } 12 3
+Ok(Draught { feet: 9 }) Err("no feet")
+Err("xft: invalid digit found in string") Ok(Draught { feet: 4 })
+[Draught { feet: 1 }, Draught { feet: 2 }]
+keel k
+"a/b" "c"
+[104, 117, 108, 108] [97, 98]
+ribSome(3) sNone
+plank mast plank
+[1, 2] [3, 4]
+[1, 2] [3, 4]
+[1, 2] [5]
+['a'] [2, 9]
+{1: 'a', 2: 'b'} {1, 3}
+{"x": 1} {4}
+Ok([1, 2]) Err([1])
+[1, 2, 3] ok
+{"a": 2, "b": 1}
+[1, 2]
+Some([1, 2]) Err("e")
+["a", "bc"]
+1 Cell { value: 2 } RefCell { value: "c" }
+Mutex { data: 3, poisoned: false, .. } RwLock { data: 'r', poisoned: false, .. }
+OnceCell(4) 5 true
+Some(6) Some("some")
+8 nothing there
+invalid digit found in string entity not found
+Err(Other)
+Some(7) Some(true) None
+Ok(12) true
+Err(ParseIntError { kind: PosOverflow }) Ok(256)
+exit: 0

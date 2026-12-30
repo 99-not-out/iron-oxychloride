@@ -1,0 +1,69 @@
+true None
+None
+[1, 2, 3, 4] 4 Some(1) Some(4)
+[10, 20, 3, 40] Some(3) None true
+Some(10) None [15, 20, 3, 40, 50]
+[3, 40, 15, 50, 20]
+[20, 3, 40, 15, 50]
+Some(15) [3, 40, 20, 50]
+Some(3) [50, 40, 20]
+None None
+[50, 40, 20, 7, 7]
+[50, 40, 20]
+[50, 40, 20, 1, 2, 3, 4, 5, 6] []
+[50, 40, 20, 1] [2, 3, 4, 5, 6]
+[3, 4, 5, 6]
+[102, 103, 4, 5, 6] [6, 5, 4, 103, 102]
+[102, 3]
+[101, 4, 5]
+[4, 5, 5, 6, 7, 8, 9, 101] Ok(5) Err(7)
+8
+[0, 5, 5] [0, 10, 10]
+true
+true
+[] 0
+true None
+None
+["spring", "neap", "ebb"] 3 Some("spring") Some("ebb")
+["spring!.", "neap.", "~ebb."] true
+["spring!."] ["neap.", "~ebb."]
+["spring!.", "neap.", "~ebb."] []
+Some("slack") [8, 5, 5]
+["spring!.", "neap.", "~ebb."]
+[]
+true None
+None
+4 Some(8)
+Some(8)
+0 Some(9)
+[1, 3, 5, 9] 18
+[1, 3, 4, 4, 5, 9]
+[1, 3, 4, 4, 5, 9]
+[1, 3, 4, 4, 5, 9] 0
+true
+None
+Some(Draught(2, "two"))
+Some(Draught(1, "one"))
+[Draught(4, "four"), Draught(3, "three")]
+truncate
+  emptied 7
+  emptied 8
+retain
+  emptied 3
+  emptied 6
+resize [Pail(1), Pail(2), Pail(4), Pail(5)]
+  emptied 5
+  emptied 90
+remove
+  emptied 1
+clear
+  emptied 2
+  emptied 4
+list
+  emptied 20
+clear
+  emptied 21
+over
+lead
+Some(7)
+exit: 0

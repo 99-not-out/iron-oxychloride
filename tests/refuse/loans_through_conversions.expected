@@ -1,0 +1,13 @@
+E0597 25:27 `text` does not live long enough
+E0597 34:34 `text` does not live long enough
+E0597 43:38 `text` does not live long enough
+E0597 52:35 `text` does not live long enough
+E0597 61:35 `text` does not live long enough
+E0597 70:37 `text` does not live long enough
+E0597 79:32 `text` does not live long enough
+E0597 88:19 `text` does not live long enough
+E0597 97:39 `text` does not live long enough
+E0597 106:30 `text` does not live long enough
+E0597 115:17 `text` does not live long enough
+E0597 124:33 `text` does not live long enough
+E0506 132:5 cannot assign to `depth` because it is borrowed

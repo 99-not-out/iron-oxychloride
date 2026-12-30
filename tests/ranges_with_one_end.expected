@@ -1,0 +1,12 @@
+Shelf { after: 'k'.., before: ..40, upto: ..=-1 }
+Shelf {
+    after: 'k'..,
+    before: ..40,
+    upto: ..=-1,
+}
+'k'.. ..40 ..=-1
+k 40 -1
+true
+false
+"a"..
+exit: 0

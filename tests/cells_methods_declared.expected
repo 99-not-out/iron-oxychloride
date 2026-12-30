@@ -1,0 +1,25 @@
+None Ok(())
+Some(4) Err(5)
+4
+Some(5) None
+8 Some(8)
+OnceCell(["ebb"])
+None
+Lundy Lundy
+Err("Fastnet")
+None
+4 [1, 4, 9, 16]
+before
+(measured)
+4 5
+started
+true
+1
+5 9
+0
+0
+one+two
+["one", "two"]
+["three"]
+1
+exit: 0

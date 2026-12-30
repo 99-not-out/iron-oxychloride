@@ -1,0 +1,10 @@
+E0597 10:18 `text` does not live long enough
+E0597 19:23 `text` does not live long enough
+E0597 37:18 `text` does not live long enough
+E0382 45:23 borrow of moved value: `one`
+E0597 52:16 `text` does not live long enough
+E0597 61:16 `text` does not live long enough
+E0597 70:15 `boxed` does not live long enough
+E0597 79:20 `text` does not live long enough
+E0502 87:5 cannot borrow `row` as mutable because it is also borrowed as immutable
+E0502 94:5 cannot borrow `text` as mutable because it is also borrowed as immutable

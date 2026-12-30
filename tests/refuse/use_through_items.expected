@@ -1,0 +1,8 @@
+E0432 20:11 unresolved import `yard::Spar`
+E0432 21:17 unresolved import `yard::Knot::Reef`
+E0432 22:11 unresolved import `yard::hauled`
+E0432 23:11 unresolved import `yard::SPAN`
+E0432 24:18 unresolved import `std::string::String`
+E0432 25:22 unresolved import `core::primitive::u8`
+E0432 26:32 unresolved import `std::cmp::Ordering::Less`
+E0432 27:16 unresolved import `std::mem::swap`

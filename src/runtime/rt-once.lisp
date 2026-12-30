@@ -57,6 +57,22 @@ there. MAKE is dropped."
   (drop-value make)
   (ref-cell-value cell))
 
+(defun once-clone (cell &optional (how t))
+  "OnceCell::clone: a cell of its own, with a clone of what CELL holds, made
+as HOW says (see CLONE-AS); or with nothing in it."
+  (let ((value (acquired (ref-cell-value cell))))
+    (if (eq value '%unset) (make-once-cell) (make-once-cell (clone-as value how)))))
+
+(defun once-equal (a b &optional (test #'rust-equal))
+  "`==` of two cells that are filled once: of what they hold, by TEST, where
+both hold something."
+  (let ((mine (acquired (ref-cell-value a))) (theirs (acquired (ref-cell-value b))))
+    (cond ((eq mine '%unset) (eq theirs '%unset))
+          ((eq theirs '%unset) nil)
+          (t (and (funcall test mine theirs) t)))))
+
+(setf (get 'once-cell 'rust-impls) (list :eq 'once-equal :clone 'once-clone))
+
 (defun once-take (cell)
   "OnceLock::take, and into_inner => the Option; CELL is left empty."
   (sb-thread:with-mutex ((once-cell-lock cell))

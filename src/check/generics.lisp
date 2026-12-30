@@ -69,9 +69,9 @@ associated types will turn out to be.")
 
 (defun iterator-bound-p (bound)
   (and (eq (car bound) :t-path)
-       (let ((name (car (last (second bound)))))
-         (and (member name *iterator-bounds* :test #'string=)
-              (not (own-trait-at (second bound))))))) ; unless it is a trait of yours
+       ;; (the library's, and no trait of yours that has the name)
+       (let ((name (library-trait-name (second bound))))
+         (and name (member name *iterator-bounds* :test #'string=) t))))
 
 (defun template-fn-p (item)
   "Has the fn ITEM a type parameter that stands for a type still to be
@@ -105,17 +105,42 @@ kept for a function that there is not, and nothing else follows.)"
                                                         (string= name "Item"))))
                                                args))))))))))
 
-(defun standing-bound-p (bounds)
-  "Do BOUNDS, the bounds on a type parameter, make it a closure or an iterator?"
-  (cl:some (lambda (bound) (or (eq (car bound) :t-fn) (iterator-bound-p bound))) bounds))
+(defun standing-bound-p (item name bounds)
+  "Do BOUNDS, the bounds on the type parameter NAME of ITEM, make it a
+closure or an iterator? What is only an `IntoIterator` is an iterator where a
+fn is handed it, since it is made one where the fn is called; and what no
+parameter of the fn is of, as what a closure gives, `F: Fn(u8) -> U, U:
+IntoIterator`, is a type like any other."
+  (cl:some (lambda (bound)
+             (or (eq (car bound) :t-fn)
+                 (range-bound-p bound)
+                 (and (iterator-bound-p bound)
+                      (or (not (eq (car item) :fn))
+                          (string/= (library-trait-name (second bound)) "IntoIterator")
+                          (find-if (lambda (param)
+                                     (type-parameter-mentioned (second param) (list name)))
+                                   (getf (cdr item) :params))))))
+           bounds))
+
+(defun range-bound-p (syn)
+  "Is SYN, a bound in the library's own text, `RangeBounds<T>`? What is given
+where that is asked is no value of the type parameter's: it is the two ends
+of a range, as they are written (see CHECK-ARG)."
+  (and (eq *crate* *std-crate*)
+       (eq (car syn) :t-path)
+       (string= (car (last (second syn))) "RangeBounds")))
 
 (defun standing-type (name bounds)
   "What the type parameter NAME stands for, when its BOUNDS make it a closure
-or an iterator. The second value names the parameter that the items of an
-iterator are, where the bound does not say."
+or an iterator; or, in the library's own text, the ends of a range: of
+indices, or of the keys of a map. The second value names the parameter that
+the items of an iterator are, where the bound does not say."
   (dolist (bound bounds)
     (cond ((eq (car bound) :t-fn)
            (return (values (resolve (closure-type-among bound bounds)) nil)))
+          ((range-bound-p bound)
+           (let ((of (resolve (resolve-type (first (third bound))))))
+             (return (if (eq of :usize) (list :range-bounds) (list :key-range of)))))
           ((iterator-bound-p bound)
            (let ((item (find-if (lambda (a) (and (eq (car a) :t-binding) (string= (second a) "Item")))
                                 (third bound))))
@@ -131,13 +156,13 @@ for a bound that says nothing here."
     (:t-fn nil)
     (:t-path
      (let* ((segs (second syn))
-            (own (own-trait-at segs))
-            (name (car (last segs)))
-            (trait (or own (std-trait name))))
-       (cond ((and (not own) (member name *marker-traits* :test #'string=)) nil)
+            (own nil) (name nil) (trait nil))
+       (multiple-value-setq (own name) (trait-path segs))
+       (setf trait (or own (and name (std-trait name))))
+       (cond ((and (not own) (member name *marker-traits* :test #'equal)) nil)
              ;; (which way an iterator can be gone through, and whether it knows how
              ;; long it is, is not part of its type here: docs/reference/generics.md)
-             ((and (not trait) (member name *iterator-bounds* :test #'string=)) nil)
+             ((and (not trait) (member name *iterator-bounds* :test #'equal)) nil)
              (trait
               (make-bound :subject subject :trait trait
                           :args (trait-arguments trait syn subject)
@@ -147,7 +172,7 @@ for a bound that says nothing here."
                                            collect (cons (second arg)
                                                          (resolve (resolve-type (third arg))))))))
              ;; (which is said: and then the bound says nothing here)
-             (t (no-such-trait syn segs t)))))
+             (t (no-such-trait syn segs t (and name t))))))
     (t (rust-error syn "expected the name of a trait here"))))
 
 (defun check-bound-names (item)
@@ -163,8 +188,9 @@ the name of that it is that: rustc's E0405."
   (dolist (syn syns)
     (when (eq (car syn) :t-path)
       (let ((segs (second syn)))
-        (when (and (rust-has-no-trait-p segs) (not (own-trait-at segs)))
-          (no-such-trait syn segs t))))))
+        (multiple-value-bind (own name) (trait-path segs)
+          (when (and (not own) (null name))
+            (no-such-trait syn segs t nil)))))))
 
 (defun generic-scope (item)
   "ITEM may have type parameters, as in <T: Display, F: Fn(T) -> T>, and a
@@ -198,7 +224,7 @@ have to implement, a list of BOUND."
                   (loop for (subject syns) in clauses
                         when (simple-path-p subject name) append syns)))
            (loop for (name) in generics
-                 do (cond ((standing-bound-p (bounds-on name)) (push name standing))
+                 do (cond ((standing-bound-p item name (bounds-on name)) (push name standing))
                           (t (push name params)
                              (push (cons name (list :param name)) env))))
            (dolist (name (reverse standing))
@@ -209,7 +235,11 @@ have to implement, a list of BOUND."
                (when extra (push extra extras))))
            (let ((*type-env* (append env *type-env*)))
              (loop for (subject-syn syns) in clauses
-                   do (unless (or (simple-path-p subject-syn "Self")
+                   do (unless (or (and (simple-path-p subject-syn "Self")
+                                       ;; (what the library's Iterator asks of the
+                                       ;; iterator itself, `Self: Iterator<Item = &T>`)
+                                       (not (and (eq *crate* *std-crate*)
+                                                 (eq (type-head *self-type*) :iter))))
                                   (cl:some (lambda (name) (simple-path-p subject-syn name)) standing))
                         (let* ((*scope-bounds* (append bounds *scope-bounds*))
                                (subject (resolve (resolve-type subject-syn))))
@@ -239,7 +269,9 @@ type said."
 
 (defun generics-string (item)
   "\"<T: PartialOrd, U>\": the type parameters of ITEM as they were written."
-  (let ((generics (getf (cdr item) :generics)))
+  (let ((generics (remove-if (lambda (generic) ; (written where it stands)
+                               (eql 0 (search "impl " (first generic))))
+                             (getf (cdr item) :generics))))
     (if generics
         (format nil "<~{~A~^, ~}>"
                 (loop for (name bounds) in generics
@@ -287,9 +319,34 @@ inferred, an inference variable, with a bound that will say what it is."
     (cond ((associated-type-by-nature subject name trait))
           ((concrete-type-p subject)
            (or (associated-type subject name trait args)
+               ;; (which impl it is hangs on what a type parameter is)
+               (and (cl:some #'type-has-params-p args)
+                    (list :proj subject (trait-sym trait) name args))
+               ;; `&T::Target` in the signature of a use, of a T that is
+               ;; known there and has not the trait: that is a bound of the
+               ;; use which is not met, and is said as one, in rustc's words
+               ;; and where the use is. Or the trait has type arguments that
+               ;; are not known yet, and which impl it is hangs on them
+               (and (or (listp *awaited*) (cl:some #'type-vars-in args))
+                    (let ((awaited (fresh)))
+                      (await (make-bound :subject subject :trait trait
+                                         :args (or args
+                                                   (mapcar (lambda (param)
+                                                             (declare (ignore param))
+                                                             (fresh))
+                                                           (trait-params trait)))
+                                         :assoc (list (cons name awaited))))
+                      awaited))
                (rust-error nil "cannot find the associated type `~A` of `~A`" name (type-string subject))))
-          ((type-has-params-p subject)
-           (list* :proj subject (trait-sym trait) name (and args (list args))))
+          ;; (where what the trait is asked with is still being inferred, that
+          ;; is waited for: `rows.join(between)`, of rows of a `Vec<T>`)
+          ((and (type-has-params-p subject) (notany #'type-vars-in args))
+           ;; (a type with a parameter in it may have an impl that is for
+           ;; whatever the parameter is, and that says: a `Box<Link<T>>` is a
+           ;; `Deref` to a `Link<T>`)
+           (or (and (not (member (type-head subject) '(:param :proj)))
+                    (associated-type subject name trait args))
+               (list* :proj subject (trait-sym trait) name (and args (list args)))))
           ((and (not (tv-p subject)) (associated-type subject name trait args)))
           (t (let ((awaited (fresh)))
                (await (make-bound :subject subject :trait trait
@@ -344,12 +401,13 @@ is a bound that says."
                        (and above (timpl-args above)))))))))
 
 (defun promised-projection (subject name trait args)
-  "What `<SUBJECT as TRAIT<ARGS>>::NAME` is where SUBJECT has no type
-parameter in it and ARGS has, `<u8 as TryFrom<T>>::Error`, and a bound in
-scope asks just that of SUBJECT: what the bound says it is, or else itself
-and no more, since which impl that is depends on the parameter. NIL where no
-bound in scope does."
-  (when (and trait args (find-if #'type-has-params-p args))
+  "What `<SUBJECT as TRAIT<ARGS>>::NAME` is where SUBJECT is no type
+parameter itself, and it or ARGS has one in it, `<u8 as TryFrom<T>>::Error`
+or `<[T] as Join<S>>::Output`, and a bound in scope asks just that of
+SUBJECT: what the bound says it is, or else itself and no more, since which
+impl that is depends on the parameter. NIL where no bound in scope does."
+  (when (and trait args (find-if #'type-has-params-p args)
+             (not (member (type-head subject) '(:param :proj))))
     (let* ((args (mapcar #'resolve args))
            (bound (find-if (lambda (bound)
                              (and (eq (bound-trait bound) trait)
@@ -365,16 +423,16 @@ bound in scope does."
 if it has no such associated type. ARGS: the type arguments that were
 written for TRAIT, where it was written with some."
   (let ((subject (resolve subject)))
-    (if (concrete-type-p subject)
-        (or (promised-projection subject name trait args)
-            (associated-type subject name trait args))
-        (multiple-value-bind (trait args)
-            (if trait
-                (values trait args)
-                (trait-of-associated-type subject name where))
-          (if trait
-              (project subject trait name args)
-              (associated-type subject name nil))))))
+    (or (promised-projection subject name trait args)
+        (if (concrete-type-p subject)
+            (associated-type subject name trait args)
+            (multiple-value-bind (trait args)
+                (if trait
+                    (values trait args)
+                    (trait-of-associated-type subject name where))
+              (if trait
+                  (project subject trait name args)
+                  (associated-type subject name nil)))))))
 
 (defun subst-params (ty bindings)
   "TY with each type parameter replaced by what BINDINGS, an alist, says it is."
@@ -499,7 +557,7 @@ something that has to be Copy never is (see NEVER-COPY-P)."
             (let ((unknown (type-vars-in ty)))
               (cl:some
                (lambda (impl)
-                 (let* ((bindings (fresh-bindings (timpl-params impl)))
+                 (let* ((bindings (impl-bindings impl))
                         (pattern (subst-params (timpl-self-type impl) bindings)))
                    (with-trial-unification
                      (and (unify pattern ty)
@@ -715,6 +773,15 @@ what is true of the struct it turned out to be."
 (defun fresh-bindings (params)
   (mapcar (lambda (name) (cons name (fresh))) params))
 
+(defun impl-bindings (impl)
+  "The same for the type parameters of IMPL. One that is not `?Sized` is of a
+type that has a size: `impl<T: Shape> Shape for Box<T>` is not for a `Box<dyn
+Shape>`, whose methods are those of the object that is in it."
+  (let ((unsized (timpl-unsized impl)))
+    (mapcar (lambda (name)
+              (cons name (fresh :any (not (or (eq unsized t) (member name unsized :test #'string=))))))
+            (timpl-params impl))))
+
 (defun use-gfn (gfn node &key targs self (chosen t))
   "The signature of the generic function GFN for one use of it, at NODE: an
 FSIG over inference variables that stand for its type parameters. TARGS are
@@ -742,8 +809,61 @@ is only one of the functions NODE may mean: noting it about a node chooses it."
            (use (make-use :template gfn :bindings bindings :node node :sig sig
                           :bounds (append bounds *awaited*) :chosen chosen)))
       (setf (fsig-use sig) use)
+      ;; (one of the library's that has no body: the form that this call is)
+      (when (gfn-emit gfn)
+        (when (range-kind pattern) (note-range-struct pattern))
+        (setf (fsig-emit sig) (emitter-for-use gfn bindings pattern node)))
       (note-use use)
       sig)))
+
+(defun settle-by-receiver (sig)
+  "A method is about to be given its arguments: SIG, its signature for this
+call. What its bounds say of them, now that what it is called on is known, is
+known to rustc before it looks at one: `[String]: Join<_>` has one impl, so
+that `words.join(&between)` wants a `&str`, and a `&String` will do."
+  (let ((use (fsig-use sig)))
+    (when use
+      (setf (use-bounds use)
+            (remove-if (lambda (bound)
+                         (and (cl:some #'type-vars-in (bound-args bound))
+                              ;; (a number that has still to be given a type is
+                              ;; known to be a number, and of what one lends
+                              ;; there is no doubt: `ours.contains(x)`)
+                              (notany (lambda (v) (eq (tv-kind v) :any))
+                                      (type-vars-in (bound-subject bound)))
+                              (may-implement-p (bound-subject bound) (bound-trait bound)
+                                               (bound-args bound))
+                              (solve-bound bound use nil)))
+                       (use-bounds use))))))
+
+(defun settle-bounds-of-self (sig)
+  "SIG is a function of a trait's, called by a path, and what it is called on
+has been checked: what the trait asks of that is said now where nothing that
+is still to be known can make it so."
+  (let ((use (fsig-use sig)))
+    (when use
+      (setf (use-bounds use)
+            (remove-if (lambda (bound)
+                         (and (eq (implements (bound-subject bound) (bound-trait bound)
+                                              (bound-args bound))
+                                  :no)
+                              (solve-bound bound use nil)))
+                       (use-bounds use))))))
+
+(defun settle-by-wanted (sig expected)
+  "SIG is the signature of a call whose arguments have been checked, of a
+function of the library's. Where nothing says yet what it gives, `fn
+collect<B: FromIterator<..>>(self) -> B`, that is what is wanted of the call,
+EXPECTED, if that is known: and what the bounds say then is known as well."
+  (let ((made (prune (fsig-ret sig)))
+        (wanted (and expected (prune expected))))
+    (when (and wanted (tv-p made) (eq (tv-kind made) :any)
+               (not (tv-p wanted))
+               ;; (what is behind a reference to one of these is lent as one,
+               ;; and is made as something else)
+               (not (or (eq wanted :str) (member (type-head wanted) '(:slice :dyn)))))
+      (unify made wanted)
+      (settle-use sig))))
 
 (defun settle-use (sig)
   "The arguments of a call to SIG have been checked: what the bounds of a
@@ -819,13 +939,22 @@ otherwise."
                                      (if (listp old) old (list old)))))
              (set-table (adt-methods adt) name (cons entry others)))))))
 
-(defun inherent-method (ty name node &optional targs)
+(defun taken-by-p (entry kinds)
+  "Does ENTRY, an FSIG or a GFN, take what it is called on in one of the ways
+KINDS, :VALUE, :REF and :MUT? Every function does where KINDS is NIL."
+  (or (null kinds)
+      (member (fsig-self-kind (if (gfn-p entry) (gfn-sig entry) entry)) kinds)))
+
+(defun inherent-method (ty name node &optional targs kinds)
   "The function NAME that an inherent impl gives the type TY: an FSIG. When
-it is generic, that is its signature for this one use, at NODE."
+it is generic, that is its signature for this one use, at NODE. NIL where the
+impl asks what the type has not: see IN-AN-IMPL-THAT-FITS. KINDS: only one
+that takes `self` in one of these ways."
   (let* ((ty (prune ty))
          (def (and (eq (type-head ty) :adt) (find-adt (second ty)))))
     (when def
-      (dolist (entry (inherent-candidates def name))
+      (dolist (entry (remove-if-not (lambda (entry) (taken-by-p entry kinds))
+                                    (inherent-candidates def name)))
         (etypecase entry
           (fsig (cond ((null (adt-params def))
                        (check-member-privacy entry node name)
@@ -834,10 +963,160 @@ it is generic, that is its signature for this one use, at NODE."
                        (unify (fsig-self-type entry) ty)
                        (check-member-privacy entry node name)
                        (return entry))))
-          (gfn (let ((sig (use-gfn entry node :targs targs :self ty)))
+          (gfn (let ((sig (use-gfn entry node :targs targs :self ty :chosen nil)))
                  (when sig
                    (check-member-privacy entry node name)
-                   (return sig)))))))))
+                   (let ((fits (in-an-impl-that-fits sig node)))
+                     (when fits (return fits)))))))))))
+
+;;; The same, of a type of the library's: what its own text declares for the
+;;; type (docs/adr/0025; src/library/functions.lisp).
+
+(defun in-an-impl-that-fits (sig node)
+  "SIG, the signature of a method of a generic type for one use of it, at
+NODE, if the type has the method. A method is declared in an `impl`, and
+some of those ask something of the type's parameters: `impl<K: Eq + Hash, V>
+HashMap<K, V>` has `insert` and `get`. Where the table says that the type
+has not what is asked, it has no such method, as rustc has it: another that
+a trait gives the type may be the one that is meant, and what is not met is
+noted for whoever is looking (*IMPL-BOUNDS-UNMET*). What cannot be said yet
+is asked when the type is known, as every bound of a use is; and so is
+everything where the method is named by a path, of which rustc says what is
+not met and not that there is no such function. Nothing is asked in code
+that was written for any type."
+  (let* ((use (fsig-use sig))
+         (unmet (and use
+                     *impl-bounds-unmet*
+                     (consp node) (eq (car node) :method-call)
+                     (not (written-for-any-type-p))
+                     (remove-if-not (lambda (bound)
+                                      (and (or (impl-bound-p use bound)
+                                               ;; (of what a trait gives, as Iterator
+                                               ;; does, that is asked afterwards)
+                                               (and (not (eq (type-head (fsig-self-type sig)) :iter))
+                                                    (says-what-is-given-p use bound)))
+                                           (eq (implements (bound-subject bound) (bound-trait bound)
+                                                           (bound-args bound))
+                                               :no)))
+                                    (use-bounds use)))))
+    (cond (unmet
+           (setf (car *impl-bounds-unmet*) (append (car *impl-bounds-unmet*) unmet))
+           nil)
+          (t (when use (setf (use-chosen use) t))
+             sig))))
+
+(defun number-method (ty name node &optional kinds)
+  "The function NAME that the library declares for TY, a number of which it
+is not known yet what type of number it is: its signature for this one use,
+at NODE, an FSIG. NIL where no type that TY may turn out to be has it.
+
+rustc has to know the type before a method is called, and what settles it may
+come to light a little later here than it does there: in
+`.fold(0.0, |far, d| far.max(*d))`, where it is what the whole is given to
+that says which float. So the signature is what those of the types that have
+the function come to together: where each has its own type it is TY, where
+they agree it is what they agree on, and what is none of these is found out
+when TY is. The form is made as the type that TY turns out to be has it; and
+a number that nothing ever gives a type to is an i32 or an f64."
+  (let* ((candidates (if (eq (tv-kind ty) :int) *int-types* '(:f32 :f64)))
+         (usual (if (eq (tv-kind ty) :int) :i32 :f64))
+         (entries (loop for type in candidates
+                        for entry = (first (gethash (cons (type-kind-name type) name)
+                                                    *library-methods*))
+                        when (and (fsig-p entry) (taken-by-p entry kinds))
+                          collect (cons type entry)))
+         (later (/= (length entries) (length candidates))))
+    (labels ((entry-of (type)
+               (cdr (assoc type entries)))
+             (together (types)
+               (cond ((every (lambda (type entry) (equal type (car entry))) types entries) ty)
+                     ((every (lambda (type) (equal type (first types))) types) (first types))
+                     ((and (every #'consp types)
+                           (every (lambda (type)
+                                    (and (eq (car type) (car (first types)))
+                                         (= (length type) (length (first types)))))
+                                  types)
+                           ;; (a part that is no type, as the length of an
+                           ;; array is, is the same in all or is found out
+                           ;; with the whole)
+                           (apply #'every (lambda (&rest parts)
+                                            (or (every (lambda (part) (equal part (first parts))) parts)
+                                                (every (lambda (part)
+                                                         (or (keywordp part) (consp part)))
+                                                       parts)))
+                                  (mapcar #'cdr types)))
+                      (cons (car (first types))
+                            (apply #'mapcar (lambda (&rest parts) (together parts))
+                                   (mapcar #'cdr types))))
+                     (t (setf later t) (fresh)))))
+      (when entries
+        (let* ((sig (copy-fsig (cdr (first entries))))
+               (sigs (mapcar #'cdr entries)))
+          (setf (fsig-self-type sig) ty
+                (fsig-params sig) (and (fsig-params sig)
+                                       (apply #'mapcar (lambda (&rest types) (together types))
+                                              (mapcar #'fsig-params sigs)))
+                (fsig-ret sig) (together (mapcar #'fsig-ret sigs))
+                (fsig-emit sig) (lambda (&rest forms)
+                                  (let ((type (prune ty)))
+                                    (apply (fsig-emit (entry-of (if (tv-p type) usual type)))
+                                           forms))))
+          (when later
+            ;; (of a type that turns out not to have it, rustc says that it
+            ;; knew no type when it came to the call)
+            (let ((ambiguous (and (/= (length entries) (length candidates))
+                                  (no-method-error node ty name (list ty)))))
+              (before-defaults (final)
+                (let ((type (prune ty)))
+                  (when (and final (tv-p type)) (unify type usual) (setf type usual))
+                  (unless (tv-p type)
+                    (let ((entry (entry-of type)))
+                      (cond (entry
+                             (mapc #'unify (fsig-params sig) (fsig-params entry))
+                             (unify (fsig-ret sig) (fsig-ret entry)))
+                            (t (say-kept ambiguous)))
+                      t))))))
+          sig)))))
+
+(defun library-method (ty name node &optional targs kinds)
+  "The function NAME that the library's own text declares for the type TY:
+its signature for this one use, at NODE, an FSIG. NIL where it declares
+none. KINDS: only one that takes `self` in one of these ways."
+  (let* ((ty (prune ty))
+         (kind (type-kind-name ty)))
+    (when (and (tv-p ty) (member (tv-kind ty) '(:int :float)))
+      (return-from library-method (number-method ty name node kinds)))
+    (when kind
+      (dolist (entry (remove-if-not (lambda (entry) (taken-by-p entry kinds))
+                                    (gethash (cons kind name) *library-methods*)))
+        (let ((sig (etypecase entry
+                     (fsig (and (could-unify (fsig-self-type entry) ty)
+                                (progn (unify (fsig-self-type entry) ty) entry)))
+                     (gfn (let ((sig (use-gfn entry node :targs targs :self ty :chosen nil)))
+                            (and sig (in-an-impl-that-fits sig node)))))))
+          (when sig
+            (used-from-library entry)
+            (return sig)))))))
+
+(defun iterator-method (ty name node &optional targs kinds)
+  "The function NAME that every iterator has, for TY, a type that is an
+iterator as well as what else it is: a range, or a type of the program's that
+implements Iterator. It is the function that the library declares for the one
+type that an iterator is here, and what it is called on is made that."
+  (multiple-value-bind (kind item) (range-kind ty)
+    (let* ((impl (and (not kind) (iterator-impl ty)))
+           (item (cond (kind (and (stepped-type-p item) item))
+                       (impl (iterator-item-type impl))))
+           (sig (and item (library-method (list :iter item) name node targs kinds))))
+      (when (and sig (fsig-self-kind sig))
+        (when kind (note-range-struct ty))
+        (let ((emit (fsig-emit sig)))
+          (setf (fsig-self-type sig) (prune ty)
+                (fsig-emit sig)
+                (cond (kind (range-method-emitter ty name emit))
+                      (t (lambda (it &rest forms)
+                           (apply emit (user-iter-form it impl) forms))))))
+        sig))))
 
 ;;; Trait impls
 
@@ -847,11 +1126,10 @@ it is generic, that is its signature for this one use, at NODE."
       (let ((*bound-depth* (1+ *bound-depth*))
             (*awaited* '()))
         (every (lambda (bound)
-                 (let ((subject (resolve (subst-params (bound-subject bound) bindings))))
-                   (or (not (concrete-type-p subject))
-                       (may-implement-p subject (bound-trait bound)
-                                        (mapcar (lambda (arg) (subst-params arg bindings))
-                                                (bound-args bound))))))
+                 (may-implement-p (resolve (subst-params (bound-subject bound) bindings))
+                                  (bound-trait bound)
+                                  (mapcar (lambda (arg) (subst-params arg bindings))
+                                          (bound-args bound))))
                (timpl-bounds template)))))
 
 (defun tentative-impl (template bindings pattern args)
@@ -900,7 +1178,7 @@ at and to choose, whose functions get their Lisp names when the types are known.
   "TEMPLATE is `impl<T> Trait for Wrapper<T>`. The impl to look at for the
 type SELF: NIL if it cannot be SELF's; the impl made for SELF's types when
 they are known; else one over inference variables (see TENTATIVE-IMPL)."
-  (let* ((bindings (fresh-bindings (timpl-params template)))
+  (let* ((bindings (impl-bindings template))
          (pattern (subst-params (timpl-self-type template) bindings))
          (args (mapcar (lambda (arg) (subst-params arg bindings)) (timpl-args template)))
          (types nil)
@@ -1071,7 +1349,7 @@ and one of each trait that is above it."
                          ;; what is above it, in the trait's own words
                          (dolist (super (trait-supers trait))
                            (unless (marker-bound-p super)
-                             (let ((above (trait-named super))
+                             (let ((above (super-trait trait super))
                                    (*type-env* (append (mapcar #'cons (trait-param-names trait) args)
                                                        (assoc-env (timpl-assoc impl))))
                                    (*self-type* subject))
@@ -1192,16 +1470,34 @@ is built in."
                           (if (timpl-params impl) (impl-for-use impl self) impl))
         when usable collect usable))
 
+(defun program-method (trait args type name)
+  "The method NAME of the impl of TRAIT<ARGS> that a program wrote for the
+type TYPE: an FSIG to call. NIL where no program did, and of a method with
+type parameters of its own. (Where neither TYPE nor any of ARGS is a type of
+the program's, the impl would be the library's.)"
+  (when (cl:some (lambda (ty) (own-type-p (peel ty))) (cons type args))
+    (let ((impl (find-if (lambda (impl)
+                           (and (could-unify (timpl-self-type impl) type)
+                                (or (/= (length args) (length (timpl-args impl)))
+                                    (every #'could-unify (timpl-args impl) args))))
+                         (program-impls-of trait type))))
+      (when impl
+        (let ((entry (gethash name (timpl-methods impl))))
+          (and (fsig-p entry) entry))))))
+
 ;;; ------------------------------------------------------------------
 ;;; Bounds
 
 (defun settle-by-nature (subject bound)
   "SUBJECT meets BOUND by what it is, with no impl to say so
 \(IMPLEMENTS-BY-NATURE-P): the associated types that follow from that are
-settled, as the Item of `IntoIterator<Item = T>` is for a Vec."
-  (loop for (assoc-name . ty) in (bound-assoc bound)
+settled, as the Item of `IntoIterator<Item = T>` is for a Vec. => the names
+of those that are not what BOUND has them be."
+  (loop with mismatched = '()
+        for (assoc-name . ty) in (bound-assoc bound)
         do (let ((theirs (associated-type-by-nature subject assoc-name (bound-trait bound))))
-             (when theirs (unify ty theirs)))))
+             (when (and theirs (not (unify ty theirs))) (push assoc-name mismatched)))
+        finally (return mismatched)))
 
 ;;; ------------------------------------------------------------------
 ;;; What is said of a bound that is not met
@@ -1269,14 +1565,34 @@ where it has the name of that type parameter of TRAIT in braces."
                        (t (write-char (char text i) out)
                           (incf i))))))))
 
+(defun closure-wanted-message (subject trait)
+  "What rustc says of SUBJECT, a Box or a reference to one, that is given
+where TRAIT is asked, which closures have, and has it not. A Box of what can
+be called can be called, and so can a reference to that: so what rustc has
+found by the time it gives up is that what is in the Box cannot be. NIL of
+any other type, and any other trait."
+  (let ((impl (closure-impl trait)) (in subject) (kind nil) (boxed nil))
+    (when impl
+      (setf kind (if (eq (fourth (timpl-self-type impl)) :shared) "Fn" "FnMut"))
+      (loop
+        (setf in (prune in))
+        (cond ((eq (type-head in) :box) (setf boxed t in (second in)))
+              ((not (ref-type-p in)) (return))
+              ((not (second in)) (setf kind "Fn" in (third in)))
+              ((string= kind "FnMut") (setf in (third in)))
+              (t (return))))
+      (when boxed
+        (format nil "expected an `~A(~{~A~^, ~})` closure, found `~A`" kind
+                (mapcar #'type-string (second (timpl-self-type impl))) (type-said in))))))
+
 (defun unmet-message (subject trait args)
   "What rustc says where the type SUBJECT does not implement TRAIT<ARGS>."
   (let ((said (first (trait-words trait "message" subject args)))
         (*as-rustc-names* t))
-    (if said
-        (fill-words said subject trait args)
-        (format nil "the trait bound `~A: ~A` is not satisfied"
-                (type-said subject) (trait-said trait args subject)))))
+    (cond (said (fill-words said subject trait args))
+          ((closure-wanted-message subject trait))
+          (t (format nil "the trait bound `~A: ~A` is not satisfied"
+                     (type-said subject) (trait-said trait args subject))))))
 
 (defun unmet-error (loc subject trait args &key label notes)
   "The error that rustc has where the type SUBJECT does not implement
@@ -1296,7 +1612,7 @@ what the trait notes; both are filled in as FILL-WORDS does."
 
 (defun heading-fits-p (impl subject args)
   "Is IMPL written for the type SUBJECT and the trait's type arguments ARGS,
-whatever its bounds ask?"
+whatever its bounds ask, and of what size is one of those?"
   (and (not (head-apart-p (timpl-self-type impl) (prune subject)))
        (let* ((*tvs* *tvs*)
               (bindings (fresh-bindings (timpl-params impl))))
@@ -1629,6 +1945,15 @@ that as well, and first."
           (t (remove-duplicates (loop for part in (type-parts ty) append (params-named-in part))
                                 :test #'string=)))))
 
+(defun stands-for-another-p (syn gfn)
+  "Is SYN, the type of a parameter as it is written, a type parameter of GFN
+that stands for another type here: the `F` of an `F: Fn(T) -> K`? See
+STANDING-TYPE."
+  (and (consp syn) (eq (car syn) :t-path) (null (cdr (second syn)))
+       (let ((name (car (second syn))))
+         (and (assoc name (getf (cdr (gfn-item gfn)) :generics) :test #'equal)
+              (not (member name (gfn-params gfn) :test #'equal))))))
+
 (defun unmet-place (use bound &optional argument-first)
   "Where rustc says that BOUND, which USE asks, is not met: at the type that
 a turbofish gives the type parameter; or at the one argument that is of a
@@ -1640,11 +1965,31 @@ the one asked for.
 Of a method that is called as one, `x.f(y)`, a parameter of its impl is
 mentioned by the type of `x` as well, which makes two where `y` mentions it:
 so it is the name there, and an argument only for a parameter of the
-method's own."
+method's own.
+
+Of a function of a trait of the library's, what the trait asks of `Self` is
+said of a method at the argument of the type that the trait is given,
+`a.eq(&b)`; and for a trait that is given none, where the method takes another
+`Self` beside, at `a` itself: `a.cmp(&b)`."
   (let* ((node (use-node use))
          (gfn (use-template use))
          (origin (bound-origin bound))
-         (names (and origin (params-named-in (bound-subject origin))))
+         (own (and (gfn-p gfn) (last (gfn-params gfn) (gfn-own gfn))))
+         (of-trait (and (gfn-p gfn) (equal (first (gfn-params gfn)) "Self")))
+         (names (and origin
+                     (let ((names (params-named-in (bound-subject origin))))
+                       ;; (what the function has for a parameter itself comes
+                       ;; before one of its impl's: the `S` of `[T]: Join<S>`)
+                       (or (and (null (intersection names own :test #'string=))
+                                (intersection (remove-duplicates
+                                               (mapcan #'params-named-in (bound-args origin))
+                                               :test #'string=)
+                                              own :test #'string=))
+                           (and of-trait (equal names '("Self"))
+                                (eq (car node) :method-call)
+                                (remove "Self" (mapcan #'params-named-in (bound-args origin))
+                                        :test #'string=))
+                           names))))
          (callee (and (consp node) (eq (car node) :call) (second node)))
          (args (and (consp node)
                     (case (car node)
@@ -1664,26 +2009,49 @@ method's own."
                         (and syn (node-loc syn))))
                     (argument ()        ; the one argument of a type that mentions it
                       (when (and (eq (car node) :method-call)
-                                 (not (member (first names)
-                                              (last (gfn-params gfn) (gfn-own gfn))
-                                              :test #'string=)))
-                        (return-from argument nil))
+                                 (not (member (first names) own :test #'string=)))
+                        (cond ((not of-trait) (return-from argument nil))
+                              ((equal names '("Self"))
+                               (return-from argument
+                                 (and (cl:some (lambda (ty) (equal (params-named-in ty) '("Self")))
+                                               (fsig-params (gfn-sig gfn)))
+                                      (expr-start (second node)))))))
                       (let* ((sig (gfn-sig gfn))
                              (declared (cond ((= (length args) (length (fsig-params sig)))
                                               (fsig-params sig))
                                              ((= (length args) (length (fsig-all-params sig)))
                                               (fsig-all-params sig))))
+                             (written (mapcar #'second (getf (cdr (gfn-item gfn)) :params)))
                              (of (loop for ty in declared
                                        for arg in args
-                                       when (member (first names) (params-named-in ty)
-                                                    :test #'string=)
+                                       for at from (- (length written) (length args))
+                                       when (and (member (first names) (params-named-in ty)
+                                                         :test #'string=)
+                                                 ;; (an `F: Fn(T) -> K` is an F, and
+                                                 ;; mentions no K)
+                                                 (let ((syn (and (>= at 0) (nth at written))))
+                                                   (or (not (stands-for-another-p syn gfn))
+                                                       ;; (and an `I: IntoIterator` is what
+                                                       ;; `I::Item` is said of)
+                                                       (and (eq (car syn) :t-path)
+                                                            (equal (first names)
+                                                                   (format nil "~A::Item"
+                                                                           (car (second syn))))))))
                                          collect arg)))
                         (and of (null (cdr of)) (first of)))))
                (if argument-first
                    (or (argument) (turbofish))
                    (or (turbofish) (argument)))))
         (cond ((and callee (consp callee)) (expr-start callee))
-              ((and (consp node) (eq (car node) :method-call)) (name-loc node))
+              ((and (consp node) (eq (car node) :method-call))
+               ;; (what is asked of the things that a range counts through,
+               ;; where the range is written there, `(1..=n).sum()`, is said of
+               ;; where it starts)
+               (let ((recv (second node)))
+                 (if (and (consp recv) (eq (car recv) :range) (consp (second recv))
+                          (gfn-p gfn) (eq (type-head (gfn-self-type gfn)) :iter))
+                     (expr-start (second recv))
+                     (name-loc node))))
               ((consp node) (expr-start node))))))
 
 (defun type-kind-word (ty)
@@ -1704,7 +2072,7 @@ exists for it: a struct, an enum, a reference."
               (if (and adt (eq (adt-kind adt) :enum)) "enum" "struct")))
       (:dyn "trait object")
       (:fn "fn pointer")
-      (:std (if (eq (second ty) 'map-entry) "enum" "struct"))
+      (:std (if (member (second ty) '(map-entry ordered-entry)) "enum" "struct"))
       (t (cond ((eq ty :unit) "unit type")
                ((or (keywordp ty) (null ty))
                 (if (member ty '(:string :path-buf :os-string)) "struct" "type"))
@@ -1725,19 +2093,22 @@ other, and an argument is what has the type.)"
            (and names
                 (notany (lambda (name) (member name own :test #'string=)) names))))))
 
-(defun say-bounds-unmet (use)
-  "Say that what USE calls is there for the type, and that the bounds of the
-impl it is in are not met: rustc's E0599, at the name."
-  (let* ((node (use-node use))
-         (gfn (use-template use))
-         (name (let ((item (gfn-item gfn))) (shown-name (getf (cdr item) :name))))
-         (ty (ty-of (second node)))
-         (e (loc-error (name-loc node)
-                       (format nil "the method `~A` exists for ~A `~A`, but its trait bounds ~
-                                    were not satisfied"
-                               name (type-kind-word ty) (type-said ty))
-                       :code "E0599")))
-    (say-kept e)))
+(defun says-what-is-given-p (use bound)
+  "Is there in the type that the function of USE gives an associated type that
+BOUND, which USE asks, has to say: `<[T] as Join<S>>::Output`, of `[T]:
+Join<S>`? rustc has to know that type to look at the method at all: where the
+bound cannot hold there is no such method for what it is called on, as there
+is none where the impl's own bounds do not. (Where only an argument shows
+that it does not, the bound is one like any other.)"
+  (let ((gfn (use-template use)) (origin (bound-origin bound)))
+    (labels ((said-in-p (ty)
+               (let ((ty (prune ty)))
+                 (cond ((atom ty) nil)
+                       ((eq (car ty) :proj)
+                        (and (eq (get (third ty) 'trait) (bound-trait origin))
+                             (equal (second ty) (bound-subject origin))))
+                       (t (cl:some #'said-in-p (type-parts ty)))))))
+      (and (gfn-p gfn) origin (said-in-p (fsig-ret (gfn-sig gfn)))))))
 
 (defun solve-bound (bound use finally)
   "Is BOUND, which USE requires, met? Settles what follows for the types:
@@ -1748,7 +2119,13 @@ about is not known well enough to say; an error if it is not met."
         (node (use-node use)))
     (flet ((unmet ()
              ;; (it is said, and the use is left there: nothing is made for it)
-             (cond ((not (impl-bound-p use bound))
+             (cond ((and (use-failed use) (trait-std trait)
+                         (not (getf (cdr (trait-item trait)) :pub)))
+                    ;; one of the library's that has no name for a program,
+                    ;; and is asked of what another that is not met is asked
+                    ;; of: `P: Pattern + FromBothEnds`. That one was said
+                    nil)
+                   (t
                     ;; (the type as the bound has it, and not as it is by now: a
                     ;; number that nothing gave a type is said to be that)
                     (let ((fallback (and (consp node) (node-loc node)))
@@ -1759,10 +2136,8 @@ about is not known well enough to say; an error if it is not met."
                                       (cdr (assoc name (bound-assoc bound) :test #'string=))))
                       (say-unmet (or (unmet-place use bound) fallback)
                                  of trait (bound-args bound)
-                                 :notes (use-notes use))))
-                   ;; what the impl asks, of a function of it: said once
-                   ((not (use-failed use)) (say-bounds-unmet use)))
-             (setf (use-failed use) t)
+                                 :notes (use-notes use)))))
+             (unless (use-failed use) (setf (use-failed use) t))
              t))
       (cond
         ((and (tv-p subject) (eq (tv-kind subject) :any)) nil)
@@ -1799,8 +2174,11 @@ about is not known well enough to say; an error if it is not met."
                 (let ((its (timpl-use impl)))
                   (when (and its (null (use-node its)))
                     (setf (use-node its) node
-                          (use-said-at its) (unmet-place use bound))))
-                (note-chosen impl)
+                          (use-said-at its) (unmet-place use bound)))
+                  (note-chosen impl)
+                  ;; (and what it says of the types is known from here on, as it
+                  ;; is to rustc: of `rows.concat()`, what the rows are of)
+                  (when its (settle-bounds-of its finally)))
                 (loop for (name . ty) in (bound-assoc bound)
                       do (let ((theirs (cdr (assoc name (timpl-assoc impl) :test #'string=))))
                            (when (and theirs (not (unify ty theirs)))
@@ -1810,7 +2188,13 @@ about is not known well enough to say; an error if it is not met."
                              (setf (use-failed use) t))))
                 t))
              (impls nil)                ; several fit: more has to be known
-             ((implements-by-nature-p subject trait) (settle-by-nature subject bound) t)
+             ((implements-by-nature-p subject trait)
+              (dolist (name (settle-by-nature subject bound))
+                (say-mismatch (or (unmet-place use bound t) (and (consp node) (node-loc node)))
+                              (bound-subject bound) trait (bound-args bound) name
+                              (cdr (assoc name (bound-assoc bound) :test #'string=)))
+                (setf (use-failed use) t))
+              t)
              ((and (tv-p subject) (not finally)) nil) ; a literal may yet be a type that fits
              ;; the table has no impl: the trait is not implemented (docs/adr/0021)
              (t (unmet)))))))))
@@ -1823,42 +2207,6 @@ about is not known well enough to say; an error if it is not met."
                        (when (solve-bound bound use finally) (setf progress t)))
                      (use-bounds use)))
     progress))
-
-(defun require-extended (node ty given kept)
-  "NODE is `x.extend(items)`: x is of the library's type TY, and the items
-are of the type GIVEN. The table has to have an `impl Extend<GIVEN> for TY`
-\(docs/adr/0021), and rustc says what it says of a function that asks so.
-Where one impl and no other can be TY's, the items of that impl are what is
-wanted, and what is given is not that: E0271, at what is given. Otherwise the
-impl is the one for such items, and where there is none the trait is not
-implemented: E0277, at the name. See EXTEND-METHOD for KEPT."
-  (let* ((trait (std-trait "Extend"))
-         (arg (first (fifth node)))
-         (those (candidate-impls ty trait))
-         (only (and those (null (cdr those))
-                    (let ((template (first those)))
-                      (if (timpl-params template) (impl-for-use template ty) template))))
-         (use nil))
-    (cond (only
-           (unify (timpl-self-type only) ty)
-           (let ((wanted (timpl-first-arg only)))
-             (cond ((could-unify wanted given)
-                    (unify wanted given)
-                    ;; (what the impl asks of its items is said of what is given)
-                    (let ((its (timpl-use only)))
-                      (when (and its (null (use-node its))) (setf (use-node its) arg)))
-                    (note-chosen only))
-                   (t (say-mismatch arg (ty-of arg) (std-trait "IntoIterator") nil "Item"
-                                    wanted)))))
-          (t (setf use (note-use (make-use :bounds (list (make-bound :subject ty :trait trait
-                                                                     :args (list given)))
-                                           :chosen t :node node)))
-             (settle-bounds-of use nil)))
-    (when kept
-      ;; references to what is kept, where it is copies of them that it takes
-      (defer (when (and use (use-bounds use)) (settle-bounds-of use t))
-             (unless (equal (resolve given) (resolve kept))
-               (setf (info arg :items-copied) kept))))))
 
 (defun require-of-call (node bounds &optional (at :method) notes)
   "NODE is a call of a method of the library that asks BOUNDS of the types
@@ -2059,6 +2407,45 @@ turned out to mean, the one a Lisp function is made from."
             (if (gfn-p real) real gfn)))
         gfn)))
 
+(defun require-settled (use)
+  "USE is a use of a function of the library's, and nothing more will be found
+out of the types of the body. A bound of it that is about a type that is not
+known, or that several impls could meet for want of knowing, is E0283: `let
+made = rows.collect();` does not say what is made. rustc says it at the
+variable that is of such a type, where the `let` gives it none."
+  (unless (or *tainted* *type-faults* *as-written* (use-failed use))
+    (dolist (bound (use-bounds use))
+      (let* ((subject (prune (bound-subject bound)))
+             (unknown (find-if (lambda (v) (eq (tv-kind v) :any)) (type-vars-in subject))))
+        (when (and unknown
+                   (or (tv-p subject)
+                       (cdr (candidate-impls subject (bound-trait bound) (bound-args bound)))))
+          (let ((let (find-if (lambda (entry) (member unknown (type-vars-in (car entry))))
+                              *untyped-lets* :from-end t)))
+            (coded-error (if let (node-loc (cdr let)) (name-loc (use-node use)))
+                         "E0283" "type annotations needed~@[ for `~A`~]"
+                         (and let (not (tv-p (prune (car let)))) (type-string (car let))))
+            (return)))))))
+
+(defun require-said (gfn types node)
+  "GFN, a function of the library's that has no body, is used at NODE with its
+type parameters as TYPES, and nothing more will be found out of them. One that
+neither its parameters nor its result have in them can only be said, as in
+`size_of::<u8>()`: where it was not, that is E0282."
+  (loop with said = (cons (fsig-ret (gfn-sig gfn)) (fsig-all-params (gfn-sig gfn)))
+        for name in (gfn-params gfn)
+        for type in types
+        do (when (and (tv-p type)
+                      (not (labels ((within-p (ty)
+                                      (or (equal ty (list :param name))
+                                          (and (consp ty) (cl:some #'within-p ty)))))
+                             (within-p said))))
+             (error (loc-error (name-loc node) "type annotations needed"
+                               :code "E0282"
+                               :label (format nil "cannot infer type of the type parameter `~A` ~
+                                                   declared on the function `~A`"
+                                              name (getf (cdr (gfn-item gfn)) :name)))))))
+
 (defun link-uses ()
   "The body's types are known. Every generic function used in it gets the
 Lisp function for the types it was used with, which is made if need be."
@@ -2071,9 +2458,13 @@ Lisp function for the types it was used with, which is made if need be."
           (gfn
            ;; (one that was only a candidate for what a call means is not in use)
            (when (use-chosen use)
-           (let ((unknown (position-if-not (if *as-written* #'settled-type-p #'concrete-type-p)
-                                           types))
+           (let ((unknown (and (not (gfn-emit template)) ; (its form is made of what is known)
+                               (position-if-not (if *as-written* #'settled-type-p #'concrete-type-p)
+                                                types)))
                  (self (gfn-self-type template)))
+             (when (gfn-emit template)
+               (unless (use-failed use) (require-said template types (use-node use)))
+               (require-settled use))
              (when unknown
                (if (and self (eq (type-head self) :adt)
                         (< unknown (- (length (gfn-params template)) (gfn-own template))))
@@ -2093,7 +2484,9 @@ Lisp function for the types it was used with, which is made if need be."
            (settle-bounds-of use t)
            ;; (nothing is made for types that do not meet its bounds: that has been said)
            ;; (nor while the body is only checked as written)
-           (unless (or (use-failed use) *as-written*)
+           ;; (nor for a function of the library's that has no body: a call
+           ;; of it is a form in line)
+           (unless (or (use-failed use) *as-written* (gfn-emit template))
              (setf (fsig-sym (use-sig use))
                    (fsig-sym (fn-instance (settled-template template (use-node use)) types
                                           :where (use-node use)))))))
@@ -2136,13 +2529,17 @@ what is asked of its type parameters."
 (defun self-bounds (item self)
   "What the `where` of the fn ITEM asks of `Self`, which is SELF there: a
 list of BOUND. (GENERIC-SCOPE leaves them out: they are asked of nothing
-that is chosen at a use.)"
-  (let ((*self-type* self))
-    (loop for (subject-syn syns) in (getf (cdr item) :where)
-          when (simple-path-p subject-syn "Self")
-            append (loop for syn in syns
-                         for bound = (bound-from-syntax self syn)
-                         when bound collect bound))))
+that is chosen at a use.) They may name a type parameter of the fn's own:
+`fn made<U>(self) -> U where Self: Into<Option<U>>`."
+  (let ((asked (loop for (subject-syn syns) in (getf (cdr item) :where)
+                     when (simple-path-p subject-syn "Self") append syns)))
+    (when asked
+      (let ((*self-type* self)
+            (*type-env* (append (and (getf (cdr item) :generics) (generic-scope item))
+                                *type-env*)))
+        (loop for syn in asked
+              for bound = (bound-from-syntax self syn)
+              when bound collect bound)))))
 
 (defun check-template-fn (item gfn)
   "Check the body of the generic function that GFN is, written as ITEM."
@@ -2207,28 +2604,31 @@ template, was declared from: `const SIDES: u32 = T::SIDES + 1;`."
                                                      (timpl-self-type impl)))))))))
 
 (defun check-provided-const (trait member)
-  "Check the value of MEMBER, a constant that TRAIT provides, with `Self`
-standing for itself: `const DOUBLE: u32 = Self::SIDES * 2;`."
+  "Check MEMBER, a constant of TRAIT, with `Self` standing for itself: its
+type, which names what it names where the trait is written, and its value
+where the trait provides one, `const DOUBLE: u32 = Self::SIDES * 2;`."
   (let* ((self (list :param "Self"))
          (bound (make-bound :subject self :trait trait
                             :args (mapcar (lambda (name) (list :param name))
                                           (trait-param-names trait))))
-         (value (getf (cdr member) :value)))
-    (when value
-      (let ((copy (copy-ast value)))
-        (call-as-written
-         (list bound)
-         (lambda ()
-           (let* ((promise (first (promised-impls trait self)))
-                  (*type-env* (impl-env promise))
-                  (*self-type* self))
-             (with-trait-scope (trait)
-               (check-value-as-written
-                copy (resolve (resolve-type (getf (cdr member) :type))) self)))))))))
+         (value (getf (cdr member) :value))
+         (copy (and value (copy-ast value))))
+    (call-as-written
+     (list bound)
+     (lambda ()
+       (let* ((promise (first (promised-impls trait self)))
+              (*type-env* (impl-env promise))
+              (*self-type* self))
+         (with-trait-scope (trait)
+           (let ((type (resolve (resolve-type (getf (cdr member) :type)))))
+             (when copy
+               (check-value-as-written copy type self)))))))))
 
 (defun check-provided-fn (trait member)
-  "Check the body of MEMBER, a method that TRAIT provides, with `Self`
-standing for itself: all that is known of it is that it implements TRAIT."
+  "Check MEMBER, a method of TRAIT, with `Self` standing for itself, of which
+all that is known is that it implements TRAIT: its signature, which names
+what it names where the trait is written, and its body where the trait
+provides one."
   (let* ((self (list :param "Self"))
          (bound (make-bound :subject self :trait trait
                             :args (mapcar (lambda (name) (list :param name))
@@ -2255,7 +2655,8 @@ standing for itself: all that is known of it is that it implements TRAIT."
                                                                                 :where))))
                                            (self-bounds (trait-item trait) self)
                                            *scope-bounds*)))
-               (check-fn copy sig)))))))))
+               (when (getf (cdr member) :body)
+                 (check-fn copy sig))))))))))
 
 ;;; What the check finds wrong is said of the body where it is written, with
 ;;; what is wrong with the rest of the program, and of no instance of it.
@@ -2323,75 +2724,3 @@ compilation get the standard impls that its templates give them."
                               made))))
                (crate-types *crate*))
       (mapc #'ensure-standard-impls instances))))
-
-;;; ------------------------------------------------------------------
-;;; The standard library's traits, declared now that everything a
-;;; declaration calls is loaded.
-
-(declare-std-traits)
-
-;;; And its generic types that are ordinary structs.
-
-(defun declare-std-types ()
-  (with-library-declarations
-    (let ((items (library-items :struct :enum)))
-      (dolist (item items) (declare-adt-shell item))
-      (dolist (item items)
-        (let ((adt (install-adt item)))
-          (setf (gethash (adt-name adt) *builtin-types*) adt)
-          (derive-impls adt item))))
-    (values)))
-
-(declare-std-types)
-
-;;; And the impls that it has for its own types (docs/adr/0021): which of
-;;; them implements which trait is the table's to say, as it is of a type
-;;; of a program's.
-
-(defun declare-std-impls ()
-  "Put every `impl` of src/library/std.rs into the table of its trait."
-  (with-library-declarations
-    (let ((items (library-items :impl)))
-      (dolist (item items)
-        (let* ((trait (trait-named (getf (cdr item) :trait)))
-               (before (length (trait-impls trait))))
-          (declare-trait-impl-shell item)
-          ;; (an impl for the same type and arguments takes the place of the
-          ;; one before it, as a program's does when it is compiled again:
-          ;; here that is the same impl written twice)
-          (unless (> (length (trait-impls trait)) before)
-            (let ((impl (info item :impl)))
-              (rust-error item "the library declares this impl twice: `~A` for `~A`"
-                          (impl-trait-string impl) (type-string (timpl-self-type impl)))))))
-      (dolist (item items) (declare-trait-impl item)))
-    (values)))
-
-(declare-std-impls)
-
-;;; What that reading leaves behind and nothing has a use for. An executable
-;;; is the compiler with a program in it, and would carry all of it:
-;;; tests/impls.lisp holds it to nothing.
-
-(defun let-go-of-the-reading ()
-  "Let go of what reading src/library/std.rs left in the compiler, and only
-the reading needed."
-  ;; An impl that is no template is all in the table: nothing is ever made
-  ;; from its tree, as nothing is from that of an impl that a derive wrote.
-  (loop for trait being the hash-values of (crate-traits *std-crate*)
-        do (dolist (impl (trait-impls trait))
-             (when (null (timpl-params impl))
-               (setf (timpl-item impl) nil))))
-  ;; Which call of a macro wrote what is said of a mistake in a program's
-  ;; text: in the library's there is none left to make.
-  (forget-written-locs)
-  ;; And the tables that are keyed on a node made room for that text three
-  ;; times over, and would keep it.
-  (sb-ext:gc :full t)
-  (fit-node-tables)
-  (values))
-
-(let-go-of-the-reading)
-
-;;; (a range shows itself as it is written)
-(dolist (name '("Range" "RangeInclusive"))
-  (setf (get (adt-sym (gethash name *builtin-types*)) 'debug-writer) 'write-range-debug))

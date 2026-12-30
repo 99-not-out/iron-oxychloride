@@ -41,8 +41,7 @@ CONVERSION is how, as FIND-CONVERSION found it."
     ;; of it is what is held; and in an Rc or an Arc, which then holds that
     (:as (conversion-form (second conversion) form (third conversion)))
     (:shared `(make-rc ,(conversion-form (second conversion) form (third conversion))))
-    ;; what the library's own function for the type makes of it
-    (:builtin (funcall (bm-emit (second conversion)) form))
+    (:holder (holder-form form to))
     (:collect (collect-form to form))  ; a set or a map, of an array
     (:row `(vec-from ,form))            ; of an array: something that can grow
     (:heap (heap-from-form to `(vec-from ,form)))
@@ -63,6 +62,18 @@ CONVERSION is how, as FIND-CONVERSION found it."
     ;; Box<dyn Error> from a message: an error that says it
     (:string-error `(make-dyn-box ':string (to-string ,form) t))))
 
+(defun holder-form (form to)
+  "The form that makes a TO, one of the types that hold one thing, of what FORM
+computes: see HOLDER-OF-ONE-P."
+  (let ((to (prune to)))
+    (if (atom to)
+        `(make-atomic ,form)
+        (ecase (second to)
+          ((rc arc) `(make-rc ,form))
+          ((cell ref-cell) `(make-ref-cell ,form))
+          ((mutex rw-lock) `(make-lock-cell ,form))
+          ((once-cell once-lock) `(make-once-cell ,form))))))
+
 (defun try-conversion-form (how form from to)
   "The form that tries what FORM computes, a value of the type FROM, as one of
 the type TO, by `TryFrom`: a Result. HOW is as FIND-TRY-CONVERSION found it."
@@ -80,7 +91,7 @@ the type TO, by `TryFrom`: a Result. HOW is as FIND-TRY-CONVERSION found it."
     ;; a slice, of which copies are made
     (:vec `(vec-try-into-array ,form ,(third to)))
     (:slice `(slice-try-into-array ,form ,(third to) ,@(clone-how (second to))))
-    (:builtin (funcall (bm-emit (second how)) form))))
+    (:text `(string-from-utf8 ,form))))
 
 (defun text-reading-form (how form to)
   "The form that reads the text that FORM computes as a value of the type TO, by
@@ -117,7 +128,7 @@ to keep, as a Box<dyn Trait> is, and so is what drops it."
                         (form (global-form g)))
                    (if (needs-copy-p (gvar-type g)) `(copy-value ,form) form)))
         (:literal (float-constant-form (info node :value))) ; <f64>::INFINITY
-        (:fn `(function ,(fsig-sym (info node :fsig)))))))
+        (:fn (fn-value-form (info node :fsig))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Generic functions and methods

@@ -103,7 +103,7 @@
    #:int-saturating-pow #:int-swap-bytes #:int-to-bytes #:int-try-bool #:int-try-from #:int-wrapping-pow #:loc
    #:make-vec #:new-string #:option-and-then #:option-as-mut #:option-get-or-insert
    #:option-insert #:option-map #:option-replace #:option-take #:option-transpose #:parse-bool #:parse-char #:parse-float
-   #:parse-int #:program-args #:push-str #:result-transpose #:saturate #:slice #:slice-clone-from #:slice-fill
+   #:parse-int #:program-args #:push-str #:result-transpose #:rows-join #:saturate #:slice #:slice-clone-from #:slice-fill
    #:slice-copy-from #:slice-repeat #:slice-rotate-left #:slice-rotate-right #:slice-split-at
    #:slice-try-into-array #:str-bytes #:str-concat #:str-contains #:str-ends-with #:str-find
    #:str-insert #:str-len #:str-lines #:str-matches #:str-remove #:str-repeat #:str-replace
@@ -243,7 +243,7 @@
    #:system-time-elapsed #:system-time-now #:system-time-since #:thread-sleep
    ;; --- rt-once.lisp: OnceLock and OnceCell, LazyLock and LazyCell
    #:lazy-lock #:make-lazy #:make-once #:make-once-cell #:once-call #:once-cell
-   #:once-completed-p #:once-get #:once-get-mut #:once-get-or-init #:once-lock #:once-set
+   #:once-clone #:once-completed-p #:once-equal #:once-get #:once-get-mut #:once-get-or-init #:once-lock #:once-set
    #:once-take
    ;; --- rt-process.lisp: std::process and std::env
    #:%make-process-child #:%make-process-output #:child-id #:child-kill #:child-stderr

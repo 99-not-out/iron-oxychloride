@@ -98,9 +98,7 @@ of these: rustc writes that `'static` of its own accord.)"
     ("BufRead" "VecDeque<u8>" "the same")
     ("Write" "VecDeque<u8>" "nor written to")
     ("Into<Box<dyn Error>>" "Box<dyn Error + Send + Sync>"
-     "Send and Sync are read and not kept, so the two types are one")
-    ("Into<Box<dyn Error>>" "dyn Error"
-     "whether a type has a size is not asked: `impl<E: Error> From<E>` takes what has none"))
+     "Send and Sync are read and not kept, so the two types are one"))
   "The pairs of which the compiler does not answer as rustc does, and why:
 each (bound type reason). docs/known-gaps.md says the same. One that is
 answered alike after all fails the check, so that the list holds nothing that
@@ -239,7 +237,6 @@ is for a bound that says what an associated type is, which {E} then is.")
     ("From<i32>" "LazyLock<i32>" "the same")
     ("TryFrom<&'static [u8]>" "&[u8; 4]"
      "a slice is tried as an array by copying it: there is no array that is a part of another row")
-    ("Write" "&mut [u8]" "nothing is written into a slice of bytes as it is into a file")
     ("Deref" "Box<dyn Any + Send>"
      "what a panic was given is asked what it is through the Box, and not by a `*` of it")
     ("DerefMut" "Box<dyn Any + Send>" "the same")
@@ -429,7 +426,9 @@ compiler with a program in it, and carries whatever is left. That is the
 inference variables of the declarations, where those of the body that is
 being checked are kept; which call of a macro wrote what, in the library's
 own text; the tree of an impl that is no template, from which nothing is
-ever made; and room in the parser's tables for three readings of that text."
+ever made; all that was read in a module of the library's, which the
+module keeps name by name; and room in the parser's tables for three
+readings of that text."
   (let ((wrong '()))
     ;; (what nothing holds any longer is not counted as held)
     (sb-ext:gc :full t)
@@ -444,6 +443,19 @@ ever made; and room in the parser's tables for three readings of that text."
                                   (and (null (clrust::timpl-params impl)) (clrust::timpl-item impl)))
                                 (clrust::trait-impls trait)))
             "impls that are no templates and keep the tree that they were read as")
+      (left (let ((kept 0))
+              (labels ((walk (module)
+                         (maphash (lambda (key binding)
+                                    (declare (ignore key))
+                                    (when (and (eq (clrust::binding-kind binding) :module)
+                                               (eq (clrust::binding-home binding) module))
+                                      (when (getf (cdr (clrust::binding-item binding)) :items)
+                                        (incf kept))
+                                      (walk (clrust::binding-key binding))))
+                                  (clrust::module-items module))))
+                (walk (clrust::root-module clrust::*std-crate*)))
+              kept)
+            "modules of the library's that keep all that was read in them")
       (left (count-if (lambda (name)
                         (let ((table (symbol-value name)))
                           (> (hash-table-size table) (+ 64 (* 2 (hash-table-count table))))))

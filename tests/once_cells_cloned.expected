@@ -1,0 +1,9 @@
+OnceCell(<uninit>) true
+OnceCell(3) OnceCell(<uninit>) false
+true
+OnceCell(Shoal(4)) OnceCell(Shoal(6))
+true
+Chart { name: OnceCell("Lundy"), shoals: OnceLock([Shoal(1)]) }
+Chart { name: OnceCell("Lundy (new)"), shoals: OnceLock(<uninit>) } false
+OnceLock([Shoal(2)])
+exit: 0

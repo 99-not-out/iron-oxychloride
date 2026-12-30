@@ -1,0 +1,25 @@
+E0599 20:23 no method named `clone` found for struct `Bare` in the current scope
+E0599 25:22 the method `clone` exists for struct `Vec<Bare>`, but its trait bounds were not satisfied
+E0599 30:24 the method `clone` exists for struct `HashMap<u8, Bare>`, but its trait bounds were not satisfied
+E0599 35:24 the method `clone` exists for struct `Box<Bare>`, but its trait bounds were not satisfied
+E0599 40:23 the method `clone` exists for struct `Wrap<Bare>`, but its trait bounds were not satisfied
+E0599 45:36 no method named `to_owned` found for slice `[Bare]` in the current scope
+E0599 49:25 `Bare` is not an iterator
+E0599 54:22 the method `eq` exists for struct `RefCell<Bare>`, but its trait bounds were not satisfied
+E0599 59:21 the method `eq` exists for struct `Rc<Bare>`, but its trait bounds were not satisfied
+E0277 63:31 can't compare `{integer}` with `&str`
+E0277 67:36 can't compare `String` with `{integer}`
+E0277 71:22 can't compare `{integer}` with `{float}`
+E0599 75:28 `Half` is not an iterator
+E0599 79:27 the method `max` exists for struct `Half`, but its trait bounds were not satisfied
+E0599 83:25 `f64` is not an iterator
+E0599 88:22 no method named `cmp` found for struct `BTreeMap<u8, f64>` in the current scope
+E0599 92:25 `Bare` doesn't implement `std::fmt::Display`
+E0599 96:25 `Vec<{integer}>` doesn't implement `std::fmt::Display`
+E0599 101:12 no method named `hash` found for type `f64` in the current scope
+E0277 105:31 the trait bound `Bare: Clone` is not satisfied
+E0277 106:37 the trait bound `Bare: ToString` is not satisfied
+E0277 107:17 the trait bound `{float}: Ord` is not satisfied
+E0308 111:31 mismatched types
+E0277 115:19 the trait bound `Bare: Clone` is not satisfied
+E0277 116:18 can't compare `u8` with `str`

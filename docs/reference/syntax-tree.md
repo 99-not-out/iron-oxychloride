@@ -313,12 +313,13 @@ The kinds of item:
   - `generics`: `(list generic)`
   - `where`: `(list where-clause)`
   - `lifetimes`: `integer`
-- **`(:impl &key type trait items generics where)`**: `impl Type { ... }`, or `impl Trait for Type { ... }`.
+- **`(:impl &key type trait items generics where unsized)`**: `impl Type { ... }`, or `impl Trait for Type { ... }`. `unsized` names those of its type parameters that are `?Sized`.
   - `type`: `type`
   - `trait`: `(optional type)`
   - `items`: `(list (or :fn :const :assoc-type))`
   - `generics`: `(list generic)`
   - `where`: `(list where-clause)`
+  - `unsized`: `(list string)`
 - **`(:trait &key name params supers where items pub attrs)`**: A trait. `supers` are the traits after its `:`, and `where` is what it asks of its implementors beside, as in `where u64: From<Self>`: with what it asks of its own parameters where it names them, `trait Store<K: Hash>`, as the clause `K: Hash`.
   - `name`: `string`
   - `params`: `(list alias-parameter)`
@@ -346,14 +347,16 @@ The kinds of item:
   - `mut`: `boolean`
   - `attrs`: `(list attribute)`
   - `thread-local`: `boolean`
-- **`(:type-alias &key name params type pub)`**: `type Name<T> = Type;`.
+- **`(:type-alias &key name params type pub attrs)`**: `type Name<T> = Type;`.
   - `name`: `string`
   - `params`: `(list alias-parameter)`
   - `type`: `type`
   - `pub`: `visibility`
-- **`(:use &key imports pub)`**: `use path;`.
+  - `attrs`: `(list attribute)`
+- **`(:use &key imports pub extern-crate)`**: `use path;`. `extern-crate` is true of `extern crate alloc;`, which makes the crate a name as a `use` of it would, and for all of the crate where it is written in the crate itself.
   - `imports`: `(list import)`
   - `pub`: `visibility`
+  - `extern-crate`: `boolean`
 - **`(:mod &key name file items pub attrs source)`**: A module. `file` is true of `mod name;` for as long as its file has not been read. When it has, `items` are the items of the file, and `source` is its text.
   - `name`: `string`
   - `file`: `boolean`

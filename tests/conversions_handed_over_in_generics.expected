@@ -1,0 +1,12 @@
+1.5 2
+1.5 3.5
+[Knots(3.0), Knots(6.0)] [Knots(4.0), Knots(6.0)]
+[Knots(3.0)]
+[Knots(4.0)]
+[Knots(0.5)]
+4.5 4
+7 3
+Some("fore") Some("bow")
+["FORE"] ["AFT"]
+foreaft bow
+exit: 0

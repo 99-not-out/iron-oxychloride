@@ -95,7 +95,7 @@ error[E0603]: function `tare` is private
 
 So are a private field (E0616, and E0451 where a struct is written out or
 taken apart), a private method or associated constant (E0624), a `use` that
-names nothing in the crate (E0432), and a path that leads nowhere (E0433,
+names nothing (E0432), and a path that leads nowhere (E0433,
 E0425 and their kin).
 
 What a trait holds is as public as the trait is, and so is what the `impl`
@@ -115,10 +115,11 @@ the `mod` that asks for it. After any of the three, what the program names
 in that module is said not to be found, where rustc says no more of it.
 
 There are four crates: the program's own, and the library's `std`, `core`
-and `alloc`. A path may start at any of those three, and leads to what `std`
-has under that name: `alloc::vec::Vec` and `core::cmp::max` are
-`std::vec::Vec` and `std::cmp::max`, and `alloc::format!` is `format!`.
-`extern crate alloc;` is read, and brings nothing that was not there;
+and `alloc`. The library's have the modules that they have in Rust, and
+each has what it has there: `core::cmp::max` is `std::cmp::max` and
+`alloc::vec::Vec` is `std::vec::Vec`, and there is no `core::vec`.
+A path may start at `std` or `core`, and at `alloc` once `extern crate alloc;`
+has said that it is there; `alloc::format!` is `format!`.
 `extern crate core as base;` gives the crate one more name, as a `use`
 would. `#![no_std]` is read and ignored. So a library that is written to do
 without `std` is compiled as it stands:
@@ -166,6 +167,42 @@ test tests::the_heaviest_goes_lowest ... ok
 test tests::the_heaviest_is_chalked ... ok
 
 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+A path into the library is held to what Rust's library has there. One that
+leads to nothing is refused as rustc refuses it. And one that leads to
+something which clrust has not got is refused where that is used, in clrust's
+own words, since Rust has nothing against it:
+
+```rust
+use core::collections::HashMap;
+use std::io::Readers;
+use std::borrow::Cow;
+
+fn main() {
+    let names: Cow<str> = "oats".into();
+    println!("{names}");
+}
+```
+
+```
+error[E0432]: unresolved import `core::collections`
+  --> crates.rs:1:11
+   |
+ 1 | use core::collections::HashMap;
+   |           ^
+
+error[E0432]: unresolved import `std::io::Readers`
+  --> crates.rs:2:5
+   |
+ 2 | use std::io::Readers;
+   |     ^
+
+error: the standard library's `std::borrow::Cow` is not supported
+  --> crates.rs:6:16
+   |
+ 6 |     let names: Cow<str> = "oats".into();
+   |                ^
 ```
 
 Any other crate is not there, and that is said as rustc says it:

@@ -1,0 +1,9 @@
+E0597 12:34 `text` does not live long enough
+E0597 21:26 `text` does not live long enough
+E0597 31:26 `text` does not live long enough
+E0597 40:30 `text` does not live long enough
+E0502 51:20 cannot borrow `turns` as immutable because it is also borrowed as mutable
+E0597 59:40 `depths` does not live long enough
+E0597 68:27 `depths` does not live long enough
+E0597 77:26 `text` does not live long enough
+E0282 83:16 type annotations needed

@@ -1,0 +1,5 @@
+Log { n: Cell { value: 0 }, a: 2, m: Mutex { data: [], poisoned: false, .. }, o: OnceCell(3), l: OnceLock(<uninit>), w: (Weak), r: Reverse(0), p: PhantomData<u8>, d: 0ns, b: false, i: 5 }
+0 false 0
+("", "", [], "", "", [])
+[OnceLock(<uninit>), OnceLock(3)] 7
+exit: 0

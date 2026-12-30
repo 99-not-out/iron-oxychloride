@@ -1,0 +1,6 @@
+E0283 7:9 type annotations needed
+E0283 12:9 type annotations needed
+E0283 17:59 type annotations needed
+E0277 23:54 a value of type `HashMap<i32, i32>` cannot be built from an iterator over elements of type `{integer}`
+E0277 28:35 `{integer}` is not an iterator
+E0277 33:30 `{integer}` is not an iterator

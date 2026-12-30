@@ -827,8 +827,10 @@ declared with.")
 
 (defnode :impl item
     (&key (type type) (trait (optional type)) (items (list (or :fn :const :assoc-type)))
-          (generics (list generic)) (where (list where-clause)))
-  "`impl Type { ... }`, or `impl Trait for Type { ... }`.")
+          (generics (list generic)) (where (list where-clause))
+          (unsized (list string)))
+  "`impl Type { ... }`, or `impl Trait for Type { ... }`. UNSIZED names those
+of its type parameters that are `?Sized`.")
 
 (defnode :trait item
     (&key (name string) (params (list alias-parameter)) (supers (list type))
@@ -856,11 +858,14 @@ declares.")
 that a `thread_local!` declares.")
 
 (defnode :type-alias item
-    (&key (name string) (params (list alias-parameter)) (type type) (pub visibility))
+    (&key (name string) (params (list alias-parameter)) (type type) (pub visibility)
+          (attrs (list attribute)))
   "`type Name<T> = Type;`.")
 
-(defnode :use item (&key (imports (list import)) (pub visibility))
-  "`use path;`.")
+(defnode :use item (&key (imports (list import)) (pub visibility) (extern-crate boolean))
+  "`use path;`. EXTERN-CRATE is true of `extern crate alloc;`, which makes
+the crate a name as a `use` of it would, and for all of the crate where it
+is written in the crate itself.")
 
 (defnode :mod item
     (&key (name string) (file boolean) (items (list item)) (pub visibility)

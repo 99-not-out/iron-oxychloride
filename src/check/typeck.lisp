@@ -10,6 +10,9 @@
 (defvar *node-info*)
 (defvar *scope* nil "Local variables in scope: a list of VARs, innermost first.")
 (defvar *fn-ret* nil "Return type of the function (or closure) being checked.")
+(defvar *untyped-lets* '()
+  "((type . pattern) ...), the last first: what each `let` of the body being
+checked declares and gives no type.")
 (defvar *into-parameters* '()
   "While the body of a function is checked: the variables of its parameters
 that were declared `impl Into<T>`. Each was made a T where the function was
@@ -109,6 +112,15 @@ where they say more than the types of an instance do (DECIDED-ARGUMENTS)."
   (when *as-written*
     (setf (gethash (or (gethash node *copied-from*) node) *decided*)
           (list trait steps route args))))
+
+(defun stand-for (made node)
+  "MADE is a node that is made while NODE is checked, for what NODE comes to:
+the method call that `Into::into(x)` is, the call in the closure that a path
+handed over is. It is made again each time NODE is checked, in each instance
+of something generic, and so what a bound decides of it is noted of NODE, as
+that was written. => MADE."
+  (setf (gethash made *copied-from*) (or (gethash node *copied-from*) node))
+  made)
 
 (defun number-type-named-p (ty)
   "Is TY one of the types of numbers, by its name: and not the type of a
@@ -267,8 +279,11 @@ NODE's info under :COERCE, for GEN to carry out."
              (when am
                (setf (info node :reborrow) (if xm :mut :shared)))
              ;; &&T -> &T: a reference to a shared reference does where the
-             ;; reference itself is wanted, and at run time is the same thing
-             (unless (or (tv-p xi) (member (type-head xi) '(:dyn :iter)))
+             ;; reference itself is wanted, and at run time is the same thing.
+             ;; (Where a number is wanted that has still to be given its type,
+             ;; it is no reference that is wanted: `a.cmp(&b)`.)
+             (unless (or (and (tv-p xi) (eq (tv-kind xi) :any))
+                         (member (type-head xi) '(:dyn :iter)))
                (loop while (and (ref-type-p ai) (not (second ai))
                                 (> (ref-depth ai) (ref-depth xi)))
                      do (setf ai (prune (third ai))
@@ -490,7 +505,7 @@ one: whether or not it has been declared yet."
                     (const-usize (getf (cdr item) :value)))))
                ((and g (gvar-value g)) (const-usize (gvar-value g)))
                ;; u64::BITS, and the like
-               (t (multiple-value-bind (type value) (builtin-const segs)
+               (t (multiple-value-bind (type value) (library-constant segs)
                     (if (and type (integerp value)) value (fail)))))))
       (:binary (let ((a (const-usize (third expr))) (b (const-usize (fourth expr))))
                  (case (second expr)
@@ -582,6 +597,22 @@ NIL if there is no such alias."
                (let ((*type-env* env) (*self-type* nil))
                  (resolve-type (generic-alias-syntax alias)))))))))
 
+(defun library-alias-type (segs args arity)
+  "The type that the path SEGS stands for, given the type arguments ARGS, where
+the library declares it as another name of a type, as `io::Result<T>` is. ARITY
+is told how many arguments it takes. NIL of any other path. What the crate's
+table has of such a name is (PARAMS TYPE DROPS): the names of its parameters,
+the type with them in it, and whether values in it are dropped."
+  (let ((alias (gethash (format nil "~{~A~^::~}" (rest segs)) (crate-aliases *std-crate*))))
+    (when alias
+      (destructuring-bind (params type drops) alias
+        (funcall arity (length params))
+        (when drops
+          (setf (crate-drops *crate*) t)) ; see drops.lisp
+        (subst-params type (loop for param in params
+                                 for i from 0
+                                 collect (cons param (or (nth i args) (fresh)))))))))
+
 (defun alias-string (name)
   "\"type Pair<T> = (T, T)\": the alias NAME, as it would be written."
   (let ((alias (gethash name (crate-aliases *crate*))))
@@ -605,48 +636,39 @@ NIL if there is no such alias."
 ;;; What a `use` brings into scope is found by modules.lisp, which knows
 ;;; where each `use` is written. These say what that means here.
 
+(defun binding-adt (binding)
+  "The struct or the enum that BINDING is of, or is of a variant of: one of
+the crate's, or one that the library declares. NIL of anything else, and of a
+type of the library's whose values are Lisp's own."
+  (let ((variant (eq (binding-kind binding) :variant)))
+    (cond ((library-binding-p binding)
+           (let ((path (library-path binding)))
+             (library-type-at (if variant (butlast path) path))))
+          ((or variant (member (binding-kind binding) '(:struct :enum)))
+           (values (gethash (binding-key binding) (crate-types *crate*)))))))
+
 (defun imported-variant (name)
-  "If a `use` brought an enum variant into scope under NAME: (values adt variant).
-The enum may be the program's, or one of the standard library's: `Equal`, after
-`use std::cmp::Ordering::Equal;` or `use std::cmp::Ordering::*;`."
+  "If NAME, written here alone, is the variant of an enum that a `use`
+brought into scope: (values adt variant). The enum may be the program's, or
+one of the standard library's: `Equal`, after `use std::cmp::Ordering::Equal;`
+or `use std::cmp::Ordering::*;`."
   (let ((binding (and *crate* (stringp name) (not (folded-p name)) (scope-lookup name :value))))
-    (cond ((and binding (eq (binding-kind binding) :variant))
-           (let* ((adt (gethash (binding-key binding) (crate-types *crate*)))
-                  (variant (and adt (find (binding-variant binding) (adt-variants adt)
-                                          :key #'variant-name :test #'string=))))
-             (and variant (values adt variant))))
-          ((and *crate* (stringp name) (not (folded-p name))
-                (or (null binding) (eq (binding-kind binding) :library)))
-           (dolist (full (import-expansions (list name)))
-             (let* ((adt (and (cddr full) (library-type-at (butlast full))))
-                    (variant (and adt (eq (adt-kind adt) :enum)
-                                  (find (car (last full)) (adt-variants adt)
-                                        :key #'variant-name :test #'string=))))
-               (when variant (return (values adt variant)))))))))
+    (when (and binding (eq (binding-kind binding) :variant))
+      (let* ((adt (binding-adt binding))
+             (variant (and adt (find (binding-variant binding) (adt-variants adt)
+                                     :key #'variant-name :test #'string=))))
+        (and variant (values adt variant))))))
 
-(defun import-expansions (segs)
-  "The paths in the standard library that SEGS, as written, may stand for by
-way of a `use`: what its first name was imported as, and then SEGS in each
-module that was imported whole. `use std::mem::swap as exchange;` makes
-`exchange` mean `std::mem::swap`; `use std::f64::consts::*;` makes `PI` mean
-`std::f64::consts::PI`, if there is such a thing."
-  (let ((named (and (not (folded-p (first segs))) (library-import (first segs))))
-        (found '()))
-    (when named (push (append named (rest segs)) found))
-    (dolist (module (library-globs))
-      (push (append module segs) found))
-    (nreverse found)))
-
-(defun imported-path (segs)
-  "SEGS as written, or the path its first name was imported as."
-  (let ((named (and *crate* segs (not (folded-p (first segs))) (library-import (first segs)))))
-    (if named (append named (rest segs)) segs)))
-
-(defun imported-module (name)
-  "The module of the standard library that NAME was imported from by name,
-if it was: \"sync\", after `use std::sync::Weak;`."
-  (let ((path (and *crate* name (not (folded-p name)) (library-import name))))
-    (and (cddr path) (nth (- (length path) 2) path))))
+(defun matched-by-name-p (name)
+  "Is NAME, alone in a pattern, something that a value is matched against,
+and no new variable: a variant, a constant, or a struct with no fields, that
+is in sight where it is written?"
+  (let ((binding (and *crate* (stringp name) (not (folded-p name)) (scope-lookup name :value))))
+    (and binding
+         (case (binding-kind binding)
+           ((:variant :const) t)
+           (:struct (let ((adt (binding-adt binding)))
+                      (and adt (eq (adt-kind adt) :struct) (eq (adt-style adt) :unit))))))))
 
 (defun parameter-defaults (adt from args)
   "The defaults of the type parameters of the generic definition ADT, from
@@ -698,67 +720,20 @@ library's own names for an iterator: std::iter::Rev<I>, Chain<A, B>, ..."
                  (second syn)))
     (:t-path (resolve-path-type syn))))
 
-(defun type-name-known-p (name)
-  "Does NAME, alone, name a type here: one of the crate's, or one of the
-standard library's? (What else may be wrong with writing it alone is not
-asked.)"
-  (let ((*move-errors* (list nil)) (*tainted* nil) (*tvs* *tvs*))
-    (handler-case (progn (resolve-type (list :t-path (list name)))
-                         (null (car *move-errors*)))
-      (rust-compile-error () t))))
-
-(defparameter *prelude-traits*
-  '("AsMut" "AsRef" "Clone" "Copy" "Default" "DoubleEndedIterator" "Drop" "Eq"
-    "ExactSizeIterator" "Extend" "Fn" "FnMut" "FnOnce" "From" "FromIterator" "Into"
-    "IntoIterator" "Iterator" "Ord" "PartialEq" "PartialOrd" "Send" "Sized" "Sync"
-    "ToOwned" "ToString" "TryFrom" "TryInto" "Unpin")
-  "The traits that Rust knows by these names with no `use`: those of its
-prelude, in the 2021 edition. Not all of them are known here.")
-
-(defun unresolved-path (written)
-  "Nothing is known that the path WRITTEN could mean. If it has several names
-and the first is nothing that is known here, that is what is wrong with it:
-an error, as rustc words it. (If not, the caller says what it can.) A trait
-of the prelude is known to Rust whether or not it is known here: of a path
-that starts with one, it is not for this to say that Rust would refuse it."
-  (let ((first (first written)))
-    (when (and (cdr written)
-               (not (folded-p first))
-               (not (library-root-p first))
-               (not (member first '("Self" "self" "crate" "super") :test #'string=))
-               (not (library-import first))
-               (null (library-globs))
-               (not (member first *prelude-traits* :test #'string=))
-               (not (type-name-known-p first)))
-      (let ((loc (segment-loc written 0)))
-        (when loc
-          (error (loc-error loc
-                                (format nil "cannot find ~:[module or crate~;type~] `~A` in this scope"
-                                        (upper-case-p (char first 0)) first)
-                                :code "E0433")))))))
-
-(defun rust-has-no-trait-p (segs)
-  "Is the path SEGS, which names no trait that is known here, one name that
-Rust knows no trait by either? A trait of the standard library may be known
-to Rust and not here: one of its prelude, or one that a `use` brought in."
-  (let ((name (first segs)))
-    (not (or (cdr segs)
-             (member name *prelude-traits* :test #'string=)
-             (library-import name)
-             (library-globs)))))
-
-(defun no-such-trait (where segs &optional go-on)
+(defun no-such-trait (where segs go-on rust-has-it)
   "The path SEGS, where a trait is named at WHERE, names no trait that is
-known here: an error. If it is one name that Rust knows no trait by either,
-that is said as rustc says it; and with GO-ON it is no more than said, for the
-compiler to go on with nothing in the trait's place: => NIL. Of a trait that
-Rust may know (see RUST-HAS-NO-TRAIT-P) it is not for this to say that Rust
-would refuse it, and nothing can be made of what names it."
+known here: an error. If it names nothing at all, that is said as rustc says
+it; and with GO-ON it is no more than said, for the compiler to go on with
+nothing in the trait's place: => NIL. With RUST-HAS-IT the path names a trait
+that the library declares for its name, and that nothing is made of here: it
+is not for this to say that Rust would refuse it, and nothing can be made of
+what names it."
   (let ((name (car (last segs))))
-    (cond ((not (rust-has-no-trait-p segs))
-           (rust-error where "cannot find trait `~A` in this scope" name))
+    (cond (rust-has-it
+           (let ((path (let ((*path-use* :trait)) (fold-path segs :type))))
+             (rust-error where "the standard library's `~{~A~^::~}` is not supported" path)))
           (go-on
-           (coded-error (or (segment-loc segs 0) (node-loc where)) "E0405"
+           (coded-error (or (segment-loc segs 0) (node-loc where)) (no-trait-code name)
                         "cannot find trait `~A` in this scope" name)
            (setf *tainted* t)
            nil)
@@ -773,15 +748,16 @@ would refuse it, and nothing can be made of what names it."
       (setf *tainted* t)
       (return-from resolve-path-type (fresh)))
     (let* ((own (folded-p (first folded)))
-           (segs (if own folded (imported-path folded))) ; `use std::io::Result;` makes `Result<T>` that one
+           (segs folded)
            (name (car (last segs)))
            (head (and (cdr segs) (nth (- (length segs) 2) segs)))
+           ;; What the library has is named by a path that FOLD-PATH made of
+           ;; what was written: `Result` with no `use` is the prelude's, and
+           ;; `HashMap` with none is nothing.
+           (library (library-path-p segs))
            ;; `Box<dyn Any + Send>` is a type of its own here
-           (payload (and (not own) (string= name "Box") (payload-syntax-p (third syn))))
-           (args (and (not payload) (mapcar #'resolve-type (third syn))))
-           ;; std::result::Result is the standard library's, whatever the
-           ;; crate calls `Result`
-           (std-path (and (cdr segs) (member (first segs) '("std" "core" "alloc") :test #'string=))))
+           (payload (and (not own) library (string= name "Box") (payload-syntax-p (third syn))))
+           (args (and (not payload) (mapcar #'resolve-type (third syn)))))
       (when payload (return-from resolve-path-type :panic-payload))
       (labels ((arg (i) (or (nth i args) (fresh)))
                (arity (n)
@@ -821,16 +797,46 @@ would refuse it, and nothing can be made of what names it."
                             (or (projection (cdr subject) name nil syn)
                                 (rust-error syn "cannot find the associated type `~A` of `~A`"
                                             name (type-string (cdr subject)))))))
-                (let ((prim (type-name-keyword name))) (and prim (progn (arity 0) prim)))
+                ;; a type of the language, by its name alone or as the
+                ;; library has it, `std::primitive::u8`
+                (let ((prim (and (or (null (cdr segs))
+                                     (and (library-path-p segs) (equal head "primitive")))
+                                 (type-name-keyword name))))
+                  (and prim (progn (arity 0) prim)))
+                (and (or (null (cdr segs)) (and (library-path-p segs) (equal head "primitive")))
+                     (string= name "str")
+                     (progn (arity 0) :str))
+                (and (string= name "Self") (null (cdr segs))
+                     (or *self-type* (rust-error syn "`Self` is only available inside an impl or a trait")))
+                (and library (library-type-named syn segs name head args #'arg #'arity #'applied))
+                (cond ((cdr segs)
+                       (rust-error syn "cannot find type `~A` in this scope" name))
+                      (t
+                       ;; one name that means nothing here: say so, and go on
+                       (coded-error (or (segment-loc (second syn) 0) (node-loc syn)) "E0425"
+                                    "cannot find type `~A` in this scope" name)
+                       (setf *tainted* t)
+                       (fresh)))))))))
+
+(defun library-type-named (syn segs name head args arg arity applied)
+  "The type of the library's that is called NAME, in the module or after the
+type HEAD: SEGS is the path, and ARGS the types written after it. ARG, ARITY
+and APPLIED are RESOLVE-PATH-TYPE's. NIL if the library has none of the name."
+  (declare (ignorable args))
+  (flet ((arg (i) (funcall arg i))
+         (arity (n) (funcall arity n))
+         (applied (adt) (funcall applied adt)))
+            (or
+                ;; io::Result<T>, LockResult<T> ...
+                (library-alias-type segs args #'arity)
                 ;; Path, OsString, path::Display ...
                 (let ((opaque (opaque-type-named name head)))
                   (when (member opaque *dropped-opaque-types*)
                     (setf (crate-drops *crate*) t)) ; see drops.lisp
                   (and opaque (progn (arity 0) opaque)))
                 ;; BufReader<File>
-                (let ((generic (std-generic-named name (or head (imported-module name)))))
-                  (when (or (member (first generic) '(rc weak arc sync-weak sender sync-sender receiver))
-                            (member (first generic) *guard-kinds*))
+                (let ((generic (std-generic-named name head)))
+                  (when (member (first generic) *dropped-kinds*)
                     (setf (crate-drops *crate*) t)) ; see drops.lisp
                   (and generic
                        (progn (arity (third generic))
@@ -846,17 +852,16 @@ would refuse it, and nothing can be made of what names it."
                   ("ParseFloatError" (arity 0) :parse-float-error)
                   ("Vec" (arity 1) (list :vec (arg 0)))
                   ("Option" (arity 1) (list :option (arg 0)))
-                  ("Result"
-                   (cond ((and (equal head "fmt") (null args))
-                          (list :result :unit :fmt-error)) ; fmt::Result
-                         ((equal head "io") (arity 1) (list :result (arg 0) :io-error)) ; io::Result<T>
-                         (t (arity 2) (list :result (arg 0) (arg 1)))))
+                  ("Result" (arity 2) (list :result (arg 0) (arg 1)))
                   ("Box" (arity 1) (list :box (arg 0)))
                   ("Formatter" (arity 0) :formatter)
-                  ("Error" (and (equal head "fmt") :fmt-error))
+                  ("Error" (and (equal head "fmt") (progn (arity 0) :fmt-error)))
                   ;; the iterators by their own names: std::vec::IntoIter<T>, std::iter::Rev<I> ...
                   ("IntoIter" (arity 1) (list :iter (arg 0)))
-                  ("Iter" (arity 1) (list :iter (list :ref nil (arg 0))))
+                  ;; (what comes out of a channel is given, and not lent)
+                  ("Iter" (arity 1) (list :iter (if (equal head "mpsc")
+                                                    (arg 0)
+                                                    (list :ref nil (arg 0)))))
                   ("Chars" (arity 0) (list :iter :char))
                   (("Cycle" "Rev" "Skip" "Take" "StepBy" "Peekable")
                    (arity 1)
@@ -870,21 +875,11 @@ would refuse it, and nothing can be made of what names it."
                                    (type-string (arg 0)) (type-string (arg 1))))
                      (list :iter item)))
                   ("Zip" (arity 2) (list :iter (list :tuple (iterator-item (arg 0) name syn)
-                                                     (iterator-item (arg 1) name syn))))
-                  ("Self" (or *self-type* (rust-error syn "`Self` is only available inside an impl or a trait"))))
-                (let ((adt (if std-path (library-type-at segs) (gethash name *builtin-types*))))
+                                                     (iterator-item (arg 1) name syn)))))
+                (let ((adt (library-type-at segs)))
                   (and adt (applied adt)))
                 (and (std-trait name)
-                     (rust-error syn "`~A` is a trait, not a type: write `dyn ~:*~A` or `impl ~:*~A`" name))
-                (cond ((cdr segs)
-                       (unresolved-path (second syn))
-                       (rust-error syn "cannot find type `~A` in this scope" name))
-                      (t
-                       ;; one name that means nothing here: say so, and go on
-                       (coded-error (or (segment-loc (second syn) 0) (node-loc syn)) "E0425"
-                                    "cannot find type `~A` in this scope" name)
-                       (setf *tainted* t)
-                       (fresh)))))))))
+                     (rust-error syn "`~A` is a trait, not a type: write `dyn ~:*~A` or `impl ~:*~A`" name)))))
 
 (defparameter *marker-traits* '("Send" "Sync" "Sized" "Unpin")
   "Bounds that say nothing a garbage-collected, single-threaded Rust needs to know.")
@@ -904,9 +899,8 @@ not kept, so a `Box<dyn Any>` is the same type here.)"
                                        (second arg))))
                 (and traits (null (cdr traits))
                      (eq (car (first traits)) :t-path)
-                     (string= (car (last (second (first traits)))) "Any")
                      (null (third (first traits)))
-                     (not (own-trait-at (second (first traits))))))))))
+                     (equal (library-trait-name (second (first traits))) "Any")))))))
 
 (defun closure-type-among (bound bounds)
   "The type of what BOUND, an `Fn(..)`, an `FnMut(..)` or an `FnOnce(..)`
@@ -929,24 +923,30 @@ often as you like, for calling a copy of it uses up the copy."
           (rust-error bound "expected the name of a trait here"))
         (when (eq (car bound) :t-fn)    ; a closure type
           (return-from resolve-dyn-type (closure-type-among bound bounds)))
-        (let* ((own (own-trait-at (second bound)))
-               (name (car (last (second bound)))) (args (third bound)))
+        (let* ((own nil)
+               (library nil)            ; the name of the library's trait, if it is one
+               (name (car (last (second bound))))
+               (args (third bound)))
+          (multiple-value-setq (own library) (trait-path (second bound)))
+          (when library (setf name library))
           (cond (own
                  (when args
                    (rust-error bound "`~:[dyn~;impl~] ~A<..>` is not supported: a trait object ~
                                       cannot say what a trait's type parameters are"
                                impl name))
                  (pushnew (trait-sym own) traits))
-                ((member name *marker-traits* :test #'string=))
-                ((member name '("Iterator" "IntoIterator" "DoubleEndedIterator" "ExactSizeIterator")
-                         :test #'string=)
+                ((and library (member name *marker-traits* :test #'string=)))
+                ((and library
+                      (member name '("Iterator" "IntoIterator" "DoubleEndedIterator" "ExactSizeIterator")
+                              :test #'string=))
                  (let ((item (find-if (lambda (a) (and (eq (car a) :t-binding) (string= (second a) "Item")))
                                       args)))
                    (return-from resolve-dyn-type
                      (list :iter (if item (resolve-type (third item)) (fresh))))))
                 (t
-                 (let ((trait (or (std-trait (if (string= name "ToString") "Display" name))
-                                  (no-such-trait bound (second bound) t)
+                 (let ((trait (or (and library
+                                       (std-trait (if (string= name "ToString") "Display" name)))
+                                  (no-such-trait bound (second bound) t (and library t))
                                   ;; (which has been said: anything will do in its place)
                                   (return-from resolve-dyn-type (fresh)))))
                    (when args
@@ -1147,6 +1147,11 @@ DERIVED-FORMS."
          (description (let ((*type-env* (append (mapcar (lambda (name) (cons name (list :param name)))
                                                         params)
                                                 *type-env*)))
+                        ;; (what a type parameter is when it is left out,
+                        ;; `struct Shelf<T = Crate>`, names something where it
+                        ;; is written, used or not)
+                        (loop for (nil nil default) in (getf (cdr item) :generics)
+                              when default do (resolve-type default))
                         (adt-description item)))
          (sym (getf description :sym))
          (old (get sym 'adt))
@@ -1173,7 +1178,7 @@ definition are now obsolete, and its methods must be compiled again" (adt-name a
 ;;; fields of a type, to ask what its values are made of, would never be done.
 
 (defparameter *std-kinds-holding*
-  '((buf-reader 0) (buf-writer 0) (cursor 0) (map-entry 0) (ref-cell 0) (cell 0)
+  '((buf-reader 0) (buf-writer 0) (cursor 0) (map-entry 0) (ordered-entry 0) (ref-cell 0) (cell 0)
     (mutex 0) (rw-lock 0) (poison-error 0) (try-lock-error 0)
     (send-error 0) (try-send-error 0)
     (once-lock 0) (once-cell 0) (lazy-lock 0) (lazy-cell 0))
@@ -1375,8 +1380,7 @@ is bounded by IntoIterator? The function itself is then handed an iterator,
 which is made where it is called."
   (flet ((into-iterator-p (bound)
            (and (eq (car bound) :t-path)
-                (string= (car (last (second bound))) "IntoIterator")
-                (not (own-trait-at (second bound))))))
+                (equal (library-trait-name (second bound)) "IntoIterator"))))
     (case (car syn)
       (:t-dyn (and (third syn) (cl:some #'into-iterator-p (second syn))))
       (:t-path
@@ -1390,6 +1394,27 @@ which is made where it is called."
                              (and (equal (first clause) (list :t-path (list name) nil))
                                   (cl:some #'into-iterator-p (second clause))))
                            (getf (cdr item) :where)))))))))
+
+(defun closure-impl (trait)
+  "The impl of TRAIT that is for whatever can be called in some way, `impl<F:
+FnMut(char) -> bool> Pattern for F`, if it has one."
+  (find-if (lambda (impl)
+             (and (null (timpl-params impl)) (eq (type-head (timpl-self-type impl)) :fn)))
+           (trait-impls trait)))
+
+(defun closure-parameter (syn bounds)
+  "SYN is the type of a parameter of a fn whose type parameters have BOUNDS.
+Where it is one of those, bound by a trait that closures have besides other
+types, `P: Pattern`: (:closure TYPE), of which TYPE is what the trait's impl
+for them is written for, a `fn(char) -> bool`. See CHECK-CLOSURE-ARGUMENT."
+  (let ((name (and (eq (car syn) :t-path) (null (cdr (second syn))) (null (third syn))
+                   (first (second syn)))))
+    (when name
+      (dolist (bound bounds)
+        (let ((impl (and (equal (bound-subject bound) (list :param name))
+                         (closure-impl (bound-trait bound)))))
+          (when impl
+            (return (list :closure (subseq (timpl-self-type impl) 0 3)))))))))
 
 (defun make-signature (item rust-path sym &key self-type extern (kind (if extern :extern :fn)) generic)
   "The signature of the fn ITEM. A type parameter of its own that stands for
@@ -1409,16 +1434,14 @@ then over (:param ...) types."
            (params (getf plist :params))
            (conv (mapcar (lambda (p)
                            (cond ((into-parameter (second p)) :into)
-                                 ((view-parameter (second p)) :view)
-                                 ((iterable-parameter-p item (second p)) :iter)))
+                                 ((iterable-parameter-p item (second p)) :iter)
+                                 ((closure-parameter (second p) bounds))))
                          params)))
       (make-fsig :name rust-path :sym sym
                  :conv (and (cl:some #'identity conv) conv)
                  :params (mapcar (lambda (p)
-                                   (let ((view (view-parameter (second p))))
-                                     (resolve (resolve-type (cond (view (list :t-ref nil view))
-                                                                  ((into-parameter (second p)))
-                                                                  (t (second p)))))))
+                                   (resolve (resolve-type (or (into-parameter (second p))
+                                                              (second p)))))
                                  params)
                  :param-names (mapcar (lambda (p)
                                         (if (eq (car (first p)) :p-bind) (second (first p)) "_"))
@@ -1428,7 +1451,7 @@ then over (:param ...) types."
                  :self-type self-type
                  :kind kind
                  :env *type-env*
-                 :flow (signature-flow item)))))
+                 :flow (signature-flow item :library (eq *crate* *std-crate*))))))
 
 (defun note-signature-change (old new item)
   (when (and (fsig-p old)
@@ -1646,7 +1669,7 @@ functions (see FLATTEN-MODULES)."
           (when (and (eq (car item) :impl) (getf (cdr item) :trait))
             (handler-case (declare-trait-impl-shell item)
               (rust-compile-error (e)
-                (unless (equal (compile-error-code e) "E0405") (error e))
+                (unless (no-trait-error-p e) (error e))
                 (keep-move-errors (list e))
                 (setf *tainted* t)
                 (push item without)))))
@@ -1726,8 +1749,11 @@ note is the negation's: -128 is an i8, though 128 is not."
 (defun finish-inference ()
   ;; `n.into()`, where n is a number and a Knot is wanted: a Knot is made From
   ;; a u32, so that is what n is. And `collect()`, of which what it is to
-  ;; make was said afterwards
+  ;; make was said afterwards. And what a bound says of a number, once the rest
+  ;; is known: of `map.get(&1)`, that the 1 is what the keys turned out to be
+  (settle-bounds)
   (settle-before-defaults)
+  (settle-bounds)
   (setf *faulted-before-defaults* *type-faults*)
   (dolist (v *tvs*)
     (unless (tv-ref v)
@@ -1777,16 +1803,16 @@ the fields of what is returned have the types that go with them."
            (cond ((string= name "Self") (adt-of *self-type*))
                  ((assoc name *type-env* :test #'string=)
                   (adt-of (cdr (assoc name *type-env* :test #'string=))))
+                 ;; (one of the library's is found by the path that it is
+                 ;; declared at, below: a name that is left is the crate's own)
                  (t (let ((alias (alias-type name)))
-                      (if alias (adt-of alias) (find-type-def name))))))
+                      (if alias (adt-of alias) (own-type name))))))
          (library-type (owner)
            ;; std::io::ErrorKind::NotFound is the standard library's, whatever
            ;; the program has called ErrorKind
-           (let ((full (imported-path owner)))
-             (and (cdr full)
-                  (not (folded-p (first full)))
-                  (member (first full) '("std" "core") :test #'string=)
-                  (library-type-at full)))))
+           (and (cdr owner)
+                (library-path-p owner)
+                (library-type-at owner))))
     (multiple-value-bind (adt variant)
         (let ((n (length segs)))
           (cond ((= n 1)
@@ -1975,11 +2001,7 @@ matches: => true, with the constant noted. Otherwise NIL, and nothing said."
        (cond
          ;; a bare identifier that names a unit variant, unit struct or const
          ((and (not mut) (not by-ref) (not sub) (not (lookup-var name (node-hygiene pat)))
-               (or (eq (builtin-variant (list name)) :none)
-                   (let ((adt (find-type-def name)))
-                     (and adt (eq (adt-kind adt) :struct) (eq (adt-style adt) :unit)))
-                   (let ((g (find-global name))) (and g (eq (gvar-kind g) :const)))
-                   (imported-variant name)))
+               (matched-by-name-p name))
           (let ((path (list :p-path (list name))))
             (setf (gethash path *locs*) (node-loc pat))
             (setf (info pat :as-path) path)
@@ -2063,7 +2085,8 @@ matches: => true, with the constant noted. Otherwise NIL, and nothing said."
                 (multiple-value-bind (adt variant adt-type) (resolve-adt-path segs pat)
                   (cond (variant
                          (unless (eq (variant-style variant) :unit)
-                           (rust-error pat "`~{~A~^::~}` has fields; match it with `(..)` or `{ .. }`" segs))
+                           (rust-error pat "`~{~A~^::~}` has fields; match it with `(..)` or `{ .. }`"
+                                       (second pat)))
                          (must-unify pat inner adt-type)
                          (setf (info pat :kind) :variant (info pat :variant) variant))
                         (adt
@@ -2080,7 +2103,6 @@ matches: => true, with the constant noted. Otherwise NIL, and nothing said."
                                  (t
                                   (let ((type (constant-by-path pat (second pat))))
                                     (unless type
-                                      (unresolved-path (second pat))
                                       (rust-error pat "cannot find `~{~A~^::~}` in this scope"
                                                   (second pat)))
                                     (constant-fits pat ty type)))))))))))))
@@ -2102,7 +2124,6 @@ matches: => true, with the constant noted. Otherwise NIL, and nothing said."
            (t
             (multiple-value-bind (adt variant adt-type) (resolve-adt-path segs pat)
               (unless adt
-                (unresolved-path written)
                 (if (cdr written)
                     (rust-error pat "cannot find tuple struct or variant `~{~A~^::~}`" written)
                     (unresolved-name pat written :tuple-pattern)))
@@ -2126,7 +2147,6 @@ matches: => true, with the constant noted. Otherwise NIL, and nothing said."
          (multiple-value-bind (adt variant adt-type)
              (resolve-adt-path (fold-value-path written :struct :type) pat)
            (unless adt
-             (unresolved-path written)
              (if (cdr written)
                  (rust-error pat "cannot find struct or variant `~{~A~^::~}`" written)
                  (unresolved-name pat written :struct)))
@@ -2178,6 +2198,7 @@ matches: => true, with the constant noted. Otherwise NIL, and nothing said."
              (unless (eq (prune (check-expr else-block)) :never)
                (rust-error else-block "the `else` block of `let ... else` must diverge (return, break, panic...)"))))
          (check-pattern pat ty)
+         (unless syn (push (cons ty pat) *untyped-lets*))
          ;; (with no `else` there is nowhere to go if it does not match)
          (unless else-block (binding-must-match pat ty "local binding"))
          (unless init                   ; `let x;`, `let (a, b);`: given a value later

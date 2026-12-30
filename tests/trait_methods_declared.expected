@@ -1,0 +1,40 @@
+Berth { deck: 2, name: "aft" } 7
+false true
+Some(Greater) Less
+true false
+4 lee 5
+4.5 lee
+"lee" [1, 2]
+Berth { deck: 2, name: "aft" }
+"hull" [1, 2]
+9 true
+["mast", "boom", "spar"] ["mast", "boom", "spar"] ["mast", "boom", "spar"] ["mast", "boom", "spar"]
+Some(9) Some(3)
+[1, 2, 3]
+[2.5, 0.5]
+Berth { deck: 2, name: "aft" } false true
+Berth { deck: 2, name: "aft" } false Less
+keel keel true
+1 rudder
+4 4
+true false true
+<13> <21>
+Buoy { depth: 14 } Buoy { depth: 21 }
+Buoy { depth: 2 }
+(false, true) (true, false) (false, true)
+Berth { deck: 2, name: "bow" } luff Buoy { depth: 14 }
+"lee" [1, 2] 3
+lee x 2
+true
+true false
+[[1, 2], [3]] true Less
+[1, 2] [2]
+Greater 5
+Some(Less) true
+{1: "a", 2: "b"} {1, 2} true
+{1: 2} true {4} false
+[1, 2] true true
+new [4]
+b false
+2.5 1 true
+exit: 0

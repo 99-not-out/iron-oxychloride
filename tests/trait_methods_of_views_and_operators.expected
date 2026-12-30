@@ -1,0 +1,40 @@
+brig [98, 114, 105, 103] "brig" "sloop"
+4 121
+4 5
+[1, 2, 3] [1, 2, 3]
+[7, 2, 3] ["a", "b"]
+["c", "d", "e"] ["f"]
+Some(1) None
+brig brig
+[7, 2, 0]
+3 4 5
+[4, 6] 8
+3
+7 5 5 4
+1 2 true 8
+-4 2.5 254 false
+7 -5
+6 10
+brigantine topsail
+Knots(3.5) 6
+Knots(1.5) 6
+2.005s
+{1, 2, 3} {2} {1}
+2 3 1
+4 1
+[6, 5]
+[8, 3, 1] [3]
+[1, 9] [2, 3, 9]
+{1, 9} [4, 9]
+{"oil": 2, "tar": 1} 2 abcdefg
+dcb bilge
+two y
+2 [101, 100]
+[99, 98]
+[[97], [98]]
+hoho!
+true false
+Some("invalid digit found in string")
+29
+true
+exit: 0

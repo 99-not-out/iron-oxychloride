@@ -1,0 +1,11 @@
+[2, 0]
+[Some(1), None]
+1
+[1, 2, 0]
+Some(0)
+Some('a') Some('b')
+Some(5)
+[[1, 2, 3], [5]]
+0
+true
+exit: 0

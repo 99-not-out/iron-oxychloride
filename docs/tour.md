@@ -93,8 +93,8 @@ REPL, in the package `RUST-USER`, on the right.
     an `extern "Lisp"` block and calls them, bignums included.
 
 11. **Ship a binary.** `bin/clrust build examples/demo.rs -o build/demo` writes a
-    standalone executable: about 54 MB, starting in under 20 ms. With
-    `--compress` it is 14 MB and starts in about 40 ms.
+    standalone executable: about 61 MB, starting in 20 ms. With
+    `--compress` it is 15 MB and starts in about 50 ms.
 
 ## Where next
 

@@ -115,10 +115,8 @@ declares is never dropped itself: each thread drops its own, as it ends."
         (and (member ty *dropped-opaque-types*) t)
         (case (car ty)
           (:std (case (second ty)
-                  ((rc weak arc sync-weak cell-ref cell-mut mutex-guard rw-read-guard
-                    rw-write-guard sender sync-sender receiver)
-                   t)
-                  ((map-entry local-key) nil)
+                  (#.*dropped-kinds* t)
+                  ((map-entry ordered-entry local-key) nil)
                   ;; (until it is looked at it holds a closure, which may own anything)
                   ((lazy-lock lazy-cell) (or (needs-drop-p (third ty) seen) (drops-in-use-p)))
                   (t (cl:some (lambda (arg) (needs-drop-p arg seen)) (cddr ty)))))
@@ -544,7 +542,6 @@ temporaries made in its last line are dropped with it."
 nothing can go wrong in, and that nothing leaves? No more is asked than is
 seen at a glance: of a call, of arithmetic and of an index the answer is no."
   (and (atom (info node :coerce))       ; (a conversion may be the program's own code)
-       (not (info node :items-copied))
        (case (car node)
          ((:lit-int :lit-float :lit-bool :lit-char :lit-str :lit-bytes :closure) t)
          (:path (or (info node :var)
@@ -586,7 +583,6 @@ to drop, or if the value is not NODE's own any more: an iterator made of it,
 or what the program's `Into` made of it."
   (let ((coerce (info node :coerce)) (ty (ty-of node)))
     (and (needs-drop-p ty)
-         (not (info node :items-copied))
          (if (place-expr-p node)
              (or (place-root-own-p node) (const-rooted-p node))
              (temporary-p node))

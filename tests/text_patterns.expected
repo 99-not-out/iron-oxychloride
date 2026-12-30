@@ -1,0 +1,25 @@
+char     "-ab+cd-ef+" [Some(0), Some(6)] ["", "ab+cd", "ef+"]
+&str     "-ab+cd-ef+" [Some(3), Some(9)] ["-ab", "cd-ef", ""]
+&String  "-ab+cd-ef+" [Some(3), Some(9)] ["-ab", "cd-ef", ""]
+&&str    "-ab+cd-ef+" [Some(0), Some(6)] ["", "ab+cd", "ef+"]
+[char; 2]"-ab+cd-ef+" [Some(0), Some(9)] ["", "ab", "cd", "ef", ""]
+&[char;2]"-ab+cd-ef+" [Some(0), Some(9)] ["", "ab", "cd", "ef", ""]
+&[char]  "-ab+cd-ef+" [Some(0), Some(9)] ["", "ab", "cd", "ef", ""]
+fn       "-ab+cd-ef+" [Some(0), Some(9)] ["", "ab", "cd", "ef", ""]
+fn held  "-ab+cd-ef+" [Some(0), Some(9)] ["", "ab", "cd", "ef", ""]
+method   "-ab+cd-ef+" [Some(1)] ["-", "", "+", "", "-", "", "+"]
+closure  "-ab+cd-ef+" [Some(0)] ["-ab", "cd-ef", ""]
+Some(9)
+Some(5) true
+10
+"ab+cd-ef"
+"ab+cd-ef+"
+"-ab+cd-ef"
+Some("ab+cd-ef+") Some("-ab+cd-ef")
+Some(("-ab", "cd-ef+")) Some(("-ab+cd-ef", ""))
+["", "ef", "cd", "ab", ""]
+["-ab", "cd-ef+"]
+["-", "+", "-", "+"]
+ ab cd ef 
+true true true
+exit: 0

@@ -1,0 +1,4 @@
+E0599 19:7 the method `top` exists for struct `Crate<Pebble>`, but its trait bounds were not satisfied
+E0277 24:7 the trait bound `Pebble: Ord` is not satisfied
+E0599 30:9 the method `dedup` exists for struct `Vec<Pebble>`, but its trait bounds were not satisfied
+E0277 35:9 can't compare `Pebble` with `Pebble`

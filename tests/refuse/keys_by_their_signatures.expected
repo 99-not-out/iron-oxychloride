@@ -1,0 +1,7 @@
+E0277 8:22 the trait bound `&str: Borrow<&&str>` is not satisfied
+E0277 12:22 the trait bound `&str: Borrow<String>` is not satisfied
+E0277 16:13 the trait bound `String: Borrow<{integer}>` is not satisfied
+E0277 20:22 the trait bound `Rc<str>: Borrow<String>` is not satisfied
+E0277 24:18 the trait bound `Vec<u8>: Borrow<[u8; 1]>` is not satisfied
+E0277 32:9 the trait bound `K: Ord` is not satisfied
+E0277 32:22 the trait bound `K: Ord` is not satisfied

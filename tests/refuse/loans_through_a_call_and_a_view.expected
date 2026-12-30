@@ -1,0 +1,14 @@
+E0502 27:5 cannot borrow `names` as mutable because it is also borrowed as immutable
+E0499 34:9 cannot borrow `rows` as mutable more than once at a time
+E0515 40:5 cannot return value referencing local variable `name`
+E0502 45:5 cannot borrow `hold.crates` as mutable because it is also borrowed as immutable
+E0499 52:9 cannot borrow `hold.crates` as mutable more than once at a time
+E0502 58:5 cannot borrow `hold.label` as mutable because it is also borrowed as immutable
+E0499 64:5 cannot borrow `rows` as mutable more than once at a time
+E0506 70:5 cannot assign to `name` because it is borrowed
+E0502 76:5 cannot borrow `cell` as immutable because it is also borrowed as mutable
+E0499 83:13 cannot borrow `*rows` as mutable more than once at a time
+E0499 90:9 cannot borrow `*prices` as mutable more than once at a time
+E0502 96:5 cannot borrow `rows` as mutable because it is also borrowed as immutable
+E0502 106:5 cannot borrow `coast` as mutable because it is also borrowed as immutable
+E0597 114:23 `more` does not live long enough

@@ -1,0 +1,7 @@
+Some("short")
+Some(1)
+Some("short")
+9
+7
+(None, None, 4)
+exit: 0

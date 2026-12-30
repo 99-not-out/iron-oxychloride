@@ -293,6 +293,11 @@ to outlive: `<'a, 'b: 'a>` is ((\"a\") (\"b\" \"a\")).")
 PARSE-WHERE since, which are bound by lifetimes, each with those: `<'a, F:
 Fn() + 'a>` is ((\"F\" \"a\")).")
 
+(defvar *maybe-unsized* nil
+  "The names of the type parameters that PARSE-GENERICS read the last time,
+and PARSE-WHERE since, which may be of a type that has no size, as `T:
+?Sized` says.")
+
 (defvar *self-lifetime* nil
   "The lifetime of the last `&'a self` that PARSE-PARAMS read, if it had one.")
 
@@ -695,8 +700,9 @@ where a macro's tokens are measured.)")
 (defun parse-bounds ()
   "Shape + Send + 'a  =>  the bounds as a list of types: and, as a second
 value, the lifetimes among them (see *LIFETIMES*), which say nothing to the
-checker. Neither does `?Sized`."
-  (let ((bounds '()) (lifetimes '()))
+checker. The third is true where `?Sized` is among them (see
+*MAYBE-UNSIZED*)."
+  (let ((bounds '()) (lifetimes '()) (unsized nil))
     (loop
       ;; for<'a> Fn(&'a str) -> usize: the lifetimes, again, say nothing
       (when (and (tok-is (cur) :kw "for") (tok-is (la) :punct "<"))
@@ -707,11 +713,11 @@ checker. Neither does `?Sized`."
                  (when (tok-is (cur) :eof) (return)))
         (expect-close-angle))
       (cond ((tok-is (cur) :lifetime) (push (take-lifetime) lifetimes))
-            ((accept-punct "?") (parse-type))
+            ((accept-punct "?") (parse-type) (setf unsized t))
             (t (push (parse-type) bounds)))
       ;; (a `+` may trail: `dyn Shape +`)
       (unless (and (accept-punct "+") (bound-start-p)) (return)))
-    (values (nreverse bounds) (nreverse lifetimes))))
+    (values (nreverse bounds) (nreverse lifetimes) unsized)))
 
 (defun bound-start-p ()
   "May a bound begin here: a trait, a lifetime, `?Sized`, `for<'a> ...`?"
@@ -1213,7 +1219,8 @@ the length of an array: `impl<T: Clone, const N: usize> Clone for [T; N]`.")
   "<'a, T, U: Display + Clone>  =>  ((name bounds default) ...), the type
 parameters with what each is bound by. Lifetimes say nothing here."
   (setf *generic-lifetimes* nil
-        *type-outlives* nil)
+        *type-outlives* nil
+        *maybe-unsized* nil)
   (when (accept-punct "<")
     (let ((params '()))
       (loop
@@ -1236,10 +1243,11 @@ parameters with what each is bound by. Lifetimes say nothing here."
                  (parse-type)
                  (push (list name nil nil) params)))
               (t (let ((name (expect-ident)))
-                   (multiple-value-bind (bounds lifetimes)
+                   (multiple-value-bind (bounds lifetimes unsized)
                        (and (accept-punct ":")
                             (not (or (at-punct ",") (at-punct ">") (at-punct "=")))
                             (parse-bounds))
+                     (when unsized (push name *maybe-unsized*))
                      (when lifetimes
                        (setf *type-outlives*
                              (append *type-outlives* (list (cons name (mapcar #'car lifetimes))))))
@@ -1265,13 +1273,28 @@ of what generic functions and structs would.)"
       (expect-close-angle))
     (nreverse params)))
 
+(define-node-table *use-leaves*
+  "Of the path of a `use`: how many of its names were written before the
+braces that it is in, if it is in any. `use a::b::{c, d::e};` is `a::b::c`
+with 2, and `a::b::d::e` with 2. What rustc says of such a path that names
+nothing, it says where the part inside the braces begins.")
+
+(defun use-leaf (segs)
+  "Which name of SEGS, the path of a `use`, begins what was written of it
+inside its braces: 0 for a path that is in none."
+  (values (gethash segs *use-leaves* 0)))
+
 (defun parse-use-tree (prefix &optional prefix-toks)
   "The rest of a `use` declaration after the path PREFIX, flattened: a list
 of (segments alias glob-p). `use a::{b, c as d, e::*};` is three of them.
 PREFIX-TOKS are the tokens that the names of PREFIX were: each list of
-segments is marked with where its names are (see MARK-SEGMENTS)."
+segments is marked with where its names are (see MARK-SEGMENTS), and with
+how many of them PREFIX is (see *USE-LEAVES*)."
   (let ((segs (copy-list prefix)) (toks (copy-list prefix-toks)))
-    (flet ((placed () (mark-segments (copy-list segs) toks)))
+    (flet ((placed ()
+             (let ((path (mark-segments (copy-list segs) toks)))
+               (when prefix (setf (gethash path *use-leaves*) (length prefix)))
+               path)))
       (loop
         (cond ((accept-punct "*") (return (list (list (placed) nil t))))
               ((accept-punct "{")
@@ -1357,7 +1380,7 @@ are when `test` is set in *CFG*, as `clrust test` sets it."
 (defun accept-fn-qualifiers ()
   "Go past the `const` and the `unsafe` that a function may have in front of
 its `fn`: a `const fn` is a function like any other here, which may also be
-called where a constant is worked out."
+called where a constant is worked out. => true where there was an `unsafe`."
   (when (and (at-kw "const")
              (or (tok-is (la) :kw "fn")
                  (and (tok-is (la) :kw "unsafe") (tok-is (la 2) :kw "fn"))))
@@ -1693,16 +1716,23 @@ MACRO-CALL-AHEAD. One by any other path cannot be made here.)"
          (start *pos*)
          (pub (parse-visibility))
          (reach *pos*))
-    (accept-fn-qualifiers)
+    ;; (that a function of the library's is `unsafe` is part of what rustc
+    ;; is asked about it: tests/std_sigs.lisp)
+    (when (and (accept-fn-qualifiers) *library-text*)
+      (setf attrs (append attrs (list (list "unsafe")))))
     (stray-derive
      (mark tok
           (cond
-            ((at-kw "fn") (parse-fn attrs pub))
+            ;; (in the library's own text a function is declared, and what
+            ;; a call of it becomes is said elsewhere: docs/adr/0025)
+            ((at-kw "fn") (parse-fn attrs pub :signature-only (and *library-text* :maybe)))
             ((at-kw "struct") (parse-struct attrs pub))
             ((at-kw "enum") (parse-enum attrs pub))
             ((at-kw "impl") (prog1 (parse-impl) (visibility-not-permitted start reach)))
             ((nameless-const-fn-ahead-p) (next) (nameless-item))
-            ((at-kw "const") (next) (parse-const-tail :const attrs pub nil))
+            ((at-kw "const")
+             (next)
+             (parse-const-tail :const attrs pub nil :value-optional *library-text*))
             ((at-kw "static")
              (next)
              (parse-const-tail :static attrs pub (and (accept-kw "mut") t)))
@@ -1722,7 +1752,7 @@ MACRO-CALL-AHEAD. One by any other path cannot be made here.)"
                (expect-punct "=")
                (let ((ty (parse-type)))
                  (expect-punct ";")
-                 (list :type-alias :name name :params params :type ty :pub pub))))
+                 (list :type-alias :name name :params params :type ty :pub pub :attrs attrs))))
             ((at-kw "mod") (parse-module attrs pub tok))
             ((at-kw "trait") (parse-trait attrs pub))
             ((union-ahead-p)
@@ -1854,9 +1884,11 @@ type with what it is bound by."
                         (setf *where-lifetimes* (append *where-lifetimes* (list entry)))))
                      (t (let ((ty (parse-type)))
                           (expect-punct ":")
-                          (multiple-value-bind (bounds lifetimes)
+                          (multiple-value-bind (bounds lifetimes unsized)
                               (and (not (or (at-punct ",") (at-punct "{") (at-punct ";")))
                                    (parse-bounds))
+                            (when (and unsized (eq (car ty) :t-path) (null (cdr (second ty))))
+                              (push (first (second ty)) *maybe-unsized*))
                             ;; `F: 'a`, of a type parameter
                             (when (and lifetimes (eq (car ty) :t-path)
                                        (null (cdr (second ty))) (null (third ty)))
@@ -1866,6 +1898,49 @@ type with what it is bound by."
                             (push (list ty bounds) clauses)))))
                (unless (accept-punct ",") (return)))
       (nreverse clauses))))
+
+(defun unnamed-parameters (params)
+  "PARAMS, the parameters of a fn as they are read, ((pattern type) ...), each
+that is an `impl Trait<..>`, or a reference to one, being a type parameter
+with no name in Rust: => (values params generics), the first with one named
+where the `impl` stood, and what the fn declares more: its name is what is
+written, as rustc has it.
+
+An `impl Trait` of a trait that is given no types is left as it is, and so
+are those that stand for something of another kind: an `impl Fn(..)`, what is
+gone through, and an `impl Into<T>`, for which the function is handed a T."
+  (let ((generics '()))
+    (labels ((name-of (syn)
+               (let* ((written (type-syntax-string syn))
+                      (again (count written generics :key #'first
+                                                     :test (lambda (w name) (eql 0 (search w name))))))
+                 ;; (two of them are two types)
+                 (if (plusp again) (format nil "~A#~D" written (1+ again)) written)))
+             (type-parameter-p (bounds)
+               (and (every (lambda (bound) (eq (car bound) :t-path)) bounds)
+                    (cl:some #'third bounds)
+                    (notany (lambda (bound)
+                              (member (car (last (second bound)))
+                                      '("Into" "Iterator" "IntoIterator" "DoubleEndedIterator"
+                                        "ExactSizeIterator")
+                                      :test #'string=))
+                            bounds)))
+             (named (syn)
+               (case (car syn)
+                 (:t-ref (let ((inner (named (third syn))))
+                           (if (eq inner (third syn))
+                               syn
+                               (carry-node-notes syn (list* :t-ref (second syn) inner (cdddr syn))))))
+                 (:t-dyn (if (and (third syn) (type-parameter-p (second syn)))
+                             (let ((name (name-of syn)))
+                               (setf generics
+                                     (append generics (list (list name (second syn) nil))))
+                               (carry-node-notes syn (list :t-path (list name) nil)))
+                             syn))
+                 (t syn))))
+      (values (mapcar (lambda (param) (list* (first param) (named (second param)) (cddr param)))
+                      params)
+              generics))))
 
 (defun parse-fn (attrs pub &key signature-only associated)
   "SIGNATURE-ONLY is true for a declaration that ends in `;`, and :MAYBE inside
@@ -1884,6 +1959,9 @@ a trait, where the body is optional. ASSOCIATED is true of a function that an
              (where (parse-where))
              (lifetimes (append lifetimes *where-lifetimes*))
              (outlives *type-outlives*)
+             (unnamed (multiple-value-bind (named more) (unnamed-parameters params)
+                        (setf params named)
+                        more))
              (body (cond ((and (eq signature-only :maybe) (not (at-punct ";"))) (parse-block))
                          (signature-only (expect-punct ";") nil)
                          (t (parse-block)))))
@@ -1896,7 +1974,7 @@ a trait, where the body is optional. ASSOCIATED is true of a function that an
                    :self self-kind :pub pub :attrs attrs
                    ;; (where the name is: a test is said to be there)
                    :at (cons (tok-line name-tok) (tok-col name-tok))
-                   :generics generics :where where
+                   :generics (append generics unnamed) :where where
                    ;; (what the borrow checker asks of: see *LIFETIMES*)
                    :lifetimes lifetimes :self-lifetime self-lifetime
                    :outlives outlives
@@ -2017,16 +2095,19 @@ is left out (see lifetimes.lisp)."
          (first (parse-type))
          (trait (and (accept-kw "for") first))
          (ty (if trait (parse-type) first))
-         (where nil))
+         (where nil)
+         (unsized nil))
     (when (and trait (not (eq (car trait) :t-path)))
       (rust-error tok "expected the name of a trait before `for`"))
-    (setf where (parse-where))
+    (setf where (parse-where)
+          unsized *maybe-unsized*)      ; (before its functions are read, which may have their own)
     (expect-punct "{")
     (let ((items (let ((*said-there* t) (*self-written* ty))
                    (parse-impl-members trait (lambda () (at-punct "}"))))))
       (next)
-      (let ((impl (list :impl :type ty :trait trait :items items
-                              :generics generics :where where)))
+      (let ((impl (list* :impl :type ty :trait trait :items items
+                               :generics generics :where where
+                               (and unsized (list :unsized unsized)))))
         (dolist (item (getf (cdr impl) :items))
           (when (eq (car item) :fn) (setf (gethash item *item-home*) impl)))
         impl))))
@@ -2068,11 +2149,16 @@ may write some of them, and may have matched some as items."
                                                        items)))
                                ((at-group "path") (matched-path-item))
                                ((stray-path-ahead-p) (no-item-begins start reach pub))
-                               (t (accept-fn-qualifiers)
+                               (t (when (and (accept-fn-qualifiers) *library-text*)
+                                    (setf attrs (append attrs (list (list "unsafe")))))
                                   (push (mark itok
-                                              (cond ((at-kw "fn") (parse-fn attrs pub :associated t))
+                                              (cond ((at-kw "fn")
+                                                     (parse-fn attrs pub :associated t
+                                                               :signature-only (and *library-text* :maybe)))
                                                     ((nameless-const-fn-ahead-p) (next) (nameless-item))
-                                                    ((accept-kw "const") (parse-const-tail :const attrs pub nil))
+                                                    ((accept-kw "const")
+                                                     (parse-const-tail :const attrs pub nil
+                                                                       :value-optional *library-text*))
                                                     ((and trait (accept-kw "type")) (parse-associated-type))
                                                     ((first-written start reach)
                                                      (visibility-without-item start reach))
@@ -2150,7 +2236,8 @@ says the same: `where K: Hash + Eq`."
                                                        items)))
                                ((at-group "path") (matched-path-item))
                                ((stray-path-ahead-p) (no-item-begins start reach pub))
-                               (t (accept-fn-qualifiers)
+                               (t (when (and (accept-fn-qualifiers) *library-text*)
+                                    (setf member-attrs (append member-attrs (list (list "unsafe")))))
                                   (push (mark itok
                                               (cond ((at-kw "fn") (parse-fn member-attrs nil :signature-only :maybe :associated t))
                                                     ((nameless-const-fn-ahead-p) (next) (nameless-item))
@@ -2260,24 +2347,28 @@ whose value is what makes a thread's own. See SPLICED-ITEMS."
 
 (defun parse-extern-crate (extern pub)
   "The cursor is past `extern crate`, and EXTERN is the token that `extern`
-was. The library's three crates are here without being asked for, so asking
-for one declares nothing: but `extern crate alloc as heap;` gives it another
-name, as `use alloc as heap;` would. No other crate is here."
+was. The library's three crates are here to be asked for, and no other is:
+`extern crate alloc;` makes `alloc` a name where it is written, and
+everywhere in the crate if that is the crate itself; `extern crate alloc as
+heap;` makes `heap` that. `std` and `core` are names without it. => a `use`
+that says it is this (see EXTERN-USE-P), or nothing for `as _`."
   (let* ((name-tok (cur))
          (name (if (member (tok-kind name-tok) '(:ident :kw))
                    (tok-val (next))
                    (rust-error name-tok "expected the name of a crate, found ~A"
                                (describe-tok name-tok))))
+         (nameless nil)
          (alias (and (accept-kw "as")
-                     (if (at-ident "_") (progn (next) nil) (expect-ident)))))
+                     (if (at-ident "_") (progn (next) (setf nameless t) nil) (expect-ident)))))
     (expect-punct ";")
     (cond ((not (library-root-p name))
            (error (token-error extern (format nil "can't find crate for `~A`" name)
                                :code "E0463" :label "can't find crate")))
-          ((and alias (string/= alias name))
-           (list :use :imports (list (list (mark-segments (list name) (list name-tok)) alias nil))
-                      :pub pub))
-          (t (list :spliced :items '())))))
+          (nameless (list :spliced :items '()))
+          (t (list :use :imports (list (list (mark-segments (list name) (list name-tok))
+                                             (and alias (string/= alias name) alias)
+                                             nil))
+                        :pub pub :extern-crate t)))))
 
 (defun parse-extern (&optional pub)
   (let ((extern (expect-kw "extern")))

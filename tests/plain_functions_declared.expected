@@ -1,0 +1,58 @@
+9 3 4
+9
+0
+"ebb" ["", "neap"]
+"neap" ["", "flow"]
+["flow", ""] 2 ["flow", ""]
+2 0
+Some("Ida") Berth { ship: None, depth: 2.5 }
+Berth { ship: None, depth: 2.5 } 1.0
+Berth { ship: None, depth: 1.0 } Berth { ship: None, depth: 0.0 }
+1 0
+Some(5) None
+[false, true]
+sunk: two
+sunk: one
+three 2
+sunk: four
+three 3
+sunk: five
+sunk: six
+5
+1 5
+three
+sunk: three
+sunk: seven
+1 8 4
+2 8
+2 12
+4 4
+8 8
+8 8
+4
+[1, 4]
+[3, 4]
+None 0
+"hahaha"
+[[1], [1]]
+"hohoho"
+[2, 4, 8, 16]
+[2, 1, 0]
+[1, 6, 36, 216]
+["abc", "bc", "c"]
+[(1, "a"), (2, "b")]
+{1: "a", 2: "b"}
+[Some(1), Some(2)]
+8 3 b
+flow ebb
+"bend" "reef"
+Knot { turns: 2, name: "bend" }
+1
+(1, "b") [1, 9]
+Some(9) 2
+1.5
+Greater
+Some(1) true
+6 as it was
+[1, 2]
+exit: 0

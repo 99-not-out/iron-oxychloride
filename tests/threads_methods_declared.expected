@@ -1,0 +1,48 @@
+[1, 2, 3] false
+3 true
+[1, 2, 3, 4]
+Mutex { data: 12, poisoned: false, .. }
+ebb 3 true
+false >ebb tide!
+3
+true true
+poisoned lock: another task failed inside 1
+2
+false Ok(2)
+3
+3 true
+true
+5 5
+Ok(7)
+Err(8)
+8
+7
+4294967294
+4294967294
+12
+8
+9
+10
+Err(4294967293)
+Ok(4294967293)
+40
+40
+-128 -128
+true false
+true false
+true false
+0 [1, 2]
+Ok(1) Ok(2) true
+true
+[3, 4]
+[5] Err(RecvError)
+None
+Ok(())
+true
+true
+Some("pilot") false
+Some("pilot")
+false
+true
+8 ["ebb", "flood"]
+exit: 0

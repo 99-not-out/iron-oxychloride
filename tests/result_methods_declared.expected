@@ -1,0 +1,65 @@
+true false false true
+true false
+false true
+true true
+true true 30
+Toll { pence: 3 } Toll { pence: 3 }
+Closed
+Toll { pence: 3 } Toll { pence: 9 }
+Toll { pence: 3 } Toll { pence: 0 }
+Toll { pence: 3 } Toll { pence: 1 }
+Toll { pence: 5 }
+Some(Toll { pence: 3 }) None
+None Some(Closed)
+[1, 2]
+[Some(5), None]
+    squib unused spent
+  kept landed
+    squib the error spent
+  kept fallback
+  making after looked at
+    squib looked at spent
+  kept made
+  ok kept true
+    squib not an error spent
+  err kept false
+    squib a value spent
+    squib made spent
+    squib fallback spent
+    squib landed spent
+Ok(12) Err(Short(2))
+Ok(6) Err("Short(2)!")
+7 0
+7 2
+Err(Short(1)) Ok(1) Err(Short(2))
+Ok(6) Err("short")
+Ok(4)
+Err("404")
+  map left true
+  map_err left true
+    squib looked at by map_or spent
+  map_or gave 7
+    squib default not wanted spent
+  map_or kept made of the value
+    squib asked about spent
+  is_ok_and gave false
+    squib not an error to ask spent
+  is_err_and gave false
+    squib made of the value spent
+    squib carried through map_err spent
+    squib carried through map spent
+Ok("jetty") 5
+Ok(5)
+Ok(2)
+Err("no row") Some(6)
+Ok(8)
+Ok(4)
+Some("jetty") "jetty"
+Some(Ok(3)) None Some(Err("lost"))
+Some(Ok("mole"))
+[Some(Ok(1)), None, Some(Err(2))]
+(4, 4, false)
+("", "spare", true)
+Ok(1) Err("Short(3)")
+breakwater pier
+exit: 0

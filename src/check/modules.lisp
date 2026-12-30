@@ -92,7 +92,11 @@ mistake that has been said already."))
   crate
   package                               ; the Lisp package its items are named in
   (items (make-hash-table :test 'equal)) ; (namespace . name) -> BINDING: what is declared in it
-  (uses '()))                           ; its `use` declarations: USE-DECLs, the latest first
+  (uses '())                            ; its `use` declarations: USE-DECLs, the latest first
+  (also '())                            ; of a module of the library: which of `core` and
+                                        ; `alloc` have it as well, by their names
+  (unsupported nil))                    ; of a module of the library: Rust has it, and it
+                                        ; is not made here, nor what is in it
 
 (defmethod print-object ((module module) stream)
   (print-unreadable-object (module stream :type t)
@@ -101,9 +105,19 @@ mistake that has been said already."))
 ;;; What a name stands for. KIND is :FN, :CONST, :STATIC, :STRUCT, :ENUM,
 ;;; :TRAIT, :ALIAS or :MODULE for something declared in the crate, and KEY is
 ;;; then its name in the crate's tables (for a module, the MODULE). A :VARIANT
-;;; is a variant of the enum whose key KEY is. A :LIBRARY is something of the
-;;; standard library, and KEY is its path there, a list. An :ERROR is what a
-;;; `use` that names nothing brought in.
+;;; is a variant of the enum whose key KEY is. An :ERROR is what a `use` that
+;;; names nothing brought in. An :UNSUPPORTED is whatever is named in a module
+;;; of the library's that is not made here, and KEY is that MODULE: Rust has
+;;; the module, and what is in it is not listed. The crate may be another than the one that is
+;;; being compiled: what the standard library declares is found in its
+;;; modules as what a program declares is found in the program's, and
+;;; LIBRARY-BINDING-P says so of it. (A :LIBRARY is something of the standard
+;;; library that was not looked for there, KEY being the path as it was
+;;; written: what a program names is taken that way until WALK-PATH is told
+;;; otherwise, see *PATHS-LEAVE-THE-PROGRAM*.) Of a :MODULE that is a crate
+;;; of the library's by its own name, VARIANT is that name, `core`; and so it
+;;; is of a module of the library's that a path came to by `core` or `alloc`,
+;;; which have less in their modules than `std` has.
 (defstruct (binding (:constructor make-binding (kind key vis home &optional item variant))
                     (:copier nil))
   kind key
@@ -116,6 +130,7 @@ mistake that has been said already."))
   segs                                  ; the path, as written
   alias                                 ; `as` what, if it says
   glob                                  ; true for `path::*`
+  name                                  ; the name that it brings in: see NAME-BROUGHT-IN
   vis                                   ; who may name what it brings in: a `pub use` hands it on
   home                                  ; the MODULE it is written in
   frames                                ; in a block: the `use`s in sight there, its own block's first
@@ -247,13 +262,14 @@ MODULE, as VISIBLE-P wants it."
 ;;; ------------------------------------------------------------------
 ;;; Looking a name up
 
-(defun use-name (use)
-  "The name that USE brings in; NIL for a `*`, and for `as _`."
-  (let ((segs (use-decl-segs use)))
-    (cond ((use-decl-glob use) nil)
-          ((use-decl-alias use) (and (string/= (use-decl-alias use) "_") (use-decl-alias use)))
-          ((string= (car (last segs)) "self") (car (last segs 2)))
-          (t (car (last segs))))))
+(defun name-brought-in (segs alias glob)
+  "The name that a `use` of the path SEGS brings in; NIL for a `*`, and for
+`as _`. A USE-DECL is made with it: whatever is named in a module is looked
+for among all the `use`s that are written there."
+  (cond (glob nil)
+        (alias (and (string/= alias "_") alias))
+        ((string= (car (last segs)) "self") (car (last segs 2)))
+        (t (car (last segs)))))
 
 (defun use-named-path (use)
   "The path that USE names: `a::b::{self}` names `a::b`."
@@ -262,6 +278,176 @@ MODULE, as VISIBLE-P wants it."
 
 (defun library-root-p (name)
   (member name '("std" "core" "alloc") :test #'string=))
+
+;;; ------------------------------------------------------------------
+;;; The library's own modules
+;;;
+;;; The standard library is a crate, `std`, with the modules that Rust's has
+;;; (docs/adr/0024): src/library/std.rs and the files under src/library/std/
+;;; declare them, and declare.lisp reads those when the compiler is built. A
+;;; path that leaves the program is gone on with there, by WALK-PATH, as a
+;;; path is in the program's own modules. FOLD-PATH then gives it as the path
+;;; that the library declares the thing at, whatever was written to come to
+;;; it: `std::collections::hash_map::HashMap` for `HashMap` after a `use`,
+;;; for `std::collections::HashMap`, and for `Map` after `use ... as Map`.
+
+(defvar *std-name* (copy-seq "std")
+  "The name that a path of the library's begins with when FOLD-PATH has made
+it: this string and no other that reads the same. So such a path is told from
+one that a program wrote, which may mean a module of the program's by `std`;
+and it stays told through whatever takes the path apart and puts it together
+again, as long as its first name is kept. See LIBRARY-PATH-P.")
+
+(defun library-path-p (segs)
+  "Is SEGS a path that FOLD-PATH made of something of the library's: where
+the library declares it, from the crate `std`?"
+  (and (consp segs) (eq (first segs) *std-name*)))
+
+(defun library-module-p (module)
+  "Is MODULE a module of the standard library, or the crate `std` itself?"
+  (and module (eq (module-crate module) *std-crate*)))
+
+(defun binding-crate (binding)
+  "The crate that declares what BINDING is of."
+  (let ((in (if (and (eq (binding-kind binding) :module) (module-p (binding-key binding)))
+                (binding-key binding)
+                (binding-home binding))))
+    (and in (module-crate in))))
+
+(defun library-binding-p (binding)
+  "Is BINDING of something that the standard library declares, in one of its
+modules?"
+  (and (not (eq (binding-kind binding) :error))
+       (eq (binding-crate binding) *std-crate*)))
+
+(defun own-binding-p (binding)
+  "Is BINDING of an item of the crate that is being compiled, which that
+crate's tables have by its key?"
+  (and (own-kind-p (binding-kind binding))
+       (eq (binding-crate binding) *crate*)))
+
+(defun library-path (binding &optional rest)
+  "The path at which the library declares what BINDING is of, from the crate
+`std`, and the names REST after it: what FOLD-PATH makes of a path that names
+something of the library's."
+  (cons *std-name*
+        (append (case (binding-kind binding)
+                  (:module (module-path (binding-key binding)))
+                  (:variant (append (module-path (binding-home binding))
+                                    (list (key-name (binding-key binding))
+                                          (binding-variant binding))))
+                  (t (append (module-path (binding-home binding))
+                             (list (key-name (binding-key binding))))))
+                rest)))
+
+(defun primitive-type-name-p (name)
+  "Is NAME that of a type of the language itself, which no module declares:
+`u8`, `f64`, `char`, `bool`, `str`?"
+  (and (stringp name)
+       (or (string= name "str") (type-name-keyword name))
+       t))
+
+(defvar *prelude* nil
+  "The module of the library whose names a program has without a `use`:
+`std::prelude::rust_2021`. NIL until the library has been read that far.")
+
+(defun library-root-binding (name)
+  "What NAME means where it names a crate of the library's, `std`, `core` or
+`alloc`: the crate `std`, as a module, with the name that it went by."
+  (let ((root (crate-root *std-crate*)))
+    (and root
+         (library-root-p name)
+         (make-binding :module root :pub nil nil name))))
+
+(defun extern-use-p (use)
+  "Is USE an `extern crate`: `extern crate alloc;`, or `... as heap;`?"
+  (and (getf (cdr (use-decl-item use)) :extern-crate) t))
+
+(defun extern-crate-named (name)
+  "The crate of the library's that an `extern crate` in the crate itself
+gave the name NAME to, for all of the crate: `alloc`, after `extern crate
+alloc;`."
+  (dolist (use (module-uses (root-module)))
+    (when (and (extern-use-p use) (equal (use-decl-name use) name))
+      (return (library-root-binding (first (use-decl-segs use)))))))
+
+(defun outside-member (name ns seen)
+  "What NAME means, as a NS, where nothing of the crate's is called that and
+no `use` brings it in: a crate of the library's, `std` or `core`, or `alloc`
+if the crate asked for it; or something that the prelude has. => the BINDING,
+and the USE-DECL of the prelude's that hands it on."
+  (or (and (member name '("std" "core") :test #'string=) (library-root-binding name))
+      (extern-crate-named name)
+      (and *prelude* (module-member *prelude* name ns seen))))
+
+(defun unsupported-p (item)
+  "Is ITEM, of the library's own text, something that Rust has and that is
+not made here? It is declared for its name, `#[unsupported]`, which is what
+`unsupported!` writes: so that a program that names it is not told that Rust
+has no such thing."
+  (and item (attr-named (getf (cdr item) :attrs) "unsupported") t))
+
+(defun unsupported-words (what)
+  "What is said of WHAT, a module of the library's or the BINDING of
+something in one, that Rust has and that is not made here: in this compiler's
+own words, and with no number of rustc's, which has nothing to say against
+it."
+  (format nil "the standard library's `std~{::~A~}` is not supported"
+          (if (module-p what)
+              (module-path what)
+              (rest (library-path what)))))
+
+(defun say-unsupported (loc what)
+  "WHAT is a module of the library's that is not made here, or the BINDING of
+one thing of the library's that is not, and something was to be made of it at
+LOC: say so."
+  (coded-error loc nil "~A" (unsupported-words what)))
+
+(defun unsupported-binding-p (binding)
+  "Is BINDING of something that Rust's library has and that is not made
+here: whatever was named in a module that is not, or one thing that the
+library's text declares for its name alone?"
+  (or (eq (binding-kind binding) :unsupported)
+      (and (library-binding-p binding)
+           (not (eq (binding-kind binding) :module))
+           (unsupported-p (binding-item binding)))))
+
+(defun library-binding-at (path &optional (ns :type))
+  "The BINDING of what the library declares at PATH, a path that FOLD-PATH
+made of something of the library's, as a NS; and the names of PATH that come
+after it."
+  (and (library-path-p path)
+       (multiple-value-bind (binding rest) (walk-path path (root-module *std-crate*) ns)
+         (values binding rest))))
+
+(defun own-flags (item)
+  "Which of the library's crates ITEM says that it is in, where it says:
+`#[std]`, `#[core]`, `#[alloc]` on the item itself."
+  (loop for crate in '("std" "core" "alloc")
+        when (attr-named (getf (cdr item) :attrs) crate) collect crate))
+
+(defun library-has-p (binding crate)
+  "Has the crate of the library's that is called CRATE, `core` or `alloc`,
+what BINDING is of? What the thing says of itself, or else what the module
+that declares it says: a module of `std` that `core` has too has in `core`
+all that nothing says otherwise of."
+  (or (string= crate "std")
+      (if (eq (binding-kind binding) :module)
+          (and (member crate (module-also (binding-key binding)) :test #'string=) t)
+          (let ((own (and (binding-item binding) (own-flags (binding-item binding)))))
+            (and (member crate (or own (module-also (binding-home binding))) :test #'string=)
+                 t)))))
+
+(defun member-seen-from (base name ns seen home)
+  "MODULE-MEMBER, of the module BASE, for a path that is written in HOME:
+what the library does not make `pub` is not there for a program."
+  (multiple-value-bind (binding use) (module-member base name ns seen)
+    (if (and binding
+             (library-module-p base)
+             (not (library-module-p home))
+             (not (eq (if use (use-decl-vis use) (binding-vis binding)) :pub)))
+        nil
+        (values binding use))))
 
 (defun module-member (module name ns &optional seen)
   "What MODULE::NAME is, as a NS (:TYPE or :VALUE): what is declared in
@@ -276,7 +462,7 @@ USE-DECL if it came by one. Nothing is asked about who may name it."
   "What NAME means by the `use` declarations USES: one that names it comes
 before one that brings it in with a `*`."
   (dolist (use uses)
-    (when (equal (use-name use) name)
+    (when (equal (use-decl-name use) name)
       ;; one that names nothing stands for whatever was meant: see CHECK-USE
       (when (use-decl-failed use)
         (return-from uses-lookup (values (make-binding :error nil :pub (use-decl-home use)) use)))
@@ -292,17 +478,28 @@ before one that brings it in with a `*`."
   "What the `use` declaration USE, which names one thing, names as a NS."
   (unless (member use seen)
     (let ((segs (use-named-path use)))
-      (multiple-value-bind (binding rest)
-          (walk-path segs (use-decl-home use) ns :frames (use-decl-frames use)
-                                                 :seen (cons use seen) :whole t)
-        (and binding
-             (null rest)
-             ;; `use a::b::{self}` is of the module or the type b, and not of
-             ;; a function or a constant that is called b too
-             (or (eq segs (use-decl-segs use))
-                 (eq ns :type)
-                 (eq (binding-kind binding) :library))
-             binding)))))
+      (flet ((walk (ns)
+               (walk-path segs (use-decl-home use) ns :frames (use-decl-frames use)
+                                                      :seen (cons use seen) :whole t)))
+        (multiple-value-bind (binding rest trouble)
+            (if (extern-use-p use)
+                ;; `extern crate alloc;` is of the crate, whatever else has its name
+                (and (eq ns :type) (library-root-binding (first segs)))
+                (walk ns))
+          (and binding
+               (null rest)
+               ;; `use a::b::{self}` is of the module or the type b, and not of
+               ;; a function or a constant that is called b too
+               (or (eq segs (use-decl-segs use))
+                   (eq ns :type))
+               ;; a name may be a type and a value: where the one is private
+               ;; and the other is not, that other is all that is brought in.
+               ;; (Where nothing of it may be named, CHECK-USE has said so.)
+               (not (and (eq (first trouble) :private)
+                         (multiple-value-bind (other rest trouble)
+                             (walk (if (eq ns :type) :value :type))
+                           (and other (null rest) (null trouble)))))
+               binding))))))
 
 (defun variant-binding (enum name)
   "The variant NAME of the enum that the binding ENUM is of, if it has one."
@@ -328,6 +525,10 @@ where the `use` is may name that."
                     (if by
                         (visible-p (use-decl-vis by) (use-decl-home by) from)
                         (visible-p (binding-vis binding) (binding-home binding) from))
+                    ;; (`use core::time::*;` brings in no `Instant`)
+                    (or (null (binding-variant target))
+                        (not (library-binding-p binding))
+                        (library-has-p binding (binding-variant target)))
                     binding)))
             (:enum (variant-binding target name))))))))
 
@@ -337,7 +538,10 @@ nothing that the crate declares or that a `use` brought in."
   (dolist (frame (frames))
     (multiple-value-bind (binding use) (uses-lookup frame name ns)
       (when binding (return-from scope-lookup (values binding use)))))
-  (module-member (here) name ns))
+  (multiple-value-bind (binding use) (module-member (here) name ns)
+    (if binding
+        (values binding use)
+        (outside-member name ns nil))))
 
 (defun own-kind-p (kind)
   (member kind '(:fn :const :static :struct :enum :trait :alias)))
@@ -349,7 +553,7 @@ name that FOLD-PATH has seen to already is the key that it says."
   (cond ((null name) nil)
         ((folded-p name) (unmarked name))
         (t (let ((binding (scope-lookup name ns)))
-             (and binding (own-kind-p (binding-kind binding)) (binding-key binding))))))
+             (and binding (own-binding-p binding) (binding-key binding))))))
 
 (defun binding-at (key ns)
   "The BINDING of the item of this crate whose key is KEY, as a NS."
@@ -409,8 +613,10 @@ all of it has to name something, so the variant of an enum is gone on to."
          (i 0)
          (base nil)
          (trouble nil)
+         (via nil)                      ; the crate of the library's that the path set out from
          (first (first segs)))
-    (cond ((string= first "crate") (setf base (root-module (module-crate home)) i 1))
+    (cond ((library-path-p segs))       ; (what FOLD-PATH made: nothing of the program's)
+          ((string= first "crate") (setf base (root-module (module-crate home)) i 1))
           ((string= first "self") (when (> n 1) (setf base home i 1)))
           ((string= first "super") (setf base home)))
     ;; `super::super::x`, and `self::super::x`, which is `super::x`
@@ -428,8 +634,18 @@ all of it has to name something, so the variant of an enum is gone on to."
       (let* ((name (nth i segs))
              (last (= i (1- n)))
              (wanted (if last ns :type)))
+        ;; Rust has the module, and nothing here says what is in it: any
+        ;; name stands for something of it. A `use` may bring that in, and
+        ;; what is made of it is refused (see FOLD-PATH).
+        (when (and base (module-unsupported base))
+          (return-from walk-path
+            (values (make-binding :unsupported base :pub base)
+                    (and (not whole) (nthcdr (1+ i) segs))
+                    trouble base)))
         (multiple-value-bind (binding use)
-            (cond (base (module-member base name wanted seen))
+            (cond (base (member-seen-from base name wanted seen home))
+                  ;; a path that FOLD-PATH made starts at the library
+                  ((library-path-p segs) (library-root-binding name))
                   ;; `::core::cmp::max` starts outside the crate, where
                   ;; nothing of the program's is
                   ((rooted-p segs) nil)
@@ -437,11 +653,11 @@ all of it has to name something, so the variant of an enum is gone on to."
                            (multiple-value-bind (binding use) (uses-lookup frame name wanted seen)
                              (when binding (return (values binding use)))))
                          (module-member home name wanted seen))))
+          ;; outside the crate there are the library's crates, and what its
+          ;; prelude brings in
+          (when (and (null binding) (null base) (zerop i))
+            (multiple-value-setq (binding use) (outside-member name wanted seen)))
           (unless binding
-            ;; a path of the standard library, written out: `std::mem::swap`
-            (when (and (null base) (zerop i) (library-root-p name) (not last))
-              (return-from walk-path
-                (values (make-binding :library (copy-list segs) :pub home) nil trouble nil)))
             (return-from walk-path
               (values nil nil (or trouble (list :unresolved i base)) base)))
           ;; may it be named from here? (What is in scope may: the `use` that
@@ -451,17 +667,26 @@ all of it has to name something, so the variant of an enum is gone on to."
                         (visible-p (use-decl-vis use) (use-decl-home use) home)
                         (visible-p (binding-vis binding) (binding-home binding) home))
               (setf trouble (list :private i binding use))))
+          ;; `core::fs`, `core::time::Instant`: what `core` has not got of
+          ;; what `std` has
+          (cond ((and (eq (binding-kind binding) :module) (binding-variant binding))
+                 (setf via (binding-variant binding)))
+                ((and via (library-binding-p binding) (not (library-has-p binding via)))
+                 (return-from walk-path
+                   (values nil nil (or trouble (list :unresolved i base)) base))))
           (case (binding-kind binding)
             (:module
-             (when last (return (values binding nil trouble base)))
-             (setf base (binding-key binding))
-             (incf i))
-            (:library
-             ;; `use std::collections; ... collections::HashMap`
-             (return (values (make-binding :library
-                                           (append (binding-key binding) (nthcdr (1+ i) segs))
-                                           :pub home)
-                             nil trouble base)))
+             (let ((module (binding-key binding)))
+               (when last
+                 (return (values (if (and via (string/= via "std") (null (binding-variant binding)))
+                                     ;; (what is named in it by this is asked the same)
+                                     (make-binding :module module (binding-vis binding)
+                                                   (binding-home binding) (binding-item binding)
+                                                   via)
+                                     binding)
+                                 nil trouble base)))
+               (setf base module)
+               (incf i)))
             (:enum
              (let ((rest (nthcdr (1+ i) segs)))
                (if (and whole rest (null (cdr rest)))
@@ -484,7 +709,6 @@ all of it has to name something, so the variant of an enum is gone on to."
                  (:trait "trait")
                  (:alias "type alias")
                  (:module "module")
-                 (:library "struct")
                  (:variant "variant")
                  (:struct (let ((style (getf (cdr (binding-item binding)) :style)))
                             (cond ((eq ns :type) "struct")
@@ -497,8 +721,8 @@ all of it has to name something, so the variant of an enum is gone on to."
   "Is the error E about what a name means, or who may write it? The others
 are about what the program does with what its names mean."
   (member (compile-error-code e)
-          '("E0405" "E0424" "E0425" "E0426" "E0422" "E0432" "E0433" "E0531" "E0576" "E0603" "E0616"
-            "E0624" "E0451")
+          '("E0404" "E0405" "E0424" "E0425" "E0426" "E0422" "E0432" "E0433" "E0531" "E0576" "E0603"
+            "E0616" "E0624" "E0451")
           :test #'equal))
 
 (defun consequence-p (e)
@@ -549,6 +773,17 @@ nothing: :FUNCTION when it is called, :VALUE, :TYPE, :STRUCT for one with
 `{ ... }` after it, :TRAIT, and :TUPLE-PATTERN or :UNIT-PATTERN in a
 pattern.")
 
+(defun no-trait-code (name)
+  "The number that rustc gives to `cannot find trait NAME in this scope`:
+E0405, but for `Debug` and `Hash`, which are in sight with no `use` as derive
+macros and as no traits. Something by the name was found then, and it is no
+trait: E0404."
+  (if (member name '("Debug" "Hash") :test #'string=) "E0404" "E0405"))
+
+(defun no-trait-error-p (e)
+  "Is the error E that a name is no trait that there is?"
+  (and (member (compile-error-code e) '("E0404" "E0405") :test #'equal) t))
+
 (defun unresolved-words (name where)
   "What rustc says of NAME, which is nothing that there is WHERE: the code
 and the message."
@@ -558,7 +793,7 @@ and the message."
     (:value (values (if (string= name "self") "E0424" "E0425")
                     (format nil "cannot find value `~A` ~A" name where)))
     (:type (values "E0425" (format nil "cannot find type `~A` ~A" name where)))
-    (:trait (values "E0405" (format nil "cannot find trait `~A` ~A" name where)))
+    (:trait (values (no-trait-code name) (format nil "cannot find trait `~A` ~A" name where)))
     (:struct (values "E0422" (format nil "cannot find struct, variant or union type `~A` ~A" name where)))
     (:tuple-pattern
      (values "E0531" (format nil "cannot find tuple struct or tuple variant `~A` ~A" name where)))
@@ -583,7 +818,9 @@ and the message."
                (unresolved-words name (cond ((null base) "in this scope")
                                             ((and (= n 1) (string= (first segs) "crate"))
                                              "in the crate root")
-                                            ((module-p base) (format nil "in module `~A`" (nth (1- n) segs)))
+                                            ;; (by all of the path that was written to come to it)
+                                            ((module-p base)
+                                             (format nil "in module `~{~A~^::~}`" (subseq segs 0 n)))
                                             (t (format nil "in `~A`" (nth (1- n) segs)))))
              (coded-error loc code "~A" message))))))
 
@@ -603,11 +840,12 @@ sense of, and that has been said."
   (let ((first (first segs)))
     (when (or (null segs)
               (folded-p first)
+              (library-path-p segs)
               (string= first "Self")
               (assoc first *type-env* :test #'string=)
               (and (null (cdr segs)) (member first '("self" "crate" "super") :test #'string=)))
       (return-from fold-path segs))
-    (multiple-value-bind (binding rest trouble base)
+    (multiple-value-bind (binding rest trouble)
         (walk-path segs (here) ns :frames (frames))
       (when trouble
         (ecase (first trouble)
@@ -627,20 +865,42 @@ sense of, and that has been said."
                             "cannot find ~:[crate ~;~]`~A` in the list of imported crates"
                             (cdr segs) (first segs))
                (return-from fold-path (values segs t)))
-             ;; with no module named, the name may yet be the standard library's
-             (when (or base (plusp n))
-               (report-unresolved segs n base)
-               (return-from fold-path (values segs t)))))))
+             (cond ((or base (plusp n))
+                    ;; `f64::sqrt(x)` after `use std::f64;`: what a module
+                    ;; with the name of a type of the language has not got
+                    ;; is looked for in the type
+                    (when (and (= n 1) (module-p base) (primitive-type-name-p (first segs)))
+                      (return-from fold-path segs))
+                    (report-unresolved segs n base)
+                    (return-from fold-path (values segs t)))
+                   ;; The first name of several names nothing that is in
+                   ;; sight. (One name alone is for whoever asked to say what
+                   ;; was wanted: a type, a value, a function.)
+                   ((and (cdr segs)
+                         (not (primitive-type-name-p (first segs))))
+                    (report-unresolved segs 0 nil)
+                    (return-from fold-path (values segs t))))))))
       (cond ((null binding) segs)
+            ;; Something that Rust's library has and that is not made here.
+            ;; (A trait, where a trait is wanted, is for whoever asked: a
+            ;; bound that nothing is made of may name it.)
+            ((and (unsupported-binding-p binding)
+                  (not (and (eq (binding-kind binding) :trait) (eq *path-use* :trait))))
+             (say-unsupported (segment-loc segs (- (length segs) (length rest) 1))
+                              (if (eq (binding-kind binding) :unsupported)
+                                  (binding-key binding)
+                                  binding))
+             (values segs t))
+            ;; something of the library's: by the path that it is declared at
+            ((library-binding-p binding)
+             (if (eq (binding-kind binding) :module)
+                 segs
+                 (library-path binding rest)))
             (t (ecase (binding-kind binding)
                  ((:fn :const :static :struct :enum :trait :alias)
                   (cons (marked (binding-key binding)) rest))
                  (:variant
                   (list* (marked (binding-key binding)) (binding-variant binding) rest))
-                 ;; what a `use` of the standard library brought in is looked
-                 ;; for as it always was: see LIBRARY-IMPORT. One that a module
-                 ;; hands on is the library's path.
-                 (:library (if base (append (binding-key binding) rest) segs))
                  (:module segs)
                  ;; a `use` that names nothing brought it in, which has been said
                  (:error (values segs t))))))))
@@ -662,46 +922,38 @@ that there is: an error, as rustc words it for a path used as USE."
         (unresolved-words (car (last segs)) "in this scope")
       (error (loc-error loc message :code code)))))
 
-(defun own-trait-at (segs)
-  "The trait of this crate that the path SEGS names here: NIL for a path
-that names nothing of the crate's, which may be the standard library's."
+(defun trait-path (segs)
+  "What the path SEGS names here, where a trait is wanted. => (values OWN
+NAME): OWN is the trait of this crate that it names; NAME, where it names
+none, is the name by which the library declares what it names, `Display` for
+`Shown` after `use std::fmt::Display as Shown;`. Both are NIL for a path that
+names nothing. (Where a path is not gone on with in the library, NAME is the
+last name that was written: it may be the library's.)"
   (multiple-value-bind (folded failed) (let ((*path-use* :trait)) (fold-path segs :type))
     (when failed (quiet-failure))
-    (and (folded-p (first folded))
-         (or (and (null (cdr folded)) (own-trait (first folded)))
-             (let ((loc (segment-loc segs (1- (length segs)))))
-               (error (loc-error loc
-                                     (format nil "expected a trait, found `~{~A~^::~}`" segs))))))))
+    (cond ((folded-p (first folded))
+           (or (and (null (cdr folded)) (own-trait (first folded)))
+               (let ((loc (segment-loc segs (1- (length segs)))))
+                 (error (loc-error loc
+                                   (format nil "expected a trait, found `~{~A~^::~}`" segs))))))
+          ((library-path-p folded)
+           (let ((binding (library-binding-at folded :type)))
+             (if (and binding (eq (binding-kind binding) :trait))
+                 (values nil (car (last folded)))
+                 (let ((loc (segment-loc segs (1- (length segs)))))
+                   (error (loc-error loc
+                                     (format nil "expected a trait, found `~{~A~^::~}`" segs)))))))
+          (t (values nil nil)))))
 
-;;; ------------------------------------------------------------------
-;;; What `use` brought in from the standard library
+(defun library-trait-name (segs)
+  "The name by which the library declares the trait that the path SEGS names
+here, if it names one of the library's and none of the crate's."
+  (nth-value 1 (trait-path segs)))
 
-(defun library-import (name)
-  "The path in the standard library that NAME, written here, was brought in
-as by a `use`: (\"std\" \"mem\" \"swap\") for `exchange`, after `use
-std::mem::swap as exchange;`."
-  (dolist (ns '(:type :value))
-    (let ((binding (scope-lookup name ns)))
-      (when binding
-        (return (and (eq (binding-kind binding) :library) (binding-key binding)))))))
-
-(defun library-globs ()
-  "The modules of the standard library that a `use path::*` brought in here."
-  (let ((found '()) (seen '()))
-    (labels ((look (uses)
-               (dolist (use uses)
-                 (when (and (use-decl-glob use) (not (member use seen)))
-                   (push use seen)
-                   (let ((target (walk-path (use-decl-segs use) (use-decl-home use) :type
-                                            :frames (use-decl-frames use) :seen (list use) :whole t)))
-                     (when target
-                       (case (binding-kind target)
-                         (:library (pushnew (binding-key target) found :test #'equal))
-                         ;; `use super::*` brings what the module above brought in
-                         (:module (look (module-uses (binding-key target)))))))))))
-      (mapc #'look (frames))
-      (look (module-uses (here))))
-    (nreverse found)))
+(defun library-trait-at (path)
+  "The trait that the library declares at PATH, one that FOLD-PATH made."
+  (and (library-path-p path)
+       (values (gethash (format nil "~{~A~^::~}" (rest path)) (crate-traits *std-crate*)))))
 
 ;;; ------------------------------------------------------------------
 ;;; Declaring the modules of a program
@@ -723,6 +975,12 @@ std::mem::swap as exchange;`."
     (set-table (module-items parent) (cons :type name)
                (make-binding :module module (normal-visibility (getf (cdr item) :pub) parent item)
                              parent item))
+    ;; `#[core] pub mod clone;`, in the library's own text
+    (setf (module-also module)
+          (loop for crate in '("core" "alloc")
+                when (attr-named (getf (cdr item) :attrs) crate) collect crate)
+          (module-unsupported module)
+          (or (module-unsupported parent) (unsupported-p item)))
     (link-module-package module)
     module))
 
@@ -741,7 +999,9 @@ std::mem::swap as exchange;`."
   "The USE-DECLs that the `use` ITEM, written in MODULE, is."
   (let ((vis (normal-visibility (getf (cdr item) :pub) module item)))
     (loop for (segs alias glob) in (getf (cdr item) :imports)
-          collect (make-use-decl :segs segs :alias alias :glob glob :vis vis :home module :item item))))
+          collect (make-use-decl :segs segs :alias alias :glob glob
+                                 :name (name-brought-in segs alias glob)
+                                 :vis vis :home module :item item))))
 
 (defun place-item (item module &optional frames)
   "ITEM is written in MODULE: note that, give it its key for a name, and
@@ -761,7 +1021,11 @@ for an item that is inside a function. => the USE-DECLs that it is, for a
         (:fn (bind :value :fn))
         (:struct
          (bind :type :struct)
-         (unless (eq (getf plist :style) :named) (bind :value :struct))
+         ;; (a type of the library's whose values are Lisp's own is declared
+         ;; for its name, and `struct Duration;` is no value called Duration)
+         (unless (or (eq (getf plist :style) :named)
+                     (attr-named (getf plist :attrs) "lisp"))
+           (bind :value :struct))
          ;; who may name each field
          (dolist (field (getf plist :fields))
            (setf (third field) (normal-visibility (third field) module item))))
@@ -1006,7 +1270,7 @@ is in (see PLACE-ITEM), with its key for a name. The second value is the
                      ((and inside (eq (car item) :use))) ; of a block: see BLOCK-FRAME
                      (t
                       (one-thing item module inside)
-                      (setf uses (append uses (place-item item module frames)))
+                      (setf uses (revappend (place-item item module frames) uses))
                       (when source (setf (getf (cdr item) :source) source))
                       (if inside (push item nested) (push item flat))
                       (when (member (car item) '(:fn :impl :trait))
@@ -1030,14 +1294,14 @@ is in (see PLACE-ITEM), with its key for a name. The second value is the
                                        (when source
                                          (dolist (use frame)
                                            (setf (getf (cdr (use-decl-item use)) :source) source)))
-                                       (setf uses (append uses frame)
+                                       (setf uses (revappend frame uses)
                                              frames (cons frame frames)))))
                           (loop for tail on x
                                 while (consp tail)
                                 do (walk (car tail) module frames source path))))))))
       (let ((root (root-module)))
         (dolist (item items) (add item root nil nil nil nil))))
-    (values (append (nreverse flat) (nreverse nested)) uses)))
+    (values (append (nreverse flat) (nreverse nested)) (nreverse uses))))
 
 ;;; ------------------------------------------------------------------
 ;;; What is wrong with a `use`
@@ -1048,39 +1312,65 @@ not be named from where it is."
   (let* ((segs (use-named-path use))
          (home (use-decl-home use))
          (frames (use-decl-frames use)))
-    (unless (and (library-root-p (first segs))
-                 (not (gethash (cons :type (first segs)) (module-items home))))
-      (let ((found nil) (said nil))
+    (unless (extern-use-p use)          ; (the parser saw to it: see PARSE-EXTERN-CRATE)
+      (let ((found nil) (private nil) (said nil))
+        ;; (a name may be a type and a value: a `use` is of whichever may be
+        ;; named here, and one that may is all that it needs)
         (dolist (ns '(:type :value))
           (multiple-value-bind (binding rest trouble)
               (walk-path segs home ns :frames frames :seen (list use) :whole t)
             (when (and binding (null rest)
                        ;; (`path::*` is of a module or an enum)
                        (or (not (use-decl-glob use))
-                           (member (binding-kind binding) '(:module :enum :library :error))))
-              (setf found t))
-            (when (and trouble (not said))
-              (ecase (first trouble)
-                (:private
-                 (when binding
-                   (destructuring-bind (n binding by) (rest trouble)
-                     (report-private segs n binding by ns)
-                     (setf said t))))
-                (:too-many-supers
+                           (member (binding-kind binding) '(:module :enum :unsupported :error))))
+              (setf found t)
+              (unless trouble
+                (setf private nil)
+                (return)))
+            (ecase (first trouble)
+              (:private
+               (when (and binding (not private))
+                 (setf private (cons ns (rest trouble)))))
+              (:too-many-supers
+               (unless said
                  (destructuring-bind (n module) (rest trouble)
                    (coded-error (segment-loc segs n) "E0433"
                                 "too many leading `super` keywords within `~A`" (module-words module)))
-                 (setf said t))
-                (:unresolved nil)))))
+                 (setf said t)))
+              ((:unresolved nil) nil))))
+        (when private
+          (destructuring-bind (ns n binding by) private
+            (report-private segs n binding by ns)
+            (setf said t)))
         (unless found
           (setf (use-decl-failed use) t)
           (unless said
             ;; which name is the first that names nothing?
             (multiple-value-bind (binding rest trouble)
                 (walk-path segs home :type :frames frames :seen (list use) :whole t)
-              (declare (ignore binding rest))
               (let ((n (if (eq (first trouble) :unresolved) (second trouble) (1- (length segs)))))
                 (cond
+                  ;; `use yard::Spar::new;`: the path goes on through
+                  ;; something that is no module, a struct or a variant, and
+                  ;; it is unresolved as far as that
+                  ((and binding rest (not (eq (first trouble) :unresolved)))
+                   (let ((at (+ (- (length segs) (length rest) 1)
+                                (if (and (eq (binding-kind binding) :enum)
+                                         (variant-binding binding (first rest)))
+                                    1
+                                    0))))
+                     (coded-error (segment-loc segs at) "E0432"
+                                  "unresolved import `~{~A~^::~}`" (subseq segs 0 (1+ at)))))
+                  ;; `use std::println;`: a macro of the library's is called
+                  ;; by its name, with the `use` or without it
+                  ((and (= n 1) (null (cddr segs)) (library-root-p (first segs))
+                        (or (library-macro-p (second segs) (first segs))
+                            (and (string= (second segs) "thread_local")
+                                 (string= (first segs) "std")))))
+                  ((and (= n 1) (null (cddr segs)) (library-root-p (first segs))
+                        (member (second segs) *macros-not-here* :test #'string=))
+                   (coded-error (segment-loc segs n) nil
+                                "the standard library's `~A!` is not supported" (second segs)))
                   ;; a macro, which a `use` makes an item of in Rust: and here
                   ;; a macro is no item
                   ((and (= n (1- (length segs))) (macro-named-p (car (last segs))))
@@ -1088,8 +1378,10 @@ not be named from where it is."
                                 "`use` of the macro `~A` is not supported: a macro is called ~
                                  by its name, below the line that defines it"
                                 (car (last segs))))
+                  ;; (said where the path begins, or the part of it that is
+                  ;; inside the braces of a `use a::{b, c};`)
                   ((= n (1- (length segs)))
-                   (coded-error (segment-loc segs 0) "E0432"
+                   (coded-error (segment-loc segs (min n (use-leaf (use-decl-segs use)))) "E0432"
                                 "unresolved import `~{~A~^::~}`" segs))
                   (t (coded-error (segment-loc segs n) "E0432"
                                   "unresolved import `~{~A~^::~}`" (subseq segs 0 (1+ n)))))))))))))
@@ -1112,8 +1404,8 @@ was made from."
   (get (or (first (adt-instance-of adt)) (adt-sym adt)) 'rust-item))
 
 (defun library-struct-p (adt)
-  "Is ADT one of the library's structs that are written in Rust, or made from
-one? See *STD-TYPES-SOURCE*."
+  "Is ADT one of the library's structs that are written in Rust, under
+src/library/, or made from one?"
   (let ((definition (gethash (adt-name adt) *builtin-types*)))
     (and definition
          (eq (adt-sym definition) (or (first (adt-instance-of adt)) (adt-sym adt))))))
@@ -1197,6 +1489,13 @@ names. Say so if it may not be named here."
 (defvar *module-packages* (make-hash-table :test 'eq :weakness :key :synchronized t)
   "The package of a module => the MODULE.")
 
+(defun library-package-p (package)
+  "Is PACKAGE that of the standard library, the crate `std`, or of one of
+its modules? RUST.STD, and RUST.STD.OPS for `std::ops`."
+  (and package
+       (or (eq package (crate-package *std-crate*))
+           (library-module-p (gethash package *module-packages*)))))
+
 (defun module-nickname (module)
   (format nil "~{~A~^.~}" (mapcar #'lisp-name (module-path module))))
 
@@ -1259,7 +1558,12 @@ the package of a module: `quarry:` for what the package exports, and
   (let ((module (and (symbol-package symbol)
                      (gethash (symbol-package symbol) *module-packages*))))
     (and module
-         (format nil "~(~A~)~:[::~;:~]" (module-nickname module)
+         (format nil "~(~A~)~:[::~;:~]"
+                 ;; (a module of the library's is no module of the crate's, and
+                 ;; is read by the whole name of its package: `rust.std.ops:`)
+                 (if (library-module-p module)
+                     (package-name (symbol-package symbol))
+                     (module-nickname module))
                  (or (eq (nth-value 1 (find-symbol (symbol-name symbol) (symbol-package symbol)))
                          :external)
                      (member symbol *shown-public*))))))
@@ -1359,7 +1663,8 @@ what is `pub` in the module, and those of what a `pub use` in it hands on."
     (dolist (use (module-uses module))
       (when (and (eq (use-decl-vis use) :pub) (not (use-decl-failed use)))
         (flet ((hand-on (binding)
-                 (when (and binding (own-kind-p (binding-kind binding)))
+                 (when (and binding (own-kind-p (binding-kind binding))
+                            (eq (binding-crate binding) crate))
                    (dolist (sym (binding-symbols binding crate))
                      (unless (member sym own) (pushnew sym handed))))))
           (cond ((use-decl-glob use)
@@ -1380,6 +1685,21 @@ what is `pub` in the module, and those of what a `pub use` in it hands on."
     (loop for module in (rest (crate-modules crate))
           append (multiple-value-bind (own handed) (module-public-symbols module)
                    (append own handed)))))
+
+(defun public-symbols-in-sight ()
+  "Every symbol that a package of a module is to export, of the crate that
+is being compiled and of the library: a program that makes a `Range<usize>`
+makes RUST.STD.OPS:MAKE-RANGE<USIZE>, since `Range` is `pub` in `std::ops`."
+  (if (eq *crate* *std-crate*)
+      (public-symbols *crate*)
+      (append (public-symbols *crate*) (public-symbols *std-crate*))))
+
+(defun sync-exports-in-sight (crate)
+  "SYNC-MODULE-EXPORTS, of CRATE and of the library, whose modules have what
+a program made of the library's generic types."
+  (sync-module-exports crate)
+  (unless (eq crate *std-crate*)
+    (sync-module-exports *std-crate*)))
 
 (defun sync-module-exports (crate)
   "Have the package of each module of CRATE export what MODULE-PUBLIC-SYMBOLS
@@ -1409,8 +1729,10 @@ says, and nothing else."
 (defun symbol-key-name (sym)
   "The name of SYM as part of another Lisp name: its own, with the path of
 its module in front where it is the symbol of something in a module. Two
-modules may each have a `Label`."
+modules may each have a `Label`. What the library declares is known by its
+name alone: `impl Add for Cube` has CUBE.ADD.ADD, and no two of the
+library's traits, or of its structs, have one name (see DECLARE-LIBRARY)."
   (let ((module (and (symbol-package sym) (gethash (symbol-package sym) *module-packages*))))
-    (if module
+    (if (and module (not (library-module-p module)))
         (format nil "~A.~A" (module-nickname module) (symbol-name sym))
         (symbol-name sym))))

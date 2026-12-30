@@ -1,0 +1,14 @@
+{7, 9} {1, 2}
+3 true
+["bold", "new", "tide"] ["a"]
+BD ac
+Ledger { entries: [20, 40], total: 60 } Ledger { entries: [1, 3], total: 4 }
+['x', 'y'] ['1']
+[1, 2] ab
+{"ebb", "flow"} [3, 4, 3]
+Ledger { entries: [5, 6], total: 11 } ["five", "six"]
+{1: 'a', 2: 'b'} [true, false]
+[1, 2, 5]
+[(1, "only")]
+[0, 1, 2, 1, 0, 9]
+exit: 0

@@ -1,0 +1,65 @@
+empty: (true, 0)
+insert: (None, Some(1))
+get: (Some(2), Some(3), None)
+get_key_value: Some(("flow", 30))
+contains_key: (true, false)
+keys: ["ebb", "flow"]
+values: [2, 30]
+iter: [("ebb", 6), ("flow", 35)]
+remove: (Some(6), None)
+remove_entry: (Some(("flow", 35)), None)
+retain: [("b", 2), ("c", 3), ("d", 4)]
+into_keys: ["b", "c", "d"]
+into_values: [2, 3, 4]
+into_iter: [("b", 2), ("c", 3), ("d", 4)]
+drain: [("b", 2), ("c", 3), ("d", 4)]
+clear: (0, true)
+empty: (true, None, None)
+insert: (Some("a"), 5)
+get: (Some("A"), None, true)
+ends: (Some((10, "A")), Some((50, "e")), Some((20, "B")))
+range: [(20, "B"), (30, "c")]
+range: (2, 3, 5)
+all: {10: "A", 20: "B", 30: "c", 40: "late", 50: "late"}
+pop: (Some((10, "A")), Some((50, "late")))
+split_off: ({20: "B", 30: "c"}, {40: "late"})
+append: ({20: "again", 30: "c", 40: "late"}, 0)
+remove: (Some("again"), None, Some((30, "c")))
+keys: ([1, 3], ["x", "z"])
+iter: [(3, "three"), (1, "same")]
+into_keys: [1, 3]
+into_values: ["same", "three"]
+into_iter: Some((3, "three"))
+clear: 0
+entries: [("five", []), ("four", [4, 5]), ("one", [1, 2, 3]), ("three", [5]), ("two", [9, 8])]
+key: "six"
+counts: ({'a': 1, 'd': 2, 'e': 1, 'i': 2, 'l': 1, 't': 24, 'z': 26}, 'q')
+counts: {'a': 1, 'd': 2, 'e': 1, 'i': 2, 'l': 1, 't': 24, 'y': 120, 'z': 26}
+own ==: (Some(1), Some(2), 1)
+kept: Some(Label("Ebb"))
+remove_entry: Some((Label("Ebb"), 7))
+own order: ["C", "b", "a"]
+range: ["b", "a"]
+get: (Some(3), Some((Label("C"), 3)))
+append: {Label("d"): 4, Label("C"): 3, Label("b"): 2, Label("a"): 10}
+split_off: {Label("b"): 2, Label("a"): 10}
+insert
+  emptied 1
+remove
+  emptied 2
+retain
+  emptied 3
+append
+  emptied 4
+entry
+  emptied 50
+clear
+  emptied 10
+  emptied 40
+  emptied 5
+  emptied 6
+entry
+retain
+  emptied 61
+over 0
+exit: 0

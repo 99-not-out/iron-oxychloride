@@ -69,22 +69,13 @@ its context asked for."
 (defun convert-form (node form)
   "FORM computes NODE's own value. Where NODE stands, the checker may have
 asked for more: a trait object, an iterator, another type by way of Into."
-  (let* ((coerce (info node :coerce))
-         (form (convert-form-as coerce node form))
-         (copied (info node :items-copied)))
-    ;; `row.extend(&other)`: references are given, and copies are what is wanted
-    (if copied
-        `(iter-cloned ,form ,@(clone-how copied))
-        form)))
-
-(defun convert-form-as (coerce node form)
-  "FORM, as the coercion COERCE that the checker noted of NODE makes it."
-  (progn
+  (let ((coerce (info node :coerce)))
     (if (consp coerce)
         (ecase (first coerce)
           ;; (a trait object made from a reference has been lent what it holds)
           (:dyn (dyn-form form (second coerce) (not (ref-type-p (prune (ty-of node))))))
-          (:io (io-object-form form (second coerce) node))
+          ;; (a `&mut &[u8]` keeps the bytes' place itself)
+          (:io (if (locative-ref-p (ty-of node)) form (io-object-form form (second coerce))))
           ;; (a `&mut` to a closure is a locative: the closure is what is in it)
           (:lent-fn (lent-fn-form (values (deref-all form (ty-of node))) (peel (ty-of node))))
           (:upcast form)
@@ -101,9 +92,7 @@ asked for more: a trait object, an iterator, another type by way of Into."
           ;; (the conversion, or what gives it now that the types are known)
           (:into (let ((conversion (second coerce)))
                    (conversion-form (if (functionp conversion) (funcall conversion) conversion)
-                                    form (third coerce))))
-          ;; passed as `impl AsRef<Path>`: a String seen as a path
-          (:view (funcall (cdr (assoc (third coerce) (views-of (second coerce)) :test #'equal)) form)))
+                                    form (third coerce)))))
         form)))
 
 (defun gen (node)
@@ -183,6 +172,20 @@ as far as it goes."
            (when (and layers (zerop (decf layers))) (return)))))
     (values form ty)))
 
+(defun seen-as (form type view)
+  "FORM computes a value of the type TYPE, which the function of the
+library's that is called was promised an `AsRef<VIEW>` of. => a form of what
+is to be looked at: the value itself, of a type of the library's, since the
+runtime can tell what it is; and of a type of the program's, what its own
+`as_ref` gives."
+  (multiple-value-bind (behind inner) (deref-all form type)
+    (let ((impl (and (eq (type-head inner) :adt)
+                     (find-if (lambda (impl) (equal (resolve (first (timpl-args impl))) view))
+                              (trait-impls-for (std-trait "AsRef") inner)))))
+      (cond ((null impl) behind)
+            (t (when (timpl-params impl) (setf impl (impl-for-use impl inner)))
+               `(,(fsig-sym (gethash "as_ref" (timpl-methods impl))) ,behind))))))
+
 (defun guard-layer-p (ty)
   "Is the first thing among the references and boxes that TY is, that is
 neither, a Ref or a RefMut?"
@@ -235,9 +238,10 @@ variable. See ROW-PLACES-LOOP, which is what it is all for.")
   "A form for what is at the place that FORM computes: FORM is of a `&mut`
 that is a place."
   (let ((entry (and (symbolp form) (find form *row-places* :key #'second :test #'eq))))
-    (if entry
-        (third entry)
-        `(loc-value ,form))))
+    (cond (entry (third entry))
+          ;; (the place that was made one just now: `&mut r`, looked behind)
+          ((eq (type-head form) 'locative) (second form))
+          (t `(loc-value ,form)))))
 
 (defun replace-in-code (new old tree)
   "TREE, which is Lisp code, with NEW wherever OLD is: OLD is a symbol or a

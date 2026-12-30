@@ -1,0 +1,15 @@
+[4, 7, 9]
+[9, 7, 4]
+Some(9)
+Some(9)
+[0.5, 1.5, 2.5]
+[("row", 3), ("the", 2), ("boat", 1)]
+[2, 3] [4]
+1
+[(1, 1)]
+[2]
+Some("two") Some("two")
+None None
+['h']
+true Less
+exit: 0

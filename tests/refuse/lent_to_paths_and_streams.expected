@@ -1,0 +1,6 @@
+E0597 12:24 `text` does not live long enough
+E0502 20:5 cannot borrow `at` as mutable because it is also borrowed as immutable
+E0597 28:17 `at` does not live long enough
+E0499 36:5 cannot borrow `kept` as mutable more than once at a time
+E0597 44:33 `bytes` does not live long enough
+E0597 53:28 `bytes` does not live long enough

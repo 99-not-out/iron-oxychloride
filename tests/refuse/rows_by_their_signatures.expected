@@ -1,0 +1,6 @@
+E0599 5:26 no associated function or constant named `first` found for struct `Vec<_, _>` in the current scope
+E0599 9:10 no associated function or constant named `first` found for struct `Vec<_, _>` in the current scope
+E0599 13:11 the method `join` exists for reference `&[&String]`, but its trait bounds were not satisfied
+E0599 17:11 the method `join` exists for reference `&[&&str]`, but its trait bounds were not satisfied
+E0599 21:13 the method `concat` exists for reference `&[char]`, but its trait bounds were not satisfied
+E0599 25:10 the method `concat` exists for reference `&[&Vec<u8>]`, but its trait bounds were not satisfied

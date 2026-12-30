@@ -33,6 +33,9 @@ it.
 | [0021](0021-every-impl-is-in-one-table.md) | Every impl is in one table, the library's among them | 2026-12-28 |
 | [0022](0022-comparing-hashing-and-cloning-are-functions-of-the-type.md) | Comparing, hashing and cloning are functions of the type | 2026-12-28 |
 | [0023](0023-what-a-generic-body-calls-is-decided-by-its-bounds.md) | What a generic body calls is decided by its bounds | 2026-12-28 |
+| [0024](0024-the-library-is-a-crate-with-rusts-modules.md) | The library is a crate with Rust's modules, and a path is resolved in it | 2026-12-30 |
+| [0025](0025-a-function-of-the-library-is-declared-in-rust.md) | A function of the library is declared in Rust, and rustc is asked about each | 2026-12-30 |
+| [0026](0026-what-the-library-can-say-in-rust-it-says-in-rust.md) | What the library can say in Rust it says in Rust | 2026-12-30 |
 
 ## Writing one
 

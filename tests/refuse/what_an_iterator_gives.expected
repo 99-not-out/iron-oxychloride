@@ -1,0 +1,8 @@
+E0502 30:5 cannot borrow `line` as mutable because it is also borrowed as immutable
+E0502 37:5 cannot borrow `line` as mutable because it is also borrowed as immutable
+E0502 44:5 cannot borrow `line` as mutable because it is also borrowed as immutable
+E0502 54:5 cannot borrow `line` as mutable because it is also borrowed as immutable
+E0502 61:5 cannot borrow `text` as mutable because it is also borrowed as immutable
+E0502 68:5 cannot borrow `text` as mutable because it is also borrowed as immutable
+E0502 76:5 cannot borrow `text` as mutable because it is also borrowed as immutable
+E0597 84:26 `line` does not live long enough

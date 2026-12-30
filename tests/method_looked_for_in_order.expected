@@ -1,0 +1,23 @@
+the trait's, by value
+its own, by reference
+its own, by reference
+the trait's, by reference
+the trait's, by reference
+its own, to be changed
+its own, by value
+the trait's, by reference
+the trait's, by value
+u8 4 u8 4 &u8 4 &u8 4
+&Vec 2
+&[u8] 1
+Vec 2
+&Vec 2
+3 3
+3
+8
+HONK
+2 1 1 2 3 [2, 3] [4] 
+3 8
+7
+Some(4)
+exit: 0

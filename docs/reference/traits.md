@@ -86,7 +86,8 @@ no applicable method for the generic function", when Rust calls the method.
 Whether a type implements a trait has one answer, and one table gives it.
 The table holds the impls that a program writes, those that a `#[derive]`
 writes, and those that the library has for its own types. The library's are
-declared in Rust, in `src/library/std.rs`, as a program would write them:
+declared in Rust, in `src/library/std.rs` and the files under
+`src/library/std/`, as a program would write them:
 
 ```rust
 impl<T: Clone> Clone for Vec<T> {}
@@ -303,8 +304,7 @@ error[E0277]: can't compare `u8` with `i64`
 ```
 
 [Known gaps](../known-gaps.md#generics-and-traits) says where comparing
-parts from rustc's: which method is asked of what a row holds, and the `eq`
-and `ne` of the library's types called as methods.
+parts from rustc's: which method is asked of what a row holds.
 
 ## What a program can implement
 
@@ -328,6 +328,70 @@ A closure is made into a trait object wherever one is asked for: a
 `Rc<dyn Fn(u8) -> u8>` and a `Box<dyn FnOnce() -> String>` are each the Lisp
 function that the closure is. A `&mut Box<dyn Solid>` is a place that holds
 one, so that `*solid = Box::new(Cube { side: 2.0 });` puts another there.
+
+## Which method a call means
+
+Of `value.method()`, Rust looks first for a method that takes the value as it
+is, then for one that takes a `&` to it, then for one that takes a `&mut`; and
+if there is none, it goes through one reference, box or `Deref` and looks
+again. At each step a method of the type's own comes before a trait's. clrust
+looks in the same order, whether a method and a type are the program's or the
+library's:
+
+```rust
+struct Sack {
+    stone: u32,
+}
+
+impl Sack {
+    fn weigh(&self) -> String {
+        format!("{} stone, and here is your sack", self.stone)
+    }
+}
+
+trait Tip {
+    fn weigh(self) -> String;
+}
+
+impl Tip for Sack {
+    fn weigh(self) -> String {
+        format!("{} stone, and the sack is empty", self.stone)
+    }
+}
+
+trait Chalked {
+    fn chalked(&self) -> String;
+}
+
+impl Chalked for String {
+    fn chalked(&self) -> String {
+        format!("~{self}~")
+    }
+}
+
+impl<T: Chalked> Chalked for Vec<T> {
+    fn chalked(&self) -> String {
+        self.iter().map(|each| each.chalked()).collect()
+    }
+}
+
+fn main() {
+    let sack = Sack { stone: 12 };
+    println!("{}", (&sack).weigh());
+    println!("{}", sack.weigh());
+    println!("{}", vec![String::from("oats"), String::from("rye")].chalked());
+}
+```
+
+```
+$ bin/clrust sack.rs
+12 stone, and here is your sack
+12 stone, and the sack is empty
+~oats~~rye~
+```
+
+`sack.weigh()` is the trait's, which takes the sack as it is, and not the one
+that is the sack's own and takes a reference.
 
 ## A method that a trait provides
 

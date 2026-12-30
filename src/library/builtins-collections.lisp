@@ -1,11 +1,11 @@
 ;;;; builtins-collections.lisp -- the other collections of std::collections:
-;;;; what can be done with each, for the checker and for codegen.
-;;;; rt-collections.lisp does it.
+;;;; what a call of each of their functions becomes. rt-collections.lisp does
+;;;; the work.
 ;;;;
 ;;;; `VecDeque<T>` is (:std vec-deque T), `LinkedList<T>` is
 ;;;; (:std linked-list T) and `BinaryHeap<T>` is (:std binary-heap T). At run
-;;;; time each is what a Vec is, so a method that a Vec has under the same
-;;;; name, and that means the same, is the Vec's.
+;;;; time each is what a Vec is, so a call of a method that does what one of a
+;;;; Vec's does becomes what a call of that one does.
 
 (in-package :clrust.compiler)
 
@@ -23,77 +23,52 @@
 
 ;;; ------------------------------------------------------------------
 ;;; Methods
+;;;
+;;; They are declared in src/library/std/collections/vec_deque.rs,
+;;; linked_list.rs and binary_heap.rs. Here is what a call of one becomes,
+;;; where that is not a call of the function of the runtime's that the
+;;; declaration names.
 
-(defun queue-method (ty name)
-  "The methods of a VecDeque; and of a LinkedList, which has fewer of them."
-  (let* ((elt (third ty))
-         (deque (eq (second ty) 'vec-deque))
-         (row (list :vec elt))          ; what it is at run time
-         (elt-ref (list :ref nil elt))
-         (elt-mut (list :ref t elt))
-         (part (list :slice elt)))
-    (flet ((of-a-vec (&optional (name name)) (vec-method row name)))
-      (string-case name
-        ("push_back" (rt :mut (list elt) :unit 'vec-push))
-        ("push_front" (builtin :mut (list elt) :unit (q x) `(vec-insert ,q 0 ,x)))
-        ("pop_back" (rt :mut nil (list :option elt) 'vec-pop))
-        ("pop_front" (rt :mut nil (list :option elt) 'queue-pop-front))
-        ("front" (of-a-vec "first"))
-        ("back" (of-a-vec "last"))
-        ("front_mut" (of-a-vec "first_mut"))
-        ("back_mut" (of-a-vec "last_mut"))
-        (("len" "is_empty" "clear" "contains" "iter" "iter_mut" "into_iter") (of-a-vec))
-        ("extend" (extend-method ty elt (lambda (q items) `(vec-extend ,q ,items))))
-        ("append" (builtin :mut (list (list :ref t ty)) :unit (q other)
-                    `(let ((other ,other)) (vec-extend ,q other) (vec-clear other))))
-        ("split_off" (rt :mut (list :usize) ty (if deque 'deque-split-off 'linked-list-split-off)))
-        (t
-         (and deque
-              (string-case name
-                (("get" "get_mut" "truncate" "retain" "binary_search" "resize" "drain"
-                  "reserve" "reserve_exact" "shrink_to_fit" "shrink_to" "capacity")
-                 (of-a-vec))
-                ("insert" (rt :mut (list :usize elt) :unit 'deque-insert))
-                ("remove" (rt :mut (list :usize) (list :option elt) 'deque-remove))
-                ("swap" (rt :mut (list :usize :usize) :unit 'deque-swap))
-                ("rotate_left" (rt :mut (list :usize) :unit 'deque-rotate-left))
-                ("rotate_right" (rt :mut (list :usize) :unit 'deque-rotate-right))
-                ("swap_remove_back" (rt :mut (list :usize) (list :option elt) 'deque-swap-remove-back))
-                ("swap_remove_front" (rt :mut (list :usize) (list :option elt) 'deque-swap-remove-front))
-                ;; all of one is in one piece here, always
-                ("make_contiguous" (builtin :mut nil (list :ref t part) (q) q))
-                ("as_slices" (builtin :ref nil (list :tuple (list :ref nil part) (list :ref nil part)) (q)
-                               `(let ((q ,q)) (vector q (slice q 0 0)))))
-                ("as_mut_slices" (builtin :mut nil (list :tuple (list :ref t part) (list :ref t part)) (q)
-                                   `(let ((q ,q)) (vector q (slice q 0 0)))))
-                ("range" (rt :ref (list (list :range-bounds)) (list :iter elt-ref) 'deque-range))
-                ("range_mut" (builtin :mut (list (list :range-bounds)) (list :iter elt-mut) (q bounds)
-                               (if (container-type-p elt)
-                                   `(deque-range ,q ,bounds)
-                                   `(deque-range-mut ,q ,bounds)))))))))))
+(flet ((as (path deque list heap)
+         "The names that DEQUE, LIST and HEAP have for what the function at PATH does."
+         (loop for (type . name) in `(("std::collections::vec_deque::VecDeque" . ,deque)
+                                      ("std::collections::linked_list::LinkedList" . ,list)
+                                      ("std::collections::binary_heap::BinaryHeap" . ,heap))
+               when name
+                 do (same-emitter path (format nil "~A::~A" type name)))))
+  (as "std::vec::Vec::len" "len" "len" "len")
+  (as "std::vec::Vec::is_empty" "is_empty" "is_empty" "is_empty")
+  (as "std::vec::Vec::clear" "clear" "clear" "clear")
+  (as "std::vec::Vec::append" "append" "append" nil)
+  (as "std::vec::Vec::truncate" "truncate" nil nil)
+  (as "std::vec::Vec::retain" "retain" nil nil)
+  (as "std::vec::Vec::resize" "resize" nil nil)
+  (as "std::vec::Vec::capacity" "capacity" nil "capacity")
+  (as "std::vec::Vec::shrink_to" "shrink_to" nil "shrink_to")
+  (as "std::vec::Vec::shrink_to_fit" "shrink_to_fit" nil "shrink_to_fit")
+  (as "std::vec::Vec::as_slice" "make_contiguous" nil "as_slice")
+  (as "std::vec::Vec::as_slice" nil nil "into_vec")
+  (as "slice::contains" "contains" "contains" nil)
+  (as "slice::binary_search" "binary_search" nil nil)
+  (as "slice::iter_mut" "iter_mut" "iter_mut" nil)
+  (as "slice::first_mut" "front_mut" "front_mut" nil)
+  (as "slice::last_mut" "back_mut" "back_mut" nil)
+  (as "slice::get_mut" "get_mut" nil nil))
 
-;;; ------------------------------------------------------------------
-;;; VecDeque::new() and the like
+(defemit ("std::collections::vec_deque::VecDeque::push_front"
+          "std::collections::linked_list::LinkedList::push_front")
+    () (q x)
+  `(vec-insert ,q 0 ,x))
 
-(defun collection-function (segs targs)
-  "The associated function of VecDeque, LinkedList or BinaryHeap that the
-path SEGS names."
-  (let* ((n (length segs))
-         (last (car (last segs)))
-         (head (and (> n 1) (nth (- n 2) segs)))
-         (kind (cond ((equal head "VecDeque") 'vec-deque)
-                     ((equal head "LinkedList") 'linked-list)
-                     ((equal head "BinaryHeap") 'binary-heap))))
-    (flet ((fn (params ret emit) (make-bm nil params ret emit)))
-      (when kind
-        (let* ((elt (or (first targs) (fresh)))
-               (ty (list :std kind elt)))
-          (string-case last
-            (("new" "default") (fn nil ty (lambda () '(make-vec))))
-            ("with_capacity" (and (not (eq kind 'linked-list))
-                                  (fn (list :usize) ty (lambda (n) `(make-vec ,n)))))
-            (("from" "from_iter")
-             (fn (list (list :into-iter elt)) ty (lambda (items) (row-collect-form ty items))))))))))
+(defemit "std::collections::vec_deque::VecDeque::range_mut" ((elt "T")) (q bounds)
+  (if (container-type-p elt)
+      `(deque-range ,q ,bounds)
+      `(deque-range-mut ,q ,bounds)))
+
+(defemit ("std::collections::vec_deque::VecDeque::as_slices"
+          "std::collections::vec_deque::VecDeque::as_mut_slices")
+    () (q)
+  `(let ((q ,q)) (vector q (slice q 0 0))))
 
 (defun heap-order (ty)
   "The forms that a function of the runtime's is handed last when it works on
@@ -101,6 +76,25 @@ a BinaryHeap of the type TY: the order of what it holds, where that type has
 one of its own. A heap is a Vec and keeps none (docs/adr/0022)."
   (let ((elt (third (prune ty))))
     (own-orders (held-order-fn :cmp elt elt))))
+
+(defemit "std::collections::binary_heap::BinaryHeap::push" ((heap "Self")) (h x)
+  `(heap-push ,h ,x ,@(heap-order heap)))
+
+(defemit "std::collections::binary_heap::BinaryHeap::pop" ((heap "Self")) (h)
+  `(heap-pop ,h ,@(heap-order heap)))
+
+(defemit "std::collections::binary_heap::BinaryHeap::append" ((heap "Self")) (h other)
+  `(heap-append ,h ,other ,@(heap-order heap)))
+
+(defemit "std::collections::binary_heap::BinaryHeap::into_sorted_vec" ((heap "Self")) (h)
+  `(heap-into-sorted-vec ,h ,@(heap-order heap)))
+
+(defemit "std::collections::binary_heap::BinaryHeap::retain" ((elt "T")) (h keep)
+  `(heap-retain ,h ,keep ,@(own-orders (and (needs-drop-p elt) `',(drop-descriptor elt))
+                                       (held-order-fn :cmp elt elt))))
+
+;;; ------------------------------------------------------------------
+;;; VecDeque::from(..) and the like
 
 (defun heap-from-form (ty row)
   "The form that makes a BinaryHeap of the type TY of the Vec that the form
@@ -113,38 +107,6 @@ is, of what the iterator that the form ITEMS computes gives."
   (if (heap-type-p ty)
       (heap-from-form ty `(iter-collect ,items))
       `(iter-collect ,items)))
-
-(defun heap-method (ty name)
-  "The methods of a BinaryHeap. Those that put what it holds in order are in
-an impl block for what has an order, `impl<T: Ord> BinaryHeap<T>`."
-  (let ((method (heap-method-of ty name)))
-    (if (member name '("push" "pop" "into_sorted_vec" "append" "retain") :test #'string=)
-        (asking method :impl (list (third ty) "Ord"))
-        method)))
-
-(defun heap-method-of (ty name)
-  "What a BinaryHeap does under NAME: see HEAP-METHOD."
-  (let* ((elt (third ty))
-         (row (list :vec elt))
-         (elt-ref (list :ref nil elt)))
-    (flet ((of-a-vec (&optional (name name)) (vec-method row name)))
-      (string-case name
-        ("push" (rt-ordered elt :mut (list elt) :unit 'heap-push))
-        ("pop" (rt-ordered elt :mut nil (list :option elt) 'heap-pop))
-        ("peek" (of-a-vec "first"))
-        (("len" "is_empty" "clear" "iter" "into_iter" "as_slice"
-          "reserve" "reserve_exact" "shrink_to_fit" "shrink_to" "capacity")
-         (of-a-vec))
-        ("into_vec" (builtin :value nil row (h) h))
-        ("into_sorted_vec" (rt-ordered elt :value nil row 'heap-into-sorted-vec))
-        ("extend" (extend-method ty elt (lambda (h items)
-                                          `(heap-extend ,h ,items ,@(heap-order ty)))))
-        ("append" (rt-ordered elt :mut (list (list :ref t ty)) :unit 'heap-append))
-        ("retain" (builtin :mut (list (list :fn (list elt-ref) :bool)) :unit (h keep)
-                    `(heap-retain ,h ,keep
-                                  ,@(own-orders (and (needs-drop-p elt) `',(drop-descriptor elt))
-                                                (held-order-fn :cmp elt elt)))))
-        ("drain" (rt :mut nil (list :iter elt) 'heap-drain))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Looping over one

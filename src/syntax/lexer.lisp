@@ -178,7 +178,7 @@ of which EXCERPT is the line, or NIL."
                   :line (and line (+ line *line-offset*)) :col col
                   :source *source-name* :excerpt (source-line line)
                   :incomplete incomplete :code code :label label :again *said-again*
-                  :unsaid (and (member code '("E0405" "E0422" "E0424" "E0425" "E0433" "E0531")
+                  :unsaid (and (member code '("E0404" "E0405" "E0422" "E0424" "E0425" "E0433" "E0531")
                                        :test #'equal)
                                (names-in-doubt-p))
                   :notes (loop for note in notes

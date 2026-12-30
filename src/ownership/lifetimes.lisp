@@ -25,14 +25,22 @@
 ;;; where the rest of a type has names that are not all asked for, nothing
 ;;; is said of it. That forgets what is lent: it never makes any of it up.
 
-(defstruct (flow (:constructor make-flow (params ret outlives missing certain lenders)))
-  params                                ; for each thing handed over, the receiver first: (top rest mut)
-  ret                                   ; (reference-p top rest) of what is handed back; NIL if that is nothing
+(defparameter *iterator-traits* '("Iterator" "DoubleEndedIterator" "ExactSizeIterator")
+  "The traits of the library that whatever is an iterator here has.")
+
+(defstruct (flow (:constructor make-flow (params ret outlives missing certain lenders gathered-names)))
+  params                                ; for each thing handed over, the receiver first: (top rest mut
+                                        ; items), ITEMS being the name of what it gives, of what the
+                                        ; library goes through: "Self::Item", "U::Item"
+  ret                                   ; (reference-p top rest items) of what is handed back; NIL if that
+                                        ; is nothing. ITEMS: the names in what it gives, of an iterator
   outlives                              ; ((longer . shorter) ...), as declared: `'b: 'a` is ("'b" . "'a")
   missing                               ; where a lifetime of what is handed back is not written, and
                                         ; cannot be told: ((line . col) ...)
   certain                               ; rustc is sure to say so
-  lenders)                              ; ((parameter . lifetimes) ...): what it could have been lent by
+  lenders                               ; ((parameter . lifetimes) ...): what it could have been lent by
+  gathered-names)                       ; ((name . items) ...): a type parameter of the library's that
+                                        ; is made of such things, `B: FromIterator<Self::Item>`
 
 (defparameter *no-lifetime-types*
   '("Vec" "Option" "Result" "Box" "Rc" "Arc" "Weak" "String" "HashMap" "HashSet" "BTreeMap"
@@ -311,8 +319,12 @@ count known name), as READ-LIFETIMES gives them."
           (values (binding-at (unmarked (first segs)) :type) (rest segs))
           (walk-path segs (here) :type :frames (frames)))
     (cond ((null binding) (values nil nil (car (last segs))))
-          ((eq (binding-kind binding) :library)
-           (values nil nil (car (last (binding-key binding)))))
+          ;; (what the library declares does not say yet how many lifetimes
+          ;; a type of its has: that is known by the type's name)
+          ((library-binding-p binding)
+           (values nil nil (if (own-kind-p (binding-kind binding))
+                               (key-name (binding-key binding))
+                               (car (last segs)))))
           ((and (null rest) (member (binding-kind binding) '(:struct :enum)))
            (values (item-lifetimes (binding-item binding)) t))
           (t (values nil t)))))
@@ -330,7 +342,7 @@ sure): SURE if it is known from the declaration."
           ((member name *lifetime-types* :test #'string=) (values 1 nil))
           (t nil))))
 
-(defun type-names (syn scope self-names elided &key output unnamed)
+(defun type-names (syn scope self-names elided &key output unnamed library)
   "The names in the type SYN, as it is written, of what a value of it can
 hold that was lent: its lifetimes, each as \"'a\", and its type parameters,
 which SCOPE has the names of. SELF-NAMES are those of `Self`. ELIDED is
@@ -339,7 +351,8 @@ that one is there is known for sure: it gives its name, or NIL. UNNAMED is
 called for an `impl Trait`, which is a type parameter with no name, with the
 names of the lifetimes that it is bound by, and gives it one; with OUTPUT,
 the names of all the type parameters there are, an `impl Trait` is one that
-is handed back, and can hold what any of those does.
+is handed back, and can hold what any of those does. With LIBRARY, SYN is in
+the library's own text, and `U::Item` is a name of its own: see FLOW-PARAMS.
 => (values names unsure written). UNSURE: a type is named of which it is
 not known what lifetimes it has. WRITTEN: the lifetimes that are those of
 SYN itself, and not of `Self`."
@@ -373,7 +386,15 @@ SYN itself, and not of `Self`."
                              (mapc #'add self-names))
                             ((and (cdr segs) (member (first segs) (cons "Self" scope) :test #'string=))
                              ;; `T::Item`: what that is cannot be told here
-                             (setf unsure t))
+                             (cond ((and library (string= name "Item"))
+                                    (add (format nil "~{~A~^::~}" segs)))
+                                   ;; (what a trait's own says of `Self` it says of what
+                                   ;; that is as well, `Self::IntoIter`: but for what
+                                   ;; an operator makes, which is a value of its own)
+                                   ((and library (string= (first segs) "Self")
+                                         (string/= name "Output"))
+                                    (mapc #'add self-names))
+                                   (t (setf unsure t))))
                             (t
                              (let ((given (lifetimes-of syn)))
                                (if given
@@ -426,27 +447,88 @@ TYPE-NAMES."
           (apply #'type-names syn scope self-names elided keys)
         (values nil rest unsure written nil))))
 
-(defun signature-flow (item)
-  "What the signature of the fn ITEM says of what is lent: a FLOW."
+(defun item-written (syn)
+  "The type of the things that it gives, as it is written, if SYN is the type
+of an iterator that says so: `impl Iterator<Item = &'a str>`, or a Box of a
+`dyn` one."
+  (case (car syn)
+    (:t-dyn
+     (dolist (bound (second syn))
+       (when (and (eq (car bound) :t-path)
+                  (member (car (last (second bound))) *iterator-traits* :test #'string=))
+         (let ((binding (find-if (lambda (arg)
+                                   (and (eq (car arg) :t-binding) (string= (second arg) "Item")))
+                                 (third bound))))
+           (when binding (return (third binding)))))))
+    (:t-path (and (string= (car (last (second syn))) "Box")
+                  (third syn)
+                  (item-written (first (third syn)))))))
+
+(defun iterator-names (item)
+  "The type parameters of ITEM, a fn or the `impl` or the trait that one is
+in, that are gone through: ((name . items) ...), ITEMS being the name of
+what each gives, `U::Item` or what `U: IntoIterator<Item = Self::Item>` says."
+  (loop for (name bounds) in (getf (cdr item) :generics)
+        append (loop for bound in bounds
+                     when (and (eq (car bound) :t-path)
+                               (member (car (last (second bound)))
+                                       (cons "IntoIterator" *iterator-traits*) :test #'string=))
+                       collect (let ((said (find-if (lambda (arg)
+                                                      (and (eq (car arg) :t-binding)
+                                                           (string= (second arg) "Item")))
+                                                    (third bound))))
+                                 (cons name
+                                       (if (and said (eq (car (third said)) :t-path))
+                                           (format nil "~{~A~^::~}" (second (third said)))
+                                           (format nil "~A::Item" name)))))))
+
+(defun gathered-names (item)
+  "The type parameters of ITEM, a fn of the library's, that are made of what
+is gone through: `B: FromIterator<Self::Item>` is (\"B\" . \"Self::Item\")."
+  (loop for (name bounds) in (getf (cdr item) :generics)
+        append (loop for bound in bounds
+                     when (and (eq (car bound) :t-path)
+                               (member (car (last (second bound))) '("FromIterator" "Extend")
+                                       :test #'string=)
+                               (eq (car (first (third bound))) :t-path))
+                       collect (cons name (format nil "~{~A~^::~}"
+                                                  (second (first (third bound))))))))
+
+(defun signature-flow (item &key library)
+  "What the signature of the fn ITEM says of what is lent: a FLOW. LIBRARY:
+it is one of the library's own text."
   (let* ((plist (cdr item))
          (home (item-home item))
          (home-scope (and home
                           (mapcar #'first (getf (cdr home) (if (eq (car home) :impl) :generics :params)))))
          (scope (append (mapcar #'first (getf plist :generics)) home-scope))
+         (gone-through (and library
+                            (append (iterator-names item)
+                                    (and home (iterator-names home))
+                                    (and home (eq (car home) :trait)
+                                         (list (cons "Self" "Self::Item"))))))
          (anon 0)
          (unnamed '())
          (self (getf plist :self))
          (count 0) (only nil) (unsure nil)
          (params '()) (lenders '())
          ;; `F: 'a`: what an F holds was lent for as long as 'a is, at least
-         (outlives (loop for (name . bounds) in (getf plist :outlives)
-                         append (loop for bound in bounds
-                                      collect (cons name (lifetime-name bound))))))
+         (outlives (append
+                    ;; (what an `impl AsRef<T>` gives a `&T` of is a part of it, and
+                    ;; what an `impl Extend<A>` is given is put in it: the two hold
+                    ;; the same)
+                    (and library home (eq (car home) :trait)
+                         (loop for name in home-scope
+                               collect (cons name "Self") collect (cons "Self" name)))
+                    (loop for (name . bounds) in (getf plist :outlives)
+                          append (loop for bound in bounds
+                                       collect (cons name (lifetime-name bound)))))))
     (flet ((fresh (loc sure)
              (declare (ignore loc sure))
              (incf anon)))
       (let ((self-names (if (and home (eq (car home) :impl))
-                            (type-names (getf (cdr home) :type) home-scope nil #'fresh)
+                            (type-names (getf (cdr home) :type) home-scope nil #'fresh
+                                        :library library)
                             (list "Self"))))
         ;; what the method is called on
         (when self
@@ -454,13 +536,16 @@ TYPE-NAMES."
                     (list (let ((name (getf plist :self-lifetime)))
                             (if (and name (string/= name "_")) (lifetime-name name) (incf anon)))
                           self-names
-                          (eq self :mut))
-                    (list nil self-names nil))
+                          (eq self :mut)
+                          (cdr (assoc (first self-names) gone-through :test #'equal)))
+                    (list nil self-names nil
+                          (cdr (assoc (first self-names) gone-through :test #'equal))))
                 params))
         (dolist (param (getf plist :params))
           (destructuring-bind (pat syn) param
             (multiple-value-bind (top rest maybe written)
                 (type-position syn scope self-names #'fresh
+                               :library library
                                :unnamed (lambda (bounds)
                                           (let ((name (format nil "impl#~D" (incf anon))))
                                             (push name unnamed)
@@ -473,7 +558,9 @@ TYPE-NAMES."
               (when written
                 (push (cons (if (eq (car pat) :p-bind) (second pat) "_") (length written)) lenders)
                 (setf only (first written)))
-              (push (list top rest (and (eq (car syn) :t-ref) (second syn) t)) params))))
+              (push (list top rest (and (eq (car syn) :t-ref) (second syn) t)
+                          (cdr (assoc (first rest) gone-through :test #'equal)))
+                    params))))
         (let* ((params (nreverse params))
                ;; the lifetime that those which are not written in what is
                ;; handed back are: that of `&self`; or the only one there is
@@ -489,9 +576,27 @@ TYPE-NAMES."
                                                     (progn (push loc missing)
                                                            (unless sure (setf all-sure nil))
                                                            nil)))
-                                              :output (append scope unnamed))
+                                              :library library
+                                              :output (append (and library self '("Self"))
+                                                              scope unnamed))
                              (declare (ignore maybe written))
-                             (list reference-p top rest))))))
+                             ;; (the `clone()` of what goes through something gives
+                             ;; what that gives)
+                             (let ((of (if (and library
+                                                (or (equal (second syn) '("Self" "IntoIter"))
+                                                    (and self (equal syn '(:t-path ("Self") nil)))))
+                                           '(:t-path ("Self" "Item") nil)
+                                           (item-written syn))))
+                               ;; (one of the library's that keeps the closure it is
+                               ;; given: that is held by what it gives)
+                               (when (attr-named (getf plist :attrs) "keeps")
+                                 (setf rest (append rest (loop for (nil held) in params append held))))
+                               (list reference-p top rest
+                                     (and of (values (type-names of scope self-names
+                                                                 (lambda (loc sure)
+                                                                   (declare (ignore loc sure))
+                                                                   source)
+                                                                 :library library))))))))))
           (make-flow params ret
                      (append (loop for (name . bounds) in (getf plist :lifetimes)
                                    append (loop for bound in bounds
@@ -502,7 +607,8 @@ TYPE-NAMES."
                      (and missing all-sure
                           (not (member self '(:ref :mut)))
                           (or (>= count 2) (and (= count 0) (not unsure))))
-                     (nreverse lenders)))))))
+                     (nreverse lenders)
+                     (and library (gathered-names item))))))))
 
 ;;; ------------------------------------------------------------------
 ;;; E0106

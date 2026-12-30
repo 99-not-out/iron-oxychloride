@@ -27,20 +27,27 @@
 
 ;;; DEFAULTED: no code said what the literal is, and it was taken to be the
 ;;; type that a literal of its kind is when nothing says (see FINISH-INFERENCE).
-(defstruct (tv (:constructor %make-tv (id kind))) id kind ref defaulted)
+;;; SIZED: it stands for a type parameter of an impl that is not `?Sized`, and
+;;; is no type that has no size: a trait object, a `str` or a slice.
+(defstruct (tv (:constructor %make-tv (id kind &optional sized))) id kind ref defaulted sized)
 
 (defvar *tv-counter* 0)
 (defvar *tvs* nil "Inference variables made while checking the current body.")
 
-(defun fresh (&optional (kind :any))
+(defun fresh (&optional (kind :any) sized)
   "A new inference variable. KIND is :any, :int ({integer}) or :float ({float})."
-  (let ((v (%make-tv (incf *tv-counter*) kind)))
+  (let ((v (%make-tv (incf *tv-counter*) kind sized)))
     (push v *tvs*)
     v))
 
 (defun prune (ty)
+  "TY, or what is known by now of the inference variable that it is. The
+length of an array may have been one, as it is of what `map` makes of
+another, and is a number here where that is known."
   (loop while (and (tv-p ty) (tv-ref ty)) do (setf ty (tv-ref ty)))
-  ty)
+  (if (and (consp ty) (eq (first ty) :array) (tv-p (third ty)) (tv-ref (third ty)))
+      (list :array (second ty) (prune (third ty)))
+      ty))
 
 (defvar *as-written* nil
   "True while the body of something generic is checked as it is written,
@@ -105,6 +112,10 @@ the trait provides and `Self` stands for itself: NIL elsewhere.")
     (:adt (if (cddr ty) (list* :adt (second ty) (mapcar fn (cddr ty))) ty))
     (:std (list* :std (second ty) (mapcar fn (cddr ty))))
     ((:dyn :param) ty)
+    ;; (no type of a value: what a function of the library's takes that is
+    ;; given the ends of a range. See STANDING-TYPE)
+    (:range-bounds ty)
+    (:key-range (list :key-range (funcall fn (second ty))))
     (:proj (list* :proj (funcall fn (second ty)) (third ty) (fourth ty)
                   (and (fifth ty) (list (mapcar fn (fifth ty))))))
     ;; (what follows the result says how it may be called: see FN-TRAIT-MARK)
@@ -135,7 +146,8 @@ Nothing follows it in the type of a closure as it is written, or of a
     (:result (list (second ty) (third ty)))
     (:tuple (cdr ty))
     ((:adt :std) (cddr ty))
-    ((:dyn :param) nil)
+    ((:dyn :param :range-bounds) nil)
+    (:key-range (cdr ty))
     (:fn (append (second ty) (list (third ty))))))
 
 (defun resolve (ty)
@@ -193,6 +205,7 @@ Nothing follows it in the type of a closure as it is written, or of a
   derived                               ; true of one that a `#[derive]` wrote: see DERIVE-IMPLS
   ;; `impl<T> Trait for Wrapper<T>`: a template. See generics.lisp.
   params                                ; names of its type parameters
+  unsized                               ; those of them that are `?Sized`: T of one that is derived
   bounds                                ; what they have to implement: list of BOUND
   env                                   ; *type-env* where it was written
   crate
@@ -251,6 +264,7 @@ and a Command shuts what it was given to hand on. See drops.lisp.")
 (defparameter *std-generics*
   '((buf-reader "BufReader" 1) (buf-writer "BufWriter" 1) (cursor "Cursor" 1)
     (hash-map "HashMap" 2) (hash-set "HashSet" 1) (map-entry "Entry" 2)
+    (ordered-entry "Entry" 2 "btree_map")
     (vec-deque "VecDeque" 1) (linked-list "LinkedList" 1) (binary-heap "BinaryHeap" 1)
     (btree-map "BTreeMap" 2) (btree-set "BTreeSet" 1)
     (rc "Rc" 1) (weak "Weak" 1) (ref-cell "RefCell" 1) (cell "Cell" 1)
@@ -316,7 +330,8 @@ what it says: the library has another type of the same name somewhere.")
     ("Range" . "std::ops::Range") ("RangeInclusive" . "std::ops::RangeInclusive")
     ("RangeFrom" . "std::ops::RangeFrom") ("RangeToInclusive" . "std::ops::RangeToInclusive")
     (try-lock-error . "std::sync::TryLockError") (cursor . "std::io::Cursor")
-    (map-entry . "std::collections::hash_map::Entry"))
+    (map-entry . "std::collections::hash_map::Entry")
+    (ordered-entry . "std::collections::btree_map::Entry"))
   "More of the same, for what rustc says of a bound that is not met: there
 it writes these with the whole path, or without their module, and the prompt
 goes on writing them as a program does. Keyed as *WRITTEN-WITH-MODULE* is,
@@ -384,8 +399,8 @@ it was until then."
                                (cond ((and *as-rustc-names*
                                            (or (cdr (assoc (second ty) *written-with-path*))
                                                (and adt
-                                                    (eq (symbol-package (second ty))
-                                                        (find-package :clrust-std))
+                                                    (library-package-p
+                                                     (symbol-package (second ty)))
                                                     (cdr (assoc (adt-name adt) *written-with-path*
                                                                 :test #'equal))))))
                                      (adt (adt-name adt))
@@ -399,12 +414,14 @@ it was until then."
                                  (second (assoc (second ty) *std-generics*)))
                              (or (guard-inner ty)
                                  (and *as-rustc-names*
-                                      (member (second ty) '(map-entry scoped-join-handle))))
+                                      (member (second ty) '(map-entry ordered-entry scoped-join-handle))))
                              (mapcar #'type-string (cddr ty))))
                ;; (rustc writes a type of a type parameter in full, with its
                ;; trait: the program's `T::Item` is `<T as Iterator>::Item`.
                ;; A parameter that is an iterator has one for its items, which
                ;; is named as the program names it: see STANDING-TYPE.)
+               (:range-bounds "impl RangeBounds<usize>")
+               (:key-range (format nil "impl RangeBounds<~A>" (type-string (second ty))))
                (:param (let* ((name (second ty))
                               (at (and *as-rustc-names* (search "::" name))))
                          (if at
@@ -472,12 +489,15 @@ struct or enum whose type arguments were not known yet.")
 
 (defun bind-tv (v ty)
   (cond ((tv-p ty)
-         (cond ((eq (tv-kind v) :any) (bind-ref v ty))
+         (cond ((and (eq (tv-kind v) :any)
+                     ;; (what is left is the one of which more is known)
+                     (not (and (tv-sized v) (eq (tv-kind ty) :any) (not (tv-sized ty)))))
+                (bind-ref v ty))
                ((eq (tv-kind ty) :any) (bind-ref ty v))
                ((eq (tv-kind v) (tv-kind ty)) (bind-ref v ty))
                (t nil)))
         ((and (ecase (tv-kind v)
-                (:any t)
+                (:any (not (and (tv-sized v) (unsized-type-p ty))))
                 (:int (int-type-p ty))
                 (:float (float-type-p ty)))
               (not (occurs-in v ty)))
@@ -523,6 +543,29 @@ struct or enum whose type arguments were not known yet.")
   "The types of the standard library that are guards: a `Ref<T>` and a
 `RefMut<T>`, which a RefCell lends what it holds by, and what a Mutex and an
 RwLock lend theirs by. Each is (:std kind T).")
+
+(defparameter *dropped-kinds*
+  (append '(rc weak arc sync-weak sender sync-sender receiver) *guard-kinds*)
+  "The generic types of the standard library whose values have something done
+to them when their owner is done with them, whatever they hold: see
+drops.lisp. (*DROPPED-OPAQUE-TYPES* has those that are not generic.)")
+
+(defparameter *cells*
+  '(cell ref-cell once-cell once-lock mutex rw-lock sender sync-sender)
+  "The generic types of the standard library that what they hold is changed
+in by whoever has a `&` to one: so that what a `Cell<T>` holds is a T for
+as long as the cell is there, and nothing that lives less long.")
+
+(defun dropped-type-in-p (ty)
+  "Is there a type in TY whose values are dropped, or one that may turn out
+to hold such a value, as a LazyLock may in its closure?"
+  (let ((ty (prune ty)))
+    (cond ((atom ty) (and (member ty *dropped-opaque-types*) t))
+          ((and (eq (car ty) :std)
+                (or (member (second ty) *dropped-kinds*)
+                    (member (second ty) '(lazy-lock lazy-cell))))
+           t)
+          (t (cl:some #'dropped-type-in-p (type-parts ty))))))
 
 (defparameter *mut-guard-kinds* '(cell-mut mutex-guard rw-write-guard)
   "Those of *GUARD-KINDS* that have borrowed what they have to change it.")
@@ -709,19 +752,27 @@ out of a place has to duplicate it to keep Rust's value semantics."
   self-kind                             ; nil, :value, :ref or :mut
   self-type
   kind                                  ; :fn or :extern
-  conv                                  ; per parameter: NIL, or how an argument is converted
+  conv                                  ; per parameter: NIL, or how an argument is converted: see
+                                        ; CHECK-ARGS
   boxed                                 ; the receiver is passed as a trait object
   env                                   ; *type-env* for the body: type parameters that
                                         ; stand for closures, or for an instance's types
   use                                   ; of a generic function at one call: the USE that
                                         ; will say which Lisp function SYM is
   flow                                  ; what its signature says of lifetimes: a FLOW, for the
-                                        ; borrow checker
+                                        ; borrow checker; of a conversion a function that gives it
   promise                               ; of what a bound promises a type parameter: the impl
                                         ; that stands for the bound (see PROMISED-IMPLS)
-  asks)                                 ; of a method that a trait provides to the types that
+  asks                                  ; of a method that a trait provides to the types that
                                         ; meet a `where` of its own: what that asks of the type
                                         ; this is for, a list of BOUND (see REQUIRE-PROVIDED)
+  emit                                  ; of a function of the library's that has no body: what
+                                        ; makes the form of this call, from the forms of its
+                                        ; arguments (src/library/functions.lisp)
+  keeps                                 ; of such a function that is given a closure: whether it
+                                        ; keeps it, and for how long (see CLOSURE-KEPT)
+  drops)                                ; true of one of the library's that takes or gives what
+                                        ; has to be dropped: a crate that uses it has such values
 
 ;;; A generic function: `fn largest<T: PartialOrd>(items: &[T]) -> T`. Each
 ;;; set of type arguments it is used with gets a Lisp function of its own.
@@ -739,6 +790,9 @@ out of a place has to duplicate it to keep Rust's value semantics."
   impl                                  ; of a method of `impl Trait for Type`: that TIMPL
   crate
   source                                ; the source text it was written in
+  emit                                  ; of a function of the library's that has no body: what
+                                        ; makes the form of a call, from the types that the
+                                        ; call settled and the forms of its arguments
   (instances (make-hash-table :test 'equal))) ; type arguments -> FSIG
 
 ;;; `T: Summary`, `C: Contains<A, B>`, `I: Iterator<Item = u32>`
@@ -829,12 +883,17 @@ parser to call. Those that are defined meanwhile are gone afterwards."
          (*modules-in-doubt* '()))
     (funcall thunk)))
 
+;;; The standard library is the crate `std`, and its package is RUST.STD: a
+;;; module of it is a package under that, RUST.STD.OPS for `std::ops`, as a
+;;; module of a program's is under the program's (docs/adr/0024). What the
+;;; library declares in Rust that has a Lisp name of its own is in them.
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (unless (find-package :clrust-std)
-    (make-package :clrust-std :use '())))
+  (unless (find-package :rust.std)
+    (make-package :rust.std :use '())))
 
-(defvar *std-crate* (make-crate :package (find-package :clrust-std))
-  "Where the standard library's traits, and its generic types, are declared.")
+(defvar *std-crate* (make-crate :package (find-package :rust.std))
+  "The crate `std`: what the standard library declares in Rust, in its
+modules. See src/library/declare.lisp.")
 
 (defvar *builtin-types* (make-hash-table :test 'equal)
   "Rust name -> ADT, for the standard types that are ordinary enums.")
@@ -898,7 +957,5 @@ modules each have one of the name."
 ;;; What a name means where it is written is the business of modules.lisp:
 ;;; NAME here is as it is written, or a key that FOLD-PATH made of a path.
 
-(defun find-type-def (name)
-  (or (own-type name) (values (gethash name *builtin-types*))))
 (defun find-fn (name) (own-fn name))
 (defun find-global (name) (own-global name))

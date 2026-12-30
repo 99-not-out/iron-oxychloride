@@ -1,0 +1,80 @@
+true false false true
+true false
+true true
+true true 14
+Buoy { reach: 3 } Buoy { reach: 3 }
+Buoy { reach: 3 } Buoy { reach: 9 }
+Buoy { reach: 3 } Buoy { reach: 0 }
+Buoy { reach: 40 }
+Buoy { reach: 5 }
+[1, 2]
+    flare unused out
+  kept spare
+  kept fallback
+    flare fallback out
+    flare spare out
+Some(12) None
+7 0
+7 100
+None Some(1)
+Some(6) None
+Ok(6) Err("none")
+Ok(6) Err("made")
+Some(4)
+    flare filtered out
+  left false
+    flare no error out
+  true
+Some('k') None
+Some(2) Some(9) None
+Some(2) Some(7)
+Some(2) None Some(1)
+Some((2, 'k')) None
+Some(("a", 1.5))
+    flare second out
+    flare first out
+  or kept first
+    flare left out
+    flare right out
+  xor kept false
+    flare paired out
+  zip kept false
+    flare passed over out
+  and gave Some(4)
+None
+Some("lamps")
+Some("lamps") Some("bell")
+Some("bell") None
+Some("horn!?")
+Some(12)
+Some(36) Some(37)
+  replacing
+    flare old out
+  was old
+  inserting
+    flare new out
+  keeping
+    flare not wanted out
+  done
+    flare newest out
+Some("skerry") 6
+Some(2)
+Some(8)
+Some(5)
+Some("WIDE")
+Some([1, 2, 3])
+Some(Buoy { reach: 2 }) Some(Buoy { reach: 2 })
+Some(Buoy { reach: 5 })
+Some(Buoy { reach: 5 })
+Some("cairn")
+Some(3) None None
+Ok(Some(1)) Err("split") Ok(None)
+[21] 0
+Some(22)
+21
+(7, 7, true)
+("", "spare", false)
+headland bay
+Some(4) Some(9)
+Some(4) Some(40)
+exit: 0

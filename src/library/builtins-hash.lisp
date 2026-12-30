@@ -1,5 +1,5 @@
-;;;; builtins-hash.lisp -- the maps and sets of std::collections: what can be
-;;;; done with each, for the checker and for codegen. rt-hash.lisp does it.
+;;;; builtins-hash.lisp -- the maps and sets of std::collections: what a call
+;;;; of each of their functions becomes. rt-hash.lisp does the work.
 ;;;;
 ;;;; `HashMap<K, V>` is (:std hash-map K V), and at run time a Lisp hash table:
 ;;;; under RUST-EQUAL, or under the `==` and the `hash` of K where it has its
@@ -7,7 +7,8 @@
 ;;;; table that holds each element under itself. `BTreeMap<K, V>` is (:std btree-map K V) and
 ;;;; `BTreeSet<T>` is (:std btree-set T): at run time each is a SORTED-MAP,
 ;;;; which keeps its keys in order (rt-collections.lisp). What `map.entry(key)`
-;;;; gives, of either kind of map, is (:std map-entry K V).
+;;;; gives is (:std map-entry K V), and of a BTreeMap (:std ordered-entry K V):
+;;;; at run time a MAP-ENTRY, whichever it is.
 
 (in-package :clrust.compiler)
 
@@ -71,225 +72,120 @@ of its keys what one that is made empty is told (KEY-FUNCTIONS)."
               (how (list how))))))
 
 ;;; ------------------------------------------------------------------
-;;; What a map is asked about
-
-(defun borrows-as-p (key given)
-  "Can a key of the type KEY be looked up by a reference to a GIVEN, as a
-`String` can by a `&str`? (`K: Borrow<Q>`, for the cases the library has.)"
-  (let ((key (prune key)) (given (prune given)))
-    (or (and (eq key :string) (eq given :str))
-        (and (eq key :path-buf) (eq given :path))
-        (and (eq key :os-string) (eq given :os-str))
-        (and (eq (type-head key) :vec)
-             (member (type-head given) '(:slice :array))
-             (unify (second key) (second given)))
-        ;; (where a generic body is checked as written: what a bound says
-        ;; that the key lends, `K: Borrow<Q>`)
-        (and *as-written*
-             (std-trait "Borrow")
-             (promised-p key (std-trait "Borrow") (list given))))))
-
-(defun check-key-argument (arg key)
-  "ARG is what a map with keys of the type KEY is asked about: `&K`, or a
-reference to what a K lends itself as. Either way it is handed over as what
-is behind its references and its Rcs, an `&Rc<K>` as the K: the functions
-that a map finds its keys by take a key so (KEY-BEHIND, in gen-compare.lisp)."
-  (let* ((actual (check-expr arg nil (list :ref nil key)))
-         (given (peel actual))
-         (wanted (peel key)))
-    (unless (or (borrows-as-p wanted given) (unify given wanted))
-      (type-mismatch arg (list :ref nil key) actual))
-    (unless (info arg :coerce) (note-value-behind arg actual))))
-
-;;; ------------------------------------------------------------------
 ;;; Methods
+;;;
+;;; They are declared in src/library/std/collections/hash_map.rs, hash_set.rs,
+;;; btree_map.rs and btree_set.rs. Here is what a call of one becomes, where
+;;; that is not a call of the function of the runtime's that the declaration
+;;; names.
+;;;
+;;; A map or a set is asked for a key with a reference to what its keys lend
+;;; themselves as, `K: Borrow<Q>`: a `&str` for a String, and also for an
+;;; `Rc<str>`. The functions that it finds its keys by take either (KEY-BEHIND,
+;;; in gen-compare.lisp), so it is handed over as it is.
 
-(defun keyed-method (method key sorted name &key hashed ordered looked-up)
-  "METHOD, the method NAME of a map or a set whose keys are of the type KEY,
-asking of the keys what the library has it ask (ASKING). One that hashes its
-keys has the methods named in HASHED in an impl block for keys that are Eq
-and Hash. One that keeps them in order (SORTED) asks Ord in a `where` of
-each method named in ORDERED or in LOOKED-UP; and those of LOOKED-UP, which
-are given a key to look for, ask it of what they are given as well."
-  (flet ((named-in (names) (member name names :test #'string=)))
-    (cond ((null method) nil)
-          ((not sorted)
-           (if (named-in hashed)
-               (asking method :impl (list key "Eq") (list key "Hash"))
-               method))
-          ((named-in looked-up)
-           (asking (asking method :method (list key "Ord")) :argument (list key "Ord")))
-          ((named-in ordered) (asking method :method (list key "Ord")))
-          (t method))))
+(defmacro defkeyed (name kinds types lambda-list &body body)
+  "What a call becomes of the method NAME of each of KINDS, of :HASH-MAP,
+:HASH-SET, :BTREE-MAP and :BTREE-SET, and of :HASH-ENTRY and :BTREE-ENTRY,
+which `entry` gives of either kind of map. The rest is as DEFEMIT has it."
+  `(defemit ,(loop for kind in kinds
+                   collect (format nil "std::collections::~A::~A"
+                                   (ecase kind
+                                     (:hash-map "hash_map::HashMap")
+                                     (:hash-set "hash_set::HashSet")
+                                     (:btree-map "btree_map::BTreeMap")
+                                     (:btree-set "btree_set::BTreeSet")
+                                     (:hash-entry "hash_map::Entry")
+                                     (:btree-entry "btree_map::Entry"))
+                                   name))
+       ,types ,lambda-list
+     ,@body))
 
-(defun hash-map-method (ty name)
-  "The methods of a HashMap; and of a BTreeMap, which has some of its own:
-each asking of the keys what the library's asks."
-  (keyed-method (map-method-of ty name) (third ty) (eq (second ty) 'btree-map) name
-                :hashed '("insert" "get" "get_mut" "get_key_value" "contains_key" "remove"
-                          "remove_entry" "entry" "reserve" "shrink_to_fit")
-                :ordered '("insert" "entry" "first_key_value" "last_key_value" "pop_first"
-                           "pop_last" "append" "retain" "range" "range_mut")
-                :looked-up '("get" "get_mut" "get_key_value" "contains_key" "remove"
-                             "remove_entry" "split_off")))
+(defun lent-in-place-p (type)
+  "Is a `&mut` to a value of the type TYPE that is in a map a locative into
+the table, and not the value itself?"
+  (not (container-type-p type)))
 
-(defun map-method-of (ty name)
-  "What a HashMap or a BTreeMap does under NAME: see HASH-MAP-METHOD."
-  (destructuring-bind (k v) (cddr ty)
-    (let* ((sorted (eq (second ty) 'btree-map))
-           (count (if sorted 'sorted-count 'hash-table-count))
-           (key (list :key k))
-           (kref (list :ref nil k))
-           (vref (list :ref nil v))
-           (vmut (list :ref t v))
-           (entry (list :option (list :tuple kref vref))))
-      (flet ((by-locative ()
-               ;; is a `&mut V` a locative into the table, rather than the value itself?
-               (not (container-type-p v)))
-             (how ()
-               (when (needs-drop-p ty) `(',(drop-descriptor ty)))))
-        (string-case name
-          ("len" (builtin :ref nil :usize (m) `(,count ,m)))
-          ("is_empty" (builtin :ref nil :bool (m) `(zerop (,count ,m))))
-          ;; what a map that keeps its keys in order can be asked
-          ("first_key_value" (and sorted (rt :ref nil entry 'sorted-end-entry nil)))
-          ("last_key_value" (and sorted (rt :ref nil entry 'sorted-end-entry t)))
-          ("pop_first" (and sorted (rt :mut nil (list :option (list :tuple k v)) 'sorted-pop nil)))
-          ("pop_last" (and sorted (rt :mut nil (list :option (list :tuple k v)) 'sorted-pop t)))
-          ("range" (and sorted
-                        (rt :ref (list (list :key-range k)) (list :iter (list :tuple kref vref))
-                            'sorted-range)))
-          ("range_mut" (and sorted
-                            (builtin :mut (list (list :key-range k)) (list :iter (list :tuple kref vmut))
-                                (m bounds)
-                              `(sorted-range ,m ,bounds ,(by-locative)))))
-          ("split_off" (and sorted (rt :mut (list key) ty 'sorted-split-off)))
-          ("append" (and sorted
-                         (builtin :mut (list (list :ref t ty)) :unit (m other)
-                           `(table-append ,m ,other ,@(how)))))
-          ("insert" (rt-dropping k :mut (list k v) (list :option v)
-                                 'hash-map-insert 'hash-map-insert-dropping))
-          ("get" (rt :ref (list key) (list :option vref) 'hash-map-get))
-          ("get_mut" (builtin :mut (list key) (list :option vmut) (m key)
-                       (if (by-locative) `(hash-map-get-mut ,m ,key) `(hash-map-get ,m ,key))))
-          ("get_key_value" (rt :ref (list key) (list :option (list :tuple kref vref))
-                               'hash-map-get-key-value))
-          ("contains_key" (rt :ref (list key) :bool 'hash-map-contains-key))
-          ("remove" (rt-dropping k :mut (list key) (list :option v)
-                                 'hash-map-remove 'hash-map-remove-dropping))
-          ("remove_entry" (rt :mut (list key) (list :option (list :tuple k v))
-                              'hash-map-remove-entry))
-          ("entry" (rt :mut (list k) (list :std 'map-entry k v) 'make-map-entry))
-          ("clear" (rt-dropping ty :mut nil :unit 'hash-map-clear 'hash-map-clear-dropping))
-          ("keys" (rt :ref nil (list :iter kref) 'hash-map-keys))
-          ("values" (rt :ref nil (list :iter vref) 'hash-map-values))
-          ("values_mut" (builtin :mut nil (list :iter vmut) (m)
-                          (if (by-locative) `(hash-map-values-mut ,m) `(hash-map-values ,m))))
-          ("iter" (rt :ref nil (list :iter (list :tuple kref vref)) 'hash-map-iter))
-          ("iter_mut" (builtin :mut nil (list :iter (list :tuple kref vmut)) (m)
-                        (if (by-locative) `(hash-map-iter-mut ,m) `(hash-map-iter ,m))))
-          ("into_iter" (rt :value nil (list :iter (list :tuple k v)) 'hash-map-iter))
-          ("into_keys" (rt :value nil (list :iter k) 'hash-map-keys))
-          ("into_values" (rt :value nil (list :iter v) 'hash-map-values))
-          ("drain" (and (not sorted) (rt :mut nil (list :iter (list :tuple k v)) 'hash-map-drain)))
-          ("extend" (extend-method ty (list :tuple k v)
-                                   (lambda (m entries) `(hash-map-extend ,m ,entries ,@(how)))))
-          ("retain" (builtin :mut (list (list :fn (list kref vmut) :bool)) :unit (m keep)
-                      `(hash-map-retain ,m ,keep ,(by-locative) ,@(how))))
-          ;; a Lisp hash table grows as it needs to
-          ("reserve" (and (not sorted) (builtin :mut (list :usize) :unit (m n) `(progn ,m ,n nil))))
-          ("shrink_to_fit" (and (not sorted) (builtin :mut nil :unit (m) `(progn ,m nil)))))))))
+(defun told-how-to-drop (type)
+  "What a function of the runtime's that may throw values of the type TYPE
+away is handed last: how each is dropped. Nothing where none has to be."
+  (when (needs-drop-p type) `(',(drop-descriptor type))))
 
-(defun map-entry-method (ty name)
-  "The methods of what `map.entry(key)` gives."
-  (destructuring-bind (k v) (cddr ty)
-    (let ((vmut (list :ref t v)))
-      (flet ((by-locative () (not (container-type-p v))))
-        (string-case name
-          ("or_insert" (builtin :value (list v) vmut (e value)
-                         `(entry-or-insert ,e ,value ,(by-locative)
-                                           ',(drop-descriptor v) ',(drop-descriptor k))))
-          ("or_insert_with" (builtin :value (list (list :fn nil v)) vmut (e make)
-                              `(entry-or-insert-with ,e ,make ,(by-locative) ',(drop-descriptor k))))
-          ("or_insert_with_key"
-           (builtin :value (list (list :fn (list (list :ref nil k)) v)) vmut (e make)
-             `(let ((entry ,e) (make ,make))
-                (entry-or-insert-with entry (lambda () (funcall make (map-entry-key entry)))
-                                      ,(by-locative) ',(drop-descriptor k)))))
-          ("or_default"                 ; (in an `impl<K, V: Default> Entry<K, V>`)
-           (asking (builtin :value nil vmut (e)
-                     (unless (has-default-p v)
-                       (rust-error nil "`.or_default()` needs a value type with a `Default`, ~
-                                        and `~A` has none"
-                                   (type-string v)))
-                     `(entry-or-insert-with ,e (lambda () ,(default-form v)) ,(by-locative)
-                                            ',(drop-descriptor k)))
-                   :impl (list v "Default")))
-          ("and_modify" (builtin :value (list (list :fn (list vmut) :unit)) ty (e change)
-                          `(entry-and-modify ,e ,change ,(by-locative))))
-          ("key" (rt :ref nil (list :ref nil k) 'entry-key)))))))
+(defkeyed "new" (:hash-map) ((map "Self")) () (hash-table-form 'make-hash-map map))
+(defkeyed "new" (:hash-set) ((set "Self")) () (hash-table-form 'make-hash-set set))
+(defkeyed "new" (:btree-map) ((map "Self")) () `(make-btree-map ,@(own-orders (key-order map))))
+(defkeyed "new" (:btree-set) ((set "Self")) () `(make-btree-set ,@(own-orders (key-order set))))
+(defkeyed "with_capacity" (:hash-map) ((map "Self")) (n) (hash-table-form 'make-hash-map map n))
+(defkeyed "with_capacity" (:hash-set) ((set "Self")) (n) (hash-table-form 'make-hash-set set n))
 
-(defun hash-set-method (ty name)
-  "The methods of a HashSet; and of a BTreeSet, which has some of its own:
-each asking of the elements what the library's asks."
-  (keyed-method (set-method-of ty name) (third ty) (eq (second ty) 'btree-set) name
-                :hashed '("insert" "replace" "contains" "get" "remove" "take" "union"
-                          "intersection" "difference" "symmetric_difference" "is_subset"
-                          "is_superset" "is_disjoint" "reserve")
-                :ordered '("insert" "replace" "first" "last" "pop_first" "pop_last" "append"
-                           "retain" "union" "intersection" "difference" "symmetric_difference"
-                           "is_subset" "is_superset" "is_disjoint" "range")
-                :looked-up '("contains" "get" "remove" "take" "split_off")))
+(defkeyed "len" (:hash-map :hash-set) () (m) `(hash-table-count ,m))
+(defkeyed "is_empty" (:hash-map :hash-set) () (m) `(zerop (hash-table-count ,m)))
+(defkeyed "is_empty" (:btree-map :btree-set) () (m) `(zerop (sorted-count ,m)))
 
-(defun set-method-of (ty name)
-  "What a HashSet or a BTreeSet does under NAME: see HASH-SET-METHOD."
-  (let* ((elt (third ty))
-         (sorted (eq (second ty) 'btree-set))
-         (count (if sorted 'sorted-count 'hash-table-count))
-         (key (list :key elt))
-         (eref (list :ref nil elt))
-         (other (list :ref nil ty))
-         (theirs (list :iter eref)))
-    (string-case name
-      ("len" (builtin :ref nil :usize (s) `(,count ,s)))
-      ("is_empty" (builtin :ref nil :bool (s) `(zerop (,count ,s))))
-      ;; what a set that keeps its elements in order can be asked
-      ("first" (and sorted (rt :ref nil (list :option eref) 'sorted-end-entry nil)))
-      ("last" (and sorted (rt :ref nil (list :option eref) 'sorted-end-entry t)))
-      ("pop_first" (and sorted (rt :mut nil (list :option elt) 'sorted-pop nil)))
-      ("pop_last" (and sorted (rt :mut nil (list :option elt) 'sorted-pop t)))
-      ("range" (and sorted (rt :ref (list (list :key-range elt)) theirs 'sorted-range)))
-      ("split_off" (and sorted (rt :mut (list key) ty 'sorted-split-off)))
-      ("append" (and sorted
-                     (builtin :mut (list (list :ref t ty)) :unit (s other)
-                       `(table-append ,s ,other
-                                      ,@(when (needs-drop-p elt) `(',(drop-descriptor elt)))))))
-      ("insert" (rt-dropping elt :mut (list elt) :bool 'hash-set-insert 'hash-set-insert-dropping))
-      ("replace" (rt :mut (list elt) (list :option elt) 'hash-set-replace))
-      ("contains" (rt :ref (list key) :bool 'hash-map-contains-key))
-      ("get" (rt :ref (list key) (list :option eref) 'hash-map-get))
-      ("remove" (rt-dropping elt :mut (list key) :bool 'hash-set-remove 'hash-set-remove-dropping))
-      ("take" (rt :mut (list key) (list :option elt) 'hash-set-take))
-      ("clear" (rt-dropping ty :mut nil :unit 'hash-map-clear 'hash-map-clear-dropping))
-      ("iter" (rt :ref nil theirs 'hash-map-keys))
-      ("into_iter" (rt :value nil (list :iter elt) 'hash-map-keys))
-      ("drain" (and (not sorted) (rt :mut nil (list :iter elt) 'hash-set-drain)))
-      ("extend" (extend-method
-                 ty elt
-                 (lambda (s items)
-                   `(hash-set-extend ,s ,items ,@(when (needs-drop-p elt) `(',(drop-descriptor elt)))))))
-      ("retain" (builtin :mut (list (list :fn (list eref) :bool)) :unit (s keep)
-                  `(hash-set-retain ,s ,keep ,@(when (needs-drop-p elt) `(',(drop-descriptor elt))))))
-      ("union" (rt :ref (list other) theirs 'hash-set-union))
-      ("intersection" (rt :ref (list other) theirs 'hash-set-intersection))
-      ("difference" (rt :ref (list other) theirs 'hash-set-difference))
-      ("symmetric_difference" (rt :ref (list other) theirs 'hash-set-symmetric-difference))
-      ("is_subset" (rt :ref (list other) :bool 'hash-set-subset-p))
-      ("is_superset" (builtin :ref (list other) :bool (mine theirs)
-                       `(let ((mine ,mine)) (hash-set-subset-p ,theirs mine))))
-      ("is_disjoint" (rt :ref (list other) :bool 'hash-set-disjoint-p))
-      ("reserve" (and (not sorted) (builtin :mut (list :usize) :unit (s n) `(progn ,s ,n nil))))
-      ("shrink_to_fit" (and (not sorted) (builtin :mut nil :unit (s) `(progn ,s nil)))))))
+(defkeyed "clear" (:hash-map :hash-set :btree-map :btree-set) ((all "Self")) (m)
+  (dropping-call all 'hash-map-clear 'hash-map-clear-dropping m))
+
+;;; a map
+
+(defkeyed "insert" (:hash-map :btree-map) ((k "K")) (m key value)
+  (dropping-call k 'hash-map-insert 'hash-map-insert-dropping m key value))
+(defkeyed "remove" (:hash-map :btree-map) ((k "K")) (m key)
+  (dropping-call k 'hash-map-remove 'hash-map-remove-dropping m key))
+(defkeyed "get_mut" (:hash-map :btree-map) ((v "V")) (m key)
+  (if (lent-in-place-p v) `(hash-map-get-mut ,m ,key) `(hash-map-get ,m ,key)))
+(defkeyed "values_mut" (:hash-map :btree-map) ((v "V")) (m)
+  (if (lent-in-place-p v) `(hash-map-values-mut ,m) `(hash-map-values ,m)))
+(defkeyed "iter_mut" (:hash-map :btree-map) ((v "V")) (m)
+  (if (lent-in-place-p v) `(hash-map-iter-mut ,m) `(hash-map-iter ,m)))
+(defkeyed "retain" (:hash-map :btree-map) ((map "Self") (v "V")) (m keep)
+  `(hash-map-retain ,m ,keep ,(lent-in-place-p v) ,@(told-how-to-drop map)))
+
+(defkeyed "range_mut" (:btree-map) ((v "V")) (m bounds)
+  `(sorted-range ,m ,bounds ,(lent-in-place-p v)))
+(defkeyed "append" (:btree-map) ((map "Self")) (m other)
+  `(table-append ,m ,other ,@(told-how-to-drop map)))
+
+;;; a set
+
+(defkeyed "insert" (:hash-set :btree-set) ((elt "T")) (s x)
+  (dropping-call elt 'hash-set-insert 'hash-set-insert-dropping s x))
+(defkeyed "remove" (:hash-set :btree-set) ((elt "T")) (s x)
+  (dropping-call elt 'hash-set-remove 'hash-set-remove-dropping s x))
+(defkeyed "retain" (:hash-set :btree-set) ((elt "T")) (s keep)
+  `(hash-set-retain ,s ,keep ,@(told-how-to-drop elt)))
+(defkeyed "is_superset" (:hash-set :btree-set) () (mine theirs)
+  `(let ((mine ,mine)) (hash-set-subset-p ,theirs mine)))
+(defkeyed "append" (:btree-set) ((elt "T")) (s other)
+  `(table-append ,s ,other ,@(told-how-to-drop elt)))
+
+;;; either end of what is kept in order
+
+(defkeyed "first_key_value" (:btree-map) () (m) `(sorted-end-entry ,m nil))
+(defkeyed "last_key_value" (:btree-map) () (m) `(sorted-end-entry ,m t))
+(defkeyed "first" (:btree-set) () (s) `(sorted-end-entry ,s nil))
+(defkeyed "last" (:btree-set) () (s) `(sorted-end-entry ,s t))
+(defkeyed "pop_first" (:btree-map :btree-set) () (m) `(sorted-pop ,m nil))
+(defkeyed "pop_last" (:btree-map :btree-set) () (m) `(sorted-pop ,m t))
+
+;; (a Lisp hash table grows as it needs to)
+(defkeyed "reserve" (:hash-map :hash-set) () (m n) `(progn ,m ,n nil))
+(defkeyed "shrink_to_fit" (:hash-map :hash-set) () (m) `(progn ,m nil))
+
+;;; what `map.entry(key)` gives
+
+(defkeyed "or_insert" (:hash-entry :btree-entry) ((k "K") (v "V")) (e value)
+  `(entry-or-insert ,e ,value ,(lent-in-place-p v) ',(drop-descriptor v) ',(drop-descriptor k)))
+(defkeyed "or_insert_with" (:hash-entry :btree-entry) ((k "K") (v "V")) (e make)
+  `(entry-or-insert-with ,e ,make ,(lent-in-place-p v) ',(drop-descriptor k)))
+(defkeyed "or_insert_with_key" (:hash-entry :btree-entry) ((k "K") (v "V")) (e make)
+  `(let ((entry ,e) (make ,make))
+     (entry-or-insert-with entry (lambda () (funcall make (map-entry-key entry)))
+                           ,(lent-in-place-p v) ',(drop-descriptor k))))
+(defkeyed "or_default" (:hash-entry :btree-entry) ((k "K") (v "V")) (e)
+  `(entry-or-insert-with ,e (lambda () ,(default-form v)) ,(lent-in-place-p v)
+                         ',(drop-descriptor k)))
+(defkeyed "and_modify" (:hash-entry :btree-entry) ((v "V")) (e change)
+  `(entry-and-modify ,e ,change ,(lent-in-place-p v)))
 
 (defun set-operator (op)
   "The runtime function behind OP between two HashSets, or two BTreeSets,
@@ -299,53 +195,6 @@ each asking of the elements what the library's asks."
     (:bit-and 'hash-set-intersection)
     (:bit-xor 'hash-set-symmetric-difference)
     (:sub 'hash-set-difference)))
-
-;;; ------------------------------------------------------------------
-;;; HashMap::new() and the like
-
-(defun hash-function (segs targs)
-  "The associated function of HashMap, HashSet, BTreeMap or BTreeSet that the
-path SEGS names."
-  (let* ((n (length segs))
-         (last (car (last segs)))
-         (head (and (> n 1) (nth (- n 2) segs))))
-    (flet ((fn (params ret emit) (make-bm nil params ret emit))
-           (arg (i) (or (nth i targs) (fresh))))
-      (cond ((equal head "DefaultHasher")
-             (string-case last
-               (("new" "default") (fn nil :default-hasher (lambda () '(make-default-hasher))))))
-            ((member head '("HashMap" "BTreeMap") :test #'equal)
-             (let* ((sorted (equal head "BTreeMap"))
-                    (k (arg 0)) (v (arg 1))
-                    (ty (list :std (if sorted 'btree-map 'hash-map) k v)))
-               (string-case last
-                 (("new" "default")
-                  (fn nil ty (lambda ()
-                               (if sorted
-                                   `(make-btree-map ,@(own-orders (key-order ty)))
-                                   (hash-table-form 'make-hash-map ty)))))
-                 ("with_capacity"
-                  (and (not sorted)
-                       (fn (list :usize) ty (lambda (n) (hash-table-form 'make-hash-map ty n)))))
-                 (("from" "from_iter")
-                  (fn (list (list :into-iter (list :tuple k v))) ty
-                      (lambda (entries) (collect-form ty entries)))))))
-            ((member head '("HashSet" "BTreeSet") :test #'equal)
-             (let* ((sorted (equal head "BTreeSet"))
-                    (elt (arg 0))
-                    (ty (list :std (if sorted 'btree-set 'hash-set) elt)))
-               (string-case last
-                 (("new" "default")
-                  (fn nil ty (lambda ()
-                               (if sorted
-                                   `(make-btree-set ,@(own-orders (key-order ty)))
-                                   (hash-table-form 'make-hash-set ty)))))
-                 ("with_capacity"
-                  (and (not sorted)
-                       (fn (list :usize) ty (lambda (n) (hash-table-form 'make-hash-set ty n)))))
-                 (("from" "from_iter")
-                  (fn (list (list :into-iter elt)) ty
-                      (lambda (items) (collect-form ty items)))))))))))
 
 ;;; ------------------------------------------------------------------
 ;;; DefaultHasher
@@ -362,41 +211,24 @@ time, the hasher itself?"
          (second ty)
          (every (lambda (sym) (eq (get sym 'trait) (std-trait "Hasher"))) (second ty)))))
 
-(defun require-hasher (arg actual)
-  "ARG, of the type ACTUAL, is what a `hash` is to feed: a `&mut` to a
-hasher. That is a DefaultHasher or a trait object of one; or a `&mut` to
-either or a Box of either, which are hashers too, and here the same object."
-  (let ((actual (prune actual)))
-    (unless (and (ref-type-p actual) (second actual))
-      (must-unify arg (list :ref t (fresh)) actual))
-    (let ((inner (peel actual)))
-      (unless (hasher-object-type-p inner)
-        (require-implements arg inner (std-trait "Hasher"))))
-    (unless (info arg :coerce) (note-value-behind arg actual))))
+;;; What a DefaultHasher is given by the trait Hasher: each method feeds it
+;;; bytes, but for `finish`, which gives the number that they make.
+(defun fed-form (state type n fed)
+  "A form that feeds N, a number of the type FED, to the hasher that STATE is
+a `&mut` to, one of the type TYPE."
+  (let ((state (behind-form state (list :ref t type)))
+        (bits (int-bits fed)))
+    (if (= bits 128)
+        `(hasher-write-wide ,state ,n)
+        `(hasher-write-int ,state ,n ,(/ bits 8)))))
 
-(defun hasher-method (name)
-  "The methods of a DefaultHasher, which are those of the trait Hasher: each
-feeds it bytes, but for `finish`, which gives the number that they make."
-  (flet ((feeds (type)
-           (builtin :mut (list type) :unit (state n)
-             (if (= (int-bits type) 128)
-                 `(hasher-write-wide ,state ,n)
-                 `(hasher-write-int ,state ,n ,(/ (int-bits type) 8))))))
-    (string-case name
-      ("finish" (rt :ref nil :u64 'hasher-finish))
-      ("write" (rt :mut (list (list :ref nil (list :slice :u8))) :unit 'hasher-write-bytes))
-      ("write_u8" (feeds :u8))
-      ("write_u16" (feeds :u16))
-      ("write_u32" (feeds :u32))
-      ("write_u64" (feeds :u64))
-      ("write_u128" (feeds :u128))
-      ("write_usize" (feeds :usize))
-      ("write_i8" (feeds :i8))
-      ("write_i16" (feeds :i16))
-      ("write_i32" (feeds :i32))
-      ("write_i64" (feeds :i64))
-      ("write_i128" (feeds :i128))
-      ("write_isize" (feeds :isize)))))
+(macrolet ((feeding (&rest types)
+             `(progn
+                ,@(loop for fed in types
+                        collect `(defemit ,(format nil "std::hash::Hasher::write_~(~A~)" fed)
+                                     ((type "Self")) (state n)
+                                   (fed-form state type n ,fed))))))
+  (feeding :u8 :u16 :u32 :u64 :u128 :usize :i8 :i16 :i32 :i64 :i128 :isize))
 
 ;;; ------------------------------------------------------------------
 ;;; Looping over one

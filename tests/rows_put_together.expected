@@ -1,0 +1,21 @@
+[1, 2, 0, 0, 3]
+[1, 2, 8, 9, 8, 9, 3]
+6
+[]
+[1, 2, -1, -1, 3]
+['a', 'b', 'c'] ['a', '-', 'b', 'c']
+[1, 2, 0, 3, 4]
+  cloned 1
+  cloned 2
+  cloned 3
+[101, 102, 103]
+  cloned 1
+  cloned 9
+  cloned 2
+  cloned 3
+[Marl(101), Marl(109), Marl(102), Marl(103)]
+ebb and flow ebbflow
+neap and spring neapspring
+slack slack
+x/y x/y
+exit: 0

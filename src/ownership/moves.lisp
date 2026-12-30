@@ -140,10 +140,6 @@ something to write to, and so is not Copy itself.")
 (defvar *closures* nil
   "variable -> the same, for a variable that was given a closure.")
 
-(defvar *wanted-kinds* nil
-  "closure node -> :MUT, for a closure written for something of the library's
-that wants an `FnMut`.")
-
 ;;; ------------------------------------------------------------------
 ;;; Which types are moved
 
@@ -1717,53 +1713,14 @@ thrown away."
                (t (flow-borrowed callee))))
        (mapc #'flow args))))
 
-(defparameter *fn-mut-methods*
-  '((:iter "map" "filter" "filter_map" "flat_map" "inspect" "take_while" "skip_while" "map_while"
-     "for_each" "try_for_each" "reduce" "all" "any" "find" "find_map" "position" "rposition"
-     "max_by" "min_by" "max_by_key" "min_by_key" "partition" ("fold" 1) ("try_fold" 1) ("scan" 1))
-    (:vec "retain" "retain_mut" "sort_by" "sort_by_key" "sort_unstable_by" "sort_unstable_by_key"
-     "sort_by_cached_key" "dedup_by" "dedup_by_key" "binary_search_by" ("binary_search_by_key" 1)
-     "partition_point" ("resize_with" 1))
-    (:slice "sort_by" "sort_by_key" "sort_unstable_by" "sort_unstable_by_key" "sort_by_cached_key"
-     "binary_search_by" ("binary_search_by_key" 1) "partition_point")
-    (:array "map" "sort_by" "sort_by_key" "sort_unstable_by" "sort_unstable_by_key"
-     "sort_by_cached_key" "binary_search_by" ("binary_search_by_key" 1) "partition_point")
-    (:string "retain")
-    (:std "retain"))
-  "The methods of the library that are declared to take an `FnMut`, by what
-they are called on: a name, or a name and which argument it is. The closure
-written for one of them may be called again and again. (What an Option, a
-Result or the entry of a map is given is an `FnOnce`, called once at most;
-and a closure that a string is searched with is taken for a pattern, with no
-word said of what kind of closure that has to be.)")
-
-(defun wanted-as-fn-mut (recv name args)
-  "The closure among ARGS, the arguments of the method NAME of the library
-called on RECV, that is written for an `FnMut`; NIL if none is."
-  (dolist (entry (cdr (assoc (type-head (peel (ty-of recv))) *fn-mut-methods*)))
-    (when (string= name (if (consp entry) (first entry) entry))
-      (let ((arg (nth (if (consp entry) (second entry) 0) args)))
-        (return (and (consp arg) (eq (car arg) :closure) arg))))))
-
-(defparameter *borrowing-methods*
-  (cons "iter" *iterator-methods-by-reference*)
-  "The methods that the tables of builtins.lisp hand an iterator to, as that
-is how the Lisp for them is written, and that only borrow it in Rust: the
-iterator is still there afterwards. They are `iter`, which takes `&self`, and
-those that take `&mut self`: of which there is one list, and it is not this
-one. (There were two, and `rfind` was in the other.)")
-
 (defun flow-receiver (node recv)
   "Go over RECV, which the method call NODE is made on."
   (let ((callee (info node :callee))
         (recv-type (resolve (ty-of recv)))
         (self-type (resolve (info node :self-type))))
     (cond ((not (place-expr-p recv)) (flow recv))
-          ((or (not (eq (info node :self-kind) :value))
-               (and (bm-p callee) (member (third node) *borrowing-methods* :test #'string=)))
-           ;; `&mut self`
-           (unless (or (eq (info node :self-kind) :ref) (string= (third node) "iter"))
-             (note-write recv))
+          ((not (eq (info node :self-kind) :value))
+           (unless (eq (info node :self-kind) :ref) (note-write recv)) ; `&mut self`
            (use-place recv :borrow))
           ;; `self`, and the receiver is one: it is given to the method
           ((equal recv-type self-type) (flow recv))
@@ -1771,7 +1728,10 @@ one. (There were two, and `rfind` was in the other.)")
           ;; is given. Only where that is certain: a reference to an iterator
           ;; or a reader is one itself in Rust, and so the method takes the
           ;; reference; and it is in `&Vec` that `into_iter` is looked for first
-          ((or (fsig-p callee) (member (type-head self-type) '(:option :result)))
+          ((and (or (fsig-p callee) (member (type-head self-type) '(:option :result)))
+                (not (or (iterator-type-p self-type)
+                         (and (fsig-p callee) (fsig-emit callee)
+                              (or (range-kind self-type) (iterator-impl self-type))))))
            (flow-within recv)
            (use-of (through-pointers (expr-place recv) recv-type)
                    (if (moved-type-p self-type) :move :use)
@@ -1783,8 +1743,6 @@ one. (There were two, and `rfind` was in the other.)")
          (funcall (get :range 'flow) recv)
          (mapc #'flow args))
         (t (flow-receiver node recv)
-           (let ((closure (and (bm-p (info node :callee)) (wanted-as-fn-mut recv name args))))
-             (when closure (setf (gethash closure *wanted-kinds*) :mut)))
            (mapc #'flow args))))
 
 (defflow (:macro name args &optional texts)
@@ -1896,8 +1854,7 @@ they are in are declared in, whatever order the closure names them in."
                             (t (field-type (third step)))))))))
 
 (defflow (:closure params ret body &optional move)
-  (let ((taker (make-taker (info node :depth)
-                           (or (info node :kind) (gethash node *wanted-kinds*)))))
+  (let ((taker (make-taker (info node :depth) (info node :kind))))
     ;; the body runs later, and maybe often: it is gone over on its own, with
     ;; the places of the functions around it as they are when it is made
     (let ((*takers* (cons taker *takers*))
@@ -1944,7 +1901,6 @@ they are in are declared in, whatever order the closure names them in."
         (*site-parts* (make-hash-table :test 'eq))
         (*closure-facts* (make-hash-table :test 'eq))
         (*closures* (make-hash-table :test 'eq))
-        (*wanted-kinds* (make-hash-table :test 'eq))
         (*blocks* (make-array 16 :adjustable t :fill-pointer 0))
         (*block* 0) (*roots* '())
         (*flow-body* body))

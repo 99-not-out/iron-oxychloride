@@ -1,0 +1,4 @@
+E0597 36:74 `short` does not live long enough
+E0597 46:71 `short` does not live long enough
+E0597 57:29 `short` does not live long enough
+E0597 66:30 `short` does not live long enough

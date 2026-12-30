@@ -187,6 +187,11 @@ of the list is laid out as a vector the first time that is asked for."
                  (if (< i j) (svref v (decf j)) '%done))
                (lambda () (if v (- j i) (length list))))))
 
+(defun lone-iter (item)
+  "ITEM and no more, from whichever end; and nothing at all of a %DONE."
+  (flet ((take () (prog1 item (setf item '%done))))
+    (make-iter #'take #'take (lambda () (if (eq item '%done) 0 1)))))
+
 (defun user-iter (next object)
   "An `impl Iterator` of yours as one of ours: NEXT is its `next` method,
 which returns an Option, and OBJECT the value that keeps its state."
@@ -224,7 +229,11 @@ as it is handed out."
   (etypecase x
     (iter x)
     (vector (vec-iter x))
-    (list (list-iter x))))
+    (list (list-iter x))
+    ;; an Option or a Result: the one thing in it, or nothing
+    (some (lone-iter (some-value x)))
+    (ok (lone-iter (ok-value x)))
+    ((or err (eql :none)) (lone-iter '%done))))
 
 ;;; ------------------------------------------------------------------
 ;;; The clone of an iterator.  There is no copying what a closure has closed
@@ -551,6 +560,9 @@ then as many are left of it as of what it adapts."
   (unless (iter-back it) (panic "this iterator cannot be taken from the back (it is not double-ended)"))
   (let ((x (funcall (iter-back it)))) (if (eq x '%done) :none (some x))))
 
+(defun vector-push-onto (v x)
+  (vector-push-extend x v))
+
 (defun iter-collect (it)
   (let ((v (make-vec)))
     (do-iter (x it) (vector-push-extend x v))
@@ -759,11 +771,7 @@ Option (zero or one item) or a Result."
              (setf inner nil)))
          (let ((x (funcall next)))
            (when (eq x '%done) (return x))
-           (setf inner (iter-next (typecase x
-                                    (some (list-iter (list (some-value x))))
-                                    (ok (list-iter (list (ok-value x))))
-                                    ((or err (eql :none)) (list-iter '()))
-                                    (t (as-iter x)))))))))))
+           (setf inner (iter-next (as-iter x)))))))))
 
 (defun iter-cycle (it)
   (let ((next (iter-next (as-iter it))) (seen '()) (replay '()) (first t))
@@ -780,16 +788,26 @@ Option (zero or one item) or a Result."
          (when (null replay) (setf replay seen))
          (pop replay))))))
 
-(defun iter-partition (it pred)
-  (let ((yes (make-vec)) (no (make-vec)))
-    (do-iter (x it) (vector-push-extend x (if (funcall pred x) yes no)))
+(defun iter-partition (it pred &optional (start #'make-vec) (put #'vector-push-onto))
+  "partition(): the items of IT that PRED holds of, and the others. Each of the
+two is what START makes, and PUT puts an item into one: a Vec, without them."
+  (declare (type function pred start put))
+  (let ((yes (funcall start)) (no (funcall start)))
+    (do-iter (x it) (funcall put (if (funcall pred x) yes no) x))
     (vector yes no)))
 
-(defun iter-unzip (it)
-  (let ((firsts (make-vec)) (seconds (make-vec)))
+(defun iter-unzip (it &optional start put start-second put-second)
+  "unzip(): the first of each pair that IT gives, and the second of each.
+START and PUT are for the firsts what ITER-PARTITION's are, and the other two
+for the seconds; NIL for a Vec."
+  (let* ((put (or put #'vector-push-onto))
+         (put-second (or put-second #'vector-push-onto))
+         (firsts (funcall (the function (or start #'make-vec))))
+         (seconds (funcall (the function (or start-second #'make-vec)))))
+    (declare (type function put put-second))
     (do-iter (x it)
-      (vector-push-extend (svref x 0) firsts)
-      (vector-push-extend (svref x 1) seconds))
+      (funcall put firsts (svref x 0))
+      (funcall put-second seconds (svref x 1)))
     (vector firsts seconds)))
 
 (defun iter-peekable (it)

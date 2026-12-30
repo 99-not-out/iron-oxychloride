@@ -1,0 +1,9 @@
+E0597 13:16 `lock` does not live long enough
+E0505 21:17 cannot move out of `lock` because it is borrowed
+E0502 28:5 cannot borrow `lock` as mutable because it is also borrowed as immutable
+E0502 35:16 cannot borrow `lock` as immutable because it is also borrowed as mutable
+E0597 43:29 `text` does not live long enough
+E0597 53:26 `lock` does not live long enough
+E0597 62:22 `lock` does not live long enough
+E0597 75:17 `text` does not live long enough
+E0502 83:16 cannot borrow `count` as immutable because it is also borrowed as mutable

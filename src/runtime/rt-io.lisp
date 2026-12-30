@@ -1227,10 +1227,34 @@ as an io::Result<Vec<u8>>. HOW: see READING-ITER."
   (or (byte-reader-text cursor) (byte-reader-data cursor)))
 
 ;;; ------------------------------------------------------------------
-;;; Writers: a Lisp stream, a Vec<u8>, or a Cursor around one
+;;; Writers: a Lisp stream, a Vec<u8>, a place that holds a `&mut [u8]`, or a
+;;; Cursor around one of the last two
+
+(defun write-what-fits (writer bytes)
+  "Write of BYTES, a Rust [u8], what there is room for, where WRITER has only
+so much of it: a `&mut [u8]`, which is written to by moving it along, so that
+the locative to it holds what is left afterwards; or a Cursor around one. =>
+how many bytes that was. NIL of any other writer, and then nothing has been
+written: it takes whatever it is given."
+  (let* ((place (loc-p writer))
+         (room (cond (place (loc-value writer))
+                     ((byte-reader-p writer) (byte-reader-data writer)))))
+    (when (and (vectorp room) (or place (not (array-has-fill-pointer-p room))))
+      (let* ((from (if place 0 (min (byte-reader-pos writer) (length room))))
+             (count (min (length bytes) (- (length room) from))))
+        (replace room bytes :start1 from :end2 count)
+        (if place
+            (setf (loc-value writer) (slice room count nil))
+            (incf (byte-reader-pos writer) count))
+        count))))
 
 (defun write-octets (writer bytes)
   "Write BYTES, a Rust [u8], to WRITER."
+  (let ((count (write-what-fits writer bytes)))
+    (when count
+      (when (< count (length bytes))
+        (io-fail (library-error :write-zero "failed to write whole buffer")))
+      (return-from write-octets nil)))
   (typecase writer
     (stream
      (let ((under (settled-stream writer nil)))
@@ -1272,11 +1296,12 @@ as an io::Result<Vec<u8>>. HOW: see READING-ITER."
   nil)
 
 (defun io-write (writer bytes)
-  "Write::write => Ok(how many bytes were taken): of all but a writer of the
-program's own, always all of them."
+  "Write::write => Ok(how many bytes were taken): all of them, but for a
+writer of the program's own and where there is only so much room."
   (if (own-io writer :io-write)
       (funcall (own-io writer :io-write) writer bytes)
-      (io-result (write-octets writer bytes) (length bytes))))
+      (io-result (or (write-what-fits writer bytes)
+                     (progn (write-octets writer bytes) (length bytes))))))
 
 (defun io-write-all (writer bytes) (io-result (write-octets writer bytes)))
 

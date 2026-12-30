@@ -137,6 +137,15 @@ the outermost first.")
 ;;; ------------------------------------------------------------------
 ;;; What a type can hold
 
+(defun lock-error-of-p (error held)
+  "Is the type ERROR that of the error that a lock gives where it would have
+given a HELD? It has a HELD in it: so in a `LockResult<G>`, which is a
+`Result<G, PoisonError<G>>`, both parts are lent for one lifetime."
+  (let ((error (resolve error)))
+    (and (eq (type-head error) :std)
+         (member (second error) '(poison-error try-lock-error))
+         (equal (third error) (resolve held)))))
+
 (defun lifetimes-in (ty &optional seen)
   "How many lifetimes the type TY has: 0, 1, or 2 for two or more, and for a
 type that cannot be told of. A value of a type with none holds no loan."
@@ -146,16 +155,22 @@ type that cannot be told of. A value of a type with none holds no loan."
                (dolist (part types (min 2 n))
                  (incf n (lifetimes-in part seen))))))
       (cond ((tv-p ty) 2)
-            ((atom ty) 0)
+            ;; (what a path's `display` gives is a view of the path)
+            ((atom ty) (if (eq ty :path-display) 1 0))
             (t (case (car ty)
                  (:ref (min 2 (1+ (lifetimes-in (third ty) seen))))
                  ((:box :vec :option :slice :array) (lifetimes-in (second ty) seen))
-                 (:result (sum (list (second ty) (third ty))))
+                 (:result (if (lock-error-of-p (third ty) (second ty))
+                              (lifetimes-in (second ty) seen)
+                              (sum (list (second ty) (third ty)))))
                  (:tuple (sum (cdr ty)))
                  ;; a guard, or the entry of a map, has borrowed what it came from
-                 (:std (if (or (member (second ty) *guard-kinds*) (eq (second ty) 'map-entry))
-                           (min 2 (1+ (sum (cddr ty))))
-                           (sum (cddr ty))))
+                 (:std (cond ((or (member (second ty) *guard-kinds*)
+                                  (member (second ty) '(map-entry ordered-entry)))
+                              (min 2 (1+ (sum (cddr ty)))))
+                             ;; (it holds the closure that it is made by)
+                             ((member (second ty) '(lazy-lock lazy-cell)) 2)
+                             (t (sum (cddr ty)))))
                  (:adt (let ((known (and *lifetime-memo* (gethash ty *lifetime-memo*))))
                          (or known
                              (let ((n (adt-lifetimes ty seen)))
@@ -215,6 +230,12 @@ nothing leads to."
 (defun all-held (value)
   (append (car value) (cdr value)))
 
+(defun iterator-type-p (ty)
+  "Is TY an iterator, or a Box of one: `Box<dyn Iterator<Item = &str>>`?"
+  (let ((ty (prune ty)))
+    (loop while (eq (type-head ty) :box) do (setf ty (prune (second ty))))
+    (eq (type-head ty) :iter)))
+
 (defun fitted (value ty)
   "VALUE, as much of it as a value of the type TY can hold."
   (let ((ty (prune ty)))
@@ -224,7 +245,7 @@ nothing leads to."
                  (inner (and (holds-p (third ty)) (cdr value))))
              (and (or own inner) (cons own inner))))
           ;; an iterator holds all of it, and what it gives holds the first part
-          ((eq (type-head ty) :iter)
+          ((iterator-type-p ty)
            (let ((all (all-held value)))
              (and all (cons (car value) all))))
           ((holds-p ty)
@@ -403,7 +424,7 @@ function hands back if dropping it does anything."
        (case (car node)
          (:method-call (not (info node :range-contains)))
          (:macro (and (member (second node) '("format" "vec") :test #'string=) t))
-         (:call (and (member (info node :call) '(:fn :builtin :funcall :rewrite)) t)))
+         (:call (and (member (info node :call) '(:fn :funcall :rewrite)) t)))
        (let ((ty (ty-of node)))
          (and ty
               (not (eq (type-head (prune ty)) :iter))
@@ -658,9 +679,9 @@ with wait; and of each that is a `&mut` to a place, the place."
           and collect nil into spots
         finally (return (values temps spots))))
 
-;;; What a function of the program's own hands back can hold what it was
-;;; lent, and its signature says which of it: see FLOW, where that is worked
-;;; out of the syntax.
+;;; What a function hands back can hold what it was lent, and its signature
+;;; says which of it, the program's own or the library's: see FLOW, where that
+;;; is worked out of the syntax.
 
 (defun flow-wanted (flow names)
   "NAMES, and the lifetimes that are declared to outlive one of them: what
@@ -677,61 +698,178 @@ for good is lent by nothing that is kept track of.)"
             (setf all (append all (remove-duplicates more :test #'equal)))
             (return all))))))
 
-(defun flow-sources (flow temps wanted)
+(defun flow-standing (node)
+  "What each type parameter of the function that NODE calls stands for at
+this call, where the function is generic: ((name . type) ...)."
+  (let* ((sig (or (info node :fsig) (info node :callee)))
+         (use (and (fsig-p sig) (fsig-use sig))))
+    (and use (use-bindings use))))
+
+(defun holding-names (names standing)
+  "NAMES, of what a value can hold that was lent, without the type
+parameters that stand at this call for a type that holds nothing: a
+`Result<u8, &str>` holds under `E` all that it holds. STANDING is as
+FLOW-STANDING gives it. (A type that is not known yet may hold anything.)"
+  (if standing
+      (remove-if (lambda (name)
+                   (let ((binding (assoc name standing :test #'equal)))
+                     (and binding (not (holds-p (resolve (cdr binding)))))))
+                 names)
+      names))
+
+(defun with-lock-errors (wanted standing)
+  "WANTED, names of what may be lent, and the type parameters that stand at
+this call for the same loans as one of them does: what a `LockResult` holds
+under `E` it holds under `T`. STANDING is as FLOW-STANDING gives it."
+  (let ((more '()))
+    (loop for (one . error) in standing
+          do (loop for (other . held) in standing
+                   when (lock-error-of-p error held)
+                     do (when (member one wanted :test #'equal) (push other more))
+                        (when (member other wanted :test #'equal) (push one more))))
+    (append more wanted)))
+
+(defun items-held (temp spot)
+  "What each of the things holds that are given by what a function of the
+library's is handed to go through: it waits in TEMP, or is lent from the
+place SPOT, or from where it waits itself, SPOT being that. An iterator, or a Box of one, holds that apart from the rest of
+what it holds (see FITTED); a reference into a collection gives references
+into what was lent; and what a collection held, it gives. NIL where it is not
+known: of an iterator that is a part of something, or behind a reference."
+  (let* ((temp (if (btemp-p spot) spot temp))
+         (spot (and (spot-p spot) spot))
+         (ty (and temp (prune (btemp-type temp)))))
+    (cond ((and spot (spot-root spot) (iterator-type-p (local-type (spot-root spot))))
+           (and (loop for leg in (spot-way spot)
+                        always (and (deref-leg-p leg) (eq (leg-what leg) :box)))
+                (list (cons (spot-root spot) :own))))
+          ((null temp) nil)
+          ((or (iterator-type-p ty)
+               (and (ref-type-p ty) (collection-type-p (third ty))))
+           (list (cons temp :own)))
+          ((collection-type-p ty) (all-held (held-by temp))))))
+
+(defun flow-gathered (flow temps node spots)
+  "What a call of a function of the library's holds that makes a collection
+of what is gone through, `fn collect<B: FromIterator<Self::Item>>(self) -> B`:
+each thing that is in the collection is one of those, so that where both have
+one lifetime it is the same one. NIL where it is not certain."
+  (let ((made (prune (ty-of node))))
+    ;; (`(B, B)` is two of them)
+    (when (and (eq (type-head made) :tuple) (equal (resolve (second made)) (resolve (third made))))
+      (setf made (prune (second made))))
+    (loop for (nil . items) in (flow-gathered-names flow)
+          for source = (and (collection-type-p made)
+                            (flow-sources flow temps (list items) nil spots))
+          when source
+            return (let* ((self (prune (fsig-self-type (or (info node :fsig) (info node :callee)))))
+                          (item (and (eq (type-head self) :iter) (second self))))
+                     (and item (cdr (rehomed source item made)))))))
+
+(defun flow-sources (flow temps wanted &optional standing spots)
   "What the arguments, which wait in TEMPS, hold that the signature says is
 lent under one of the names WANTED. A reference holds what it was lent itself
 under the name of its lifetime, and the rest under the names in what it
-refers to: and of the rest nothing is said unless all its names are wanted,
-since which part is under which is not kept."
-  (loop for (top rest) in (flow-params flow)
+refers to: and of the rest nothing is said unless all its names that can
+hold anything at this call are wanted, since which part is under which is
+not kept. STANDING is what the type parameters stand for at this call. What a
+function of the library's goes through has a name for what it gives, which is
+told apart: see ITEMS-HELD, and SPOTS are the places that it is lent from."
+  (loop with wanted = (with-lock-errors wanted standing)
+        for (top all nil items) in (flow-params flow)
         for temp in temps
+        for spot = (pop spots)
+        when (and items (member items wanted :test #'equal)
+                  (not (and all (subsetp all wanted :test #'equal))))
+          append (items-held temp spot)
         when temp
-          append (append (and top (member top wanted :test #'equal)
-                              (list (cons temp :own)))
-                         (and rest (subsetp rest wanted :test #'equal)
-                              (if top
-                                  (list (cons temp :inner))
-                                  (all-held (held-by temp)))))))
+          append (let ((rest (holding-names all standing)))
+                   (append (and top (member top wanted :test #'equal)
+                                (list (cons temp :own)))
+                           (and rest (subsetp rest wanted :test #'equal)
+                                (if top
+                                    (list (cons temp :inner))
+                                    (all-held (held-by temp))))))))
 
-(defun flow-result (flow temps node)
+(defun flow-result (flow temps node &optional spots)
   "What the value holds that the call NODE hands back, FLOW being what the
-signature of what is called says, and TEMPS where what it was handed waits."
+signature of what is called says, and TEMPS where what it was handed waits.
+SPOTS are the places that references among those were lent from."
   (let ((ret (flow-ret flow)))
     (when ret
-      (destructuring-bind (reference-p top rest) ret
-        (let ((own (and reference-p
-                        ;; (what a reference refers to outlives it: so it keeps
-                        ;; lent all that is lent under any of its names)
-                        (flow-sources flow temps
-                                      (flow-wanted flow (if top (cons top rest) rest)))))
-              (inner (and rest (flow-sources flow temps (flow-wanted flow rest)))))
+      (destructuring-bind (reference-p top rest items) ret
+        (let* ((standing (flow-standing node))
+               (own (and reference-p
+                         ;; (what a reference refers to outlives it: so it keeps
+                         ;; lent all that is lent under any of its names)
+                         (flow-sources flow temps
+                                       (flow-wanted flow (if top (cons top rest) rest))
+                                       standing spots)))
+               (inner (and rest (append (flow-sources flow temps (flow-wanted flow rest)
+                                                      standing spots)
+                                        (flow-gathered flow temps node spots)))))
           (cond (reference-p (and (or own inner) (cons own inner)))
                 ((null inner) nil)
                 ((ref-type-p (prune (ty-of node))) (cons inner nil))
+                ;; an iterator holds all of it, and what it gives what the
+                ;; signature says that is (as LOWER-RECEIVER and the rest have it)
+                ((and items (iterator-type-p (prune (ty-of node))))
+                 (cons (flow-sources flow temps (flow-wanted flow items) standing spots)
+                       inner))
                 (t (cons nil inner))))))))
 
-(defun flow-stores (flow temps spots)
+(defun copies-put-in-p (node standing)
+  "Does the call NODE put copies in a collection of what it is given
+references to: `names.extend(&more)`, of two of `Vec<&str>`? STANDING is as
+FLOW-STANDING gives it."
+  (let* ((sig (or (info node :fsig) (info node :callee)))
+         (into (cdr (assoc "Self" standing :test #'equal)))
+         (item (cdr (assoc "A" standing :test #'equal)))
+         (kept (and into (item-kept into))))
+    (and item kept
+         (fsig-p sig)
+         (equal (fsig-name sig) "std::iter::Extend::extend")
+         (not (equal (resolve kept) (resolve item))))))
+
+(defun copied-sources (sources)
+  "SOURCES, of what is lent, for a call that takes copies of what the
+references in it are to: of a reference to a collection, what the collection
+holds; and nothing is said of an iterator, where the two are not told apart."
+  (loop for (temp . part) in sources
+        when (and (eq part :own) (btemp-p temp) (ref-type-p (prune (btemp-type temp))))
+          collect (cons temp :inner)))
+
+(defun flow-stores (flow temps spots node)
   "Where the signature has a name in what a `&mut` refers to, as `'a` is in
 `board: &mut Vec<&'a str>`, the function can put there what its arguments
 hold under that name: and to rustc it has. That is so of the `&mut` itself
 too, where its own lifetime is that name: what `board: &'a mut Vec<&'a str>`
 is a reference to is lent, from then on, for as long as it is there at all.
 SPOTS: of each argument, the place that it is a `&mut` to, if it is known to
-be one."
-  (loop for (nil rest mut) in (flow-params flow)
+be one. NODE is the call.
+
+A Cell can be put something in with no more than a `&` to it, `cell.set(&text)`,
+and what a method is called on with one is in SPOTS as well: see *CELLS*."
+  (loop with standing = (flow-standing node)
+        for (nil rest mut) in (flow-params flow)
         for spot in spots
-        do (when (and mut rest spot (spot-root spot)
+        do (when (and rest spot (spot-root spot)
+                      (or mut (let ((ty (prune (spot-type spot))))
+                                (and (eq (type-head ty) :std) (member (second ty) *cells*))))
                       (holds-p (spot-type spot))
                       (notany #'reference-leg-p (spot-way spot)))
-             (let ((sources (flow-sources flow temps (flow-wanted flow rest))))
+             (let ((sources (flow-sources flow temps (flow-wanted flow rest) standing)))
+               (when (copies-put-in-p node standing)
+                 (setf sources (copied-sources sources)))
                (when sources
                  (note :add (spot-root spot) sources))))))
 
 (defun call-flow (node)
-  "What the signature says of lifetimes, of the function of the program's
-own that NODE calls: NIL if it is none, or nothing is known."
-  (let ((sig (or (info node :fsig) (info node :callee))))
-    (and (fsig-p sig) (fsig-flow sig))))
+  "What the signature says of lifetimes, of the function that NODE calls: NIL
+where nothing is known. (Of a conversion that is known when the types are.)"
+  (let* ((sig (or (info node :fsig) (info node :callee)))
+         (flow (and sig (fsig-flow sig))))
+    (if (functionp flow) (funcall flow) flow)))
 
 (defun lower-call-parts (args site &optional how)
   "As LOWER-PARTS, of what a call is made with."
@@ -740,12 +878,14 @@ own that NODE calls: NIL if it is none, or nothing is known."
     (together temps)))
 
 (defun lower-own-call (args node flow)
-  "NODE calls a function of the program's own with ARGS, and FLOW is what
-its signature says. => what the value that comes back holds."
+  "NODE calls a function with ARGS, and FLOW is what its signature says, if
+anything is known of that. => what the value that comes back holds."
   (multiple-value-bind (temps spots) (arguments-ready (lower-arguments args) node)
     (used temps node :call)
-    (flow-stores flow temps spots)
-    (flow-result flow temps node)))
+    (given-to-a-thread node args temps)
+    (when flow
+      (flow-stores flow temps spots node)
+      (flow-result flow temps node spots))))
 
 ;;; ------------------------------------------------------------------
 ;;; Expressions
@@ -763,21 +903,19 @@ BODY, which returns what the node's value holds."
 (defun looked-through (value from to)
   "VALUE, which a value of the type FROM holds, as what is held by what is
 taken of it where a value of the type TO is wanted, and FROM is a reference
-to more references than TO is: a `&&T` does where a `&T` is wanted. What is
-taken there is the reference that the outer one refers to, and that was not
-lent what the outer one was: it holds what the outer one says is held by what
-it refers to, and no more. (Which of that the inner one was lent itself, and
-which is held by what it refers to in its turn, is not kept apart: nothing is
-said to be held by what it refers to. And of what is taken through two
-references or more, nothing is said at all.)"
+to more references than TO is: a `&&T` does where a `&T` is wanted, and so
+does a `&mut &T`. What is taken there is the reference that the outer one
+refers to, and that was not lent what the outer one was: it holds what the
+outer one says is held by what it refers to, and no more. (Which of that the
+inner one was lent itself, and which is held by what it refers to in its
+turn, is not kept apart: nothing is said to be held by what it refers to. And
+of what is taken through two references or more, nothing is said at all.)"
   (let* ((from (prune from))
          (to (prune to))
          (layers (if (and (ref-type-p from) (ref-type-p to))
                      (- (ref-depth from) (ref-depth to))
                      0)))
     (cond ((or (null value) (<= layers 0)) value)
-          ;; through a reference to write through: it is lent what that was, too
-          ((second from) (cons (all-held value) nil))
           ((= layers 1) (and (cdr value) (cons (cdr value) nil)))
           (t nil))))
 
@@ -807,7 +945,7 @@ enough, where of the others it says so once for each variable (see
 SCOPE-ERRORS). The same is noted, as (:unwind), where a loop turns, where an
 index is checked, and where a value that has something to free is dropped."
   (case (car node)
-    (:call (and (member (info node :call) '(:fn :builtin :funcall)) t))
+    (:call (and (member (info node :call) '(:fn :funcall)) t))
     (:method-call t)
     (:macro (and (member (second node) *macros-that-call* :test #'string=) t))
     (:try t)
@@ -1526,211 +1664,8 @@ goes? It has if that owns what it gives out: `for x in v`, `v.into_iter()`,
          (lower callee))
      (lower-call-parts args node :call)
      nil)
-    (:builtin
-     (let* ((temps (arguments-ready (lower-arguments args) node))
-            (segs (and (eq (car callee) :path) (last (second callee) 2)))
-            (first (first temps)))
-       (used temps node :call)
-       (given-to-a-thread node (info node :bm) args temps)
-       (cond ((not (every #'stringp segs)) nil)
-             ;; what is put in a Box is in the Box
-             ((member segs '(("Box" "new") ("Rc" "new") ("Arc" "new") ("RefCell" "new")
-                             ("Cell" "new") ("Mutex" "new") ("RwLock" "new")
-                             ("OnceLock" "from") ("OnceCell" "from")
-                             ("LazyLock" "new") ("LazyCell" "new"))
-                      :test #'equal)
-              (together temps))
-             ;; the greater of two is one of them
-             ((member segs '(("cmp" "max") ("cmp" "min")) :test #'equal)
-              (either temps))
-             ;; what is taken out of a place, or copied out of one, holds what
-             ;; was in it
-             ((member segs '(("mem" "replace") ("mem" "take") ("Rc" "clone") ("Arc" "clone"))
-                      :test #'equal)
-              (and first
-                   (rehomed (list (cons first :inner)) (pointee-type (ty-of (first args)))
-                            (ty-of node)))))))
-    ;; a function of the program's own: its signature says
+    ;; a function, the program's own or the library's: its signature says
     (t (lower-own-call args node (call-flow node)))))
-
-(defun pointee-type (ty)
-  "What a reference of the type TY refers to: TY itself if it is not one."
-  (let ((ty (prune ty)))
-    (if (ref-type-p ty) (third ty) ty)))
-
-;;; What a method of the library's hands back holds is told from a list of
-;;; those that are known. A method that is not listed hands back something
-;;; that holds nothing, as far as this goes.
-
-(defparameter *views*
-  '((:row "first" "last" "get" "iter" "first_mut" "last_mut" "get_mut" "iter_mut" "as_slice"
-     "chunks" "chunks_exact" "rchunks" "chunks_mut" "chunks_exact_mut" "windows"
-     "split_at" "split_at_mut" "split_first" "split_last" "deref" "deref_mut" "as_ref" "as_mut")
-    (:text "as_str" "as_bytes" "as_ref" "as_mut" "deref" "deref_mut" "trim" "trim_start" "trim_end" "trim_matches"
-     "trim_start_matches" "trim_end_matches" "strip_prefix" "strip_suffix" "split_once"
-     "rsplit_once" "split_at" "splitn" "rsplit" "matches" "chars" "bytes" "char_indices" "split"
-     "split_whitespace" "lines" "escape_default")
-    (:option "as_ref" "as_mut" "as_deref" "as_deref_mut" "iter" "insert" "get_or_insert"
-     "get_or_insert_with")
-    (:result "as_ref" "as_deref")
-    (hash-map "get" "get_mut" "get_key_value" "keys" "values" "values_mut" "iter" "iter_mut" "entry")
-    (map-entry "key")
-    (hash-set "get" "iter" "union" "intersection" "difference" "symmetric_difference")
-    (btree-map "get" "get_mut" "get_key_value" "keys" "values" "values_mut" "iter" "iter_mut" "entry"
-     "first_key_value" "last_key_value" "range" "range_mut")
-    (btree-set "get" "iter" "union" "intersection" "difference" "symmetric_difference"
-     "first" "last" "range")
-    (vec-deque "front" "back" "get" "iter" "front_mut" "back_mut" "get_mut" "iter_mut"
-     "make_contiguous" "as_slices" "as_mut_slices" "range" "range_mut")
-    (binary-heap "peek" "iter" "as_slice")
-    (linked-list "front" "back" "iter" "front_mut" "back_mut" "iter_mut")
-    (ref-cell "borrow" "borrow_mut" "try_borrow" "try_borrow_mut" "get_mut")
-    (cell "get_mut")
-    (mutex "lock" "try_lock" "get_mut")
-    (rw-lock "read" "write" "try_read" "try_write" "get_mut")
-    (once-lock "get" "get_mut" "get_or_init")
-    (once-cell "get" "get_mut" "get_or_init")
-    (rc "as_ref")
-    (arc "as_ref")
-    (:box "as_ref" "as_mut" "deref" "deref_mut")
-    (:path "parent" "file_name" "extension" "file_stem" "to_str" "as_os_str" "iter" "ancestors"
-     "strip_prefix" "as_ref")
-    (:path-buf "parent" "file_name" "extension" "file_stem" "to_str" "as_os_str" "as_path" "iter"
-     "ancestors" "strip_prefix" "as_ref")
-    (:os-str "to_str" "as_ref")
-    (:os-string "to_str" "as_os_str" "as_ref")
-    (:from-utf8-error "as_bytes")
-    (join-handle "thread")
-    (scoped-join-handle "thread")
-    (:thread "name")
-    (:atomic-bool "get_mut")
-    (:atomic-i8 "get_mut") (:atomic-i16 "get_mut") (:atomic-i32 "get_mut") (:atomic-i64 "get_mut")
-    (:atomic-isize "get_mut")
-    (:atomic-u8 "get_mut") (:atomic-u16 "get_mut") (:atomic-u32 "get_mut") (:atomic-u64 "get_mut")
-    (:atomic-usize "get_mut")
-    ;; a reader or a writer, lent as one: `by_ref`
-    (buf-reader "get_ref" "get_mut" "by_ref")
-    (buf-writer "get_ref" "get_mut" "by_ref")
-    (cursor "get_ref" "get_mut" "by_ref")
-    (:file "by_ref")
-    (:stdin "by_ref") (:stdout "by_ref") (:stderr "by_ref")
-    (:stdin-lock "by_ref") (:stdout-lock "by_ref") (:stderr-lock "by_ref")
-    (:child-stdin "by_ref") (:child-stdout "by_ref") (:child-stderr "by_ref")
-    ;; (`impl Read for &[u8]`, and for `&File`)
-    (:ref "by_ref")
-    ;; (a struct of the program's own that is a reader or a writer; and the
-    ;; ends of a `RangeInclusive`)
-    (:adt "by_ref" "start" "end")
-    (:dyn "by_ref" "source")
-    ;; what is set up a step at a time, each step handing back the `&mut self`
-    ;; that it was lent
-    (:open-options "read" "write" "append" "truncate" "create" "create_new")
-    (:command "get_program" "arg" "args" "env" "envs" "env_remove" "env_clear" "current_dir"
-     "stdin" "stdout" "stderr"))
-  "(family name ...): methods that take `&self` or `&mut self`, and hand back
-a reference into what they were lent, or something that holds one. In Rust
-each is declared so that what comes back has the lifetime of the loan.
-tests/interop.lisp checks this list and the ones below against the tables of
-the library's methods: a method that is in the tables and lends, and is in
-none of the lists, is found there.")
-
-(defparameter *lent-to-empty*
-  '((:row "drain") (hash-map "drain") (hash-set "drain") (vec-deque "drain") (binary-heap "drain")
-    (receiver "iter" "try_iter"))
-  "The same, where what comes back is an iterator that holds the loan, and
-gives values and not references.")
-
-(defparameter *handed-on*
-  '((:option "unwrap" "expect" "unwrap_or" "unwrap_or_default" "unwrap_or_else" "filter" "or"
-     "xor" "or_else" "ok_or" "ok_or_else" "take" "replace" "flatten")
-    (:result "unwrap" "expect" "unwrap_or" "unwrap_or_default" "unwrap_or_else" "ok" "err"
-     "unwrap_err")
-    (:row "pop" "remove" "swap_remove" "split_off" "to_vec" "repeat" "concat" "join")
-    (hash-map "insert" "remove" "remove_entry")
-    (hash-set "take" "replace")
-    (btree-map "insert" "remove" "remove_entry" "pop_first" "pop_last" "split_off")
-    (btree-set "take" "replace" "pop_first" "pop_last" "split_off")
-    (vec-deque "pop_front" "pop_back" "remove" "swap_remove_back" "swap_remove_front" "split_off")
-    (binary-heap "pop" "into_vec" "into_sorted_vec")
-    (linked-list "pop_front" "pop_back" "split_off")
-    (map-entry "or_insert" "or_insert_with" "or_default" "and_modify")
-    (ref-cell "into_inner" "take" "replace")
-    (cell "get" "take" "replace" "into_inner")
-    (mutex "into_inner")
-    (rw-lock "into_inner")
-    (once-lock "into_inner" "take")
-    (once-cell "into_inner" "take")
-    (poison-error "into_inner" "get_ref" "get_mut"))
-  "(family name ...): methods that hand back what was in the value they were
-called on, or a part of it: and so something that holds what that held. (It
-is said only where both have one lifetime, which is then the same one.)")
-
-(defparameter *put-in*
-  '((:row "push" "insert" "resize" "fill")
-    (:option "insert" "replace" "get_or_insert")
-    (hash-map "insert" "entry")
-    (hash-set "insert" "replace")
-    (btree-map "insert" "entry")
-    (btree-set "insert" "replace")
-    (vec-deque "push_back" "push_front" "insert" "resize")
-    (binary-heap "push")
-    (linked-list "push_back" "push_front")
-    (once-lock "set")
-    (once-cell "set"))
-  "(family name ...): methods that take `&mut self`, and put what they are
-given in the value they are called on. (In Rust each is declared to take a
-`T`, the very type of what the value holds: so what the argument holds, the
-value does from then on.)")
-
-(defparameter *poured-in*
-  '((:row "extend" "append" "extend_from_slice")
-    (hash-map "extend")
-    (hash-set "extend")
-    (btree-map "extend" "append")
-    (btree-set "extend" "append")
-    (vec-deque "extend" "append")
-    (binary-heap "extend" "append")
-    (linked-list "extend" "append"))
-  "The same, where what they are given is a collection or an iterator, and
-the things in it are what is put in the value.")
-
-(defparameter *views-of-both*
-  '((hash-set "union" "intersection" "difference" "symmetric_difference")
-    (btree-set "union" "intersection" "difference" "symmetric_difference"))
-  "Methods that hand back a view of two things: of what the method was lent,
-and of what its argument is a reference to.")
-
-(defparameter *with-arguments* '("unwrap_or" "or" "xor" "max" "min")
-  "Methods that hand back the value they were called on or one of their
-arguments, which is of the same type.")
-
-(defparameter *same-items*
-  '("filter" "inspect" "enumerate" "rev" "take" "skip" "step_by" "take_while" "skip_while"
-    "peekable" "cycle" "fuse" "into_iter" "iter" "by_ref" "clone")
-  "Methods of an iterator that make an iterator which gives what the first did.")
-
-(defparameter *an-item*
-  '("next" "next_back" "last" "nth" "min" "max" "find" "min_by" "max_by" "min_by_key"
-    "max_by_key" "reduce")
-  "Methods of an iterator that hand back one of the things it gives.")
-
-(defparameter *views-of-any* '("borrow" "borrow_mut")
-  "The methods of the library's that hand back a view of what they are asked
-of whatever its type is: every type is lent as itself, `impl<T> Borrow<T> for
-T`, and some as what they hold besides.")
-
-(defun type-family (ty)
-  "What kind of type TY is, as the lists of methods name them."
-  (let ((ty (prune ty)))
-    (cond ((member ty '(:string :str)) :text)
-          ((atom ty) ty)
-          (t (case (car ty)
-               ((:vec :slice :array) :row)
-               (:std (second ty))
-               (t (car ty)))))))
-
-(defun listed-p (lists family name)
-  (and (member name (cdr (assoc family lists)) :test #'string=) t))
 
 (defun collection-type-p (ty)
   "Is TY one of the library's types that hold values of the types they are
@@ -1742,91 +1677,6 @@ made of, and nothing else?"
                   (member (second ty) '(hash-map hash-set btree-map btree-set
                                         vec-deque linked-list binary-heap)))))))
 
-(defun iterator-result (node name how temp spot temps)
-  "What the method NAME of an iterator hands back holds: see METHOD-RESULT."
-  (let* ((it (cond ((member how '(:value :temporary)) (and temp (held-by temp)))
-                   ;; a variable that is an iterator, lent to the method
-                   ((and spot (spot-root spot) (null (spot-way spot))) (held-by (spot-root spot)))))
-         (items (car it))
-         (all (all-held it))
-         (item-type (second (prune (info node :self-type))))
-         (result-type (prune (ty-of node))))
-    (cond ((eq (type-head result-type) :iter)
-           ;; the iterator that is made has the first one in it
-           (let ((made (cond ((null it) nil)
-                             ((string= name "by_ref")
-                              (cons items (append all (and temp (list (cons temp :own))))))
-                             ((member name *same-items* :test #'string=) (cons items all))
-                             ((member name '("chain" "zip") :test #'string=)
-                              (let* ((other (first temps))
-                                     (other-type (and other (prune (btemp-type other)))))
-                                (cons (append items
-                                              (and other
-                                                   (or (eq (type-head other-type) :iter)
-                                                       (and (ref-type-p other-type)
-                                                            (collection-type-p (third other-type))))
-                                                   (list (cons other :own))))
-                                      (append all (and other (all-held (held-by other)))))))
-                             (t (cons nil all))))
-                 ;; and what it was handed: `map` keeps the closure that it is
-                 ;; to call, and so what that closure borrowed
-                 (given (loop for arg in temps
-                              when arg append (all-held (held-by arg)))))
-             (if given
-                 (cons (car made) (append (cdr made) given))
-                 made)))
-          ((null it) nil)
-          ((member name *an-item* :test #'string=) (cons nil items))
-          ((string= name "collect")
-           (and (collection-type-p result-type)
-                (= 1 (lifetimes-in item-type))
-                (= 1 (lifetimes-in result-type))
-                (cons nil items)))
-          (t nil))))
-
-(defun method-result (node name how temp spot temps)
-  "What the method call NODE hands back holds. HOW, TEMP and SPOT are as
-LOWER-RECEIVER gives them, TEMP being the reference to what the method was
-lent where it was lent something; TEMPS is where its arguments wait."
-  (let* ((self-type (resolve (info node :self-type)))
-         (family (type-family self-type))
-         (lent (and (member how '(:lent :to-lend)) t)))
-    (cond ((not (bm-p (info node :callee))) nil)
-          ((eq family :iter) (iterator-result node name how temp spot temps))
-          ((null temp) nil)
-          ;; a view of what the method was lent; and of the other set as well,
-          ;; where it goes over two
-          ((and lent (or (listed-p *views* family name)
-                         (member name *views-of-any* :test #'string=)))
-           (let ((mine (held-by temp))
-                 (other (and (listed-p *views-of-both* family name) (first temps))))
-             (if other
-                 (let ((theirs (held-by other)))
-                   (cons (append (car mine) (car theirs)) (append (cdr mine) (cdr theirs))))
-                 mine)))
-          ((and lent (listed-p *lent-to-empty* family name))
-           (cons nil (all-held (held-by temp))))
-          ;; what the value held
-          ((or (listed-p *handed-on* family name)
-               (member name '("clone" "to_owned" "max" "min") :test #'string=))
-           (let ((flat (if lent (list (cons temp :inner)) (all-held (held-by temp))))
-                 (from (if lent self-type (btemp-type temp))))
-             (when (member name *with-arguments* :test #'string=)
-               (dolist (arg temps)
-                 (when arg (setf flat (append flat (all-held (held-by arg)))))))
-             (rehomed flat from (ty-of node))))
-          ;; `v.into_iter()`: an iterator that gives what the collection held
-          ((and (eq how :value) (collection-type-p self-type)
-                (member name '("into_iter" "into_keys" "into_values") :test #'string=))
-           (let ((flat (all-held (held-by temp)))
-                 (result-type (prune (ty-of node))))
-             (cons (and (= 1 (lifetimes-in self-type))
-                        (eq (type-head result-type) :iter)
-                        (= 1 (lifetimes-in (second result-type)))
-                        flat)
-                   flat)))
-          (t nil))))
-
 (defun lower-receiver (node recv)
   "Go over RECV, which the method call NODE is made on. => (values how temp
 spot). HOW is :VALUE if the receiver's value is handed to the method: it
@@ -1836,8 +1686,7 @@ waits. :TO-LEND, if the method is lent the place SPOT to write to, which it
 is not until the arguments have been worked out. :TEMPORARY, if the method is
 lent a value that is in no variable: it waits in TEMP. NIL if none of these
 is known to be so."
-  (let ((callee (info node :callee))
-        (kind (info node :self-kind))
+  (let ((kind (info node :self-kind))
         (recv-type (resolve (ty-of recv)))
         (self-type (resolve (info node :self-type))))
     (cond ((and (not (place-expr-p recv))
@@ -1846,8 +1695,12 @@ is known to be so."
                 (not (and (member kind '(:ref :mut)) (certain-temporary-p recv))))
            (let ((temp (lower-operand recv)))
              (cond ((not (member kind '(:ref :mut))) (values :value temp))
-                   ;; a reference that the method is handed as it is
-                   ((and (ref-type-p recv-type) (equal (third recv-type) self-type))
+                   ;; a reference that the method is handed as it is; or as one to
+                   ;; what that derefs to, the `[T]` of a `&Vec<T>`, which is
+                   ;; lent for as long
+                   ((and (ref-type-p recv-type)
+                         (loop for ty = (third recv-type) then (method-deref ty)
+                               while ty thereis (equal (resolve ty) self-type)))
                     (values :lent temp))
                    ;; a value in no variable, which the method is lent
                    (t (values :temporary temp)))))
@@ -1859,11 +1712,14 @@ is known to be so."
                      spot)))
           ((eq kind :mut)
            (values :to-lend nil (lower-place recv t self-type t)))
-          ;; what the tables hand an iterator to, and Rust only lends it to
-          ((and (bm-p callee) (member (third node) *borrowing-methods* :test #'string=))
-           (values :to-lend nil (lower-place recv t)))
-          ;; `self`, and the receiver is one: it is given to the method
-          ((equal recv-type self-type) (values :value (lower-operand recv)))
+          ;; `self`, and the receiver is one: it is given to the method. (A Box
+          ;; of an iterator is one.) But a `&mut` in a place is lent anew, as it
+          ;; is where one is passed: the `rows.into_iter()` of a `&mut Vec`.
+          ((or (equal recv-type self-type)
+               (and (eq (type-head self-type) :iter) (iterator-type-p recv-type)))
+           (if (mut-ref-p recv-type)
+               (values :to-lend nil (pointed-spot recv t))
+               (values :value (lower-operand recv))))
           ;; `self`, and the receiver is a pointer to one: what is done with
           ;; what it points at is not looked into
           (t (let ((spot (lower-place recv nil)))
@@ -1877,56 +1733,32 @@ is known to be so."
          nil)
         (t (multiple-value-bind (how temp spot) (lower-receiver node recv)
              (let* ((held (and (eq how :to-lend) (reserve spot node)))
-                    (waiting (lower-arguments args))
-                    ;; (`r.into_iter()`, of a `&Vec<T>`, is `iter()`, and it is
-                    ;; by that name that the tables here know what it hands back)
-                    (name (or (info node :known-as) name)))
+                    (waiting (lower-arguments args)))
                ;; a place that is lent to be written to is lent when the
                ;; arguments have been worked out, and not before
                (when (and (eq how :to-lend) (spot-root spot))
                  (setf temp (activate spot held node node)))
                (multiple-value-bind (temps spots) (arguments-ready waiting node)
                  (used (cons temp temps) node :call)
-                 (given-to-a-thread node (info node :callee) args temps)
-                 (let ((flow (call-flow node)))
-                   (cond (flow
-                          ;; a method of the program's own: its signature says
-                          (let ((all (cons (if (eq how :temporary)
-                                               ;; (a value in no variable, lent
-                                               ;; for the call alone)
-                                               (and temp
-                                                    (kept (cons nil (all-held (held-by temp)))
-                                                          (list :ref nil (ty-of recv))))
-                                               temp)
-                                           temps)))
-                            (flow-stores flow all (cons (and (eq how :to-lend) spot) spots))
-                            (flow-result flow all node)))
-                         (t
-                          (when (eq how :to-lend) (put-in node name spot temps))
-                          (method-result node name how temp spot temps))))))))))
-
-(defun put-in (node name spot temps)
-  "The method NAME, called by NODE, was lent the place SPOT to write to, and
-its arguments wait in TEMPS. If it puts them in what is there, the variable
-that the place is a part of holds from then on what they hold."
-  (let ((root (spot-root spot))
-        (family (type-family (resolve (info node :self-type)))))
-    (when (and root
-               (bm-p (info node :callee))
-               (holds-p (spot-type spot))
-               (notany #'reference-leg-p (spot-way spot)))
-      (cond ((listed-p *put-in* family name)
-             (dolist (arg temps)
-               (when arg (note :add root (all-held (held-by arg))))))
-            ((listed-p *poured-in* family name)
-             (dolist (arg temps)
-               (when arg
-                 (let ((ty (prune (btemp-type arg))))
-                   (note :add root
-                         (cond ((eq (type-head ty) :iter) (list (cons arg :own)))
-                               ;; `&[T]`, `&mut Vec<T>`: what the things in it hold
-                               ((ref-type-p ty) (list (cons arg :inner)))
-                               (t (all-held (held-by arg)))))))))))))
+                 (given-to-a-thread node args temps)
+                 (let ((flow (call-flow node))
+                       (all (cons (if (eq how :temporary)
+                                      ;; (a value in no variable, lent for the
+                                      ;; call alone)
+                                      (and temp
+                                           (kept (cons nil (all-held (held-by temp)))
+                                                 (list :ref nil (ty-of recv))))
+                                      temp)
+                                  temps)))
+                   (when flow
+                     (flow-stores flow all (cons (and (member how '(:to-lend :lent)) spot)
+                                                 spots)
+                                  node)
+                     (flow-result flow all node
+                                  (cons (case how
+                                          ((:to-lend :lent) spot)
+                                          (:temporary temp))
+                                        spots))))))))))
 
 (deflower (:macro name args &optional texts)
   (flet ((formatted (node)
@@ -3024,8 +2856,8 @@ same thing of what is taken once in a function, where it first comes to it."
                              :key #'compile-error-message :test #'string=)
                  (push error (cdr *bfaults*)))))))
 
-(defun given-to-a-thread (node callee args temps)
-  "NODE calls CALLEE with ARGS, whose values wait in TEMPS. If CALLEE is a
+(defun given-to-a-thread (node args temps)
+  "NODE is a call with ARGS, whose values wait in TEMPS. If it is of a
 function of the library that starts a thread with what it is given, that has
 to be safe to give a thread, and what the thread hands back to be safe to
 hand back: a closure that can be told is looked at (see THREAD-CLOSURE), and
@@ -3038,16 +2870,18 @@ starts it: that is noted in the same way, and NODE marked as such a call. So
 what the thread borrowed is lent for the rest of the body, and is nothing
 that goes when the body is left; and it may be anything of the code around a
 closure, which is what a scope is for."
-  (when (and (bm-p callee) (member (bm-keeps callee) '(:scope :static)))
-    (dolist (arg args)
-      (let ((closure (thread-closure arg)))
-        (when closure
-          (note-thread-faults node arg closure))))
-    (if (eq (bm-keeps callee) :static)
-        (setf (info node :kept-for-good) t)
-        (setf (info node :kept-for-scope) (or (scope-binder node) t)))
-    (dolist (temp temps)
-      (when temp (note :return temp node nil)))))
+  (let* ((callee (or (info node :fsig) (info node :callee)))
+         (keeps (and (fsig-p callee) (fsig-keeps callee))))
+    (when (member keeps '(:scope :static))
+      (dolist (arg args)
+        (let ((closure (thread-closure arg)))
+          (when closure
+            (note-thread-faults node arg closure))))
+      (if (eq keeps :static)
+          (setf (info node :kept-for-good) t)
+          (setf (info node :kept-for-scope) (or (scope-binder node) t)))
+      (dolist (temp temps)
+        (when temp (note :return temp node nil))))))
 
 (defun scope-binder (node)
   "NODE is `s.spawn(..)`, `s` being the scope that a thread is started in. If
@@ -3106,7 +2940,7 @@ is here is what rustc was seen to do."
   (flet ((call-p (node)
            (case (car node)
              (:method-call t)
-             (:call (and (member (info node :call) '(:fn :funcall :builtin)) t))))
+             (:call (and (member (info node :call) '(:fn :funcall)) t))))
          (made-p (node)
            (case (car node)
              (:struct-lit t)

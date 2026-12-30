@@ -1,0 +1,44 @@
+15 Buoy { name: "Nab", depth: 15 }
+true
+8
+[3, 1, 2]
+2 [4, 5]
+3 0
+true false
+2
+Err(2)
+Ok(Buoy { name: "Owers", depth: 20 })
+None 6
+16 6
+Some(16) None
+6
+["a", "b", "c"] ["a"]
+[1, 2] [1, 1]
+2 0
+1 true
+Some(5)
+Ok("Dover")
+None 0
+Some(6)
+6
+Some(1.5)
+None true
+1 2
+true false
+RefCell { value: [1, 2, 3] }
+None 0
+true true
+[0, 0]
+9
+true true
+Ok(3)
+[4, 5, 6]
+RefCell { value: [8, 9] } RefCell { value: [7] }
+[7] RefCell { value: [] }
+[8, 9, 1]
+4 9
+1 9 0
+2
+ebb tide
+3
+exit: 0

@@ -77,7 +77,6 @@ sight of its size or of what it is: a `&[T; 3]` as a `&[T]`, a `&String` as a
 (defcheck (:struct-lit segs fields base &optional targs)
   (multiple-value-bind (adt variant ty) (resolve-adt-path (fold-value-path segs :struct :type) node)
     (unless adt
-      (unresolved-path segs)
       (if (cdr segs)
           (rust-error node "cannot find struct or variant `~{~A~^::~}` in this scope" segs)
           (unresolved-name node segs :struct)))
@@ -997,6 +996,7 @@ TY that is no reference."
   `(let ((*tvs* nil) (*deferred* nil) (*before-defaults* nil) (*int-literals* nil) (*loops* nil)
          (*scope* nil) (*macro-ribs* nil) (*or-vars* nil) (*repl-level* nil) (*fn-ret* nil)
          (*fn-ret-at* nil) (*self-type* nil)
+         (*untyped-lets* '())
          (*uses* nil) (*view-infos* nil) (*closure-depth* 0)
          (*pattern-checks* '()) (*pattern-faults* nil) (*type-faults* nil)
          (*faulted-before-defaults* nil) (*tried-conversions* '()))
@@ -1939,11 +1939,13 @@ name of a tuple struct, or (name field) for a struct of the one field, or
 does not say which iterator it makes, or where rustc writes more of it than
 its items."
   (when (and (consp expr) (eq (car expr) :method-call)
-             (bm-p (info expr :callee))
+             (in-line-p (info expr :callee))
              (eq (type-head (prune (ty-of expr))) :iter))
-    (let* ((name (or (info expr :known-as) (third expr)))
+    (let* ((name (third expr))
            (holder (prune (ty-of (second expr))))
-           (from (peel holder)))
+           (from (peel holder))
+           ;; (`into_iter` is asked of the row itself, or of a reference to it)
+           (self (prune (or (info expr :self-type) holder))))
       (flet ((one-of (&rest names) (and (member name names :test #'string=) t)))
         (cond ((member (type-head from) '(:vec :slice :array))
                (cond ((one-of "iter") '(:items "Iter"))
@@ -1951,7 +1953,8 @@ its items."
                      ;; (of the Vec or the array itself: through a Box it is
                      ;; another iterator in one edition of Rust than in the next)
                      ((one-of "into_iter")
-                      (and (member (type-head holder) '(:vec :array)) '(:items "IntoIter")))
+                      (cond ((ref-type-p self) (list :items (if (second self) "IterMut" "Iter")))
+                            ((member (type-head holder) '(:vec :array)) '(:items "IntoIter"))))
                      ((one-of "drain") (and (eq (type-head from) :vec) '(:items "Drain")))))
               ((map-type-p from)
                (and (one-of "keys" "values" "values_mut" "iter" "iter_mut" "into_iter"
@@ -2143,8 +2146,11 @@ its items."
      (let* ((given (check-expr (first args)))
             (target (peel given))
             (text (member target '(:formatter :string)))
-            (io (and (not text)
-                     (member "Write" (io-traits-of (settle-bytes target)) :test #'string=)))
+            ;; (a `&mut [u8]` moves along: what is lent is the place that it is in)
+            (room (and (not text) (lends-byte-room-p (settle-bytes given))))
+            (io (or room
+                    (and (not text)
+                         (member "Write" (io-traits-of target) :test #'string=))))
             ;; what nothing writes into, as rustc says it
             (unwritten (and (not text) (not io) (cannot-write-error (first args) given))))
        (cond (unwritten
@@ -2158,7 +2164,7 @@ its items."
                 (rust-error (first args) "`~A!` writes to a `Formatter`, a `String` or something ~
                                           that implements `io::Write`, not to `~A`"
                             name (type-string target)))
-              (setf (info node :io) (not text))
+              (setf (info node :io) (if room :room (not text)))
               (when (rest args) (check-format node (rest args)))
               (if text
                   (list :result :unit :fmt-error)
@@ -2266,7 +2272,6 @@ its items."
            (*type-env* (append (fsig-env sig) *type-env*))
            ;; (one made from a template says, by its item, what they stand for)
            (*from-template* (or *from-template* (and (info item :instance-env) t)))
-           (*view-bounds* (view-bounds item))
            (*into-parameters* '()))
       (setf *fn-ret* (fsig-ret sig)
             *fn-ret-at* (and (getf plist :ret) (node-loc (getf plist :ret)))

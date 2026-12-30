@@ -1,0 +1,20 @@
+E0432 6:10 unresolved import `std::almanac`
+E0432 7:5 unresolved import `std::fs::HashSet`
+E0432 8:5 unresolved import `std::collections::hash_map::Shoal`
+E0432 9:22 unresolved import `std::fmt::Scribe`
+E0432 10:11 unresolved import `core::fs`
+E0432 11:5 unresolved import `core::time::Instant`
+E0433 14:43 cannot find `Vec` in `collections`
+E0433 19:23 cannot find `Duration` in `collections`
+E0433 23:5 cannot find module or crate `wrong` in this scope
+E0433 28:53 cannot find type `BTreeMap` in this scope
+E0425 32:35 cannot find type `BTreeSet` in this scope
+E0433 37:5 cannot find type `Duration` in this scope
+E0433 41:5 cannot find module or crate `alloc` in this scope
+E0425 45:15 cannot find function `exchange` in module `std::mem`
+E0425 50:23 cannot find value `RHO` in module `std::f64::consts`
+E0433 54:17 cannot find `SystemTime` in `time`
+E0405 57:27 cannot find trait `Display` in this scope
+E0433 62:13 cannot find type `Ordering` in this scope
+E0433 66:5 cannot find module or crate `cmp` in this scope
+E0425 69:58 cannot find type `Vec` in module `std::collections`

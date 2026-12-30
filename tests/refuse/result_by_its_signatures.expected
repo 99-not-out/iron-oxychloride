@@ -1,0 +1,10 @@
+E0597 10:42 `short` does not live long enough
+E0597 20:43 `short` does not live long enough
+E0597 30:43 `short` does not live long enough
+E0597 41:29 `short` does not live long enough
+E0597 50:55 `short` does not live long enough
+E0597 60:43 `short` does not live long enough
+E0599 68:22 the method `as_deref` exists for enum `Result<u8, u8>`, but its trait bounds were not satisfied
+E0277 75:10 `Plain` doesn't implement `Debug`
+E0277 80:10 `Plain` doesn't implement `Debug`
+E0277 85:10 the trait bound `Plain: Default` is not satisfied

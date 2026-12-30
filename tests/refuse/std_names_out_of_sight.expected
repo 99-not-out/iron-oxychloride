@@ -1,0 +1,31 @@
+E0425 15:48 cannot find type `HashMap` in this scope
+E0433 20:9 cannot find type `Duration` in this scope
+E0433 24:25 cannot find type `Ordering` in this scope
+E0425 35:45 cannot find type `Rc` in this scope
+E0433 45:5 cannot find type `Instant` in this scope
+E0425 49:17 cannot find type `Instant` in this scope
+E0425 53:22 cannot find type `Arc` in this scope
+E0425 57:25 cannot find type `Path` in this scope
+E0425 61:32 cannot find type `Instant` in this scope
+E0425 65:36 cannot find type `SystemTime` in this scope
+E0425 69:56 cannot find type `PathBuf` in this scope
+E0425 74:11 cannot find type `OsString` in this scope
+E0425 78:31 cannot find type `BTreeSet` in this scope
+E0425 83:5 cannot find type `Cell` in this scope
+E0531 97:9 cannot find tuple struct or tuple variant `Occupied` in this scope
+E0425 103:5 cannot find function `once` in this scope
+E0425 107:5 cannot find function `zip` in this scope
+E0425 111:5 cannot find function `exit` in this scope
+E0433 115:5 cannot find module or crate `io` in this scope
+E0433 119:5 cannot find module or crate `thread` in this scope
+E0433 123:5 cannot find type `File` in this scope
+E0425 126:37 cannot find type `HashSet` in this scope
+E0433 127:5 cannot find type `HashSet` in this scope
+E0433 132:6 cannot find type `Arc` in this scope
+E0425 136:15 cannot find value `SeqCst` in this scope
+E0425 141:18 cannot find type `RefCell` in this scope
+E0425 145:11 cannot find type `Rc` in this scope
+E0425 146:19 cannot find type `Rc` in this scope
+E0405 152:16 cannot find trait `Borrow` in this scope
+E0425 156:28 cannot find type `Range` in this scope
+E0425 161:18 cannot find type `Instant` in this scope

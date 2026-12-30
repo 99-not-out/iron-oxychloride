@@ -1,0 +1,13 @@
+Some(4) None
+Some("made") None
+Some('a') None
+Some(10) None 1
+[Some(1), None, Some(1)]
+Some(2.5) None
+  kept true
+    pennant not wanted struck
+  kept false
+  kept false
+Some("ensign")
+    pennant raised struck
+exit: 0

@@ -56,6 +56,7 @@ something to read from or write to, any Lisp stream will do:
 | `impl Read`, `impl BufRead`, `impl Write`, `&mut dyn Write`, `Box<dyn Read>` | any Lisp stream, of bytes or of characters. A stream of characters is read as the UTF-8 of its text, and is written the text that the bytes are |
 | `BufReader<R>`, `BufWriter<W>` | the reader or the writer itself. Only around a struct of the program's own does a `BufReader` hold bytes back, and is a `BUFFERED` |
 | `Cursor<T>`, and a `&[u8]` that is read from | a `BYTE-READER`: the bytes, and how far into them reading has got |
+| a `&mut [u8]` that is written to | the place that holds it, which holds the room that is left once something has been written |
 | `&Path`, `PathBuf`, `&OsStr` | `#<Path "a/b.txt">`; a Lisp pathname or string is taken as one |
 | `io::Error` | a struct that `princ` prints as `{}` does and `prin1` as `{:?}`; its `kind()` is a keyword, `:not-found` |
 | `io::Result<T>` | `(rust:ok v)` or `(rust:err e)` |

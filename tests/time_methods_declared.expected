@@ -1,0 +1,40 @@
+3.004005006s 3 3004 3004005 3004005006
+4 4005 4005006
+3.004005006 3.004005 false
+Some(4.504005006s) None
+Some(6.008010012s) Some(1.001335002s) None
+18446744073709551615.999999999s 0ns
+1.502002503s 1.502002503s 1.504005006s
+7s 7µs
+7ns 0ns
+1.25s 500ms
+6
+Some(3000)
+Some(3.0)
+5s 0ns
+Some(5s) None
+true
+true
+true
+Ok(86400s)
+Err(86400s)
+true
+true
+true
+true
+true Ok("ebb and flood\n")
+"sh"
+Some(3) "highfull\n/\n"
+exit status: 0 Some(0)
+true
+5
+None
+false
+[true, false]
+true
+1
+Err(NotPresent)
+Ok("neap")
+true
+true true
+exit: 4

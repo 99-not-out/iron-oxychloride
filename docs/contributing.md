@@ -106,10 +106,20 @@ above as code. A few things are worth knowing before reading any one part:
 - **Types are inferred by unification.** A type that is not known yet is a
   variable, `fresh` makes one, `unify` says that two are the same and
   `prune` follows what is known so far.
-- **A library method is two things**: its signature, for the checker, and
-  what to emit for it, for the code generator. Both are in one entry of a
-  table in `src/library/builtins*.lisp`, and most entries name a function of
-  the runtime.
+- **The standard library is a crate, declared in Rust.** Its text is
+  `src/library/std.rs` and a file for each module under `src/library/std/`,
+  and what reads a program reads it when the compiler is built. So a path
+  such as `std::collections::HashMap` is resolved as a path of a program's
+  is, and a call of a function of the library's is checked against its
+  signature as a call of a program's own is: its types, its bounds, and what
+  it lends. What such a function has not is a body. What a call of it
+  becomes is said beside it, `#[lisp = "vec-push"]`, or by a `defemit` in
+  `src/library/builtins*.lisp`; a few have a body, in Rust, and are compiled
+  as a generic function of a program's is. Decisions
+  [0024](adr/0024-the-library-is-a-crate-with-rusts-modules.md),
+  [0025](adr/0025-a-function-of-the-library-is-declared-in-rust.md) and
+  [0026](adr/0026-what-the-library-can-say-in-rust-it-says-in-rust.md) say
+  why.
 - **Generic code is compiled per use.** `check-pending` and the code
   generator make a function, a struct or an impl for each set of types that
   something asks for, and the name says which: `TALLY<I32>`.
@@ -163,8 +173,10 @@ src/check/                      type inference and checking:
   traits                          traits, impls, trait objects, conversions
   generics                        type parameters: a function, struct or impl for each set of types
 src/library/                    the standard library:
-  std.rs                          its traits, its types and its impls, declared in Rust: read when the compiler is built
-  builtins, builtins-*            its methods: files and std::io; HashMap; the other collections; ranges; Rc and RefCell; std::time; threads and std::sync; OnceLock and LazyLock; std::process
+  std.rs, std/                    what it has, declared in Rust, a file for each module: traits, types, impls, functions
+  functions                       where a function of the library's is kept, and what a call of it becomes: defemit
+  builtins, builtins-*            the calls that are more than a call of one function: files and std::io; HashMap; the other collections; ranges; Rc and RefCell; std::time; threads and std::sync; OnceLock and LazyLock; std::process
+  declare                         reads std.rs, when the compiler is built, and says what is wrong in it
 src/ownership/                  what is refused, and where a value is dropped:
   moves                           a value used after it was moved: what rustc refuses as E0382 and its kin
   lifetimes                       what a signature says of lifetimes: what the value handed back can hold
@@ -202,7 +214,7 @@ the command line is last.
 | | |
 | --- | --- |
 | `RUST` | the interface: the 55 names that a Lisp program uses, `rust:eval`, `rust:some`, `rust:*cfg*`. Nothing else is in it |
-| `CLRUST.RUNTIME` | what compiled Rust calls while it runs. What it exports is what compiled code may use: about 790 names, in one list in `src/runtime/package.lisp` |
+| `CLRUST.RUNTIME` | what compiled Rust calls while it runs. What it exports is what compiled code may use: about 830 names, in one list in `src/runtime/package.lisp` |
 | `CLRUST.COMPILER`, also called `CLRUST` | everything else: the compiler, the prompt, the command line, the editor's entry points |
 
 The compiler's package uses the other two, so `clrust::name` reaches the
@@ -216,7 +228,7 @@ at all of the compiler's, and the runtime loads with no compiler there.
 ## The test suite
 
 ```sh
-tests/run.sh             # 554 checks
+tests/run.sh             # 648 checks
 tests/run.sh NAME        # one Rust program, by its name
 tests/run.sh --rustc     # first write the expected output again, with rustc
 tests/run.sh --rustc NAME
@@ -334,6 +346,33 @@ since an executable is the compiler with a program in it: inference
 variables, the trees of impls that nothing is made from, and room in the
 parser's tables. [Known gaps](known-gaps.md) has what the four lists hold.
 
+`tests/std_paths.lisp` holds the library's paths to rustc's. Of everything
+that the library's text declares, and of what it only knows by name, it asks
+the compiler whether a `use` of it names anything, through each of `std`,
+`core` and `alloc`; whether the name alone does, as what the prelude has
+does; and how many types a type or a trait takes. `tests/std_paths.expected`
+has rustc's answers to those 4,421 questions, and `python3 tests/std_paths.py`
+writes it. The two have to agree but for 32, which are listed in the check
+with the reason.
+
+`tests/std_sigs.lisp` holds its signatures to rustc's. It makes of each
+function that the library declares a line of Rust, which compiles only if
+Rust's library has that function, at that path, taking and giving those
+types under those bounds:
+
+```rust
+fn q<T>() where T: Default {
+    let _: fn(Option<T>) -> T = <Option<T>>::unwrap_or_default;
+}
+```
+
+and of each bound the same line without it, which rustc has to refuse. That
+is 1,898 functions and 488 bounds, with 103 constants besides;
+`tests/std_sigs.expected` has what rustc said, which
+`python3 tests/std_sigs.py` writes, and eight that differ are listed with
+the reason. It finds a declaration that takes what Rust's does not. One that
+takes less than Rust's it does not find.
+
 `examples/crew.rs` is built into a standalone executable as well,
 which has to print what it prints when it is run from its source, threads
 and all. `conformance/test_run.py` checks the first of
@@ -384,22 +423,57 @@ a Common Lisp function.
 
 ## Recipes
 
-**A method of the standard library that is missing.** Find the table for
-its type in `src/library/builtins*.lisp` and add an entry. Where the method is a
-call of a runtime function, the entry is one line:
+**A method of the standard library that is missing.** Declare it in the
+file of its module under `src/library/std/`, in the `impl` of its type, with
+the signature that it has in Rust. What a call of it becomes is said in one
+of three ways. Where it is a call of one function of the runtime, with the
+same arguments, the declaration names that function:
 
-```lisp
-("trim" (rt :ref nil (str-ref) 'str-trim))
+```rust
+#[lisp = "str-trim"]
+pub fn trim(&self) -> &str;
 ```
 
-which reads: `trim` takes its receiver by reference, takes no arguments,
-gives a `&str`, and is a call of `str-trim`, which is in `src/runtime/`. A
+Where it is more than that, or hangs on the types, the declaration stands
+alone, and a form is made for it in `src/library/builtins*.lisp`, under its
+path. `(elt "T")` asks which type the call has for `T`; `v` is the form of the
+receiver:
+
+```lisp
+(defemit "std::vec::Vec::clear" ((elt "T")) (v)
+  (dropping-call elt 'vec-clear 'vec-clear-dropping v))
+```
+
+And where Rust says it as well as Lisp would, it has a body:
+
+```rust
+pub fn is_none_or<F: FnOnce(T) -> bool>(self, passes: F) -> bool {
+    match self {
+        None => true,
+        Some(held) => passes(held),
+    }
+}
+```
+
+The body is written in our own words, as everything here is, and not taken
+from Rust's library. A declaration with none of the three stops the build,
+and `build/image.log` says which. Nothing is to be said of what the method
+lends or of what it asks of its types, since the signature says it.
+
+If the name stands in an `unsupported!` of the file, take it out there. Then
+`python3 tests/std_sigs.py` asks rustc whether it has that function, and for a
+new path, a type or a function of a module, `python3 tests/std_paths.py` asks
+about that. Both are quick, and rewrite only their own `.expected`. A
 function of the runtime that is new has to be added to the exports of
 `CLRUST.RUNTIME` as well, in `src/runtime/package.lisp`: until it is, the
-compiler's `str-trim` is another symbol, and the suite says so.
-`builtin` instead of `rt` gives the Lisp form to emit, where a call is not
-enough. Check the result against rustc at the edges: an empty string, a
-character that is not ASCII, an index at the end.
+compiler's `str-trim` is another symbol, and the suite says so. Check the
+result against rustc at the edges: an empty string, a character that is not
+ASCII, an index at the end.
+
+**An impl of the library's that is missing.** It is a line of the same
+files, `impl<T: Clone> Clone for Vec<T> {}`, and has no functions in it.
+`python3 tests/impls.py` asks rustc about it, once its type and its trait are
+in the lists of that script.
 
 **A panic.** Its message has to be rustc's, word for word, since the tests
 compare them. Signal it with one of the functions in `src/runtime/runtime.lisp` that

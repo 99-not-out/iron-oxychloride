@@ -1,0 +1,16 @@
+"<marsh/7/reed>"
+"<marsh/7/reed>"
+"marsh/7/reed"
+7
+"marsh"
+15 1000
+["  marsh", "7", "reed "]
+["  marsh/7/reed "]
+true false
+true
+"<marsh/7/reed>" true
+"<fen>"
+"<bog>" " BOG "
+Some(10) true
+"  marsh/7/reed !"
+exit: 0

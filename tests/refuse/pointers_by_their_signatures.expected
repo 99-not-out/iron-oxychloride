@@ -1,0 +1,6 @@
+E0502 10:27 cannot borrow `rock` as immutable because it is also borrowed as mutable
+E0505 17:10 cannot move out of `rock` because it is borrowed
+E0597 25:30 `rock` does not live long enough
+E0597 34:41 `text` does not live long enough
+E0597 43:43 `text` does not live long enough
+E0597 52:29 `text` does not live long enough

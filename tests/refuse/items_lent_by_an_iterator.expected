@@ -1,0 +1,5 @@
+E0499 7:5 cannot borrow `ahead` as mutable more than once at a time
+E0502 14:5 cannot borrow `depths` as mutable because it is also borrowed as immutable
+E0502 22:5 cannot borrow `depths` as mutable because it is also borrowed as immutable
+E0597 30:31 `depths` does not live long enough
+E0499 38:5 cannot borrow `steps` as mutable more than once at a time

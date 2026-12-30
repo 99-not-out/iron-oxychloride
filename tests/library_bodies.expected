@@ -1,0 +1,30 @@
+Ok(12) Err(37) Ok(7)
+  made of first
+  chime first is over
+true
+  chime second is over
+true false true
+  chime asked is over
+true
+None Some(Bale { tag: "salt", kilos: 90 })
+Some(Bale { tag: "salt", kilos: 91 }) None
+None
+true true
+  chime held is over
+1 6 0
+1
+true false true
+false false true
+true true false
+true true true
+false false
+true true
+elm oak
+-3.5 fig
+  chime low is over
+high
+  chime high is over
+1 1 8 64
+128 2535301200456458802993406410752
+[1, 4, 32, 1024]
+exit: 0

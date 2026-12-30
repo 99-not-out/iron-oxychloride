@@ -228,7 +228,8 @@ refers to the same thing), (:by FUNCTION) (X is a struct or an enum, whose
                            (sorted-map-copy x
                                             (lambda (k) (clone-as k part))
                                             (lambda (v) (clone-as v value-how))))))
-               (:cell (make-ref-cell (clone-as (cell-read x) part))))))))
+               (:cell (make-ref-cell (clone-as (cell-read x) part)))
+               (:once (once-clone x part)))))))
 
 (defun drop-value (x)
   "X's owner is done with it, and nothing was said about its type: Lisp code

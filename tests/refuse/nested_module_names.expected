@@ -1,0 +1,6 @@
+E0425 15:18 cannot find function `lower` in module `quay::crane`
+E0425 19:25 cannot find function `lower` in module `crate::quay::crane`
+E0425 23:24 cannot find function `lower` in module `self::quay::crane`
+E0425 27:12 cannot find function `lower` in module `crane`
+E0425 30:30 cannot find type `Load` in module `quay::crane`
+E0425 33:18 cannot find value `REACH` in module `quay::crane`

@@ -57,16 +57,19 @@ What rustc refuses on these grounds is refused:
   was meant, and where they say nothing one has to be written (E0106). What a
   `&mut Vec<&'a str>` refers to may be given what another argument was lent
   for `'a`, and what a `&'a mut Vec<&'a str>` refers to is lent for as long
-  as it is there at all. For the standard library there are lists: `first`,
-  `get`, `iter`, `as_str`, `trim`, `split` and their like hand back a view of
-  what they were lent; `push`, `insert` and `extend` put what they are given
-  in the collection; `unwrap`, `pop`, `next` and `collect` hand on what was
-  in it.
+  as it is there at all. The library's functions are read in the same way:
+  each is declared with the signature that it has in Rust,
+  `pub fn first(&self) -> Option<&T>` or `pub fn push(&mut self, value: T)`,
+  and the one says that what comes back is lent by the `Vec`, and the other
+  that the `Vec` has the value in it from then on. A guard is lent by its
+  lock, a `Drain` by what it drains, and what `.into()` makes holds whatever
+  the impl of `From` for the two types says.
 - **A `&mut` that is passed on** is lent anew wherever a reference is asked
-  for by name, and is back when the one it was passed to is done with it.
-  Anywhere else it is given away, and to do that while what it refers to is
-  lent is E0505. `v.push(v.len())` is no mistake: the `Vec` is not lent to
-  `push` until what `push` is called with has been worked out.
+  for by name, and wherever a method is called on it, as `rows.into_iter()` is
+  on a `rows: &mut Vec<u32>`; and it is back when what it was passed to is
+  done with it. Anywhere else it is given away, and to do that while what it
+  refers to is lent is E0505. `v.push(v.len())` is no mistake: the `Vec` is
+  not lent to `push` until what `push` is called with has been worked out.
 - **Closures** (E0373, E0500, E0501, E0524). A closure borrows what its body
   uses, as much of it as Rust says and in the way that asks for most, for as
   long as the closure may be called. One that is handed back, as it is or
@@ -77,8 +80,8 @@ What rustc refuses on these grounds is refused:
 The error is rustc's here too: its number, its first line, the line and
 column. The lines under it are in rustc's words as well: where the first loan
 was made, where it is used later, where the value goes, which use in a
-closure's body made the closure ask for what it did. `tests/refuse/` has 28
-programs of this kind with over 500 mistakes in them, and
+closure's body made the closure ask for what it did. `tests/refuse/` has over
+50 programs of this kind with more than 600 mistakes in them, and
 `tests/borrows_allowed.rs` is the other half: 1,800 lines that a careless
 borrow checker would turn away and Rust does not.
 
@@ -110,20 +113,17 @@ left out:
   closure that writes to what it took is not taken as borrowing the closure,
   and a closure that is called in the body of another is not seen to be
   taken by it.
-- **What is put behind a `Cell` or a `RefCell`, or in a `Vec` by index.**
+- **What is put in by way of something else.**
   What `push` or `insert` puts in a collection is in it from then on, and so
-  is what is given to a field or to an element of an array; what
-  `cell.set(..)`, `list.borrow_mut().push(..)` or `list[0] = ..` puts in is
-  not followed.
-- **What some of the library hands back.** The guard that comes out of the
-  `Result` of `lock()`, `read()`, `write()` or `try_lock()` holds no loan of
-  its lock, and may outlive it; so may the guard that `Condvar::wait` and
-  its kin hand back. (The `Ref` of a `RefCell::borrow` may not.) And
-  `max(&a, &b)` after `use std::cmp::max;` is not followed to what it hands
-  back, where `cmp::max(&a, &b)` is.
-- **A value in no variable that a function of the program's own was lent**,
-  where what the function hands back is used later (E0716):
-  `let kept = pick(&String::from("rye"));`.
+  is what is given to a field or to an element of an array, and what
+  `cell.set(..)` puts in a `Cell`. What goes in through the guard of a
+  `RefCell` or a lock, `list.borrow_mut().push(..)`, through the entry of a
+  map, `map.entry(1).or_insert(..)`, down a channel, or in a `Vec` by index,
+  `list[0] = ..`, is not followed.
+- **A value in no variable that a function was lent**, the program's own or
+  the library's, where what the function hands back is used later (E0716):
+  `let kept = pick(&String::from("rye"));`,
+  `let last = name.max(&String::from("rye"));`.
 - **The order that values are dropped in.** That a value with a `drop` of
   its own outlives what it borrowed by a line, or that a value in no variable
   lasts to the end of a block's last expression, is not seen.
