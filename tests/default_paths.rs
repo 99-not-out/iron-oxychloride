@@ -3,6 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, VecDeque};
+use std::ffi::OsStr;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -26,6 +27,8 @@ impl Brim for u16 {
 }
 
 fn trimmed(lamps: Vec<Lamp>) -> usize { lamps.len() }
+
+fn blank<T: Default>() -> T { T::default() }
 
 fn main() {
     let none: Option<Lamp> = Option::default();
@@ -73,4 +76,11 @@ fn main() {
 
     println!("{} {}", u16::brim(), <u16 as Brim>::dregs());
     println!("{} {} {}", u8::default(), f32::default(), bool::default());
+
+    // what is borrowed and holds nothing: text, a row, the text of a path
+    let text: &str = Default::default();
+    let row: &[u8] = blank();
+    let held: &OsStr = Default::default();
+    let also: &OsStr = blank();
+    println!("{:?} {:?} {:?} {:?} {}", text, row, held, also, held.len() + also.len());
 }

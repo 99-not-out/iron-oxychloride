@@ -1,0 +1,7 @@
+{Entry("log"), Entry("map"), Entry("atlas"), Entry("register")}
+{Floor: [Entry("map")], Middle: [Entry("atlas")], Top: [Entry("register"), Entry("log")]}
+queue: Top/register Top/log Middle/atlas Floor/map
+{Entry("ink"): Floor, Entry("quill"): Middle, Entry("ledger"): Top}
+Some((Entry("ink"), Floor)) Some(Middle)
+{Floor, Middle, Top}
+exit: 0

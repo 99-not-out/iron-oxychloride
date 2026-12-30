@@ -1,0 +1,6 @@
+7 (7, 7) 8 7/x
+named brig ("brig", "brig") brig/2.5
+7 7/1 named brig brig/1
+0 1 4
+2.5 ('c', 'c') 10
+exit: 0

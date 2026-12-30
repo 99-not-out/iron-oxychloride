@@ -128,11 +128,11 @@ rust> (declaim (ftype (function (both<&str>) both<&str>) both<&str>.swap))
   (%make-both<&str> (both<&str>-right self) (both<&str>-left self)))
 rust> I don't know anything called `Both::nothing`.
 rust> ; struct Rock  =>  RUST-USER::ROCK
-rust> error: the trait bound `Rock: Display` is not satisfied; `Both::show` requires it
-  --> 1:33
+rust> error[E0599]: the method `show` exists for struct `Both<Rock>`, but its trait bounds were not satisfied
+  --> 1:34
    |
  1 | Both { left: Rock, right: Rock }.show()
-   |                                 ^
+   |                                  ^
 rust> ; fn blank<T: Default>() -> T  =>  a Lisp function for each set of types it is used with
 rust> error: type annotations needed: nothing here says what the type parameter `T` of `blank` is; say it with a turbofish, as in `blank::<..>(..)`, or give the result a type
   --> 1:6
@@ -189,11 +189,14 @@ rust>
   0: (RUST-USER::WEIGH.GRAMS #<Both { left: 2, right: 2 }>)
   0: WEIGH.GRAMS returned 4
 4 : u32
-rust> rust> error: no method named `grams` found for type `Both<&str>`: `impl<T: Into<u32> + Copy> Weigh for Both<T>` has one, but the trait bound `&str: Into<u32>` is not satisfied
-  --> 1:31
+rust> rust> error[E0599]: the method `grams` exists for struct `Both<&str>`, but its trait bounds were not satisfied
+  --> 1:32
    |
  1 | Both { left: "x", right: "y" }.grams()
-   |                               ^
+   |                                ^ method cannot be called on `Both<&str>` due to unsatisfied trait bounds
+   = note: the following trait bounds were not satisfied:
+           `&str: Into<u32>`
+           which is required by `Both<&str>: Weigh`
 rust> (defstruct
     (both<u8> (:include rust-object) (:conc-name nil)
      (:constructor %make-both<u8> (both<u8>-left both<u8>-right)) (:predicate both<u8>-p)

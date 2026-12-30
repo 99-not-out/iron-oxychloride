@@ -146,8 +146,8 @@ what rustc does with the same source:
 - <!-- crates -->Crates: the unit tests of 3 of 3 crates run identically (231 of 231 tests)<!-- /crates -->.
   These are three crates of [crates.io](https://crates.io) that need no
   other crate, each as it was published: strsim, heck and version-compare.
-- clrust's own tests are more than two hundred Rust programs, each run by
-  both compilers, and nearly a hundred more that are full of mistakes, which
+- clrust's own tests are more than three hundred Rust programs, each run by
+  both compilers, and more than a hundred and sixty that are full of mistakes, which
   clrust has to refuse with the errors that rustc gives, at the same lines
   and columns.
 
@@ -155,7 +155,7 @@ On nine small benchmarks the code runs about as fast as what rustc makes when
 it is not asked to optimize, and about five times slower than `rustc -O`:
 hardly slower at all where the work is floats in local variables, and eighteen
 times where it is a chain of iterator adaptors. An executable is a whole Lisp
-with the program in it: 48 MB (13 MB compressed), starting in under 20 ms.
+with the program in it: 54 MB (14 MB compressed), starting in under 20 ms.
 
 [Conformance](docs/conformance.md) says how the scores are measured,
 [how fast it is](docs/performance.md) has the timings and what costs the

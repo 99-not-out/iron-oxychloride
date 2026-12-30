@@ -42,7 +42,8 @@
         ("back" (of-a-vec "last"))
         ("front_mut" (of-a-vec "first_mut"))
         ("back_mut" (of-a-vec "last_mut"))
-        (("len" "is_empty" "clear" "contains" "iter" "iter_mut" "into_iter" "extend") (of-a-vec))
+        (("len" "is_empty" "clear" "contains" "iter" "iter_mut" "into_iter") (of-a-vec))
+        ("extend" (extend-method ty elt (lambda (q items) `(vec-extend ,q ,items))))
         ("append" (builtin :mut (list (list :ref t ty)) :unit (q other)
                     `(let ((other ,other)) (vec-extend ,q other) (vec-clear other))))
         ("split_off" (rt :mut (list :usize) ty (if deque 'deque-split-off 'linked-list-split-off)))
@@ -94,33 +95,55 @@ path SEGS names."
             (("from" "from_iter")
              (fn (list (list :into-iter elt)) ty (lambda (items) (row-collect-form ty items))))))))))
 
+(defun heap-order (ty)
+  "The forms that a function of the runtime's is handed last when it works on
+a BinaryHeap of the type TY: the order of what it holds, where that type has
+one of its own. A heap is a Vec and keeps none (docs/adr/0022)."
+  (let ((elt (third (prune ty))))
+    (own-orders (held-order-fn :cmp elt elt))))
+
+(defun heap-from-form (ty row)
+  "The form that makes a BinaryHeap of the type TY of the Vec that the form
+ROW computes, which is nobody else's."
+  `(heap-from ,row ,@(heap-order ty)))
+
 (defun row-collect-form (ty items)
   "The form that makes a VecDeque, a LinkedList or a BinaryHeap, whichever TY
 is, of what the iterator that the form ITEMS computes gives."
   (if (heap-type-p ty)
-      `(heap-from (iter-collect ,items))
+      (heap-from-form ty `(iter-collect ,items))
       `(iter-collect ,items)))
 
 (defun heap-method (ty name)
-  "The methods of a BinaryHeap."
+  "The methods of a BinaryHeap. Those that put what it holds in order are in
+an impl block for what has an order, `impl<T: Ord> BinaryHeap<T>`."
+  (let ((method (heap-method-of ty name)))
+    (if (member name '("push" "pop" "into_sorted_vec" "append" "retain") :test #'string=)
+        (asking method :impl (list (third ty) "Ord"))
+        method)))
+
+(defun heap-method-of (ty name)
+  "What a BinaryHeap does under NAME: see HEAP-METHOD."
   (let* ((elt (third ty))
          (row (list :vec elt))
          (elt-ref (list :ref nil elt)))
     (flet ((of-a-vec (&optional (name name)) (vec-method row name)))
       (string-case name
-        ("push" (rt :mut (list elt) :unit 'heap-push))
-        ("pop" (rt :mut nil (list :option elt) 'heap-pop))
+        ("push" (rt-ordered elt :mut (list elt) :unit 'heap-push))
+        ("pop" (rt-ordered elt :mut nil (list :option elt) 'heap-pop))
         ("peek" (of-a-vec "first"))
         (("len" "is_empty" "clear" "iter" "into_iter" "as_slice"
           "reserve" "reserve_exact" "shrink_to_fit" "shrink_to" "capacity")
          (of-a-vec))
         ("into_vec" (builtin :value nil row (h) h))
-        ("into_sorted_vec" (rt :value nil row 'heap-into-sorted-vec))
-        ("extend" (rt :mut (list (list :into-iter elt)) :unit 'heap-extend))
-        ("append" (rt :mut (list (list :ref t ty)) :unit 'heap-append))
+        ("into_sorted_vec" (rt-ordered elt :value nil row 'heap-into-sorted-vec))
+        ("extend" (extend-method ty elt (lambda (h items)
+                                          `(heap-extend ,h ,items ,@(heap-order ty)))))
+        ("append" (rt-ordered elt :mut (list (list :ref t ty)) :unit 'heap-append))
         ("retain" (builtin :mut (list (list :fn (list elt-ref) :bool)) :unit (h keep)
                     `(heap-retain ,h ,keep
-                                  ,@(when (needs-drop-p elt) `(',(drop-descriptor elt))))))
+                                  ,@(own-orders (and (needs-drop-p elt) `',(drop-descriptor elt))
+                                                (held-order-fn :cmp elt elt)))))
         ("drain" (rt :mut nil (list :iter elt) 'heap-drain))))))
 
 ;;; ------------------------------------------------------------------

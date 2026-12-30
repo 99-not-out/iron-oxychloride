@@ -832,11 +832,16 @@ declared with.")
 
 (defnode :trait item
     (&key (name string) (params (list alias-parameter)) (supers (list type))
+          (where (list where-clause))
           (items (list (or :fn :const :assoc-type))) (pub visibility) (attrs (list attribute)))
-  "A trait. SUPERS are the traits after its `:`.")
+  "A trait. SUPERS are the traits after its `:`, and WHERE is what it asks of
+its implementors beside, as in `where u64: From<Self>`: with what it asks of
+its own parameters where it names them, `trait Store<K: Hash>`, as the clause
+`K: Hash`.")
 
-(defnode :assoc-type item (&key (name string) (type (optional type)))
-  "`type Item = u32;` in an impl, or `type Item;` in a trait.")
+(defnode :assoc-type item (&key (name string) (type (optional type)) (bounds (list type)))
+  "`type Item = u32;` in an impl, or `type Item;` in a trait. BOUNDS is what a
+trait asks of it, as in `type Item: Display + Clone;`.")
 
 (defnode :const item
     (&key (name string) (type type) (value (optional expression)) (pub visibility)

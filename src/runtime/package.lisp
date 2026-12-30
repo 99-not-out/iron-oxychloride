@@ -89,7 +89,8 @@
    #:+f64-neg-infinity+ #:array-repeat #:black-box #:char-alphabetic-p #:char-alphanumeric-p
    #:char-ascii-downcase #:char-ascii-upcase #:char-control-p #:char-digit #:char-downcase-list
    #:char-escape-default #:char-escape-unicode #:char-from-digit #:char-lowercase-p
-   #:char-numeric-p #:char-to-digit #:char-upcase-list #:char-uppercase-p #:checked
+   #:char-numeric-p #:char-to-digit #:char-try-from #:char-try-into #:char-upcase-list
+   #:char-uppercase-p #:checked
    #:double-float-bits #:double-float-of-bits #:expect #:expect-result #:f32/ #:f64/ #:float-acos
    #:float-acosh #:float-asin #:float-asinh #:float-atan #:float-atan2 #:float-atanh #:float-cbrt
    #:float-clamp #:float-copysign #:float-cos #:float-cosh #:float-div-euclid #:float-exp2
@@ -99,10 +100,10 @@
    #:float-sinh #:float-sqrt #:float-tan #:float-tanh #:float-to-int #:float-to-int-unchecked
    #:float< #:float<= #:float> #:float>= #:fmt #:int-checked-pow #:int-clamp #:int-from-bytes
    #:int-ilog10 #:int-ilog2 #:int-isqrt #:int-pow #:int-reverse-bits #:int-rotate
-   #:int-saturating-pow #:int-swap-bytes #:int-to-bytes #:int-try-from #:int-wrapping-pow #:loc
+   #:int-saturating-pow #:int-swap-bytes #:int-to-bytes #:int-try-bool #:int-try-from #:int-wrapping-pow #:loc
    #:make-vec #:new-string #:option-and-then #:option-as-mut #:option-get-or-insert
-   #:option-insert #:option-map #:option-replace #:option-take #:option-transpose #:parse-float
-   #:parse-int #:program-args #:push-str #:result-transpose #:saturate #:slice #:slice-clone-from
+   #:option-insert #:option-map #:option-replace #:option-take #:option-transpose #:parse-bool #:parse-char #:parse-float
+   #:parse-int #:program-args #:push-str #:result-transpose #:saturate #:slice #:slice-clone-from #:slice-fill
    #:slice-copy-from #:slice-repeat #:slice-rotate-left #:slice-rotate-right #:slice-split-at
    #:slice-try-into-array #:str-bytes #:str-concat #:str-contains #:str-ends-with #:str-find
    #:str-insert #:str-len #:str-lines #:str-matches #:str-remove #:str-repeat #:str-replace
@@ -145,18 +146,25 @@
    #:iter-successors #:iter-sum #:iter-take #:iter-take-while #:iter-unzip #:iter-zip
    #:lisp-value #:list-iter #:match-failed #:missing-field #:moved-out #:ordering #:ordering-of
    #:ordering-reverse #:ordering-test #:partial-ordering #:range-from-iter #:range-iter
-   #:rust-compare #:rust-equal #:rust-less #:rust-object #:str-char-indices #:swap-values
-   #:user-iter #:vec-extend #:vec-iter #:vec-iter-mut
+   #:rust-compare #:rust-equal #:rust-less #:rust-object #:str-char-indices #:string-extend
+   #:swap-values #:user-iter #:vec-extend #:vec-iter #:vec-iter-mut
+   ;; --- what `==` is for a type that says so itself, and the like (docs/adr/0022): the
+   ;; functions that are handed the function of the type that is held
+   #:hash-tables-equal #:loc-free #:option-equal #:ref-cell-equal #:result-equal #:seq-equal
+   #:sorted-maps-equal
+   #:float-ordering #:known-ordering #:option-compare #:ordering-chain #:ref-cell-ordering
+   #:result-compare #:seq-compare #:sorted-maps-compare
    ;; --- rt-format.lisp: {} and {:?}, and trait objects
    #:debug-float #:display-float #:dyn-box #:dyn-impl #:dyn-receiver #:error-source #:fmt-pad
    #:fmt-write #:fmt-write-str #:format-float #:format-int #:format-text #:formatter-spec
    #:make-dyn-box #:option-of #:forget-method #:register-adt #:register-dyn-impl #:register-impl
    ;; --- rt-path.lisp: std::path and std::ffi
-   #:as-fs-path #:fs-path-absolute-p #:fs-path-ancestors #:fs-path-ends-with #:fs-path-extension
-   #:fs-path-file-name #:fs-path-file-stem #:fs-path-from #:fs-path-iter #:fs-path-join
-   #:fs-path-parent #:fs-path-pop #:fs-path-push #:fs-path-set-extension #:fs-path-set-file-name
-   #:fs-path-starts-with #:fs-path-strip-prefix #:fs-path-text #:fs-path-with-extension
-   #:fs-path-with-file-name #:make-fs-path #:os-text #:own-text
+   #:as-fs-path #:fs-path-absolute-p #:fs-path-ancestors #:fs-path-ends-with #:fs-path-extend
+   #:fs-path-extension #:fs-path-file-name #:fs-path-file-stem #:fs-path-from #:fs-path-iter
+   #:fs-path-join #:fs-path-parent #:fs-path-pop #:fs-path-push #:fs-path-set-extension
+   #:fs-path-set-file-name #:fs-path-starts-with #:fs-path-strip-prefix #:fs-path-text
+   #:fs-path-with-extension #:fs-path-with-file-name #:iter-collect-os-string
+   #:iter-collect-path #:make-fs-path #:os-string-extend #:os-text #:own-text
    ;; --- rt-io.lisp: std::io and std::fs
    #:%make-var-error-not-unicode #:buffer-reader #:byte-reader-pos #:current-dir #:cursor-inner
    #:dir-entry-name #:dir-entry-path #:env-remove-var #:env-set-var #:env-var #:error-kind
@@ -185,6 +193,10 @@
    ;; --- rt-ranges.lisp: a range that is a value
    #:range-inclusive-iter #:range-inclusive-nth #:range-value-bounds #:range-value-iter
    #:slice-by-range #:str-replace-range #:write-range-debug
+   ;; --- rt-hash.lisp: DefaultHasher, and what the `hash` of a type feeds one
+   #:copy-default-hasher #:hash-into #:hash-option #:hash-ordering #:hash-result #:hash-seq #:hash-sorted-map
+   #:hasher-finish #:hasher-write-bytes #:hasher-write-duration #:hasher-write-int
+   #:hasher-write-os-str #:hasher-write-str #:hasher-write-wide #:make-default-hasher
    ;; --- rt-hash.lisp: HashMap, HashSet, BTreeMap and BTreeSet
    #:entry-and-modify #:entry-key #:entry-or-insert #:entry-or-insert-with #:hash-map-clear
    #:hash-map-contains-key #:hash-map-drain #:hash-map-extend #:hash-map-get
@@ -201,7 +213,7 @@
    #:cell-try-borrow-mut #:clone-as #:drop-all #:drop-as #:dropping-unless #:guard-value
    #:hash-map-clear-dropping #:hash-map-insert-dropping #:hash-map-remove-dropping
    #:hash-set-insert-dropping #:hash-set-remove-dropping #:held-error-value #:make-lock-cell
-   #:make-weak-ref #:note-temp #:owning-closure #:owns-p #:rc-cell-strong #:rc-cell-value
+   #:key-pointee #:make-weak-ref #:note-temp #:owning-closure #:owns-p #:rc-cell-strong #:rc-cell-value
    #:rc-cell-weak #:rc-clone #:rc-downgrade #:rc-get-mut #:rc-into-inner #:rc-make-mut
    #:rc-try-unwrap #:rc-unwrap-or-clone #:ref-cell #:ref-cell-replace #:ref-cell-swap
    #:take-if-owning #:unwrap-or-dropping #:vec-clear-dropping #:vec-dedup-dropping

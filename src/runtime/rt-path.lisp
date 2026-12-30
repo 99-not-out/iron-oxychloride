@@ -199,6 +199,28 @@ the front of it."
   (setf (fs-path-text path) (coerce (joined-text (fs-path-text path) (os-text more)) 'simple-string))
   nil)
 
+(defun fs-path-extend (path parts)
+  "PathBuf::extend: each of what PARTS gives is pushed, as `push` pushes it."
+  (do-iter (part parts) (fs-path-push path part))
+  nil)
+
+(defun iter-collect-path (parts)
+  "A PathBuf of the parts that the iterator PARTS gives."
+  (let ((path (make-fs-path "")))
+    (fs-path-extend path parts)
+    path))
+
+(defun os-string-extend (s parts)
+  "OsString::extend: the text of each of what PARTS gives is put at the end."
+  (do-iter (part parts) (push-str s (os-text part)))
+  nil)
+
+(defun iter-collect-os-string (parts)
+  "An OsString of the pieces that the iterator PARTS gives."
+  (let ((s (new-string)))
+    (os-string-extend s parts)
+    s))
+
 (defun fs-path-pop (path)
   "PathBuf::pop: cut the path back to its parent. False if it has none."
   (let* ((text (fs-path-text path)) (end (parent-end text)))

@@ -1053,6 +1053,38 @@ as it is."
         ((>= n (ash 1 (if signed (1- bits) bits))) (err :pos-overflow))
         (t (ok n))))
 
+(defun int-try-bool (n)
+  "bool::try_from(n): Ok(false) of 0 and Ok(true) of 1, and no other number is one."
+  (cond ((eql n 0) (ok nil))
+        ((eql n 1) (ok t))
+        ((minusp n) (err :neg-overflow))
+        (t (err :pos-overflow))))
+
+;;; CharTryFromError, what `char::try_from(n)` fails with where no char has the
+;;; number N; and TryFromCharError, what `u8::try_from(c)` fails with where the
+;;; number of C is too large for a u8. There is nothing in either to tell one
+;;; from another.
+
+(defun char-try-from (n)
+  "char::try_from(n), N being a u32: Ok of the char that has that number, if one has."
+  (if (or (<= #xD800 n #xDFFF) (> n #x10FFFF))
+      (err :not-a-char)
+      (ok (code-char n))))
+
+(defun char-try-into (c bits)
+  "T::try_from(c), T being an unsigned integer type of BITS bits: Ok of the
+number that the char C has, if it fits."
+  (let ((n (char-code c)))
+    (if (< n (ash 1 bits))
+        (ok n)
+        (err :too-large))))
+
+(setf (get :char-try-from-error 'display-text)
+      (lambda (kind) (declare (ignore kind)) "converted integer out of range for `char`"))
+
+(setf (get :try-from-char-error 'display-text)
+      (lambda (kind) (declare (ignore kind)) "unicode code point out of range"))
+
 ;;; TryFromSliceError: what `<[u8; 4]>::try_from(slice)` fails with, where the
 ;;; slice is not four long. There is nothing in it to tell one from another.
 
@@ -1108,6 +1140,32 @@ spaces, no underscores."
                  (cond ((= value (wrap-int value bits signed)) (ok value))
                        ((minusp value) (fail "NegOverflow"))
                        (t (fail "PosOverflow")))))))))
+
+;;; ParseBoolError, what `"yes".parse::<bool>()` fails with; and ParseCharError,
+;;; what a char is not read from: text that is empty, :EMPTY-STRING, and text
+;;; of more than one char, :TOO-MANY-CHARS.
+
+(defun parse-bool (s)
+  "str::parse::<bool>() => Result<bool, ParseBoolError>: `true` or `false`, and nothing else."
+  (cond ((string= s "true") (ok t))
+        ((string= s "false") (ok nil))
+        (t (err :not-a-bool))))
+
+(defun parse-char (s)
+  "str::parse::<char>() => Result<char, ParseCharError>: text that is one char."
+  (case (length s)
+    (0 (err :empty-string))
+    (1 (ok (char s 0)))
+    (t (err :too-many-chars))))
+
+(setf (get :parse-bool-error 'display-text)
+      (lambda (kind) (declare (ignore kind)) "provided string was not `true` or `false`"))
+
+(setf (get :parse-char-error 'display-text)
+      (lambda (kind)
+        (if (eq kind :empty-string)
+            "cannot parse char from empty string"
+            "too many characters in string")))
 
 (defun parse-float (s prototype)
   "str::parse::<fN>() => Result<fN, ParseFloatError>. Rust's grammar: a sign,
@@ -1338,6 +1396,23 @@ DROP-HOW says."
       (drop-as (aref v i) drop-how)
       (setf (aref v i) new))))
 
+(defun slice-fill (v x &optional drop-how (clone-how t))
+  "`fill`: X in every place of V. Each place but the last gets a clone of X,
+made as CLONE-HOW says, and the last one X itself; what was in a place is
+dropped, as DROP-HOW says, once what takes its place is made. In a V that
+has no places, X is dropped."
+  (let ((n (length v)))
+    (cond ((zerop n) (drop-as x drop-how))
+          ;; a number, a char, a bool, a variant with nothing in it: each is what it
+          ;; is, and one will do for all
+          ((and (null drop-how) (eq clone-how t) (typep x '(or number character symbol)))
+           (fill v x))
+          (t (dotimes (i n)
+               (let ((new (if (= i (1- n)) x (clone-as x clone-how))))
+                 (drop-as (aref v i) drop-how)
+                 (setf (aref v i) new))))))
+  nil)
+
 (defun slice-rotate-left (v mid)
   "V turned round, so that what was at MID comes first."
   (let ((n (length v)))
@@ -1441,19 +1516,22 @@ LESS, or as Rust orders what is in it."
   "sort_by(): COMPARE returns an Ordering."
   (vec-sort v (lambda (a b) (eq (funcall compare a b) :less))))
 
-(defun vec-binary-search (v x)
+(defun vec-binary-search (v x &optional compare)
   "Ok(index of X) or Err(where X would be inserted), in a sorted V. Where
 several are X, the one found is the one that Rust's search comes to: it does
 not stop at the first X it meets, but halves what is left until one element
-is, keeping to the upper half unless that starts above X."
+is, keeping to the upper half unless that starts above X. COMPARE is the
+order that V is sorted by, where its elements have one of their own (see
+ORDERING-BY)."
   (multiple-value-bind (data start) (simple-storage v)
     (let ((base 0) (left (length v)))
       (declare (type fixnum base left start))
       (flet ((order (at)                ; -1, 0 or 1: how the element AT stands to X
                (let ((item (if data (svref data (+ start at)) (aref v at))))
-                 (if (and (typep item 'fixnum) (typep x 'fixnum))
-                     (cond ((< item x) -1) ((> item x) 1) (t 0))
-                     (rust-compare item x)))))
+                 (cond (compare (ordering-sign (funcall (the function compare) item x)))
+                       ((and (typep item 'fixnum) (typep x 'fixnum))
+                        (cond ((< item x) -1) ((> item x) 1) (t 0)))
+                       (t (rust-compare item x))))))
         (declare (inline order))
         (cond ((zerop left) (err 0))
               (t (loop while (> left 1)
@@ -1531,11 +1609,13 @@ DROP-HOW and CLONE-HOW say how that is done to an element: see DROP-AS."
   "A locative for element I, for elements that are not heap objects."
   (if (< -1 i (length v)) (some (locative (aref v i))) :none))
 
-(defun vec-dedup (v &optional how)
-  "Vec::dedup. What is taken out is dropped, as HOW says: see DROP-AS."
+(defun vec-dedup (v &optional how (test #'rust-equal))
+  "Vec::dedup: of each run of elements that are equal by TEST, the first
+stays. What is taken out is dropped, as HOW says: see DROP-AS."
+  (declare (type function test))
   (let ((j 0))
     (loop for i from 0 below (length v)
-          do (cond ((or (zerop i) (not (rust-equal (aref v i) (aref v (1- j)))))
+          do (cond ((or (zerop i) (not (funcall test (aref v i) (aref v (1- j)))))
                     (setf (aref v j) (aref v i))
                     (incf j))
                    (how (drop-as (aref v i) how))))

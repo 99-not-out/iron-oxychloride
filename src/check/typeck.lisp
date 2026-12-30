@@ -10,6 +10,13 @@
 (defvar *node-info*)
 (defvar *scope* nil "Local variables in scope: a list of VARs, innermost first.")
 (defvar *fn-ret* nil "Return type of the function (or closure) being checked.")
+(defvar *into-parameters* '()
+  "While the body of a function is checked: the variables of its parameters
+that were declared `impl Into<T>`. Each was made a T where the function was
+called (INTO-PARAMETER), and that is what `.into()` gives of it in the body.")
+(defvar *fn-ret-at* nil
+  "Where the function being checked says what it returns, if it says so: what
+is wrong with an `impl Trait` there is said there. NIL in a closure.")
 (defvar *loops* nil "Enclosing loops: a list of LP structs.")
 (defvar *closure-depth* 0 "How many closures the code being checked is inside.")
 (defvar *self-type* nil "What `Self` means here.")
@@ -43,8 +50,104 @@ an integer is written after, the node of it, or NIL. See SETTLE-LITERALS.")
   (note-chosen value)                   ; an impl whose function is called here is in use
   (setf (getf (gethash node *node-info*) key) value))
 
+(defvar *params-as-promised* nil
+  "True where a declaration is gone over, and not what it is used with: there
+a type parameter implements what the declaration asks of it, and what an impl
+for every type gives it, and nothing else. Elsewhere what a type parameter
+implements is not known until a type is put in its place.")
+
+(define-node-table *copied-from*
+  "A node that COPY-AST made, of the kinds that something is noted of where
+it is written -> the node that was written, of which it is a copy or a copy's
+copy.")
+
+(define-node-table *refused-as-written*
+  "A fn or a const of something generic, as it was written -> true, where it
+was refused when it was checked as written: see REFUSED-AS-WRITTEN-P.")
+
+(defun refuse-as-written (item)
+  (setf (gethash item *refused-as-written*) t))
+
+(defun refused-as-written-p (item)
+  "Was ITEM, a fn or a const of something generic, refused where it is
+written, or is it a copy of one that was (docs/adr/0023)? What is wrong with
+it has been said there, once and of its type parameters: it is not checked
+again for each set of types that it is used with."
+  (and (consp item)
+       (or (gethash item *refused-as-written*)
+           (let ((written (gethash item *copied-from*)))
+             (and written (gethash written *refused-as-written*))))
+       t))
+
+(define-node-table *decided*
+  "A node as it was written in something generic -> what a bound decided
+that it calls: see DECIDE.")
+
+(defun decision-of (node)
+  "What was decided of NODE where it was written, NODE being that node or a
+copy of it in an instance: (trait steps route), or NIL. See DECIDE. Nothing
+is read while a body is checked as written: that is where it is decided."
+  (and (not *as-written*)
+       (or (gethash node *decided*)
+           (let ((written (gethash node *copied-from*)))
+             (and written (gethash written *decided*))))))
+
+(defun decide (node trait &optional (steps 0) route args)
+  "NODE, in a body that is checked as written, calls what a bound promises:
+a method, a function or a constant of TRAIT, asked of a type parameter that
+is STEPS dereferences away from the receiver. It is noted of the node as it
+was written, and every instance of the body reads it there, and takes the
+impl of TRAIT for its own type (docs/adr/0023). ROUTE is :REFERENCE where
+the method is one of an impl for a reference to the parameter, and :COPIED
+where a `.clone()` copies a reference, the type behind it not being promised
+to be Clone; TRAIT is :CONVERSION for an `.into()`, which is the trait's
+whatever the type has of that name. TRAIT is :OWN of a method call that no
+bound decides: it is of a type that is known there, and is whatever that
+type has in an instance too, though the type be the one that `Self` is.
+ARGS: the type arguments that the bound gives TRAIT, as they are written,
+where they say more than the types of an instance do (DECIDED-ARGUMENTS)."
+  (when *as-written*
+    (setf (gethash (or (gethash node *copied-from*) node) *decided*)
+          (list trait steps route args))))
+
+(defun number-type-named-p (ty)
+  "Is TY one of the types of numbers, by its name: and not the type of a
+number that has still to be given one?"
+  (let ((ty (prune ty)))
+    (and (keywordp ty) (numeric-type-p ty))))
+
+(defun decided-arguments (node)
+  "The type arguments of the trait that a bound decided NODE calls, for the
+types that this instance is of: an f32, of the `T::from(0.1)` of a body
+under `T: From<f32>`. NIL where nothing was decided, or the bound said none."
+  (let ((args (fourth (decision-of node))))
+    (and args
+         (let ((bindings (if *self-type*
+                             (acons "Self" *self-type* *type-env*)
+                             *type-env*)))
+           (mapcar (lambda (arg) (subst-params arg bindings)) args)))))
+
+(defun decided-trait (node)
+  "The trait whose function or constant the path NODE names, where a bound
+decided it (DECISION-OF): NIL where none did."
+  (let ((trait (first (decision-of node))))
+    (and (trait-p trait) trait)))
+
+(defun parameter-type-p (ty)
+  "Is TY a type parameter or something of one, `T` or `T::Item`: a type of
+which the bounds are all that is known, where it is written?"
+  (let ((ty (prune ty)))
+    (and (consp ty) (member (car ty) '(:param :proj)) t)))
+
 (defvar *scope-bounds* nil
   "The BOUNDs on the type parameters in scope, while a generic item is declared.")
+(defvar *promises* nil
+  "While a body is checked as written: ((bound . impls) ...), the impls that
+stand for each bound in scope that has been asked. See PROMISED-IMPLS.")
+(defvar *implied* nil
+  "While a body is checked as written: ((type . bounds) ...), what a trait
+asks of an associated type where it declares it, for each `<T as Trait>::Name`
+that has been asked about. See IMPLIED-BOUNDS.")
 (defvar *declaring* nil "True during the declaration phases of a compilation.")
 (defvar *from-template* nil
   "True while the code being checked was made from a template for one set of
@@ -124,7 +227,13 @@ that kind of node, as it is declared: see NODE-TAKEN-APART."
 
 (defmacro with-scope (&body body) `(let ((*scope* *scope*)) ,@body))
 
+(defvar *mismatch-thrown* nil
+  "True where whoever asked whether a type fits says that it does not in a
+way of its own: TYPE-MISMATCH then says nothing, and throws the two types to
+the tag MISMATCH. See COERCE-OPERAND.")
+
 (defun type-mismatch (node expected actual)
+  (when *mismatch-thrown* (throw 'mismatch (list expected actual)))
   (rust-error node "mismatched types: expected `~A`, found `~A`"
               (type-string expected) (type-string actual)))
 
@@ -199,7 +308,7 @@ NODE's info under :COERCE, for GEN to carry out."
                          (member (type-head ai) '(:vec :array))
                          (unify (second xi) (second ai))))
                    ((and (member (type-head xi) '(:dyn :iter))      ; &T -> &dyn Trait
-                         (unsize-coercion node ai xi))
+                         (unsize-coercion node ai xi (cons a x)))
                     ;; (a `&mut Box<dyn Trait>` says where the box is kept, and
                     ;; the trait object is what is kept there)
                     (when (and (locative-ref-p a)
@@ -226,7 +335,7 @@ NODE's info under :COERCE, for GEN to carry out."
           ((and (member (type-head x) '(:dyn :iter)) (unsize-coercion node a x)))
           ((and (eq (type-head x) :box) (eq (type-head a) :box)
                 (member (type-head (prune (second x))) '(:dyn :iter))
-                (unsize-coercion node (prune (second a)) (prune (second x)))))
+                (unsize-coercion node (prune (second a)) (prune (second x)) (cons a x))))
           ((unify a x))
           (t (type-mismatch node x a)))))
 
@@ -363,9 +472,14 @@ one: whether or not it has been declared yet."
       (:lit-int (second expr))
       (:path
        (let* ((segs (second expr))
-              (item (and *crate* (not (folded-p (first segs))) (const-item-at segs)))
-              (g (and (null item) (null (cdr segs)) (find-global (first segs)))))
-         (cond (item
+              ;; the `N` of `[T; N]` in an impl of the library's (see
+              ;; *LIBRARY-TEXT*): a parameter, or what it is this time
+              (open (and (eq *crate* *std-crate*) (null (cdr segs))
+                         (assoc (first segs) *type-env* :test #'string=)))
+              (item (and *crate* (not open) (not (folded-p (first segs))) (const-item-at segs)))
+              (g (and (null item) (not open) (null (cdr segs)) (find-global (first segs)))))
+         (cond (open (cdr open))
+               (item
                 ;; a constant of the program's, which may be declared further on: its
                 ;; value, as it is written where the constant is
                 (when (member item *lengths-being-worked-out*)
@@ -572,8 +686,12 @@ library's own names for an iterator: std::iter::Rev<I>, Chain<A, B>, ..."
     (:t-dyn (resolve-dyn-type syn))
     (:t-qpath
      (destructuring-bind (self-syn trait-syn name) (cdr syn)
-       (let ((self-type (resolve-type self-syn)))
-         (or (projection self-type name (and trait-syn (trait-named trait-syn)) syn)
+       (let* ((self-type (resolve-type self-syn))
+              (trait (and trait-syn (trait-named trait-syn))))
+         (or (projection self-type name trait syn
+                         ;; `<[T] as Index<I>>::Output`: of the trait with that argument
+                         (and trait (trait-params trait)
+                              (trait-arguments trait trait-syn self-type)))
              (rust-error syn "cannot find the associated type `~A` of `~A`" name (type-string self-type))))))
     (:t-binding
      (rust-error syn "`~A = ...` only means something in a trait bound such as `impl Iterator<Item = u32>`"
@@ -658,10 +776,13 @@ would refuse it, and nothing can be made of what names it."
            (segs (if own folded (imported-path folded))) ; `use std::io::Result;` makes `Result<T>` that one
            (name (car (last segs)))
            (head (and (cdr segs) (nth (- (length segs) 2) segs)))
-           (args (mapcar #'resolve-type (third syn)))
+           ;; `Box<dyn Any + Send>` is a type of its own here
+           (payload (and (not own) (string= name "Box") (payload-syntax-p (third syn))))
+           (args (and (not payload) (mapcar #'resolve-type (third syn))))
            ;; std::result::Result is the standard library's, whatever the
            ;; crate calls `Result`
            (std-path (and (cdr segs) (member (first segs) '("std" "core" "alloc") :test #'string=))))
+      (when payload (return-from resolve-path-type :panic-payload))
       (labels ((arg (i) (or (nth i args) (fresh)))
                (arity (n)
                  (when (> (length args) n)
@@ -720,6 +841,8 @@ would refuse it, and nothing can be made of what names it."
                   ("String" (arity 0) :string)
                   ("str" (arity 0) :str)
                   ("ParseIntError" (arity 0) :parse-int-error)
+                  ;; (what a conversion that cannot fail has for its error is `!`)
+                  ("Infallible" (arity 0) :never)
                   ("ParseFloatError" (arity 0) :parse-float-error)
                   ("Vec" (arity 1) (list :vec (arg 0)))
                   ("Option" (arity 1) (list :option (arg 0)))
@@ -765,6 +888,25 @@ would refuse it, and nothing can be made of what names it."
 
 (defparameter *marker-traits* '("Send" "Sync" "Sized" "Unpin")
   "Bounds that say nothing a garbage-collected, single-threaded Rust needs to know.")
+
+(defun payload-syntax-p (args)
+  "Are ARGS, the type arguments written after `Box`, the one `dyn Any + Send`
+that makes it what a panic is carried in? `Any` is the library's there: no
+trait of the program's has that name where it is written. (Send is read and
+not kept, so a `Box<dyn Any>` is the same type here.)"
+  (and args (null (cdr args))
+       (let ((arg (first args)))
+         (and (eq (car arg) :t-dyn) (not (third arg))
+              (let ((traits (remove-if (lambda (bound)
+                                         (and (eq (car bound) :t-path)
+                                              (member (car (last (second bound))) *marker-traits*
+                                                      :test #'string=)))
+                                       (second arg))))
+                (and traits (null (cdr traits))
+                     (eq (car (first traits)) :t-path)
+                     (string= (car (last (second (first traits)))) "Any")
+                     (null (third (first traits)))
+                     (not (own-trait-at (second (first traits))))))))))
 
 (defun closure-type-among (bound bounds)
   "The type of what BOUND, an `Fn(..)`, an `FnMut(..)` or an `FnOnce(..)`
@@ -911,7 +1053,14 @@ which are what the parameters mean in *TYPE-ENV*."
          ;; #[repr(C)], #[repr(u8)]: what std::mem::size_of goes by
          (repr (loop for attr in (getf plist :attrs)
                      when (equal (first attr) "repr") append (rest attr)))
-         (generic (if repr (list* :repr repr generic) generic)))
+         (generic (if repr (list* :repr repr generic) generic))
+         ;; (what a derive writes for it, each a function: see DERIVED-FUNCTIONS.
+         ;; A struct of the library's own that takes no type arguments is
+         ;; defined by no compilation, and so nothing is written for it)
+         (functions (and (not template)
+                         (or instance-of (not (eq *crate* *std-crate*)))
+                         (derived-functions item lname shown)))
+         (generic (if functions (list* :functions functions generic) generic)))
     (flet ((maker (lisp rust)           ; %MAKE-POINT: what compiled code makes one with
              (lisp-symbol (format nil "%MAKE-~A" lisp) :function (cons "what makes a" rust) item)))
       (ecase (car item)
@@ -954,6 +1103,36 @@ which are what the parameters mean in *TYPE-ENV*."
                                :fields (and vsym (field-specs vlname path (getf v :fields) item
                                                               template)))))
                  generic)))))))
+
+(defparameter *derived-functions*
+  '(("PartialEq" :eq "eq") ("PartialOrd" :partial-cmp "partial_cmp") ("Ord" :cmp "cmp")
+    ("Clone" :clone "clone") ("Hash" :hash "hash"))
+  "The traits for which a `#[derive]` writes a function (docs/adr/0022): the
+name of each, the key that its function has in what the struct or the enum
+knows of itself and in what the runtime knows (REGISTER-IMPL), and the method
+that the function is.")
+
+(defparameter *the-hasher* '(:default-hasher)
+  "What the `hash<H: Hasher>` of an impl is made for when the impl is
+declared: its H, which is `DefaultHasher`, the one hasher there is. That
+function is the type's `hash` (TYPE-FUNCTION).")
+
+(defun derived-functions (item lisp rust)
+  "The functions that the `#[derive]`s of ITEM write for the struct or enum
+that it declares, which is LISP in Lisp and RUST in Rust: (:eq POINT.PARTIAL-EQ.EQ
+:clone POINT.CLONE.CLONE). Each is named as the function of an impl of the
+program's would be, and is written where the type is defined: see
+DERIVED-FORMS."
+  (let ((derived (derived-traits item)))
+    (loop for (trait key method) in *derived-functions*
+          for declared = (and (member trait derived :test #'string=) (std-trait trait))
+          when declared
+            append (list key
+                         (lisp-symbol (format nil "~A.~A.~A" lisp
+                                              (symbol-key-name (trait-sym declared))
+                                              (lisp-name method))
+                                      :function (format nil "<~A as ~A>::~A" rust trait method)
+                                      item)))))
 
 (defun const-int (expr)
   (case (car expr)
@@ -1351,6 +1530,7 @@ is in a module's to be surprised by it."
                                    (make-gfn :name path :item member :params type-params
                                              :own (length own-params)
                                              :bounds (append impl-bounds own-bounds)
+                                             :own-bounds own-bounds
                                              :sig sig :env (fsig-env sig) :self-type self-type
                                              :crate *crate* :source (source-context)))
                                  (make-signature
@@ -1454,6 +1634,11 @@ functions (see FLATTEN-MODULES)."
         (when (eq (car item) :trait) (declare-trait-members item)))
       (do-items (item items)
         (when (member (car item) '(:struct :enum)) (check-bound-names item)))
+      ;; what each `#[derive]` writes is in the table before any impl of the
+      ;; program's is looked at
+      (do-items (item items)
+        (when (member (car item) '(:struct :enum))
+          (derive-impls (info item :adt) item)))
       ;; (an impl of a trait that there is not: that is said, and the rest of
       ;; the program is gone over without the impl)
       (let ((without '()))
@@ -1543,6 +1728,7 @@ note is the negation's: -128 is an i8, though 128 is not."
   ;; a u32, so that is what n is. And `collect()`, of which what it is to
   ;; make was said afterwards
   (settle-before-defaults)
+  (setf *faulted-before-defaults* *type-faults*)
   (dolist (v *tvs*)
     (unless (tv-ref v)
       (case (tv-kind v)

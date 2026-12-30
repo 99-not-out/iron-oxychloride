@@ -415,8 +415,11 @@ impls of every crate.)"
           (dolist (tm (trait-methods-in-order trait))
             (format t "    ~A~@[  =>  #'~S~]~%" (trait-signature-string trait tm) (tmethod-sym tm)))))
       ;; impls of the crate's traits, and of the standard library's for its types
+      ;; (those that are written out: what a `#[derive]` wrote is not listed)
       (dolist (trait (sort (all-traits) #'string< :key #'trait-name))
-        (dolist (impl (sort (remove-if-not (lambda (impl) (impl-in-crate-p impl crate))
+        (dolist (impl (sort (remove-if-not (lambda (impl)
+                                             (and (impl-in-crate-p impl crate)
+                                                  (not (timpl-derived impl))))
                                            (trait-impls trait))
                             #'string< :key #'impl-heading))
           (format t "~A~%" (impl-heading impl))

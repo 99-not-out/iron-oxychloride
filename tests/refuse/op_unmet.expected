@@ -1,0 +1,52 @@
+E0369 57:19 cannot add `Plank` to `Plank`
+E0369 58:19 cannot add `&str` to `&str`
+E0369 59:18 cannot add `bool` to `bool`
+E0369 60:23 cannot add `Vec<u8>` to `Vec<u8>`
+E0369 61:18 no implementation for `HashSet<u8> | HashSet<u8>`
+E0369 62:17 cannot subtract `char` from `char`
+E0369 63:20 cannot multiply `({integer}, {integer})` by `({integer}, {integer})`
+E0277 66:15 cannot add `&str` to `{integer}`
+E0277 67:17 cannot multiply `{float}` by `{integer}`
+E0277 68:17 cannot divide `u8` by `{float}`
+E0277 69:20 cannot add `{float}` to `Batten`
+E0277 70:20 cannot add `&str` to `Batten`
+E0277 71:21 cannot subtract `{integer}` from `Instant`
+E0277 72:18 cannot calculate the remainder of `i64` divided by `bool`
+E0369 75:17 no implementation for `{float} << {integer}`
+E0277 76:15 no implementation for `{integer} << {float}`
+E0308 77:23 mismatched types
+E0369 78:19 no implementation for `Duration >> {integer}`
+E0600 81:13 cannot apply unary operator `-` to type `Plank`
+E0600 82:13 cannot apply unary operator `!` to type `Plank`
+E0600 83:13 cannot apply unary operator `-` to type `u8`
+E0600 84:13 cannot apply unary operator `!` to type `{float}`
+E0600 85:13 cannot apply unary operator `-` to type `String`
+E0600 86:13 cannot apply unary operator `!` to type `Batten`
+E0368 94:5 binary assignment operation `+=` cannot be applied to type `Plank`
+E0368 95:5 binary assignment operation `+=` cannot be applied to type `Batten`
+E0277 96:11 cannot add-assign `{float}` to `i32`
+E0277 97:11 cannot subtract-assign `&str` from `i32`
+E0277 98:11 no implementation for `i32 <<= {float}`
+E0277 99:11 no implementation for `i32 &= bool`
+E0308 100:13 mismatched types
+E0368 101:5 binary assignment operation `-=` cannot be applied to type `String`
+E0308 102:13 mismatched types
+E0368 103:5 binary assignment operation `*=` cannot be applied to type `Instant`
+E0277 110:19 cannot add `i64` to `i32`
+E0308 110:21 mismatched types
+E0277 111:19 cannot multiply `u8` by `u32`
+E0308 111:21 mismatched types
+E0277 112:20 cannot subtract `f64` from `f32`
+E0308 112:22 mismatched types
+E0277 113:20 no implementation for `u8 & u16`
+E0308 113:22 mismatched types
+E0277 114:11 cannot subtract-assign `i64` from `i32`
+E0308 114:14 mismatched types
+E0277 115:21 cannot add `i64` to `&i32`
+E0308 115:23 mismatched types
+E0308 116:22 mismatched types
+E0277 119:16 cannot add a float to an integer
+E0277 120:18 cannot add an integer to a float
+E0277 121:16 cannot subtract `{float}` from `{integer}`
+E0277 122:18 cannot multiply `{float}` by `{integer}`
+E0277 123:22 cannot subtract `{float}` from `Instant`

@@ -3,12 +3,13 @@
 
 (in-package :clrust.compiler)
 
-(defstruct (bm (:constructor make-bm (self params ret emit &optional keeps)))
+(defstruct (bm (:constructor make-bm (self params ret emit &optional keeps asks)))
   self                                  ; receiver: :value, :ref or :mut
   params                                ; argument types
   ret                                   ; result type
   emit                                  ; (lambda (receiver-form &rest arg-forms)) => form
-  keeps)                                ; a closure it is given is its own from then on, to drop
+  keeps                                 ; a closure it is given is its own from then on, to drop
+  asks)                                 ; what it asks of a call besides: see BM-RESULT
 
 ;;; KEEPS, of a function that is given a closure: it keeps the closure, which
 ;;; is then not dropped when the call is over (see WITH-CLOSURES-DROPPED).
@@ -24,9 +25,70 @@
 (defun bm-result (bm node)
   "The method's result type. A method whose result depends on what its
 arguments turn out to be gives a function for RET; it is called, with the
-call's NODE for error messages, once the arguments are checked."
-  (let ((ret (bm-ret bm)))
-    (if (functionp ret) (funcall ret node) ret)))
+call's NODE for error messages, once the arguments are checked. A method
+whose result is known, and that asks something of its arguments that their
+types alone do not say (that the table has an impl for them, of `extend`),
+gives a function for ASKS, which is called the same way. A method that asks
+what a `where` asks, that a type of its own implements a trait, gives what it
+asks instead: see ASKING."
+  (let ((ret (bm-ret bm))
+        (asks (bm-asks bm)))
+    (when (functionp asks) (funcall asks node))
+    (prog1 (if (functionp ret) (funcall ret node) ret)
+      ;; (Code that was written for any type is not asked what the type it
+      ;; was made for has not got: it may never be run for that type, and
+      ;; rustc, which saw the code once, with its bounds, said nothing.)
+      (unless (or (functionp asks) (written-for-any-type-p))
+        (loop for (how . bounds) in asks
+              do (require-of-call node bounds how))))))
+
+(defun asking (bm how &rest bounds)
+  "BM, a method of the library, which asks BOUNDS of the types it is found
+for (docs/adr/0021): each a list (TYPE TRAIT-NAME . ARGS), that the type
+implements the trait of the library of that name; where no ARGS are written,
+taking what the trait takes by default (`Rhs = Self`). A method may ask in
+several ways, one after another.
+
+HOW says whose bounds they are in the library, since rustc says a different
+thing of each. :METHOD: the method's own, in its `where`. One that is not met
+is E0277, at the name of the method; or, where HOW is :RECEIVER or :ARGUMENT,
+at the receiver or at the first argument, as rustc has it of a trait's own
+method that it finds out late the type has not got. (Of a function that is
+called by its path, :METHOD is at the path, and :RECEIVER at the first of
+what it is given: rustc points at what it is given where one thing alone
+says what the type is.) :IMPL: those of the impl
+block that the method is in, as `HashMap<K, V>` has its methods in an
+`impl<K: Eq + Hash, V>`. Where one of them is known not to hold when the
+method is looked for, the type has no such method: E0599, and the call is of
+nothing. What is found out later, of a type that was not known then, is
+E0277 at the name."
+  (when bm
+    (setf (bm-asks bm)
+          (append (bm-asks bm)
+                  (list (cons how (loop for (ty name . args) in bounds
+                                        for trait = (std-trait name)
+                                        collect (if args
+                                                    (make-bound :subject ty :trait trait :args args)
+                                                    (trait-bound ty trait))))))))
+  bm)
+
+(defun asked-as-a-value (bm node)
+  "BM, a function of the library, stands as a value at NODE, a path:
+`.map(Vec::clone)`. What it asks of the types it is found for (ASKING) is
+asked where it is named."
+  (let ((asks (bm-asks bm)))
+    (when (consp asks)
+      (loop for (nil . bounds) in asks
+            do (require-of-call node bounds))))
+  bm)
+
+(defun bounds-of-its-impl (bm)
+  "The bounds of the impl block that the method BM of the library is in, if
+it says that it has such: see ASKING."
+  (let ((asks (bm-asks bm)))
+    (and (consp asks)
+         (loop for (how . bounds) in asks
+               when (eq how :impl) append bounds))))
 
 (defun ordering-type () (list :adt 'ordering))
 
@@ -36,6 +98,7 @@ call's NODE for error messages, once the arguments are checked."
     (flet ((fail () (rust-error node "`~A` is not an iterator" (type-string ty))))
       (cond ((tv-p ty)
              (rust-error node "type annotations needed: cannot tell what this iterator yields"))
+            ((promised-item ty))        ; what a bound says: `&'a C: IntoIterator<Item = E>`
             ((atom ty) (fail))
             (t (case (car ty)
                  ((:iter :vec :array :slice :option :result) (second ty))
@@ -54,6 +117,14 @@ call's NODE for error messages, once the arguments are checked."
 (defun rt (self params ret fn &rest extra)
   "A method that is just a call to the runtime function FN."
   (make-bm self params ret (lambda (recv &rest args) `(,fn ,recv ,@args ,@extra))))
+
+(defun rt-ordered (elt self params ret fn)
+  "A method that is a call to the runtime function FN, which puts values of
+the type ELT in order: it is handed their order after its other arguments,
+where the type has one of its own (HELD-ORDER-FN, docs/adr/0022)."
+  (make-bm self params ret
+           (lambda (recv &rest args)
+             `(,fn ,recv ,@args ,@(own-orders (held-order-fn :cmp elt elt))))))
 
 (defun discard (type form then)
   "The form THEN, before which the value of FORM, of the type TYPE, is thrown
@@ -107,6 +178,7 @@ how, after its other arguments (see DROP-DESCRIPTOR)."
           ((eq ty :path-buf) '(make-fs-path ""))
           ((eq ty :unit) nil)
           ((eq ty :duration) 0)
+          ((eq ty :default-hasher) '(make-default-hasher))
           ((atom ty) nil)
           (t (case (car ty)
                (:vec '(make-vec))
@@ -114,16 +186,16 @@ how, after its other arguments (see DROP-DESCRIPTOR)."
                (:tuple (let ((parts (mapcar #'default-form (cdr ty)))) `(vector ,@parts)))
                (:array `(array-repeat ,(default-form (second ty)) ,(third ty)))
                (:box (default-form (second ty)))
-               ;; `&str`, and `&[T]` or `&mut [T]`: of nothing
+               ;; `&str` and `&OsStr`, and `&[T]` or `&mut [T]`: of nothing
                (:ref (let ((of (prune (third ty))))
-                       (cond ((eq of :str) "")
+                       (cond ((member of '(:str :os-str)) "")
                              ((eq (type-head of) :slice) '(vector)))))
                (:adt (adt-default-form ty)) ; `impl Default`, or #[derive(Default)]
                (:std (case (second ty)
-                       (hash-map '(make-hash-map))
-                       (hash-set '(make-hash-set))
-                       (btree-map '(make-btree-map))
-                       (btree-set '(make-btree-set))
+                       (hash-map (hash-table-form 'make-hash-map ty))
+                       (hash-set (hash-table-form 'make-hash-set ty))
+                       (btree-map `(make-btree-map ,@(own-orders (key-order ty))))
+                       (btree-set `(make-btree-set ,@(own-orders (key-order ty))))
                        ((vec-deque linked-list binary-heap) '(make-vec))
                        ;; one that holds the default of what it holds
                        ((rc arc) (when (has-default-p (third ty))
@@ -136,27 +208,7 @@ how, after its other arguments (see DROP-DESCRIPTOR)."
 
 (defun has-default-p (ty)
   "Does TY implement Default?"
-  (let ((ty (prune ty)))
-    (cond ((tv-p ty) (and (member (tv-kind ty) '(:int :float)) t))
-          ((numeric-type-p ty) t)
-          ((member ty '(:bool :char :string :unit :path-buf :os-string :duration)) t)
-          ((atom ty) nil)
-          (t (case (car ty)
-               ((:vec :option) t)
-               (:tuple (every #'has-default-p (cdr ty)))
-               ((:array :box) (has-default-p (second ty)))
-               (:ref (let ((of (prune (third ty))))
-                       (or (eq of :str) (eq (type-head of) :slice))))
-               (:adt (let ((adt (adt-of ty)))
-                       (and (or (default-impl ty)
-                                (and adt (member "Default" (adt-derives adt) :test #'string=)))
-                            t)))
-               (:std (case (second ty)
-                       ((hash-map hash-set btree-map btree-set vec-deque linked-list binary-heap
-                         weak sync-weak)
-                        t)
-                       ((rc arc ref-cell cell mutex rw-lock) (has-default-p (third ty)))))
-               (t nil))))))
+  (implements-p ty (std-trait "Default")))
 
 ;;; ------------------------------------------------------------------
 ;;; Integers
@@ -541,11 +593,15 @@ to be found out, and held to being one."
           params))
 
 (defun string-method (ty name targs expected)
+  ;; (`parse`, which is all that a turbofish is written for here, is PARSE-METHOD's)
+  (declare (ignorable targs expected))
   (let ((owned (eq ty :string)) (pat '(:pattern)))
     (string-case name
       ("len" (rt :ref nil :usize 'str-len))
       ("is_empty" (builtin :ref nil :bool (s) `(zerop (length ,s))))
       ("push_str" (and owned (rt :mut (list (str-ref)) :unit 'push-str)))
+      ("extend" (and owned
+                     (extend-method ty nil (lambda (s items) `(string-extend ,s ,items)))))
       ("write_str" (and owned (rt :mut (list (str-ref)) (list :result :unit :fmt-error)
                                   'fmt-write-str)))
       ("push" (and owned (builtin :mut (list :char) :unit (s c) `(progn (vector-push-extend ,c ,s) nil))))
@@ -570,7 +626,10 @@ to be found out, and held to being one."
       ("as_str" (builtin :ref nil (str-ref) (s) s))
       ;; a &str, unless a &Path, an &OsStr or a &[u8] is what is wanted
       ("as_ref" (view-method ty expected))
+      ;; AsMut::as_mut: the str that it is, to be changed
+      ("as_mut" (make-bm :mut nil (list :ref t :str) (lambda (x) x)))
       ("borrow" (view-method ty expected t))
+      ("borrow_mut" (lent-text-method ty expected))
       ("into" (rt :ref nil :string 'to-string))
       ("to_uppercase" (builtin :ref nil :string (s) `(to-string (sb-unicode:uppercase ,s))))
       ("to_lowercase" (builtin :ref nil :string (s) `(to-string (sb-unicode:lowercase ,s))))
@@ -635,39 +694,7 @@ to be found out, and held to being one."
       ("split" (builtin :ref (list pat) (list :iter (str-ref)) (s p) `(both-ends (str-split ,s ,p))))
       ("split_whitespace" (builtin :ref nil (list :iter (str-ref)) (s)
                             `(both-ends (str-split-whitespace ,s))))
-      ("lines" (builtin :ref nil (list :iter (str-ref)) (s) `(both-ends (str-lines ,s))))
-      ("parse"
-       (let ((target (parse-target targs expected))
-             (failure (fresh)))
-         ;; The error type follows from the target, which may only become
-         ;; known later: let n: u16 = text.parse().unwrap();
-         (flet ((settle ()
-                  (let* ((target (prune target))
-                         (yours (from-str-method target)))
-                    (cond (yours        ; Result<Self, Self::Err>
-                           (unify failure (third (fsig-ret yours))))
-                          ((or (float-type-p target)
-                               (and (tv-p target) (eq (tv-kind target) :float)))
-                           (unify failure :parse-float-error))
-                          ((integral-type-p target) (unify failure :parse-int-error))
-                          (t nil)))))
-           (unless (settle)
-             (defer (unless (settle)
-                      (if (tv-p (prune target))
-                          (rust-error nil "cannot tell what `.parse()` should produce here: ~
-                                           write `.parse::<i32>()`, say (it can parse integers, ~
-                                           floats, and types that implement `FromStr`)")
-                          (rust-error nil "`.parse::<~A>()` is not supported: it can parse integers, ~
-                                           floats, and types of yours that implement `FromStr`"
-                                      (type-string target)))))))
-         (builtin :ref nil (list :result target failure) (s)
-           (let* ((target (prune target))
-                  (yours (from-str-method target)))
-             (cond (yours (call-form yours s))
-                   ((int-type-p target) `(parse-int ,s ,(int-bits target) ,(int-signed-p target)))
-                   ((float-type-p target) `(parse-float ,s ,(float-zero target)))
-                   ((integral-type-p target) `(parse-int ,s 32 t))
-                   (t `(parse-float ,s 0d0))))))))))
+      ("lines" (builtin :ref nil (list :iter (str-ref)) (s) `(both-ends (str-lines ,s)))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Vec<T>, [T; N] and [T]
@@ -706,11 +733,7 @@ or NIL where ELT is not known yet. Text behind more `&` than rustc joins (a
                      (coded-error (name-loc node) "E0599"
                                   "the method `join` exists for ~A `~A`, but its trait bounds were ~
                                    not satisfied"
-                                  (cond ((not (ref-type-p row))
-                                         (case (type-head row)
-                                           (:array "array") (:slice "slice") (t "struct")))
-                                        ((second row) "mutable reference")
-                                        (t "reference"))
+                                  (type-kind-word row)
                                   (type-string row)))))
              is)))
     (unless (verdict)
@@ -731,11 +754,20 @@ or NIL where ELT is not known yet. Text behind more `&` than rustc joins (a
                                                'vec-truncate 'vec-truncate-dropping)))
         ("insert" (and growable (rt :mut (list :usize elt) :unit 'vec-insert)))
         ("remove" (and growable (rt :mut (list :usize) elt 'vec-remove)))
-        ("extend" (and growable (rt :mut (list (list :into-iter-or-refs elt)) :unit 'vec-extend)))
+        ("extend" (and growable
+                       (extend-method ty elt (lambda (v items) `(vec-extend ,v ,items)))))
         ("append" (and growable
                        (builtin :mut (list (list :ref t ty)) :unit (v other)
                          `(let ((other ,other)) (vec-extend ,v other) (vec-clear other)))))
-        ("dedup" (and growable (rt-dropping elt :mut nil :unit 'vec-dedup 'vec-dedup-dropping)))
+        ("dedup" (asking (and growable
+                              (builtin :mut nil :unit (v)
+                                ;; (what is taken out is dropped; and the `==` is the elements' own)
+                                (let ((how (and (needs-drop-p elt) `',(drop-descriptor elt)))
+                                      (test (own-tests (held-equal-fn elt elt))))
+                                  (cond (test `(vec-dedup ,v ,how ,@test))
+                                        (how `(vec-dedup-dropping ,v ,how))
+                                        (t `(vec-dedup ,v))))))
+                         :impl (list elt "PartialEq")))
         ("retain" (and growable
                        (builtin :mut (list (list :fn (list elt-ref) :bool)) :unit (v f)
                          `(let ((v ,v))
@@ -751,15 +783,25 @@ or NIL where ELT is not known yet. Text behind more `&` than rustc joins (a
                       (builtin :value (list (list :fn (list elt) to)) (list :array to (third ty)) (a f)
                         `(map 'simple-vector ,f ,a)))))
         ("reverse" (builtin :mut nil :unit (v) `(let ((v ,v)) (replace v (reverse v)) nil)))
-        ("sort" (rt :mut nil :unit 'vec-sort))
-        ("sort_unstable" (rt :mut nil :unit 'vec-sort))
+        ;; (by the `cmp` of what is sorted, where its type has one: see gen-compare.lisp)
+        (("sort" "sort_unstable")
+         (asking (builtin :mut nil :unit (v)
+                   (let ((order (held-order-fn :cmp elt elt)))
+                     (if order `(vec-sort-by ,v ,order) `(vec-sort ,v))))
+                 :method (list elt "Ord")))
         (("sort_by_key" "sort_unstable_by_key" "sort_by_cached_key")
-         (builtin :mut (list (key-fn-type)) :unit (v key)
-           `(let ((key ,key))
-              (vec-sort ,v (lambda (a b) (rust-less (funcall key a) (funcall key b)))))))
+         (let ((by (key-fn-type)))
+           (asking (builtin :mut (list by) :unit (v key)
+                     `(let ((key ,key))
+                        (vec-sort ,v (lambda (a b)
+                                       ,(held-less-form '(funcall key a) (third by)
+                                                        '(funcall key b) (third by))))))
+                   :method (list (third by) "Ord"))))
         (("sort_by" "sort_unstable_by")
          (rt :mut (list (list :fn (list elt-ref elt-ref) (ordering-type))) :unit 'vec-sort-by))
-        ("binary_search" (rt :ref (list elt-ref) (list :result :usize :usize) 'vec-binary-search))
+        ("binary_search" (asking (rt-ordered elt :ref (list elt-ref) (list :result :usize :usize)
+                                             'vec-binary-search)
+                                 :method (list elt "Ord")))
         ("chunks" (rt :ref (list :usize) (list :iter (list :ref nil (list :slice elt))) 'vec-chunks))
         ("chunks_exact" (builtin :ref (list :usize) (list :iter (list :ref nil (list :slice elt))) (v n)
                           `(vec-chunks ,v ,n t)))
@@ -779,17 +821,20 @@ or NIL where ELT is not known yet. Text behind more `&` than rustc joins (a
                            'vec-split-first))
         ("split_last" (rt :ref nil (list :option (list :tuple elt-ref (list :ref nil (list :slice elt))))
                           'vec-split-last))
-        ("extend_from_slice" (and growable
-                                  (builtin :mut (list (list :ref nil (list :slice elt))) :unit (v items)
-                                    `(vec-extend ,v ,(clone-form items (list :vec elt))))))
+        ("extend_from_slice" (asking (and growable
+                                          (builtin :mut (list (list :ref nil (list :slice elt))) :unit
+                                              (v items)
+                                            `(vec-extend ,v ,(clone-form items (list :vec elt)))))
+                                     :impl (list elt "Clone")))
         ("drain" (and growable
                       (rt :mut (list (list :range-bounds)) (list :iter elt) 'vec-drain)))
         ("split_off" (and growable (rt :mut (list :usize) ty 'vec-split-off)))
-        ("resize" (and growable
-                       (builtin :mut (list :usize elt) :unit (v n value)
-                         (let ((drop (drop-descriptor elt)) (clone (clone-how elt)))
-                           `(vec-resize ,v ,n ,value ,@(cond (clone `(',drop ,@clone))
-                                                             (drop `(',drop))))))))
+        ("resize" (asking (and growable
+                               (builtin :mut (list :usize elt) :unit (v n value)
+                                 (let ((drop (drop-descriptor elt)) (clone (clone-how elt)))
+                                   `(vec-resize ,v ,n ,value ,@(cond (clone `(',drop ,@clone))
+                                                                     (drop `(',drop)))))))
+                          :impl (list elt "Clone")))
         ("swap_remove" (and growable (rt :mut (list :usize) elt 'vec-swap-remove)))
         ("get_mut" (builtin :mut (list :usize) (list :option (list :ref t elt)) (v i)
                      (if (container-type-p elt) `(vec-get ,v ,i) `(vec-get-mut ,v ,i))))
@@ -799,10 +844,19 @@ or NIL where ELT is not known yet. Text behind more `&` than rustc joins (a
                       (if (container-type-p elt)
                           `(vec-last ,v)
                           `(let ((v ,v)) (vec-get-mut v (1- (length v)))))))
-        ("fill" (builtin :mut (list elt) :unit (v x) `(progn (fill ,v ,x) nil)))
-        ("copy_from_slice" (rt :mut (list (list :ref nil (list :slice elt))) :unit 'slice-copy-from))
-        ("clone_from_slice" (builtin :mut (list (list :ref nil (list :slice elt))) :unit (v from)
-                              `(slice-clone-from ,v ,from ',(drop-descriptor elt) ,@(clone-how elt))))
+        ("fill" (asking (builtin :mut (list elt) :unit (v x)
+                          (let ((drop (drop-descriptor elt)) (clone (clone-how elt)))
+                            `(slice-fill ,v ,x ,@(cond (clone `(',drop ,@clone))
+                                                       (drop `(',drop))))))
+                        :method (list elt "Clone")))
+        ("copy_from_slice" (asking (rt :mut (list (list :ref nil (list :slice elt))) :unit
+                                       'slice-copy-from)
+                                   :method (list elt "Copy")))
+        ("clone_from_slice" (asking (builtin :mut (list (list :ref nil (list :slice elt))) :unit
+                                        (v from)
+                                      `(slice-clone-from ,v ,from ',(drop-descriptor elt)
+                                                         ,@(clone-how elt)))
+                                    :method (list elt "Clone")))
         ("rotate_left" (rt :mut (list :usize) :unit 'slice-rotate-left))
         ("rotate_right" (rt :mut (list :usize) :unit 'slice-rotate-right))
         (("reserve" "reserve_exact") (and growable (rt :mut (list :usize) :unit 'vec-reserve)))
@@ -810,7 +864,9 @@ or NIL where ELT is not known yet. Text behind more `&` than rustc joins (a
         ("shrink_to" (and growable (builtin :mut (list :usize) :unit (v n) `(progn ,v ,n nil))))
         ("deref" (and growable (builtin :ref nil (list :ref nil (list :slice elt)) (v) v)))
         ("deref_mut" (and growable (builtin :mut nil (list :ref t (list :slice elt)) (v) v)))
-        ("contains" (builtin :ref (list elt-ref) :bool (v x) (bool `(find ,x ,v :test #'rust-equal))))
+        ("contains" (asking (builtin :ref (list elt-ref) :bool (v x)
+                              (bool `(find ,x ,v :test ,(held-equal-fn elt elt))))
+                            :method (list elt "PartialEq")))
         ("first" (rt :ref nil (list :option elt-ref) 'vec-first))
         ("last" (rt :ref nil (list :option elt-ref) 'vec-last))
         ("get" (rt :ref (list :usize) (list :option elt-ref) 'vec-get))
@@ -818,12 +874,11 @@ or NIL where ELT is not known yet. Text behind more `&` than rustc joins (a
         ("into_iter" (rt :value nil (list :iter elt) 'vec-iter))
         ("iter_mut" (builtin :mut nil (list :iter (list :ref t elt)) (v)
                       (if (container-type-p elt) `(vec-iter ,v) `(vec-iter-mut ,v))))
-        ("to_vec" (builtin :ref nil (list :vec elt) (v) `(to-vec ,v ,@(clone-how elt))))
+        ("to_vec" (asking (builtin :ref nil (list :vec elt) (v) `(to-vec ,v ,@(clone-how elt)))
+                          :method (list elt "Clone")))
         ;; (of things that are Copy: so each is what it was, with nothing to clone)
-        ("repeat" (builtin :ref (list :usize) (list :vec elt) (v n)
-                    (unless (copy-type-p elt)
-                      (rust-error nil "the trait bound `~A: Copy` is not satisfied" (type-string elt)))
-                    `(slice-repeat ,v ,n)))
+        ("repeat" (asking (rt :ref (list :usize) (list :vec elt) 'slice-repeat)
+                          :method (list elt "Copy")))
         ;; a Vec of what a slice has; of a Vec or an array, another of the same
         ("to_owned" (if (eq (car ty) :slice)
                         (builtin :ref nil (list :vec elt) (v) `(to-vec ,v ,@(clone-how elt)))
@@ -838,7 +893,8 @@ or NIL where ELT is not known yet. Text behind more `&` than rustc joins (a
                          (lambda (v between) `(vec-join ,v ,between))))
         ("concat" (let ((e (peel elt))) ; of vectors, or of slices borrowed from them
                     (cond ((member (type-head e) '(:vec :array :slice))
-                           (rt :ref nil (list :vec (second e)) 'vec-concat))
+                           (asking (rt :ref nil (list :vec (second e)) 'vec-concat)
+                                   :impl (list (second e) "Clone")))
                           ((member (peel e) '(:str :string))
                            (builtin :ref nil :string (v) `(vec-join ,v ""))))))))))
 
@@ -846,14 +902,18 @@ or NIL where ELT is not known yet. Text behind more `&` than rustc joins (a
 ;;; Option<T> and Result<T, E>
 
 (defun deref-target (ty)
-  "What a `&T` to the type TY derefs to: a str for a String, a slice for a
-Vec, what is in it for a Box. NIL for any other type."
+  "What a `&T` to the type TY derefs to, where that is the value itself when
+the program runs: a str for a String, a slice for a Vec, a Path for a
+PathBuf, an OsStr for an OsString, what is in it for a Box. NIL for any other
+type. (The `Target` of the library's `Deref` for each: src/library/std.rs.)"
   (let ((ty (prune ty)))
-    (if (eq ty :string)
-        :str
-        (case (type-head ty)
-          (:vec (list :slice (second ty)))
-          (:box (second ty))))))
+    (case ty
+      (:string :str)
+      (:path-buf :path)
+      (:os-string :os-str)
+      (t (case (type-head ty)
+           (:vec (list :slice (second ty)))
+           (:box (second ty)))))))
 
 (defun option-method (ty name)
   (let* ((inner (second ty)) (u (fresh)) (e (fresh)))
@@ -870,8 +930,10 @@ Vec, what is in it for a Box. NIL for any other type."
                     (if (eq type t) `(unwrap ,o) `(unwrap ,o ',type)))))
       ("expect" (builtin :value (list (str-ref)) inner (o msg) `(expect ,o ,msg ',(cl-type inner))))
       ("unwrap_or" (rt-dropping inner :value (list inner) inner 'unwrap-or 'unwrap-or-dropping))
-      ("unwrap_or_default" (builtin :value nil inner (o) ; (the default is made only if it is wanted)
-                             `(let ((o ,o)) (if (some-p o) (some-value o) ,(default-form inner)))))
+      ("unwrap_or_default" (asking (builtin :value nil inner (o) ; (made only if it is wanted)
+                                     `(let ((o ,o))
+                                        (if (some-p o) (some-value o) ,(default-form inner))))
+                                   :method (list inner "Default")))
       ("unwrap_or_else" (builtin :value (list (list :fn nil inner)) inner (o f)
                           `(let ((o ,o)) (if (some-p o) (some-value o) (funcall ,f)))))
       ("is_some" (builtin :ref nil :bool (o) `(some-p ,o)))
@@ -941,7 +1003,9 @@ Vec, what is in it for a Box. NIL for any other type."
       (("cloned" "copied")
        (and (ref-type-p (prune inner))
             (let ((cloned (list :option (third (prune inner)))))
-              (builtin :value nil cloned (o) (clone-form o cloned)))))
+              (asking (builtin :value nil cloned (o) (clone-form o cloned))
+                      :method (list (third (prune inner))
+                                    (if (string= name "cloned") "Clone" "Copy"))))))
       ("iter" (builtin :ref nil (list :iter (list :ref nil inner)) (o)
                 `(let ((o ,o)) (both-ends (if (some-p o) (list (some-value o)) nil))))))))
 
@@ -949,16 +1013,23 @@ Vec, what is in it for a Box. NIL for any other type."
   (let* ((okt (second ty)) (errt (third ty)) (u (fresh)))
     (flet ((dbg (type) `(lambda (x) (debug-string x ,(quoted-type type)))))
       (string-case name
-        ("unwrap" (builtin :value nil okt (r) `(unwrap-result ,r ,(dbg errt) ',(cl-type okt))))
-        ("expect" (builtin :value (list (str-ref)) okt (r msg)
-                    `(expect-result ,r ,msg ,(dbg errt) ',(cl-type okt))))
-        ("unwrap_err" (builtin :value nil errt (r) `(unwrap-err ,r ,(dbg okt))))
+        ;; (what was there instead is shown by the panic)
+        ("unwrap" (asking (builtin :value nil okt (r)
+                            `(unwrap-result ,r ,(dbg errt) ',(cl-type okt)))
+                          :method (list errt "Debug")))
+        ("expect" (asking (builtin :value (list (str-ref)) okt (r msg)
+                            `(expect-result ,r ,msg ,(dbg errt) ',(cl-type okt)))
+                          :method (list errt "Debug")))
+        ("unwrap_err" (asking (builtin :value nil errt (r) `(unwrap-err ,r ,(dbg okt)))
+                              :method (list okt "Debug")))
         ("unwrap_or" (builtin :value (list okt) okt (r d)
                        `(let ((r ,r) (d ,d))
                           (if (ok-p r) ,(discard okt 'd '(ok-value r)) ,(discard errt '(err-value r) 'd)))))
-        ("unwrap_or_default" (builtin :value nil okt (r)
-                               `(let ((r ,r))
-                                  (if (ok-p r) (ok-value r) ,(discard errt '(err-value r) (default-form okt))))))
+        ("unwrap_or_default"
+         (asking (builtin :value nil okt (r)
+                   `(let ((r ,r))
+                      (if (ok-p r) (ok-value r) ,(discard errt '(err-value r) (default-form okt)))))
+                 :method (list okt "Default")))
         ("unwrap_or_else" (builtin :value (list (list :fn (list errt) okt)) okt (r f)
                             `(let ((r ,r)) (if (ok-p r) (ok-value r) (funcall ,f (err-value r))))))
         ("is_ok" (builtin :ref nil :bool (r) `(ok-p ,r)))
@@ -1001,16 +1072,62 @@ Vec, what is in it for a Box. NIL for any other type."
                                 'result-transpose))))))))
 
 ;;; ------------------------------------------------------------------
+;;; `extend`. What a value of one of the library's types takes more of is
+;;; what the table has an `impl Extend` of its type for (src/library/std.rs):
+;;; a Vec takes its items, and references to them where a copy of each will
+;;; do; a String takes chars and pieces of text; a PathBuf takes parts. What
+;;; each does with them is its own, and is built in.
+
+(defun extend-method (ty kept emit)
+  "x.extend(items), x being of the library's type TY: a method that is given
+anything `for` could loop over, whose items are of a type that the table has
+an `impl Extend` of TY for. KEPT is the type of what TY keeps of each item,
+where it keeps the items as they come: references to that are copied, which
+is `impl Extend<&T> for Vec<T>`. EMIT makes the form, of the forms of x and
+of the iterator."
+  (let ((given (fresh)))
+    (make-bm :mut (list (list :into-iter given)) :unit emit nil
+             (lambda (node) (require-extended node ty given kept)))))
+
+;;; ------------------------------------------------------------------
 ;;; Iterators
 
 ;;; `sum` and `product`. What can be made of what is `Sum` and `Product`:
 ;;; a number of numbers of its own type, or of references to them; a Duration
 ;;; of Durations, summed; an Option or a Result of Options or Results, whose
-;;; value is made of theirs for as long as they are Some or Ok. The Lisp for
-;;; each is chosen by the type that is made, so anything else would be found
-;;; out when the program runs.
+;;; value is made of theirs for as long as they are Some or Ok; and whatever
+;;; a program has an impl of its own for, whose `sum` is then what is called.
+;;; The Lisp for each of the library's is chosen by the type that is made, so
+;;; anything else would be found out when the program runs.
 
-(defun sum-fits (ret item product)
+(defun gathered-place (node)
+  "Where rustc says that `it.collect()`, `it.sum()` or `it.product()`, which
+NODE is, cannot make what is asked of it: at the type that a turbofish gives;
+or at what is gone through, where that is a range that is written there, as
+in `(1..=n).sum()`; or else at the name."
+  (and node
+       (or (node-loc (first (fourth node)))
+           (let ((gone-through (second node)))
+             (and (consp gone-through) (eq (car gone-through) :range)
+                  (consp (second gone-through))
+                  (expr-start (second gone-through))))
+           (name-loc node))))
+
+(defun summing-impl (ret item product &optional choose)
+  "The program's own `impl Sum<ITEM> for RET` (`Product`, where PRODUCT), if
+it has one. With CHOOSE, that is the one to be used: the types are held to
+what it says, and the answer is its `sum`, an FSIG."
+  (let ((impl (and (not (tv-p (prune ret)))
+                   (find-if (lambda (impl)
+                              (and (could-unify (timpl-self-type impl) ret)
+                                   (could-unify (timpl-first-arg impl) item)))
+                            (program-impls-of (std-trait (if product "Product" "Sum")) ret)))))
+    (cond ((not (and impl choose)) impl)
+          (t (unify (timpl-self-type impl) ret)
+             (unify (timpl-first-arg impl) item)
+             (note-chosen (gethash (if product "product" "sum") (timpl-methods impl)))))))
+
+(defun sum-fits (ret item product &optional note)
   "Can a value of the type RET be made by summing things of the type ITEM
 (by multiplying them, where PRODUCT)? :YES; or (values :NO ret item), the
 types being those it fails for, which are the parts of RET and ITEM where
@@ -1018,10 +1135,21 @@ those are Options or Results; or NIL where not enough is known yet, and
 (values NIL T) where it is RET that is not known, and nothing at all is made
 of such things. A type that is still to be found out is found out here,
 where there is one answer. Things behind more references than rustc sums (a
-`&&i32`) are let through: they are the same numbers when the program runs."
+`&&i32`) are let through: they are the same numbers when the program runs.
+Where it is an impl of the program's that makes it, NOTE is called with the
+type that it makes and with its `sum`, which is what the call is of."
   (let ((ret (prune ret)) (of (behind-references item)))
     (flet ((unknown-p (ty) (and (tv-p ty) (eq (tv-kind ty) :any))))
       (cond ((unknown-p of) nil)
+            ;; (a type parameter that is promised to be made so, in a body
+            ;; that is checked as written)
+            ((and *as-written* (type-has-params-p ret)
+                  (promised-p ret (std-trait (if product "Product" "Sum")) (list item)))
+             :yes)
+            ((summing-impl ret item product)
+             (let ((sig (summing-impl ret item product t)))
+               (when note (funcall note ret sig)))
+             :yes)
             ((member (type-head of) '(:option :result))
              (when (unknown-p ret)
                (unify ret (if (eq (car of) :option)
@@ -1032,7 +1160,7 @@ where there is one answer. Things behind more references than rustc sums (a
                       (or (eq (car of) :option)
                           (and (could-unify (third ret) (third of))
                                (unify (third ret) (third of)))))
-                 (sum-fits (second ret) (second of) product)
+                 (sum-fits (second ret) (second of) product note)
                  (values :no ret item)))
             ((or (numeric-type-p of) (and (eq of :duration) (not product)))
              (if (could-unify ret of)
@@ -1041,13 +1169,20 @@ where there is one answer. Things behind more references than rustc sums (a
             ((unknown-p ret) (values nil t))
             (t (values :no ret item))))))
 
-(defun require-summed (node ret item product expected)
+(defun require-summed (node ret item product expected &optional note)
   "NODE is `it.sum()`, or `it.product()` where PRODUCT: of things of the type
 ITEM, to make a value of the type RET. EXPECTED is the type that is wanted of
-NODE where it stands, if one is."
+NODE where it stands, if one is: that is what is made, where no turbofish
+says, as in `let total: Tonnes = loads.iter().sum();`. NOTE is SUM-FITS's."
+  ;; (what is wanted says it before the items do: a sum of `i32`s where an
+  ;; `i64` is wanted is no sum that the library has, and rustc says so)
+  (let ((wanted (and expected (prune expected)))
+        (made (prune ret)))
+    (when (and wanted (not (tv-p wanted)) (tv-p made) (eq (tv-kind made) :any))
+      (unify ret expected)))
   (labels ((cannot (made of)
              ;; (rustc points at the type between `::<` and `>`, where there is one)
-             (coded-error (or (node-loc (first (fourth node))) (name-loc node)) "E0277"
+             (coded-error (gathered-place node) "E0277"
                           (if product
                               "a value of type `~A` cannot be made by multiplying all elements of ~
                                type `~A` from an iterator"
@@ -1055,19 +1190,14 @@ NODE where it stands, if one is."
                                elements of type `~A`")
                           (type-string made) (type-string of)))
            (verdict ()
-             (multiple-value-bind (fits made of) (sum-fits ret item product)
+             (multiple-value-bind (fits made of) (sum-fits ret item product note)
                (when (eq fits :no) (cannot made of))
                (values fits made))))
     (multiple-value-bind (fits hopeless) (verdict)
+      (declare (ignorable hopeless))
       (cond (fits)
-            ;; nothing is made of such things, whatever is wanted. What is
-            ;; wanted is in what rustc says of it: so that is said now, where
-            ;; it is known
-            ((and hopeless expected (not (tv-p (prune expected))))
-             (if (unify ret expected)
-                 (verdict)
-                 (cannot expected item)))
-            ;; or once it is known, by what is done with the sum afterwards
+            ;; what is made is known once more is: by what is done with the
+            ;; sum afterwards
             (t (before-defaults (final)
                  (multiple-value-bind (fits hopeless) (verdict)
                    (cond (fits)
@@ -1093,12 +1223,15 @@ NODE where it stands, if one is."
            (numeric-fold (fn identity)
              ;; into what: the turbofish says, or else what the items say
              (let ((ret (if targs (first targs) (fresh)))
-                   (product (eq fn 'iter-product)))
+                   (product (eq fn 'iter-product))
+                   (by nil))            ; (type . the `sum` of the program's that makes it)
                (labels ((fold-form (it final)
                           (let ((final (prune final)))
                             ;; (a sum of floats starts from the nought that leaves a negative
                             ;; nought as it is: so that is what the sum of none is, as in Rust)
-                            (cond ((float-type-p final)
+                            (cond ((and by (equal (resolve final) (resolve (car by))))
+                                   (call-form (cdr by) it))
+                                  ((float-type-p final)
                                    `(,fn ,it ,(if (eql identity 0)
                                                   (- (float-zero final))
                                                   (float identity (float-zero final)))))
@@ -1116,7 +1249,10 @@ NODE where it stands, if one is."
                                        `(,fn ,it ,identity ,(int-bits int) ,(int-signed-p int)
                                              ,@(unless *overflow-checks* '(t)))))))))
                  (make-bm :value nil
-                          (lambda (node) (require-summed node ret item product expected) ret)
+                          (lambda (node)
+                            (require-summed node ret item product expected
+                                            (lambda (made sig) (setf by (cons made sig))))
+                            ret)
                           (lambda (it) (fold-form it ret)))))))
       (string-case name
         ("map" (adaptor (list (list :fn (list item) u)) (list :iter u) 'iter-map))
@@ -1136,8 +1272,9 @@ NODE where it stands, if one is."
         (("cloned" "copied")
          (and (ref-type-p (prune item))
               (let ((cloned (third (prune item))))
-                (builtin :value nil (list :iter cloned) (it)
-                  `(iter-cloned ,it ,@(clone-how cloned))))))
+                (asking (builtin :value nil (list :iter cloned) (it)
+                          `(iter-cloned ,it ,@(clone-how cloned)))
+                        :method (list cloned (if (string= name "cloned") "Clone" "Copy"))))))
         (("into_iter" "iter" "by_ref" "fuse") (builtin :value nil ty (it) it))
         ("peekable" (adaptor nil ty 'iter-peekable))
         ("peek" (rt :mut nil (list :option item-ref) 'iter-peek-opt))
@@ -1176,14 +1313,33 @@ NODE where it stands, if one is."
                            'iter-min-by))
         ("max_by" (adaptor (list (list :fn (list item-ref item-ref) (ordering-type))) (list :option item)
                            'iter-max-by))
-        ("eq" (compared :bool (lambda (a b) `(iter-equal ,a ,b))))
-        ("ne" (compared :bool (lambda (a b) `(not (iter-equal ,a ,b)))))
-        ("cmp" (compared (ordering-type) (lambda (a b) `(iter-cmp ,a ,b))))
-        ("partial_cmp" (compared (list :option (ordering-type))
-                                 (lambda (a b) `(iter-partial-cmp ,a ,b))))
+        ;; (what the items are compared with is the other's items: rustc says
+        ;; at the other that they cannot be, and at the name that they have
+        ;; no order)
+        ("eq" (asking (compared :bool (lambda (a b)
+                                        `(iter-equal ,a ,b ,@(own-tests (held-equal-fn item u)))))
+                      :argument (list item "PartialEq" u)))
+        ("ne" (asking (compared :bool (lambda (a b)
+                                        `(not (iter-equal ,a ,b
+                                                          ,@(own-tests (held-equal-fn item u))))))
+                      :argument (list item "PartialEq" u)))
+        ("cmp" (asking (compared (ordering-type)
+                                 (lambda (a b)
+                                   `(iter-cmp ,a ,b ,@(own-orders (held-order-fn :cmp item u)))))
+                       :method (list item "Ord")))
+        ("partial_cmp" (asking (compared (list :option (ordering-type))
+                                         (lambda (a b)
+                                           `(iter-partial-cmp
+                                             ,a ,b ,@(own-orders (held-order-fn :partial-cmp item u)))))
+                               :argument (list item "PartialOrd" u)))
         (("lt" "le" "gt" "ge")
          (let ((op (intern (string-upcase name) :keyword)))
-           (compared :bool (lambda (a b) `(ordering-test ,op (iter-partial-cmp ,a ,b))))))
+           (asking (compared :bool
+                             (lambda (a b)
+                               `(ordering-test
+                                 ,op (iter-partial-cmp
+                                      ,a ,b ,@(own-orders (held-order-fn :partial-cmp item u))))))
+                   :argument (list item "PartialOrd" u))))
         ("next" (rt :mut nil (list :option item) 'iter-next-opt))
         ("next_back" (rt :mut nil (list :option item) 'iter-next-back-opt))
         ("nth_back" (rt :mut (list :usize) (list :option item) 'iter-nth-back))
@@ -1200,36 +1356,65 @@ NODE where it stands, if one is."
         ("rfind" (adaptor (list (list :fn (list item-ref) :bool)) (list :option item) 'iter-rfind))
         ("position" (adaptor (list (list :fn (list item) :bool)) (list :option :usize) 'iter-position))
         ("rposition" (adaptor (list (list :fn (list item) :bool)) (list :option :usize) 'iter-rposition))
-        ("min" (rt :value nil (list :option item) 'iter-min))
-        ("max" (rt :value nil (list :option item) 'iter-max))
-        ("min_by_key" (adaptor (list (list :fn (list item-ref) u)) (list :option item) 'iter-min-by-key))
-        ("max_by_key" (adaptor (list (list :fn (list item-ref) u)) (list :option item) 'iter-max-by-key))
+        (("min" "max")
+         (let ((least (string= name "min")))
+           (asking (builtin :value nil (list :option item) (it)
+                     (let ((order (held-order-fn :cmp item item)))
+                       (if order
+                           `(,(if least 'iter-min-by 'iter-max-by) ,it ,order)
+                           `(,(if least 'iter-min 'iter-max) ,it))))
+                   :method (list item "Ord"))))
+        (("min_by_key" "max_by_key")
+         (asking (rt-ordered u :value (list (list :fn (list item-ref) u)) (list :option item)
+                             (if (string= name "min_by_key") 'iter-min-by-key 'iter-max-by-key))
+                 :method (list u "Ord")))
         ("last" (rt :value nil (list :option item) 'iter-last))
         ("nth" (rt :value (list :usize) (list :option item) 'iter-nth))
         ("collect"
          ;; into what: the turbofish says, or else what is wanted of the call,
-         ;; where that is a String, a Result, an Option, one of the
-         ;; collections, or nothing at all; failing that, a Vec. And where
-         ;; nothing is known of what is wanted, that is seen to later.
+         ;; where that is a type; failing that, a Vec, which is also what is
+         ;; borrowed where a slice is wanted. And where nothing is known of
+         ;; what is wanted, that is seen to later.
          (if (and (null targs) (or (null expected) (tv-p (prune expected))))
              (collect-later item)
              (let ((wanted (cond (targs (first targs))
-                                 ((or (member (prune expected) '(:string :unit))
-                                      (member (type-head (prune expected)) '(:result :option :adt))
-                                      (map-type-p expected)
-                                      (set-type-p expected)
-                                      (row-like-p expected))
-                                  expected)
-                                 (t (fresh)))))
+                                 ((or (eq (prune expected) :str)
+                                      (eq (type-head (prune expected)) :slice))
+                                  (fresh))
+                                 (t expected))))
                (multiple-value-bind (ret how) (collection-of wanted item)
                  (if ret
-                     (make-bm :value nil ret how)
+                     (make-bm :value nil
+                              (lambda (node) (require-collected node wanted item) ret)
+                              how)
                      (make-bm :value nil (lambda (node) (cannot-collect node wanted item))
                               #'identity))))))))))
 
+
 (defun cannot-collect (node wanted item)
-  (rust-error node "a value of type `~A` cannot be built from an iterator over elements of type `~A`"
-              (type-string wanted) (type-string item)))
+  "NODE is `it.collect()`, and nothing here makes a WANTED of items of the
+type ITEM. The table has no `impl FromIterator<ITEM> for WANTED`: that is
+rustc's E0277, in the trait's words. (And where it has one, the type is one
+of the few that is not collected into here: docs/known-gaps.md.) => the type
+that the call is taken to be of, the rest of the body being gone on with."
+  (let ((trait (std-trait "FromIterator")))
+    (cond ((eq (implements wanted trait (list item)) :no)
+           (say-unmet (gathered-place node) wanted trait (list item)))
+          ;; (a type parameter that is promised to be made of them, in a body
+          ;; that is only checked as written: each instance makes its own)
+          ((and *as-written* (type-has-params-p wanted)))
+          (t (rust-error node "`collect()` does not make a `~A` of items of the type `~A` here"
+                         (type-string wanted) (type-string item))))
+    wanted))
+
+(defun require-collected (node wanted item)
+  "NODE is `it.collect()`, which makes a WANTED of items of the type ITEM.
+Whether one can be made of such items is the table's to say (docs/adr/0021):
+where it has no `impl FromIterator<ITEM> for WANTED`, that is said, once the
+types of the body are known."
+  (let ((trait (std-trait "FromIterator")))
+    (defer (when (eq (implements wanted trait (list item)) :no)
+             (say-unmet (gathered-place node) wanted trait (list item))))))
 
 (defun collect-later (item)
   "The `collect()` of an iterator of ITEM, where nothing says yet what it is
@@ -1240,8 +1425,10 @@ a Vec, if nothing said."
     (flet ((settle (node)
              (or how
                  (multiple-value-bind (ret emit) (collection-of wanted item)
-                   (unless ret (cannot-collect node wanted item))
-                   (setf how emit)))))
+                   (cond (ret (when node (require-collected node wanted item))
+                              (setf how emit))
+                         (t (cannot-collect node wanted item)
+                            (setf how #'identity)))))))
       (make-bm :value nil
                (lambda (node)
                  (before-defaults (final)
@@ -1258,7 +1445,7 @@ the answer is its `from_iter`, an FSIG."
                    (find-if (lambda (impl)
                               (and (could-unify (timpl-self-type impl) wanted)
                                    (could-unify (timpl-first-arg impl) item)))
-                            (impls-of (std-trait "FromIterator") wanted)))))
+                            (program-impls-of (std-trait "FromIterator") wanted)))))
     (cond ((not (and impl choose)) impl)
           (t (unify (timpl-self-type impl) wanted)
              (unify (timpl-first-arg impl) item)
@@ -1269,11 +1456,23 @@ the answer is its `from_iter`, an FSIG."
 \(values type how), HOW being a function from the form of the iterator to the
 form that collects it. NIL if such items do not collect into that."
   (let ((wanted (prune wanted)) (item (prune item)))
-    (cond ((eq wanted :string)        ; of chars, or of pieces of text, borrowed or not
+    (cond ((or (eq wanted :string)    ; of chars, or of pieces of text, borrowed or not
+               (equal wanted '(:box :str))) ; (a `Box<str>` is the String that it is held as)
            (let ((bare (prune (peel item))))
              (and (or (member bare '(:char :str :string))
                       (and (tv-p bare) (eq (tv-kind bare) :any)))
-                  (values :string (lambda (it) `(iter-collect-string ,it))))))
+                  (values wanted (lambda (it) `(iter-collect-string ,it))))))
+          ;; a path of its parts, and an OsString of its pieces
+          ((eq wanted :path-buf) (values wanted (lambda (it) `(iter-collect-path ,it))))
+          ((eq wanted :os-string) (values wanted (lambda (it) `(iter-collect-os-string ,it))))
+          ;; a row that is in a Box is the Vec that it is held as, and one
+          ;; that is in an Rc or an Arc is that Vec in it
+          ((and (eq (type-head wanted) :box) (eq (type-head (prune (second wanted))) :slice))
+           (and (unify item (second (prune (second wanted))))
+                (values wanted (lambda (it) `(iter-collect ,it)))))
+          ((and (rc-inner wanted) (eq (type-head (prune (rc-inner wanted))) :slice))
+           (and (unify item (second (prune (rc-inner wanted))))
+                (values wanted (lambda (it) `(make-rc (iter-collect ,it))))))
           ;; a type of the program's own, by its `impl FromIterator`
           ((collecting-impl wanted item)
            (let ((sig (collecting-impl wanted item t)))
@@ -1316,40 +1515,176 @@ form that collects it. NIL if such items do not collect into that."
 ;;; ------------------------------------------------------------------
 ;;; Dispatch
 
-(defparameter *displayed-std-kinds* '(poison-error try-lock-error send-error try-send-error)
-  "The generic types of the standard library, other than those that show as
-what they hold, that `{}` prints: each has a SHOWN-AS that says what as.")
-
 (defun displayable-p (ty)
   "Does TY implement Display: can `{}` print it?"
-  (let ((ty (shown-type ty)))
-    (or (numeric-type-p ty)
-        (member ty '(:bool :char :str :string :parse-int-error :parse-float-error :fmt-error
-                     :path-display :strip-prefix-error :io-error :utf8-error :from-utf8-error
-                     :try-from-int-error :try-from-slice-error :borrow-error :borrow-mut-error
-                     :recv-error :exit-status :system-time-error))
-        ;; io::ErrorKind, env::VarError, and why a channel gave nothing
-        (member ty '((:adt error-kind) (:adt var-error) (:adt try-recv-error)
-                     (:adt recv-timeout-error))
-                :test #'equal)
-        ;; PoisonError<T>, and the like
-        (and (eq (type-head ty) :std) (member (second ty) *displayed-std-kinds*) t)
-        ;; char::to_uppercase() gives an iterator that can also be printed
-        (char-iter-type-p ty)
-        ;; a type with an `impl Display` of yours, or a `dyn Display`
-        (user-display-p ty))))
+  (or (implements-p ty (std-trait "Display"))
+      ;; char::to_uppercase() gives an iterator that can also be printed
+      (char-iter-type-p (shown-type ty))))
 
 (defun char-iter-type-p (ty)
   (let ((ty (prune ty)))
     (and (consp ty) (eq (car ty) :iter) (eq (prune (second ty)) :char))))
 
+(defparameter *given-by-traits*
+  '(("clone" "Clone" :ref) ("clone_from" "Clone" :mut)
+    ("to_owned" "ToOwned" :ref)
+    ("to_string" "ToString" :ref)
+    ("eq" "PartialEq" :ref) ("ne" "PartialEq" :ref)
+    ("partial_cmp" "PartialOrd" :ref)
+    ("lt" "PartialOrd" :ref) ("le" "PartialOrd" :ref)
+    ("gt" "PartialOrd" :ref) ("ge" "PartialOrd" :ref)
+    ("cmp" "Ord" :ref) ("max" "Ord" :value) ("min" "Ord" :value) ("clamp" "Ord" :value)
+    ("hash" "Hash" :ref))
+  "The methods that a trait of the library gives to whatever implements it,
+and that are carried out here for every type at once (UNIVERSAL-METHOD): each
+with the name of its trait and how it takes `self`. Some are what an impl
+writes, and some what the trait provides when the impl has written those.")
+
+(defparameter *given-with-self-again*
+  '("clone_from" "max" "min" "clamp")
+  "Those of *GIVEN-BY-TRAITS* that take another `Self` beside what they are
+called on: of a type that has not got the trait, rustc then says so of the
+path of a call by the trait, `Ord::max(a, b)`, and not of what it is handed.")
+
+(defparameter *provided-by-traits*
+  '(("clone_into" "ToOwned" :ref) ("type_id" "Any" :ref)
+    ("description" "Error" :ref) ("cause" "Error" :ref))
+  "The methods that a trait of the library gives beside those that its
+declaration lists (src/library/std.rs), and that are not carried out here,
+laid out as *GIVEN-BY-TRAITS* is: a type that implements the trait has the
+method in Rust, and has none here.")
+
+(defparameter *iterator-methods*
+  '("count" "last" "step_by" "chain" "zip" "map" "for_each" "filter" "filter_map" "enumerate"
+    "peekable" "skip_while" "take_while" "map_while" "skip" "take" "scan" "flat_map" "flatten"
+    "fuse" "inspect" "collect" "partition" "fold" "reduce" "max" "min" "max_by_key" "max_by"
+    "min_by_key" "min_by" "rev" "unzip" "copied" "cloned" "cycle" "sum" "product" "cmp"
+    "partial_cmp" "eq" "ne" "lt" "le" "gt" "ge" "is_sorted" "is_sorted_by" "is_sorted_by_key")
+  "The methods of Iterator that take the iterator itself, `self`: rustc looks
+among them for one that a `&mut` to the receiver would have, when it says why
+a method is not there. (The trait's declaration in src/library/std.rs has
+`next` alone; what an iterator does is in src/library/builtins-ranges.lisp.)")
+
+(defparameter *open-ended-traits*
+  '("Iterator" "DoubleEndedIterator" "ExactSizeIterator" "Read" "Write" "BufRead" "Seek")
+  "The traits of the library that give a type more methods than are listed
+anywhere here: of a type that implements one of them, a method that is not
+found may be one that is missing here.")
+
+(defun given-by (name)
+  "The trait of the library that gives the method NAME to the types that
+implement it, and how the method takes `self`: two values, or NIL where NAME
+is not one of *GIVEN-BY-TRAITS*."
+  (let ((entry (assoc name *given-by-traits* :test #'string=)))
+    (and entry (values (std-trait (second entry)) (third entry)))))
+
+(defun given-verdict (ty name)
+  "Has the type TY the method NAME, which a trait of the library gives
+\(GIVEN-BY)? It has where it implements the trait, and that is the table's to
+say (docs/adr/0021): :YES, :NO, or :MAYBE while that hangs on a type that is
+not known yet. What the trait is given in its `<..>` is left open: a type
+has `eq` if it is compared with anything."
+  (let ((trait (given-by name)))
+    (cond ((null trait) :yes)
+          ;; (char::to_uppercase() gives an iterator that can also be printed)
+          ((and (string= (trait-name trait) "ToString") (displayable-p ty)) :yes)
+          ;; (with itself, where the trait is one that compares: and failing
+          ;; that with anything)
+          ((and (trait-params trait)
+                (eq (implements ty trait (bound-args (trait-bound ty trait))) :yes))
+           :yes)
+          (t (implements ty trait)))))
+
 (defun universal-method (ty name &optional by-ref expected)
-  "Methods every type has. BY-REF: the receiver is a reference to a TY, as in
-`a.max(b)` where both are `&T`: then nothing changes hands. EXPECTED is the
-type that is wanted of the call, if that is known."
+  "Methods every type has: and those that every type has which implements
+the trait that gives them (GIVEN-BY). Of a type that the table says does not
+implement the trait, there is no such method. Of one that it cannot say of
+yet, there is, and the trait is asked of it when the type is known. BY-REF:
+the receiver is a reference to a TY, as in `a.max(b)` where both are `&T`:
+then nothing changes hands. EXPECTED is the type that is wanted of the call,
+if that is known."
+  (let ((trait (given-by name))
+        (verdict (given-verdict ty name)))
+    (cond ((eq verdict :no) nil)
+          (t (let ((method (universal-method-of ty name by-ref expected)))
+               (if (and method (eq verdict :maybe))
+                   (asked-late method ty trait)
+                   method))))))
+
+(defun asked-late (method ty trait)
+  "METHOD, which TRAIT gives the type TY if TY implements it, where the
+table cannot say yet whether it does: the method that asks so when the type
+is known (ASKING). Of a type parameter nothing is asked: what one is, is not
+known where it is used (docs/adr/0023). Where rustc says it, of a type that
+turns out to lack the trait: at what the trait's own argument is, for a
+trait that has one; at the receiver, of an order; else at the name."
+  (if (or (type-has-params-p ty) (bm-asks method)
+          ;; (of a type that is known, it is only that the trait may be given
+          ;; any type in its `<..>`: a `Vec<A>` is compared with a `Vec<B>`)
+          (notany (lambda (v) (eq (tv-kind v) :any)) (type-vars-in ty)))
+      method
+      (let ((asking (copy-bm method)))
+        (setf (bm-asks asking)
+              (list (list (string-case (trait-name trait)
+                            (("PartialEq" "PartialOrd") :argument)
+                            ("Ord" :receiver)
+                            (t :method))
+                          (trait-bound ty trait))))
+        asking)))
+
+(defun as-the-table-has-it (method ty name)
+  "METHOD, which the library's own tables have for the type TY under NAME,
+if TY has it. A method that a trait gives (GIVEN-BY) is a method of the
+types that implement the trait, and that is the table's to say
+\(docs/adr/0021): a Vec is cloned where what it holds is. So where an impl
+of the trait is written for TY and asks what TY has not got, there is no
+such method; where that cannot be said yet, it is asked when the type is
+known. Where no impl of the trait is written for TY at all, the method is
+the type's own and not the trait's: the `max` of an f64, which is not Ord,
+and the `eq` of an iterator."
+  (let ((trait (and method (given-by name))))
+    (if (null trait)
+        (in-a-block-that-fits method)
+        (ecase (given-verdict ty name)
+          (:yes method)
+          (:maybe (asked-late method ty trait))
+          (:no (and (notany (lambda (impl) (heading-fits-p impl ty nil)) (trait-impls trait))
+                    method))))))
+
+(defvar *impl-bounds-unmet* nil
+  "While a method is looked for (LOOKUP-METHOD), a cell: its car is what the
+impl blocks of the library that have a method of that name ask of the
+receiver's type and do not get, each a BOUND. See IN-A-BLOCK-THAT-FITS.")
+
+(defun in-a-block-that-fits (method)
+  "METHOD, which the library's own tables have for a type, if the type has
+it. A method of the library is written in an impl block, and some of those
+ask something of the type's parameters (ASKING, :IMPL): `impl<K: Eq + Hash,
+V> HashMap<K, V>` has `insert` and `get`. Where the table says that the type
+has not got what is asked, it has no such method, as rustc has it, and what
+is not met is noted for whoever is looking. What cannot be said yet is asked
+when the type is known (BM-RESULT): and so is everything where the method is
+named by a path, `HashMap::insert(&mut map, k, v)`, of which rustc says what
+is not met and not that there is no such function. Nothing is asked in code
+that was written for any type: see WRITTEN-FOR-ANY-TYPE-P."
+  (let ((unmet (and method
+                    *impl-bounds-unmet*
+                    (not (written-for-any-type-p))
+                    (remove-if-not (lambda (bound)
+                                     (eq (implements (bound-subject bound) (bound-trait bound)
+                                                     (bound-args bound))
+                                         :no))
+                                   (bounds-of-its-impl method)))))
+    (cond ((null unmet) method)
+          (t (setf (car *impl-bounds-unmet*) (append (car *impl-bounds-unmet*) unmet))
+             nil))))
+
+(defun universal-method-of (ty name by-ref expected)
+  "UNIVERSAL-METHOD, for a type TY that has the method NAME."
   (string-case name
-    ;; Borrow::borrow, of whatever has no `borrow` of its own
+    ;; Borrow::borrow, of whatever has no `borrow` of its own; and BorrowMut::borrow_mut
     ("borrow" (lent-method ty expected))
+    ("borrow_mut" (lent-method ty expected t))
     ;; (a closure may own what it took, for all that its type is one Rust copies)
     (("clone" "to_owned") (builtin :ref nil ty (x)
                             (cond ((maybe-owning-p ty) `(clone-value ,x))
@@ -1362,35 +1697,56 @@ type that is wanted of the call, if that is known."
                          (if (container-type-p ty)
                              `(assign-into ,place ,(clone-form from ty))
                              `(progn (setf (loc-value ,place) ,(clone-form from ty)) nil)))))
-    ("to_string" (and (displayable-p ty)
-                      (builtin :ref nil :string (x)
-                        (multiple-value-bind (directive argument) (format-directive x ty nil)
-                          `(fmt ,directive ,argument)))))
+    ("to_string" (builtin :ref nil :string (x)
+                   (multiple-value-bind (directive argument) (format-directive x ty nil)
+                     `(fmt ,directive ,argument))))
     ("into" (builtin :value nil ty (x) x))
+    ;; `x.hash(&mut state)`: what the type feeds the hasher (gen-hash.lisp)
+    ("hash" (builtin :ref (list '(:hasher)) :unit (x state)
+              (let ((value (if (symbolp x) x (gensym "VALUE")))
+                    (hasher (if (symbolp state) state (gensym "STATE"))))
+                `(let (,@(unless (eq value x) `((,value ,x)))
+                       ,@(unless (eq hasher state) `((,hasher ,state))))
+                   ,(held-hash-form value ty hasher)
+                   nil))))
     ;; (:peeled T): the other value, behind however many references --
     ;; inside `sort_by(|a, b| a.cmp(b))` both are `&T`, and `&T` is Ord too
     ;; (:comparable T): the same, or what T has an `==` for: a &str, for a String
-    ("eq" (builtin :ref (list (list :comparable ty)) :bool (a b) `(rust-equal ,a ,b)))
-    ("ne" (builtin :ref (list (list :comparable ty)) :bool (a b) `(not (rust-equal ,a ,b))))
-    ("cmp" (and (orderable-p ty) (not (mentions-float-p ty))
-                (builtin :ref (list (list :peeled ty)) (ordering-type) (a b)
-                  `(ordering-of (rust-compare ,a ,b)))))
-    ("partial_cmp" (and (orderable-p ty)
-                        (builtin :ref (list (list :peeled ty)) (list :option (ordering-type)) (a b)
-                          `(partial-ordering ,a ,b))))
-    (("max" "min") (and (orderable-p ty) (not (mentions-float-p ty))
-                        (let ((own (if by-ref :unit ty))) ; (nothing is dropped of a `()`)
-                          (builtin :value (list (list :peeled ty))
-                              (cond ((eq ty :str) (str-ref))
-                                    (by-ref (list :ref nil ty))
-                                    (t ty))
-                              (a b)
-                            ;; (of two that are equal, `max` gives the second and `min`
-                            ;; the first; the other one is thrown away)
-                            `(let ((a ,a) (b ,b))
-                               ,(if (string= name "max")
-                                    `(if (rust-less b a) ,(discard own 'b 'a) ,(discard own 'a 'b))
-                                    `(if (rust-less b a) ,(discard own 'a 'b) ,(discard own 'b 'a))))))))))
+    ("eq" (builtin :ref (list (list :comparable ty)) :bool (a b) (compare-values :eq a b ty)))
+    ("ne" (builtin :ref (list (list :comparable ty)) :bool (a b) (compare-values :ne a b ty)))
+    ("cmp" (builtin :ref (list (list :peeled ty)) (ordering-type) (a b)
+             (order-form :cmp a ty b ty)))
+    ("partial_cmp" (builtin :ref (list (list :peeled ty)) (list :option (ordering-type)) (a b)
+                     (partial-cmp-form a ty b ty)))
+    ;; the four that PartialOrd provides: what `<` and the others are
+    (("lt" "le" "gt" "ge")
+     (let ((op (string-case name ("lt" :lt) ("le" :le) ("gt" :gt) ("ge" :ge))))
+       (builtin :ref (list (list :peeled ty)) :bool (a b) (bool (compare-values op a b ty)))))
+    (("max" "min")
+     (let ((own (if by-ref :unit ty))) ; (nothing is dropped of a `()`)
+       (builtin :value (list (list :peeled ty))
+           (cond ((eq ty :str) (str-ref))
+                 (by-ref (list :ref nil ty))
+                 (t ty))
+           (a b)
+         ;; (of two that are equal, `max` gives the second and `min`
+         ;; the first; the other one is thrown away)
+         `(let ((a ,a) (b ,b))
+            ,(if (string= name "max")
+                 `(if ,(held-less-form 'b ty 'a ty) ,(discard own 'b 'a) ,(discard own 'a 'b))
+                 `(if ,(held-less-form 'b ty 'a ty) ,(discard own 'a 'b) ,(discard own 'b 'a)))))))
+    ;; `x.clamp(low, high)`: the nearest to x that is between the two. (Of
+    ;; what a reference refers to, where both are `&T`, nothing changes hands.)
+    ("clamp"
+     (let ((own (if by-ref :unit ty))
+           (of (if by-ref (list :ref nil ty) ty)))
+       (builtin :value (list (list :peeled ty) (list :peeled ty)) of (x low high)
+         `(let ((x ,x) (low ,low) (high ,high))
+            (when ,(held-less-form 'high ty 'low ty)
+              (panic "assertion failed: min <= max"))
+            (cond (,(held-less-form 'x ty 'low ty) ,(discard own 'x (discard own 'high 'low)))
+                  (,(held-less-form 'high ty 'x ty) ,(discard own 'x (discard own 'low 'high)))
+                  (t ,(discard own 'low (discard own 'high 'x))))))))))
 
 (defun ordering-method (name)
   "Methods of std::cmp::Ordering."
@@ -1426,6 +1782,14 @@ type that is wanted of the call, if that is known."
   "Methods of Box<T> itself; everything else is a method of the T inside."
   (let ((inner (second ty)))
     (string-case name
+      ;; a Box of what can be cloned is cloned, and the clone is a Box: of a
+      ;; str or of a row, the String or the Vec that it is held as
+      (("clone" "to_owned")
+       (let ((held (or (held-as-owned inner) inner)))
+         (builtin :ref nil ty (b)
+           (cond ((maybe-owning-p held) `(clone-value ,b))
+                 ((and (copy-type-p held) (not (needs-copy-p held))) b)
+                 (t (clone-form b held))))))
       (("as_ref" "deref") (builtin :ref nil (list :ref nil inner) (b) b))
       ;; (the `&mut` to a `Box<dyn Trait>` says where the box is kept, and the
       ;; one to what is in the box is that itself: see CONTAINER-TYPE-P)
@@ -1467,7 +1831,18 @@ name that its trait gives it. It does what the operator does."
                    (builtin :value nil ty (a) (not-form ty a))))))))
 
 (defun find-builtin-method (ty name targs expected)
-  "The built-in method NAME on the (already auto-dereferenced) type TY, or NIL."
+  "The built-in method NAME on the (already auto-dereferenced) type TY, or
+NIL: what the library's tables have for the type, where the type has it. See
+AS-THE-TABLE-HAS-IT."
+  (as-the-table-has-it
+   (or (builtin-method-of ty name targs expected)
+       ;; `impl<T: Clone> ToOwned for T`: what has a `clone` of its own is
+       ;; owned by cloning it, as an Arc is
+       (and (string= name "to_owned") (builtin-method-of ty "clone" targs expected)))
+   ty name))
+
+(defun builtin-method-of (ty name targs expected)
+  "What the library's tables have under NAME for the type TY, or NIL."
   (let ((ty (prune ty)))
     (cond ((integral-type-p ty) (or (int-method ty name) (named-operator-method ty name)))
           ((numeric-type-p ty) (or (float-method ty name targs) (named-operator-method ty name)))
@@ -1476,6 +1851,7 @@ name that its trait gives it. It does what the operator does."
           ((member ty '(:str :string)) (string-method ty name targs expected))
           ((eq ty :formatter) (formatter-method name))
           ((member ty '(:duration :instant :system-time :system-time-error)) (time-method ty name))
+          ((eq ty :default-hasher) (hasher-method name))
           ((member ty '(:thread :thread-builder :thread-scope)) (thread-method ty name))
           ((member ty '(:condvar :wait-timeout-result :barrier :barrier-wait-result))
            (sync-method ty name))
@@ -1484,7 +1860,14 @@ name that its trait gives it. It does what the operator does."
           ((atom ty) nil)
           (t (case (car ty)
                (:box (box-method ty name))
-               ((:vec :slice :array) (or (vec-method ty name) (vec-writer-method ty name)))
+               ((:vec :slice :array)
+                (or (vec-method ty name)
+                    (vec-writer-method ty name)
+                    ;; AsRef::as_ref and AsMut::as_mut: the slice that it is
+                    (string-case name
+                      ("as_ref" (row-view-method ty expected))
+                      ("as_mut" (row-view-method ty expected t))
+                      (t nil))))
                (:option (option-method ty name))
                (:result (result-method ty name))
                (:iter (iter-method ty name targs expected))
@@ -1523,7 +1906,11 @@ name that its trait gives it. It does what the operator does."
                (:ref (or (slice-reader-method ty name) ; `impl Read for &[u8]`
                          (shared-handle-method ty name)))
                (:dyn (or (and (error-object-p ty) (error-object-method name))
-                         (io-trait-method ty name)))
+                         (io-trait-method ty name)
+                         (and (hasher-object-type-p ty) (hasher-method name))))
+               ;; (a type parameter that is promised to be a reader or a
+               ;; writer, in a body that is checked as written)
+               ((:param :proj) (io-trait-method ty name))
                (t nil))))))
 
 ;;; ------------------------------------------------------------------
@@ -1628,6 +2015,9 @@ worked out here: an enum with fields, a closure, a trait object."
                      (cond ((tv-p ty)
                             (rust-error node "type annotations needed: `~A` of what? Write `~:*~A::<T>()`" name))
                            ((and of-value (unsized-type-p ty) (not (eq (type-head ty) :dyn))))
+                           ;; (of a type parameter, in a body that is only checked
+                           ;; as written: each instance works its own out)
+                           ((and *as-written* (type-has-params-p ty)))
                            ((null (type-layout ty))
                             (rust-error node "`~A` is not known for `~A`: nothing here is laid out in memory ~
                                               the way rustc would do it, and what it would make of this type ~
@@ -1665,12 +2055,13 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
   (let ((bm (find-builtin-fn segs targs)))
     (and bm
          (not (functionp (bm-ret bm)))
+         (not (functionp (bm-asks bm)))
          (notany (lambda (p)
-                   (member (type-head p) '(:comparable :into-iter :into-iter-or-refs :range-bounds :key-range :reader :writer :bytes-like
+                   (member (type-head p) '(:comparable :into-iter :range-bounds :key-range :reader :writer :bytes-like
                                            :error-payload :key :stdio-like :path-likes
                                            :path-like-pairs)))
                  (bm-params bm))
-         (cond ((member '(:path-like) (bm-params bm) :test #'equal)
+         (cond ((find-if #'path-like-param-p (bm-params bm))
                 (make-bm nil (open-path-likes (bm-params bm)) (bm-ret bm) (bm-emit bm)))
                ;; .any(|word| ..), where it is `str::contains` that is handed over
                ((member '(:pattern) (bm-params bm) :test #'equal)
@@ -1706,23 +2097,12 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
         ((equal head "String")
          (string-case last
            ("new" (fn nil :string (lambda () '(new-string))))
-           ("from" (fn (list (str-ref)) :string (lambda (s) `(to-string ,s))))
            ("with_capacity" (fn (list :usize) :string (lambda (n) `(new-string ,n))))))
         ((equal head "Vec")
          (let ((ty (list :vec (if targs (first targs) a))))
            (string-case last
              ("new" (fn nil ty (lambda () '(make-vec))))
-             ("with_capacity" (fn (list :usize) ty (lambda (n) `(make-vec ,n))))
-             ;; of an array, or of a Vec; of a slice or an array that is
-             ;; borrowed, a copy; of text, its bytes: see FIND-CONVERSION
-             ("from" (let ((source (fresh)) (conversion nil))
-                       (fn (list source)
-                           (lambda (node)
-                             (unless (setf conversion (find-conversion source ty))
-                               (rust-error node "the trait bound `~A: From<~A>` is not satisfied"
-                                           (type-string ty) (type-string source)))
-                             ty)
-                           (lambda (x) (conversion-form conversion x ty))))))))
+             ("with_capacity" (fn (list :usize) ty (lambda (n) `(make-vec ,n)))))))
         ((equal head "Box")
          (string-case last ("new" (fn (list a) (list :box a) (lambda (x) x)))))
         ((equal head "mem")
@@ -1733,12 +2113,14 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
                             (if (container-type-p a)
                                 `(let ((p ,place)) (prog1 (moved-out p) (assign-into p ,value)))
                                 `(let ((p ,place)) (prog1 (loc-value p) (setf (loc-value p) ,value)))))))
-           ("take" (fn (list (list :ref t a)) a
-                       (lambda (place)
-                         (if (container-type-p a)
-                             `(let ((p ,place)) (prog1 (moved-out p) (assign-into p ,(default-form a))))
-                             `(let ((p ,place))
-                                (prog1 (loc-value p) (setf (loc-value p) ,(default-form a))))))))
+           ("take" (asking
+                    (fn (list (list :ref t a)) a
+                        (lambda (place)
+                          (if (container-type-p a)
+                              `(let ((p ,place)) (prog1 (moved-out p) (assign-into p ,(default-form a))))
+                              `(let ((p ,place))
+                                 (prog1 (loc-value p) (setf (loc-value p) ,(default-form a)))))))
+                    :receiver (list a "Default")))
            ("drop" (fn (list a) :unit (lambda (x) (if (needs-drop-p a) (drop-form x a) `(progn ,x nil)))))
            (("size_of_val" "size_of" "align_of_val" "align_of") (layout-function last targs))))
         ((equal head "env")
@@ -1753,7 +2135,9 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
          (string-case last
            ("once" (fn (list a) (list :iter a) (lambda (x) `(vec-iter (vector ,x)))))
            ("empty" (fn nil (list :iter (if targs (first targs) a)) (lambda () '(vec-iter (vector)))))
-           ("repeat" (fn (list a) (list :iter a) (lambda (x) `(iter-repeat ,x ,@(clone-how a)))))
+           ("repeat" (asking (fn (list a) (list :iter a)
+                                 (lambda (x) `(iter-repeat ,x ,@(clone-how a))))
+                             :receiver (list a "Clone")))
            ;; (so many of it, as `vec![x; n]` makes them: clones, and then x itself)
            ("repeat_n" (fn (list a :usize) (list :iter a)
                            (lambda (x n)
@@ -1771,20 +2155,21 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
                              (list :iter a)
                              (lambda (first f) `(iter-successors ,first ,f))))))
         ((and (equal head "cmp") (member last '("max" "min") :test #'string=))
-         (fn (list a a) a
-             (lambda (x y)
-               (if (numeric-type-p a)
-                   `(,(if (string= last "max") 'max 'min) ,x ,y)
-                   ;; as the methods have it: see UNIVERSAL-METHOD
-                   `(let ((x ,x) (y ,y))
-                      ,(if (string= last "max")
-                           `(if (rust-less y x) ,(discard a 'y 'x) ,(discard a 'x 'y))
-                           `(if (rust-less y x) ,(discard a 'x 'y) ,(discard a 'y 'x))))))))
+         (asking
+          (fn (list a a) a
+              (lambda (x y)
+                (if (numeric-type-p a)
+                    `(,(if (string= last "max") 'max 'min) ,x ,y)
+                    ;; as the methods have it: see UNIVERSAL-METHOD
+                    `(let ((x ,x) (y ,y))
+                       ,(if (string= last "max")
+                            `(if ,(held-less-form 'y a 'x a) ,(discard a 'y 'x) ,(discard a 'x 'y))
+                            `(if ,(held-less-form 'y a 'x a) ,(discard a 'x 'y) ,(discard a 'y 'x)))))))
+          :method (list a "Ord")))
         ((and (= n 1) (string= last "drop"))
          (fn (list a) :unit (lambda (x) (if (needs-drop-p a) (drop-form x a) `(progn ,x nil)))))
         ((eq prim :char)
          (string-case last
-           ("from" (fn (list :u8) :char (lambda (x) `(code-char ,x))))
            ("from_u32" (fn (list :u32) (list :option :char)
                            (lambda (x) `(let ((x ,x))
                                           (if (or (<= #xD800 x #xDFFF) (> x #x10FFFF))
@@ -1801,15 +2186,6 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
         ;; a number from one of a type that it holds every value of, or from a bool
         ((and prim (or (int-type-p prim) (float-type-p prim)) (string= last "from"))
          (primitive-from prim))
-        ((and prim (int-type-p prim) (string= last "try_from")) ; from another integer type
-         (fn (list (fresh :int)) (list :result prim :try-from-int-error)
-             (lambda (x) `(int-try-from ,x ,(int-bits prim) ,(int-signed-p prim)))))
-        ((and prim (int-type-p prim) (string= last "from_str")) ; FromStr, as `parse` uses it
-         (fn (list (str-ref)) (list :result prim :parse-int-error)
-             (lambda (s) `(parse-int ,s ,(int-bits prim) ,(int-signed-p prim)))))
-        ((and prim (float-type-p prim) (string= last "from_str"))
-         (fn (list (str-ref)) (list :result prim :parse-float-error)
-             (lambda (s) `(parse-float ,s ,(float-zero prim)))))
         ((and prim (int-type-p prim) (string= last "from_str_radix"))
          (fn (list (str-ref) :u32) (list :result prim :parse-int-error)
              (lambda (s radix) `(parse-int ,s ,(int-bits prim) ,(int-signed-p prim) ,radix))))
@@ -1834,15 +2210,18 @@ as it was written, or as a `use` lets it be written: `swap`, `memory::swap`."
               (method (and owner (find-builtin-method owner last nil nil))))
          (and method
               (not (functionp (bm-ret method)))
-              (notany (lambda (p) (member (type-head p) '(:peeled :comparable :into-iter :into-iter-or-refs :range-bounds
+              (not (functionp (bm-asks method)))
+              (notany (lambda (p) (member (type-head p) '(:peeled :comparable :into-iter :range-bounds
                                                           :key-range)))
                       (bm-params method))
-              (fn (cons (ecase (bm-self method)
-                          (:value owner)
-                          (:ref (list :ref nil owner))
-                          (:mut (list :ref t owner)))
-                        (bm-params method))
-                  (bm-ret method) (bm-emit method))))))))
+              ;; (what the method asks of its type, the function asks: see ASKED-AS-A-VALUE)
+              (make-bm nil
+                       (cons (ecase (bm-self method)
+                               (:value owner)
+                               (:ref (list :ref nil owner))
+                               (:mut (list :ref t owner)))
+                             (bm-params method))
+                       (bm-ret method) (bm-emit method) nil (bm-asks method))))))))
 
 (defun builtin-const (segs)
   "i32::MAX, f64::EPSILON, std::f64::consts::PI ... => (values type value) or

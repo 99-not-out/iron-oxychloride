@@ -1,0 +1,21 @@
+E0277 32:22 `Gasket` doesn't implement `Debug`
+E0277 33:20 `Gasket` doesn't implement `std::fmt::Display`
+E0277 34:22 `Flange` doesn't implement `Debug`
+E0277 35:20 `Valve` doesn't implement `std::fmt::Display`
+E0277 36:23 `Gasket` doesn't implement `Debug`
+E0277 37:15 `Gasket` doesn't implement `Debug`
+E0277 41:22 `Gasket` doesn't implement `Debug`
+E0277 43:22 `Gasket` doesn't implement `Debug`
+E0277 45:22 `Gasket` doesn't implement `Debug`
+E0277 46:22 `Gasket` doesn't implement `Debug`
+E0277 48:20 `Gasket` doesn't implement `std::fmt::Display`
+E0277 52:20 `Vec<{integer}>` doesn't implement `std::fmt::Display`
+E0277 53:20 `Option<{integer}>` doesn't implement `std::fmt::Display`
+E0277 54:20 `({integer}, {integer})` doesn't implement `std::fmt::Display`
+E0277 55:20 `()` doesn't implement `std::fmt::Display`
+E0277 58:39 `Gasket` doesn't implement `std::fmt::Display`
+E0277 58:47 `Flange` doesn't implement `Debug`
+E0277 59:23 `Gasket` doesn't implement `Debug`
+E0277 60:18 `Gasket` doesn't implement `std::fmt::Display`
+E0277 62:23 `Gasket` doesn't implement `std::fmt::Display`
+E0277 63:27 `Gasket` doesn't implement `Debug`

@@ -28,7 +28,7 @@
   (:import-from :clrust.runtime
    #:**main-thread** #:**program-owns-process** #:*error-kinds* #:*panicking* #:*this-thread*
    #:*thread-locals* #:*type-writer* #:+duration-max+ #:adt #:adt-consts #:adt-copy-p #:adt-ctor
-   #:adt-derives #:adt-fields #:adt-instance-of #:adt-instances #:adt-kind #:adt-methods
+   #:adt-derives #:adt-fields #:adt-functions #:adt-instance-of #:adt-instances #:adt-kind #:adt-methods
    #:adt-name #:adt-params #:adt-repr #:adt-shape #:adt-style #:adt-sym #:adt-variants #:adt-view
    #:char-rank #:condvar #:copy-adt #:copy-field #:copy-variant #:debug-writer
    #:drop-thread-locals #:end-on-exhaustion #:exhaustion-words #:field #:field-accessor

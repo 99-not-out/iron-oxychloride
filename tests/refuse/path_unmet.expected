@@ -1,0 +1,51 @@
+E0277 37:30 the trait bound `Cobble: Clone` is not satisfied
+E0277 38:37 the trait bound `Cobble: ToString` is not satisfied
+E0277 39:31 can't compare `Cobble` with `_`
+E0277 40:18 the trait bound `Cobble: Ord` is not satisfied
+E0277 41:41 can't compare `Cobble` with `_`
+E0277 42:37 the trait bound `Cobble: AsRef<_>` is not satisfied
+E0277 46:18 the trait bound `Cobble: Ord` is not satisfied
+E0277 47:32 the trait bound `u8: From<Cobble>` is not satisfied
+E0277 48:25 the trait bound `Cobble: Default` is not satisfied
+E0277 53:30 the trait bound `Cobble: Laid` is not satisfied
+E0277 54:24 the trait bound `Cobble: Laid` is not satisfied
+E0277 55:30 the trait bound `Cobble: Laid` is not satisfied
+E0277 60:18 the trait bound `Cobble: Clone` is not satisfied
+E0277 61:18 the trait bound `Cobble: ToString` is not satisfied
+E0277 67:17 the trait bound `Cobble: Clone` is not satisfied
+E0277 68:19 the trait bound `Cobble: Clone` is not satisfied
+E0277 69:18 the trait bound `Cobble: Clone` is not satisfied
+E0599 76:25 `Cobble` doesn't implement `std::fmt::Display`
+E0599 77:26 the associated function or constant `cmp` exists for struct `Cobble`, but its trait bounds were not satisfied
+E0599 78:25 the associated function or constant `partial_cmp` exists for struct `Cobble`, but its trait bounds were not satisfied
+E0599 79:31 the associated function or constant `as_ref` exists for struct `Cobble`, but its trait bounds were not satisfied
+E0599 80:25 the associated function or constant `max` exists for struct `Cobble`, but its trait bounds were not satisfied
+E0599 85:23 `Flag` doesn't implement `std::fmt::Display`
+E0599 86:24 the associated function or constant `cmp` exists for struct `Flag`, but its trait bounds were not satisfied
+E0599 93:25 no associated function or constant named `course` found for struct `Cobble` in the current scope
+E0599 94:25 no associated function or constant named `turned` found for struct `Cobble` in the current scope
+E0599 95:24 no associated function or constant named `fresh` found for struct `Cobble` in the current scope
+E0599 96:25 no associated function or constant named `default` found for struct `Cobble` in the current scope
+E0599 97:23 no associated function or constant named `missing` found for struct `Flag` in the current scope
+E0599 98:25 no associated function or constant named `laid` found for struct `Flag` in the current scope
+E0599 99:23 no associated function or constant named `default` found for struct `Flag` in the current scope
+E0599 103:25 no associated function or constant named `from_str` found for struct `Cobble` in the current scope
+E0599 104:25 no associated function or constant named `add` found for struct `Cobble` in the current scope
+E0599 105:24 no associated function or constant named `from_iter` found for struct `Cobble` in the current scope
+E0599 110:23 `Flag` is not an iterator
+E0599 111:23 `Flag` is not an iterator
+E0599 112:23 `Flag` is not an iterator
+E0599 113:24 `Cobble` is not an iterator
+E0277 118:21 the trait bound `u8: From<Cobble>` is not satisfied
+E0277 120:5 the trait bound `Cobble: Eq` is not satisfied
+E0277 120:5 the trait bound `Cobble: Hash` is not satisfied
+E0277 122:5 the trait bound `Cobble: Eq` is not satisfied
+E0277 122:5 the trait bound `Cobble: Hash` is not satisfied
+E0308 127:30 mismatched types
+E0308 128:30 mismatched types
+E0308 129:41 mismatched types
+E0308 130:30 mismatched types
+E0308 131:37 mismatched types
+E0308 132:31 mismatched types
+E0308 133:28 mismatched types
+E0308 135:32 mismatched types

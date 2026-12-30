@@ -1,0 +1,4 @@
+E0382 12:25 use of moved value: `e`
+E0382 19:12 use of moved value: `e`
+E0382 25:13 use of moved value: `e`
+E0382 32:13 use of moved value: `r`

@@ -70,6 +70,15 @@ again. => the new count"
          (when (eq (sb-ext:cas ,place ,old ,new) ,old)
            (return ,new))))))
 
+(declaim (inline key-pointee))
+(defun key-pointee (key)
+  "What KEY is behind all its Rcs. KEY is a key of a map or a set whose keys
+are `Rc<T>`, or what such a map is asked for a key with, which may be a
+`&T`: an `Rc<T>` lends a T, and here the T is not an Rc."
+  (loop while (rc-cell-p key)
+        do (setf key (rc-cell-value key)))
+  key)
+
 (defun rc-clone (cell)
   "Rc::clone, and Arc::clone: one more owner of the same value."
   (count-add (rc-cell-strong cell) 1)
@@ -179,11 +188,14 @@ done to."
 
 (defun clone-as (x how)
   "A clone of X, made as the compiler said to (CLONE-DESCRIPTOR, in
-drops.lisp). HOW is T (as CLONE-VALUE would: there is no reference in X to
-tell from a value), :SHARE (X is a reference, and its clone refers to the
-same thing), or the parts of X, as for DROP-AS."
+gen-clone.lisp). HOW is T (as CLONE-VALUE would: X is the library's, and
+nothing in it is said otherwise), :SHARE (X is a reference, and its clone
+refers to the same thing), (:by FUNCTION) (X is a struct or an enum, whose
+`clone` is FUNCTION), or the parts of X, as for DROP-AS."
   (cond ((eq how t) (clone-value x))
-        ((or (eq how :share) (symbolp x)) x)
+        ((eq how :share) x)
+        ((eq (first how) :by) (funcall (second how) x))
+        ((symbolp x) x)
         (t (let ((part (second how)))
              (ecase (first how)
                (:seq (if (simple-vector-p x)
@@ -400,7 +412,7 @@ own clone, if it was shared, made as HOW says."
 ;;; RUST-EQUAL, RUST-COMPARE, CLONE-VALUE and RUST-HASH ask a struct for its
 ;;; own way first: an Rc is compared and hashed as what it holds
 (setf (get 'rc-cell 'rust-impls)
-      (list :eq 'rc-equal :cmp 'rc-ordering :clone 'rc-clone :hash 'rc-hash))
+      (list :eq 'rc-equal :cmp 'rc-ordering :clone 'rc-clone :hash-code 'rc-hash))
 
 ;;; ------------------------------------------------------------------
 ;;; Weak<T>
@@ -529,11 +541,14 @@ written. BY-LOCATIVE: a `&mut` to a value of that type is a locative."
 
 (defun ref-cell-clone (cell) (make-ref-cell (clone-value (cell-read cell))))
 
-(defun ref-cell-equal (a b)
-  (and (ref-cell-p b) (rust-equal (cell-read a) (cell-read b))))
+(defun ref-cell-equal (a b &optional (test #'rust-equal))
+  "`==` of two RefCells, or of two Cells: of what they hold, by TEST."
+  (and (ref-cell-p b) (funcall test (cell-read a) (cell-read b)) t))
 
-(defun ref-cell-ordering (a b)
-  (ordering-of (rust-compare (cell-read a) (cell-read b))))
+(defun ref-cell-ordering (a b &optional compare)
+  "The order of two RefCells, or of two Cells: that of what they hold, by
+COMPARE (see ORDERING-BY)."
+  (ordering-by compare (cell-read a) (cell-read b)))
 
 (setf (get 'ref-cell 'rust-impls)
       (list :eq 'ref-cell-equal :cmp 'ref-cell-ordering :clone 'ref-cell-clone))

@@ -114,19 +114,67 @@ the tests of its crate: see rt-test.lisp."
                         `(:at ,(format nil "~@[~A:~]~D:~D" *source-name*
                                        (+ (car at) *line-offset*) (cdr at)))))))
 
+(defun check-item-as-written (item)
+  "Check what is generic in ITEM as it is written, by its bounds and with no
+types in the place of its type parameters (docs/adr/0023): a generic
+function, the functions and the constants of a generic impl, a method with
+type parameters of its own, a method or a constant that a trait provides.
+This is done of every item before anything is checked with types
+\(CHECK-ITEM): what a body calls on a type parameter is decided here, and
+each instance of it takes the decision. What a body asks of a type parameter
+that no bound promises is refused here, used or not."
+  (let ((plist (cdr item)))
+    (case (car item)
+      (:fn (let ((sig (gethash (getf plist :name) (crate-fns *crate*))))
+             (when (gfn-p sig)
+               (refusing-as-written item (lambda () (check-template-fn item sig))))))
+      (:impl
+       (if (info item :impl)
+           (let ((impl (info item :impl)))
+             (unless (built-in-impl-p impl)
+               (dolist (member (getf plist :items))
+                 (case (car member)
+                   ;; (in an impl that has no type parameters, a method that
+                   ;; has some of its own: `fn weigh<T: Area>(&self, x: &T)`)
+                   (:fn (when (or (timpl-params impl)
+                                  (gfn-p (gethash (getf (cdr member) :name) (timpl-methods impl))))
+                          (refusing-as-written
+                           member (lambda () (check-template-impl-fn impl member)))))
+                   (:const (when (timpl-params impl)
+                             (refusing-as-written
+                              member (lambda () (check-template-impl-const impl member)))))))))
+           (dolist (member (getf plist :items))
+             (when (eq (car member) :fn)
+               (let ((sig (info member :sig))
+                     (*item-in-hand* member))
+                 (when (gfn-p sig)
+                   (refusing-as-written member (lambda () (check-template-fn member sig)))))))))
+      (:trait
+       (let ((trait (info item :trait)))
+         (when (and trait (not (trait-std trait)))
+           (dolist (member (getf plist :items))
+             (case (car member)
+               (:fn (when (getf (cdr member) :body)
+                      (refusing-as-written member (lambda () (check-provided-fn trait member)))))
+               (:const (when (getf (cdr member) :value)
+                         (refusing-as-written
+                          member (lambda () (check-provided-const trait member)))))))))))))
+
 (defun check-item (item)
   "Check ITEM, where it is written. What is wrong with a function of it is
 kept, and the rest of it is gone on with: see CONTAINING-ERRORS."
   (let ((plist (cdr item)))
     (ecase (car item)
-      ;; (a generic function is checked for each set of types it is used with)
+      ;; (a generic function was checked as it is written, and is checked
+      ;; again for each set of types it is used with: CHECK-ITEM-AS-WRITTEN)
       (:fn (let ((sig (gethash (getf plist :name) (crate-fns *crate*))))
              (when (fsig-p sig)
                (when (attr-named (getf plist :attrs) "test") (check-test-result item sig))
                (containing-errors (check-fn item sig)))))
       (:impl
        (if (info item :impl)
-           (containing-errors (check-work (info item :work))) ; impl Trait for Type
+           ;; impl Trait for Type
+           (containing-errors (check-work (info item :work)))
            (let ((adt (info item :adt)))
              (dolist (member (getf plist :items))
                (let ((name (getf (cdr member) :name))
@@ -152,7 +200,9 @@ kept, and the rest of it is gone on with: see CONTAINING-ERRORS."
            ;; and simply not loaded yet)
            (unless (or (fboundp (fsig-sym sig)) *compile-file-truename*)
              (rust-warn f "the Lisp function ~S is not defined (yet)" (fsig-sym sig))))))
-      ((:struct :enum :use :type-alias) nil))))
+      ;; what its `#[derive]`s ask of its fields
+      ((:struct :enum) (containing-errors (check-derives item)))
+      ((:use :type-alias) nil))))
 
 ;;; What is made from templates -- the Lisp function for `largest::<i32>`, the
 ;;; impl of Show for `Pair<i32>` -- is made while something else is checked,
@@ -187,10 +237,12 @@ kept, and the rest of it is gone on with: see CONTAINING-ERRORS."
          ,@body))))
 
 (defun in-instance (e entry)
-  "The error E, as an error in ENTRY, which was made from a template: the
-mistake may be in the template, or in what it was used with."
+  "The error E, as an error in ENTRY, which was made from a template. What
+the template asks of its type parameters was said where it is written
+\(docs/adr/0023): this is of what is so for these types alone, a value that
+is moved twice, or what is not carried out for them."
   (make-condition 'rust-compile-error
-                  :message (format nil "~A~%  (in `~A`: something generic is checked for each ~
+                  :message (format nil "~A~%  (in `~A`: something generic is compiled for each ~
                                         set of types it is used with~@[; this one is used at ~A~])"
                                    (compile-error-message e) (instance-name entry)
                                    (and (eq (first entry) :fn) (seventh entry)))
@@ -266,11 +318,12 @@ the entries of *PENDING* to compile with them."
         (*shown-public* (public-symbols *crate*)))
     (labels ((group (sym forms) (push (cons sym forms) groups) forms)
              (note (fmt &rest args) (push (apply #'format nil fmt args) summaries))
-             (fn (item sig)
+             (fn (item sig &optional told)
                (setf functions
                      (append functions
                              (group (fsig-sym sig)
                                     (append (gen-fn item sig)
+                                            told
                                             ;; a #[test] is noted as one where it is defined
                                             (when (attr-named (getf (cdr item) :attrs) "test")
                                               (push (fsig-name sig) *compiled-tests*)
@@ -376,11 +429,13 @@ the entries of *PENDING* to compile with them."
       (dolist (entry instances)
         (with-instance-context (entry)
           (ecase (first entry)
-            (:fn (destructuring-bind (item sig &rest more) (rest entry)
+            (:fn (destructuring-bind (item sig gfn types &rest more) (rest entry)
                    (declare (ignore more))
                    (let ((*type-env* (fsig-env sig))
-                         (*self-type* (fsig-self-type sig)))
-                     (fn item sig))))
+                         (*self-type* (fsig-self-type sig))
+                         (told (hash-registration sig gfn types)))
+                     ;; (with what tells the runtime of it, if anything does)
+                     (fn item sig (and told (list told))))))
             (:impl (work (timpl-work (second entry))))))))
     ;; A global whose initializer calls Rust functions has to wait for them;
     ;; so does anything that reads such a global.
@@ -671,9 +726,17 @@ first. STACK is the files being read."
   (typecase cause
     (sb-kernel::heap-exhausted-error "the compiler ran out of memory")
     (storage-condition "the compiler ran out of stack")
-    (t (let ((text (handler-case (princ-to-string cause)
-                     (error () (format nil "~A (and Lisp could not print what it says)"
-                                       (type-of cause))))))
+    (t (let ((text (handler-case
+                       ;; (what was signalled may hold one of the compiler's own
+                       ;; tables, and those lead to one another without end: a
+                       ;; trait to its impls, an impl to its types. Printed whole,
+                       ;; that is the stack or the heap gone)
+                       (let ((*print-level* 3) (*print-length* 6) (*print-circle* nil)
+                             (*print-pretty* nil) (*print-lines* nil))
+                         (princ-to-string cause))
+                     (serious-condition ()
+                       (format nil "~A (and Lisp could not print what it says)"
+                               (type-of cause))))))
          ;; (Lisp breaks its lines, and indents them, for a page of its own)
          (with-output-to-string (line)
            (let ((gap nil))
@@ -875,6 +938,7 @@ crate knows the items' names, types and signatures; returns NIL then."
       (mapc #'forget-adt-instance *new-adts*)
       (report-move-errors)
       (return-from compile-parsed nil))
+    (do-items (item items) (check-item-as-written item))
     (do-items (item items) (check-item item))
     (multiple-value-bind (type new-vars moves)
         (if (or stmts tail)

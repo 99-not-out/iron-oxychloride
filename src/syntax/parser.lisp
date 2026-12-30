@@ -42,6 +42,18 @@ table of the register has of COPY what it has of NODE. => COPY."
       (multiple-value-bind (note found) (gethash node table)
         (when found (setf (gethash copy table) note))))))
 
+(defun fit-node-tables ()
+  "Make every table of the register again, with room for what it holds now
+and no more. A table keeps the room that it once needed: this is for when a
+long text has been read and most of its tree let go, as the library's is
+while the compiler is loaded, so that an image does not carry the room."
+  (dolist (name *node-tables*)
+    (let* ((old (symbol-value name))
+           (new (make-hash-table :test 'eq :weakness :key :synchronized t
+                                 :size (max 16 (hash-table-count old)))))
+      (maphash (lambda (node note) (setf (gethash node new) note)) old)
+      (setf (symbol-value name) new))))
+
 (defvar *toks*)
 (defvar *pos*)
 (defvar *no-struct* nil "True while parsing an `if`/`while`/`match` head, where `x {` is not a struct literal.")
@@ -191,6 +203,12 @@ macro of this text wrote that token: what is wrong at the place is wrong for
 one call of the macro, and is said to be (see LOC-NOTES). (It is keyed on the
 place and not on a node: the copy of a node is at the same place, the very
 cons, so this is no table of the register.)")
+
+(defun forget-written-locs ()
+  "Forget which call of a macro wrote the token at each place: of a text
+that nothing more will be said about, as the library's own is once it has
+been declared."
+  (setf *written-locs* (make-hash-table :test 'eq :weakness :key :synchronized t)))
 
 (defun tok-loc (tok)
   "Where the token TOK is, (line . col), in the text that is being read. A
@@ -916,9 +934,68 @@ macro matched as a path. A second value is true of the latter."
   (and (at-punct "#") (or (tok-is (la) :punct "[")
                           (and (tok-is (la) :punct "!") (tok-is (la 2) :punct "[")))))
 
+(define-node-table *derive-paths*
+  "A `#[derive(...)]`, as the list of words that PARSE-ATTRIBUTES makes of
+it -> the paths that it names, each as it was written: the list of a path's
+names, which knows where each of them stands (see SEGMENT-LOC) and whether
+`::` was in front (see ROOTED-P).")
+
+(defun derive-paths (attr)
+  "The paths that ATTR, a `#[derive(...)]` of an item, names, as they were
+written. NIL for one that no parser read."
+  (and (consp attr) (values (gethash attr *derive-paths*))))
+
+(defun derive-loc (item name)
+  "Where a `#[derive]` of ITEM names NAME: (line . column), or NIL."
+  (dolist (attr (getf (cdr item) :attrs))
+    (when (equal (first attr) "derive")
+      (dolist (path (derive-paths attr))
+        (when (string= (car (last path)) name)
+          (return-from derive-loc (segment-loc path (1- (length path)))))))))
+
+(defun derive-words ()
+  "The cursor is at the `derive` of an attribute, with `(` after it: read it,
+up to its `)` and past that. => its words, as ATTRIBUTE-WORDS has them, with
+the last name of each path that it names: `derive(Debug, std::clone::Clone)`
+is (\"derive\" \"Debug\" \"Clone\"). How each path was written is kept, for
+DERIVE-PATHS: what none of them can name is for whoever knows the modules
+(see CHECK-DERIVE-PATH)."
+  (next)
+  (next)
+  (let ((paths '()) (segs '()) (toks '()) (outside nil) (depth 0))
+    (flet ((path-ends ()
+             (when segs
+               (let ((path (mark-segments (nreverse segs) (nreverse toks))))
+                 (when outside (rooted path))
+                 (push path paths)))
+             (setf segs '() toks '() outside nil)))
+      (loop
+        (let* ((tok (cur))
+               (punct (and (eq (tok-kind tok) :punct) (tok-val tok))))
+          (cond ((tok-is tok :eof) (rust-error tok "unterminated attribute"))
+                ((and punct (zerop depth) (string= punct ")"))
+                 (next)
+                 (path-ends)
+                 (return))
+                ((and punct (zerop depth) (string= punct ",")) (path-ends))
+                ((and punct (zerop depth) (string= punct "::")) (unless segs (setf outside t)))
+                ((and punct (member punct '("(" "[" "{") :test #'string=)) (incf depth))
+                ((and punct (member punct '(")" "]" "}") :test #'string=)) (decf depth))
+                ((and (zerop depth) (member (tok-kind tok) '(:ident :kw)))
+                 (push (tok-val tok) segs)
+                 (push tok toks)))
+          (next))))
+    (let* ((paths (nreverse paths))
+           (words (cons "derive" (mapcar (lambda (path) (car (last path))) paths))))
+      (setf (gethash words *derive-paths*) paths)
+      words)))
+
 (defun attribute-words (&rest stops)
   "The words of an attribute, up to (and not past) the first of the
-punctuation STOPS that stands outside any brackets."
+punctuation STOPS that stands outside any brackets. A `derive(...)` is read
+by DERIVE-WORDS."
+  (when (and (at-ident "derive") (tok-is (la) :punct "("))
+    (return-from attribute-words (derive-words)))
   (let ((depth 0) (words '()))
     (loop
       (let* ((tok (cur))
@@ -1127,6 +1204,11 @@ of: so brackets are matched, and nothing else about it is looked at."
 (defun attr-named (attrs name)
   (find name attrs :key #'first :test #'equal))
 
+(defvar *library-text* nil
+  "True while the library's own declarations are read (src/library/std.rs).
+There alone `const N: usize` may stand among the parameters of an impl, for
+the length of an array: `impl<T: Clone, const N: usize> Clone for [T; N]`.")
+
 (defun parse-generics ()
   "<'a, T, U: Display + Clone>  =>  ((name bounds default) ...), the type
 parameters with what each is bound by. Lifetimes say nothing here."
@@ -1144,7 +1226,15 @@ parameters with what each is bound by. Lifetimes say nothing here."
                             (unless (accept-punct "+") (return))))
                  (setf *generic-lifetimes* (append *generic-lifetimes* (list entry)))))
               ((at-kw "const")
-               (rust-error (cur) "const generics are not supported yet: only type parameters are"))
+               (unless *library-text*
+                 (rust-error (cur) "const generics are not supported yet: only type parameters are"))
+               ;; the length of an array, in an impl of the library's: a
+               ;; parameter like another, which is written where a length is
+               (next)
+               (let ((name (expect-ident)))
+                 (expect-punct ":")
+                 (parse-type)
+                 (push (list name nil nil) params)))
               (t (let ((name (expect-ident)))
                    (multiple-value-bind (bounds lifetimes)
                        (and (accept-punct ":")
@@ -1289,6 +1379,17 @@ not a function of its own. That is wrong in any build."
   (let ((test (attr-named attrs "test")))
     (when test
       (coded-error (node-loc test) nil "the `test` attribute may only be used on a free function"))))
+
+(defun stray-derive (item attrs)
+  "Say that a `#[derive]` among ATTRS, if there is one, stands in front of
+ITEM, which is no struct and no enum: there is nothing there for it to write
+an impl of. => ITEM."
+  (when (and (consp item) (not (member (car item) '(:struct :enum))))
+    (dolist (attr attrs)
+      (when (equal (first attr) "derive")
+        (coded-error (node-loc attr) "E0774"
+                     "`derive` may only be applied to `struct`s, `enum`s and `union`s"))))
+  item)
 
 (defun test-shape-error (item attrs)
   "What is wrong with the looks of ITEM, a function that is a test with ATTRS
@@ -1593,7 +1694,8 @@ MACRO-CALL-AHEAD. One by any other path cannot be made here.)"
          (pub (parse-visibility))
          (reach *pos*))
     (accept-fn-qualifiers)
-    (mark tok
+    (stray-derive
+     (mark tok
           (cond
             ((at-kw "fn") (parse-fn attrs pub))
             ((at-kw "struct") (parse-struct attrs pub))
@@ -1643,7 +1745,8 @@ MACRO-CALL-AHEAD. One by any other path cannot be made here.)"
             ((> reach start) (visibility-without-item start reach))
             (*skim* (rust-error tok "expected an item keyword")) ; (as rustc has it, of what a macro is given)
             (t (rust-error tok "expected an item (fn, struct, enum, impl, ...), found ~A"
-                           (describe-tok tok)))))))
+                           (describe-tok tok)))))
+     attrs)))
 
 (defvar *self-written* nil
   "While what an `impl` holds is read: the type that the impl is of, as it is
@@ -1802,40 +1905,55 @@ a trait, where the body is optional. ASSOCIATED is true of a function that an
 
 (defun parse-field-list ()
   "After `{`: name: Type, ...  => ((name type pub) ...), less any field that
-a #[cfg] leaves out."
+a #[cfg] leaves out. Each is where it begins, after its attributes: that is
+where rustc says what a `#[derive]` cannot do with it."
   (let ((*said-there* t))
     (remove nil
             (comma-list ("}")
               (let* ((attrs (parse-attributes))
+                     (start (cur))
                      (pub (parse-visibility))
                      (name (expect-ident)))
                 (expect-punct ":")
                 (let ((ty (parse-type)))
-                  (and (not (cfg-off-p attrs)) (list name ty pub))))))))
+                  (and (not (cfg-off-p attrs)) (mark start (list name ty pub)))))))))
 
 (defun parse-tuple-fields ()
   "After `(`: Type, ... => ((\"0\" type pub) ...), numbered as they are left
-once a #[cfg] has had its say."
+once a #[cfg] has had its say. Each is where it begins, as a field with a
+name is."
   (let ((i -1))
     (remove nil
             (comma-list (")")
               (let* ((attrs (parse-attributes))
+                     (start (cur))
                      (pub (parse-visibility))
                      (ty (parse-type)))
-                (and (not (cfg-off-p attrs)) (list (princ-to-string (incf i)) ty pub)))))))
+                (and (not (cfg-off-p attrs))
+                     (mark start (list (princ-to-string (incf i)) ty pub))))))))
+
+(defun named-item (name-tok item)
+  "ITEM, a struct or an enum whose name is the token NAME-TOK: the cons that
+holds the name stands for where it is written (see NAME-LOC), which is where
+rustc says what is wrong with the type as a whole."
+  (mark name-tok (cdr (member :name (cdr item))))
+  item)
 
 (defun parse-struct (attrs pub)
   "A struct. How many lifetimes it is declared with is in the item, after
 :LIFETIMES: that is asked of the declaration that a name means, wherever one
 is left out (see lifetimes.lisp)."
   (expect-kw "struct")
-  (let* ((name (expect-ident))
+  (let* ((name-tok (cur))
+         (name (expect-ident))
          (generics (parse-generics))
          (lifetimes (length *generic-lifetimes*))
          (where (parse-where)))
     (flet ((struct (style fields)
-             (list :struct :name name :style style :fields fields :pub pub :attrs attrs
-                           :generics generics :where where :lifetimes lifetimes)))
+             (named-item
+              name-tok
+              (list :struct :name name :style style :fields fields :pub pub :attrs attrs
+                            :generics generics :where where :lifetimes lifetimes))))
       (cond ((accept-punct ";") (struct :unit nil))
             ((accept-punct "(")
              (let ((fields (parse-tuple-fields)))
@@ -1848,7 +1966,8 @@ is left out (see lifetimes.lisp)."
 (defun parse-enum (attrs pub)
   "An enum. The item says how many lifetimes it has, as a struct does."
   (expect-kw "enum")
-  (let* ((name (expect-ident))
+  (let* ((name-tok (cur))
+         (name (expect-ident))
          (generics (parse-generics))
          (lifetimes (length *generic-lifetimes*))
          (where (parse-where)))
@@ -1859,6 +1978,7 @@ is left out (see lifetimes.lisp)."
                     ;; before it says so: which comes to the same)
                     (let ((*said-there* t)) (comma-list ("}")
                       (let* ((vattrs (parse-attributes))
+                             (vtok (cur))
                              (vname (expect-ident))
                              (variant
                                (append
@@ -1871,17 +1991,23 @@ is left out (see lifetimes.lisp)."
                                       (t (list :name vname :style :unit :fields nil)))
                                 ;; #[default] marks the variant that #[derive(Default)] makes
                                 (list :attrs vattrs))))
-                        (and (not (cfg-off-p vattrs)) variant)))))))
-      (list :enum :name name :variants variants :pub pub :attrs attrs
-                  :generics generics :where where :lifetimes lifetimes))))
+                        ;; (a variant is where its name is)
+                        (and (not (cfg-off-p vattrs)) (mark vtok variant))))))))
+      (named-item
+       name-tok
+       (list :enum :name name :variants variants :pub pub :attrs attrs
+                   :generics generics :where where :lifetimes lifetimes)))))
 
 (defun parse-associated-type ()
   "After `type`, inside a trait or an impl: Name [: Bounds] [= Type];"
-  (let ((name (expect-ident)))
-    (when (accept-punct ":") (parse-bounds))
-    (let ((ty (and (accept-punct "=") (parse-type))))
-      (expect-punct ";")
-      (list :assoc-type :name name :type ty))))
+  (let* ((name (expect-ident))
+         ;; (what a trait asks of the type, `type Item: Display;`: every impl
+         ;; has to give it one that is that, and so it is known of it wherever
+         ;; the trait is all that is known)
+         (bounds (and (accept-punct ":") (values (parse-bounds))))
+         (ty (and (accept-punct "=") (parse-type))))
+    (expect-punct ";")
+    (list :assoc-type :name name :type ty :bounds bounds)))
 
 (defun parse-impl ()
   "impl Type { ... }, or impl Trait for Type { ... }"
@@ -1958,32 +2084,42 @@ may write some of them, and may have matched some as items."
     (nreverse items)))
 
 (defun parse-trait-params ()
-  "<T, Rhs = Self>  =>  ((name default-type) ...)"
+  "<T, Rhs = Self>  =>  ((name default-type) ...). The second value is what
+is asked of them there, `<K: Hash + Eq, V>`, as the clauses of a `where` that
+says the same: `where K: Hash + Eq`."
   (when (accept-punct "<")
-    (let ((params '()))
+    (let ((params '()) (asked '()))
       (loop
         (cond ((tok-is (cur) :lifetime) (next))
-              (t (let ((name (expect-ident)))
-                   (when (accept-punct ":") (parse-bounds))
+              (t (let* ((tok (cur))
+                        (name (expect-ident))
+                        (bounds (and (accept-punct ":") (values (parse-bounds)))))
+                   (when bounds
+                     (push (list (mark tok (list :t-path (list name) nil)) bounds) asked))
                    (push (list name (and (accept-punct "=") (parse-type))) params))))
         (unless (accept-punct ",") (return)))
       (expect-close-angle)
-      (nreverse params))))
+      (values (nreverse params) (nreverse asked)))))
 
 (defun parse-trait (attrs pub)
   "trait Name<Params>: Supertraits { fn ...; fn ... { default } const X: T; type Y; }"
   (expect-kw "trait")
   (let* ((name (expect-ident))
-         (params (parse-trait-params))
-         (supers (and (accept-punct ":") (parse-bounds)))
+         (params-and-asked (multiple-value-list (parse-trait-params)))
+         (params (first params-and-asked))
+         (supers (and (accept-punct ":") (values (parse-bounds))))
+         ;; (what the trait asks of its implementors beside: `where u64: From<Self>`,
+         ;; and what it asks of its own parameters where it names them, which
+         ;; is the same thing said there. A method that it provides may lean
+         ;; on it)
+         (where (append (second params-and-asked) (parse-where)))
          (items '()))
-    (parse-where)                       ; `where Self: Sized` and the like change nothing here
     (expect-punct "{")
     (setf items (let ((*said-there* t) (*self-written* nil))
                   (parse-trait-members (lambda () (at-punct "}")))))
     (next)
-    (let ((trait (list :trait :name name :params params :supers supers :items items
-                              :pub pub :attrs attrs)))
+    (let ((trait (list :trait :name name :params params :supers supers :where where
+                              :items items :pub pub :attrs attrs)))
       (dolist (item (getf (cdr trait) :items))
         (when (eq (car item) :fn) (setf (gethash item *item-home*) trait)))
       trait)))

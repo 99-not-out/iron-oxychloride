@@ -1,0 +1,10 @@
+E0277 51:7 `<H as Holder>::Item` doesn't implement `std::fmt::Display`
+E0277 56:22 `Plain` doesn't implement `std::fmt::Display`
+E0277 57:22 `Plain` doesn't implement `Debug`
+E0277 57:22 the trait bound `Plain: Clone` is not satisfied
+E0277 58:22 the trait bound `Plain: Copy` is not satisfied
+E0277 58:22 the trait bound `u64: From<Plain>` is not satisfied
+E0277 59:34 `Plain` doesn't implement `std::fmt::Display`
+E0277 60:42 the trait bound `Plain: Copy` is not satisfied
+E0277 60:42 the trait bound `u64: From<Plain>` is not satisfied
+E0277 61:28 `Plain` doesn't implement `std::fmt::Display`

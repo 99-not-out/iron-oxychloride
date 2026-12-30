@@ -86,7 +86,12 @@ vessel: the trait object is then among them, and is not looked into again."
        (let ((inside (cons ty seen)))
          (cl:some (lambda (trait)
                     (or (and (trait-std trait) (drops-in-use-p))
-                        (cl:some (lambda (impl) (needs-drop-p (timpl-self-type impl) inside))
+                        ;; (the library's own types are spoken for by the line above:
+                        ;; a crate that has none of those that are dropped has no
+                        ;; `dyn Debug` with one behind it)
+                        (cl:some (lambda (impl)
+                                   (and (not (library-impl-p impl))
+                                        (needs-drop-p (timpl-self-type impl) inside)))
                                  (trait-impls trait))))
                   (trait-closure (second ty))))))
 
@@ -175,65 +180,6 @@ fields are dropped with it, and how: ((accessor . how) ...)."
          ',(loop for field in fields
                  for how = (drop-descriptor (field-type field))
                  when how collect (cons (field-accessor field) how))))
-
-;;; A clone goes by the type as well. `Vec<&Chart>` is cloned into another
-;;; Vec that refers to the same charts; a Vec<Chart>, into one of new charts.
-
-(defun clone-descriptor (ty)
-  "How a value of the type TY is cloned: what CLONE-AS (rt-rc.lisp) is told.
-T where CLONE-VALUE does it, which is wherever there is no reference to tell
-from a value: a struct sees to its own fields, by its CLONE-PLAN. :SHARE for
-a reference, whose clone refers to the same thing. Otherwise by parts."
-  (let ((ty (prune ty)))
-    (flet ((of (head &rest parts)
-             (if (every (lambda (part) (eq part t)) parts) t (cons head parts))))
-      (if (atom ty)
-          t
-          (case (car ty)
-            (:ref :share)
-            (:box (clone-descriptor (second ty)))
-            ((:vec :array :slice) (of :seq (clone-descriptor (second ty))))
-            (:option (of :option (clone-descriptor (second ty))))
-            (:result (of :result (clone-descriptor (second ty)) (clone-descriptor (third ty))))
-            (:tuple (apply #'of :tuple (mapcar #'clone-descriptor (cdr ty))))
-            ;; an iterator and its clone share each item where that does no harm: one
-            ;; that is `Copy` and is no heap object here, and a reference
-            (:iter (let ((item (second ty)))
-                     (of :iter (if (and (copy-type-p item) (not (needs-copy-p item))
-                                        (not (needs-drop-p item)))
-                                   :share
-                                   (clone-descriptor item)))))
-            (:std (case (second ty)
-                    ((hash-map btree-map)
-                     (of :map (clone-descriptor (third ty)) (clone-descriptor (fourth ty))))
-                    ;; (a set is known when it is met: nothing is said of its values)
-                    ((hash-set btree-set) (of :map (clone-descriptor (third ty))))
-                    ((vec-deque linked-list binary-heap) (of :seq (clone-descriptor (third ty))))
-                    ((ref-cell cell) (of :cell (clone-descriptor (third ty))))
-                    (t t)))
-            (t t))))))
-
-(defun clone-form (form type)
-  "A form for a clone of the value of FORM, which is of the type TYPE."
-  (let ((how (clone-descriptor type)))
-    (cond ((eq how t) `(clone-value ,form))
-          ((eq how :share) form)
-          (t `(clone-as ,form ',how)))))
-
-(defun clone-how (type)
-  "The arguments that tell a function of the runtime how a value of the type
-TYPE is cloned: none, where CLONE-VALUE does it."
-  (let ((how (clone-descriptor type)))
-    (if (eq how t) '() `(',how))))
-
-(defun clone-plan-form (type-sym fields)
-  "A form that says which fields of the struct or enum variant TYPE-SYM are
-references, or have one in them, and how those are cloned: ((accessor . how)
-...). NIL if it has none: then #[derive(Clone)] is CLONE-VALUE of each field."
-  (let ((plan (loop for field in fields
-                    for how = (clone-descriptor (field-type field))
-                    unless (eq how t) collect (cons (field-accessor field) how))))
-    (and plan `(setf (get ',type-sym 'clone-plan) ',plan))))
 
 (defun maybe-owning-p (ty)
   "Is TY a type that Rust copies freely and that may all the same hold a

@@ -32,11 +32,20 @@ it makes, unless it makes an iterator of the program's."
     (if theirs (user-iter-form made theirs) made)))
 
 (defun conversion-form (conversion form to)
+  "The form that makes a value of the type TO of what FORM computes, by `From`:
+CONVERSION is how, as FIND-CONVERSION found it."
   (ecase (first conversion)
     (:fn (setf *calls-functions* t) `(,(fsig-sym (second conversion)) ,form))
     (:identity form)
+    ;; a str or a row of its own, in a Box: the String or the Vec that is made
+    ;; of it is what is held; and in an Rc or an Arc, which then holds that
+    (:as (conversion-form (second conversion) form (third conversion)))
+    (:shared `(make-rc ,(conversion-form (second conversion) form (third conversion))))
+    ;; what the library's own function for the type makes of it
+    (:builtin (funcall (bm-emit (second conversion)) form))
+    (:collect (collect-form to form))  ; a set or a map, of an array
     (:row `(vec-from ,form))            ; of an array: something that can grow
-    (:heap `(heap-from (vec-from ,form)))
+    (:heap (heap-from-form to `(vec-from ,form)))
     (:to-vec `(to-vec ,form ,@(clone-how (second (prune to)))))
     (:bytes `(vec-from (str-bytes ,form)))
     (:to-string `(to-string ,form))
@@ -53,6 +62,37 @@ it makes, unless it makes an iterator of the program's."
     (:dyn (dyn-form form (second conversion)))
     ;; Box<dyn Error> from a message: an error that says it
     (:string-error `(make-dyn-box ':string (to-string ,form) t))))
+
+(defun try-conversion-form (how form from to)
+  "The form that tries what FORM computes, a value of the type FROM, as one of
+the type TO, by `TryFrom`: a Result. HOW is as FIND-TRY-CONVERSION found it."
+  (declare (ignorable from))
+  (ecase (first how)
+    (:fn (call-form (second how) form))
+    ;; one that is made From the other, which cannot fail
+    (:sure `(ok ,(conversion-form (second how) form to)))
+    ;; from one integer type to another: the number fits, or it does not
+    (:int `(int-try-from ,form ,(int-bits to) ,(int-signed-p to)))
+    (:bool `(int-try-bool ,form))
+    (:char `(char-try-from ,form))
+    (:char-code `(char-try-into ,form ,(int-bits to)))
+    ;; a Vec as an array: itself, which is given back if it is not as long; and
+    ;; a slice, of which copies are made
+    (:vec `(vec-try-into-array ,form ,(third to)))
+    (:slice `(slice-try-into-array ,form ,(third to) ,@(clone-how (second to))))
+    (:builtin (funcall (bm-emit (second how)) form))))
+
+(defun text-reading-form (how form to)
+  "The form that reads the text that FORM computes as a value of the type TO, by
+`FromStr`: a Result. HOW is as FIND-TEXT-READING found it."
+  (ecase (first how)
+    (:fn (call-form (second how) form))
+    (:int `(parse-int ,form ,(int-bits to) ,(int-signed-p to)))
+    (:float `(parse-float ,form ,(float-zero to)))
+    (:bool `(parse-bool ,form))
+    (:char `(parse-char ,form))
+    ;; text is read as a String, as a PathBuf, as an OsString: it is one
+    (:sure `(ok ,(conversion-form (second how) form to)))))
 
 (defun dyn-form (form actual &optional (owned t))
   "FORM computes a value of the type ACTUAL (or a reference to one): the
@@ -177,6 +217,18 @@ METHOD of IMPL: the key to register it under."
                  ((and (is "Read") (string= method "read")) :io-read)
                  ((and (is "Write") (string= method "write")) :io-write)
                  ((and (is "Write") (string= method "flush")) :io-flush))))))
+
+(defun hash-registration (sig gfn types)
+  "SIG is the function made from GFN for TYPES. If it is the `hash` that a
+program wrote for a struct or an enum, made for the hasher there is: the form
+that tells the runtime of it, as REGISTRY-KEY has the functions of the other
+traits told. (A `hash` has a type parameter, and is made from a template.)"
+  (let* ((impl (gfn-impl gfn))
+         (adt (and impl (adt-of (timpl-self-type impl)))))
+    (when (and adt
+               (eq (timpl-trait impl) (std-trait "Hash"))
+               (equal types *the-hasher*))
+      `(register-impl ',(adt-sym adt) :hash ',(fsig-sym sig)))))
 
 (defun gen-impl-fn (impl item sig tm)
   "=> the forms for one function of a trait implementation"

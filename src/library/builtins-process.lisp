@@ -30,10 +30,11 @@ a Stdio, or what Rust makes one from.")
   (flet ((verdict ()
            (let ((ty (prune ty)))
              (cond ((member ty *stdio-likes*) t)
+                   ((unmet-argument-said node :stdio "From" (list ty) (and node (expr-start node))) t)
                    ((and (tv-p ty) (eq (tv-kind ty) :any)) nil)
-                   (t (rust-error node "the trait bound `Stdio: From<~A>` is not satisfied: what is ~
-                                        wanted here is a `Stdio`, which a `File`, a `ChildStdin`, a ~
-                                        `ChildStdout` or a `ChildStderr` will do for"
+                   ;; (what Rust has an impl for, and nothing here carries out)
+                   (t (rust-error node "a `~A` is not taken for a `Stdio` here: a `File`, a ~
+                                        `ChildStdin`, a `ChildStdout` or a `ChildStderr` will do"
                                   (type-string ty)))))))
     (unless (verdict)
       (defer (unless (verdict)
@@ -45,14 +46,16 @@ a Stdio, or what Rust makes one from.")
 wanted, of what will do for a path: the arguments of a Command."
   (let ((item (fresh)))
     (fit-iterable node ty item)
-    (require-path-like node item)))
+    ;; (rustc says at the name of the method what no one argument is)
+    (require-path-like node item t (method-name-place))))
 
 (defun require-path-like-pairs (node ty)
   "The same, of pairs of them: names and values, for a Command's environment."
-  (let ((name (fresh)) (value (fresh)))
+  (let ((name (fresh)) (value (fresh))
+        (at (method-name-place)))
     (fit-iterable node ty (list :tuple name value))
-    (require-path-like node name)
-    (require-path-like node value)))
+    (require-path-like node name t at)
+    (require-path-like node value t at)))
 
 (defun process-function (segs)
   "The function of std::process that the path SEGS names."
@@ -65,7 +68,7 @@ wanted, of what will do for a path: the arguments of a Command."
          (string-case last
            ;; (what a Command was given to hand on is shut when it is dropped)
            ("new" (setf (crate-drops *crate*) t)
-                  (fn (list '(:path-like)) :command (lambda (program) `(new-command ,program))))))
+                  (fn (list '(:os-like)) :command (lambda (program) `(new-command ,program))))))
         ("Stdio"
          (string-case last
            ("piped" (fn nil :stdio (lambda () :piped)))
@@ -87,11 +90,11 @@ wanted, of what will do for a path: the arguments of a Command."
                     (lambda (command what)
                       `(let ((command ,command)) (setf (,accessor command) ,what) command)))))
     (string-case name
-      ("arg" (more (list '(:path-like)) 'command-arg))
+      ("arg" (more (list '(:os-like)) 'command-arg))
       ("args" (more (list '(:path-likes)) 'command-args-from))
-      ("env" (more (list '(:path-like) '(:path-like)) 'command-set-env))
+      ("env" (more (list '(:os-like) '(:os-like)) 'command-set-env))
       ("envs" (more (list '(:path-like-pairs)) 'command-envs-from))
-      ("env_remove" (more (list '(:path-like)) 'command-set-env nil))
+      ("env_remove" (more (list '(:os-like)) 'command-set-env nil))
       ("env_clear" (more nil 'command-env-clear))
       ("current_dir" (make-bm :mut (list '(:path-like)) (list :ref t :command)
                               (lambda (command dir)

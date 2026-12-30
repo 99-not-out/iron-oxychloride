@@ -1,0 +1,6 @@
+10 4
+(3, 3.5) (40000, 40000.5)
+Ok(9) Err(TryFromIntError(PosOverflow))
+7 200
+17 7
+exit: 0

@@ -42,7 +42,15 @@
 #    src/syntax/nodes.lisp declares, with the fields that it is declared
 #    with, and each kind that is declared has to be made by one of the
 #    programs. It also holds docs/reference/syntax-tree.md to what the
-#    declarations give.
+#    declarations give. tests/impls.lisp asks the compiler which of the
+#    library's types implement which of its traits, and compares with what
+#    rustc says of each pair, which tests/impls.expected holds
+#    (tests/impls.py writes that file, and needs rustc; the check does not).
+#    It then compiles a use of every impl that a program uses by writing
+#    something, and has every type that is not Copy moved. Before any of
+#    that it looks at what reading the library's declarations has left in
+#    the compiler, which every executable would carry. It takes half a
+#    minute, and goes on beside the programs.
 # 5. tests/repl.in is fed to the rust> prompt and compared with tests/repl.expected.
 #    tests/cli.in has command lines, one to a line. Each is run in a directory
 #    that holds an empty directory, `berth`, a program in a directory whose
@@ -191,6 +199,15 @@ fi
 # is no test's time.
 if ! "$here/bin/clrust" eval '()' > /dev/null 2> "$tmp/image.err" < /dev/null; then
   cat "$tmp/image.err"; echo "the compiler could not be made ready"; exit 1
+fi
+
+# The library's impls against rustc's take half a minute: that check is started
+# here, goes on beside the programs, and is looked at when all the rest is over.
+longer=$((seconds * 5))
+if [ -z "$only" ]; then
+  limited "$tmp/impls.late" "$longer" "${SBCL:-sbcl}" --noinform --non-interactive \
+    --load "$here/tests/impls.lisp" > "$tmp/impls.out" 2>&1 < /dev/null &
+  impls=$!
 fi
 
 for src in $sources; do
@@ -348,13 +365,14 @@ for src in $unit_refused; do
 done
 
 if [ -z "$only" ]; then
-  longer=$((seconds * 5))
   if limited "$tmp/interop.late" "$longer" "${SBCL:-sbcl}" --noinform --non-interactive \
        --load "$here/tests/interop.lisp" > "$tmp/interop.out" 2>&1 < /dev/null; then
     grep "^ok" "$tmp/interop.out"; pass=$((pass + 1))
   else
     [ -f "$tmp/interop.late" ] && echo "FAIL interop (not over after $longer seconds)"
-    grep -v "^;" "$tmp/interop.out" | head -40; fail=$((fail + 1))
+    # (the checks that failed, each with what was expected and what came: not the
+    # compiler's notes that the others left behind)
+    grep -A 3 "^FAIL" "$tmp/interop.out" | head -60; fail=$((fail + 1))
   fi
 
   # what compiled code uses of the runtime, and the runtime by itself: the
@@ -505,6 +523,15 @@ if [ -z "$only" ]; then
     fi
   else
     echo "skip scorer and docs (there is no python3)"
+  fi
+
+  # the library's impls against rustc's, which went on beside all of that: each
+  # of its parts is a check
+  wait "$impls"; over=$?
+  grep "^ok" "$tmp/impls.out"; pass=$((pass + $(grep -c "^ok" "$tmp/impls.out")))
+  if [ "$over" -ne 0 ]; then
+    [ -f "$tmp/impls.late" ] && echo "FAIL impls (not over after $longer seconds)"
+    grep -v -e "^ok" -e "^;" "$tmp/impls.out" | head -60; fail=$((fail + 1))
   fi
 fi
 

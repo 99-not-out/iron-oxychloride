@@ -1,0 +1,20 @@
+E0277 47:30 the trait bound `Pebble: Shape` is not satisfied
+E0277 48:11 the trait bound `Pebble: Shape` is not satisfied
+E0277 49:62 the trait bound `Pebble: Shape` is not satisfied
+E0277 50:30 `Pebble` doesn't implement `Debug`
+E0277 52:11 the trait bound `Rc<Slate>: Shape` is not satisfied
+E0277 54:11 the trait bound `Pebble: Shape` is not satisfied
+E0277 55:30 the trait bound `Pebble: Shape` is not satisfied
+E0277 56:14 the trait bound `Pebble: Shape` is not satisfied
+E0277 60:26 the trait bound `Pebble: Shape` is not satisfied
+E0277 64:11 the trait bound `Pebble: Shape` is not satisfied
+E0277 68:12 `Pebble` doesn't implement `Debug`
+E0277 72:11 the trait bound `Pebble: Shape` is not satisfied
+E0277 73:11 the trait bound `&Slate: Shape` is not satisfied
+E0277 74:16 the trait bound `Pebble: Shape` is not satisfied
+E0277 76:11 the trait bound `Pebble: Shape` is not satisfied
+E0277 80:26 the trait bound `Pebble: Shape` is not satisfied
+E0277 81:22 the trait bound `Pebble: Shape` is not satisfied
+E0277 82:15 the trait bound `Pebble: Shape` is not satisfied
+E0277 83:15 the trait bound `Pebble: Shape` is not satisfied
+E0277 84:15 the trait bound `Pebble: Shape` is not satisfied

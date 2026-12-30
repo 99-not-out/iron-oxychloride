@@ -111,26 +111,34 @@
 
 ;;; ------------------------------------------------------------------
 ;;; BinaryHeap<T>
+;;;
+;;; A heap is a Vec, and has nowhere to keep the order of what it holds. So
+;;; each of these that needs the order is handed it, as COMPARE, where the
+;;; elements have an order of their own (see ORDERING-BY in rt-values.lisp):
+;;; the compiler knows their type. Lisp code that works on such a heap hands
+;;; it over likewise.
 
 (declaim (inline heap-not-above))
-(defun heap-not-above (a b)
-  "`a <= b`"
-  (not (plusp (the fixnum (rust-compare a b)))))
+(defun heap-not-above (a b compare)
+  "`a <= b`, by COMPARE"
+  (if compare
+      (not (eq (funcall (the function compare) a b) :greater))
+      (not (plusp (the fixnum (rust-compare a b))))))
 
-(defun heap-sift-up (heap start pos)
+(defun heap-sift-up (heap start pos &optional compare)
   "What is at POS goes up, towards START, past everything it is greater than.
 => where it comes to rest"
   (declare (type fixnum start pos))
   (let ((item (aref heap pos)))
     (loop while (> pos start)
           do (let ((parent (ash (1- pos) -1)))
-               (when (heap-not-above item (aref heap parent)) (return))
+               (when (heap-not-above item (aref heap parent) compare) (return))
                (setf (aref heap pos) (aref heap parent)
                      pos parent)))
     (setf (aref heap pos) item)
     pos))
 
-(defun heap-sift-down (heap pos &optional (end (length heap)))
+(defun heap-sift-down (heap pos &optional (end (length heap)) compare)
   "What is at POS goes down, as far as the greater of the two below it is
 greater than it is, among what is before END. => where it comes to rest"
   (declare (type fixnum pos end))
@@ -138,22 +146,22 @@ greater than it is, among what is before END. => where it comes to rest"
         (child (1+ (* 2 pos))))
     (declare (type fixnum child))
     (loop while (<= child (max 0 (- end 2)))
-          do (when (heap-not-above (aref heap child) (aref heap (1+ child)))
+          do (when (heap-not-above (aref heap child) (aref heap (1+ child)) compare)
                (incf child))
-             (when (heap-not-above (aref heap child) item)
+             (when (heap-not-above (aref heap child) item compare)
                (setf (aref heap pos) item)
                (return-from heap-sift-down pos))
              (setf (aref heap pos) (aref heap child)
                    pos child
                    child (1+ (* 2 pos))))
     ;; one alone below it
-    (when (and (= child (1- end)) (minusp (the fixnum (rust-compare item (aref heap child)))))
+    (when (and (= child (1- end)) (not (heap-not-above (aref heap child) item compare)))
       (setf (aref heap pos) (aref heap child)
             pos child))
     (setf (aref heap pos) item)
     pos))
 
-(defun heap-sift-down-to-bottom (heap pos)
+(defun heap-sift-down-to-bottom (heap pos &optional compare)
   "What is at POS goes all the way down, by the greater of the two below it
 each time, and then up again as far as it belongs: it came from the bottom,
 and is likely to belong there."
@@ -164,7 +172,7 @@ and is likely to belong there."
          (child (1+ (* 2 pos))))
     (declare (type fixnum end child))
     (loop while (<= child (max 0 (- end 2)))
-          do (when (heap-not-above (aref heap child) (aref heap (1+ child)))
+          do (when (heap-not-above (aref heap child) (aref heap (1+ child)) compare)
                (incf child))
              (setf (aref heap pos) (aref heap child)
                    pos child
@@ -173,15 +181,16 @@ and is likely to belong there."
       (setf (aref heap pos) (aref heap child)
             pos child))
     (setf (aref heap pos) item)
-    (heap-sift-up heap start pos)))
+    (heap-sift-up heap start pos compare)))
 
-(defun heap-rebuild (heap)
+(defun heap-rebuild (heap &optional compare)
   "Make a heap of HEAP, whatever order it is in."
-  (loop for n from (1- (ash (length heap) -1)) downto 0
-        do (heap-sift-down heap n))
+  (let ((end (length heap)))
+    (loop for n from (1- (ash end -1)) downto 0
+          do (heap-sift-down heap n end compare)))
   heap)
 
-(defun heap-rebuild-tail (heap start)
+(defun heap-rebuild-tail (heap start &optional compare)
   "HEAP is a heap as far as START, and what is after that was put there
 since. Each of those is sifted up; or, where that would be more work than
 making a heap of the lot, a heap is made of the lot."
@@ -192,46 +201,46 @@ making a heap of the lot, a heap is made of the lot."
         (if (cond ((< start tail) t)
                   ((<= len 2048) (< (* 2 len) (* tail (1- (integer-length start)))))
                   (t (< (* 2 len) (* tail 11))))
-            (heap-rebuild heap)
-            (loop for at from start below len do (heap-sift-up heap 0 at))))))
+            (heap-rebuild heap compare)
+            (loop for at from start below len do (heap-sift-up heap 0 at compare))))))
   nil)
 
-(defun heap-from (items)
+(defun heap-from (items &optional compare)
   "BinaryHeap::from, and what `collect` makes one of: ITEMS, a Vec that is
 nobody else's, as a heap."
-  (heap-rebuild items))
+  (heap-rebuild items compare))
 
-(defun heap-push (heap item)
+(defun heap-push (heap item &optional compare)
   (let ((at (length heap)))
     (vector-push-extend item heap)
-    (heap-sift-up heap 0 at)
+    (heap-sift-up heap 0 at compare)
     nil))
 
-(defun heap-pop (heap)
+(defun heap-pop (heap &optional compare)
   "pop: the greatest. What was last takes its place, and is sifted down."
   (if (zerop (length heap))
       :none
       (let ((item (vector-pop heap)))
         (unless (zerop (length heap))
           (rotatef item (aref heap 0))
-          (heap-sift-down-to-bottom heap 0))
+          (heap-sift-down-to-bottom heap 0 compare))
         (some item))))
 
-(defun heap-into-sorted-vec (heap)
+(defun heap-into-sorted-vec (heap &optional compare)
   "into_sorted_vec: the greatest goes to the end, time after time."
   (let ((end (length heap)))
     (loop while (> end 1)
           do (decf end)
              (rotatef (aref heap 0) (aref heap end))
-             (heap-sift-down heap 0 end))
+             (heap-sift-down heap 0 end compare))
     heap))
 
-(defun heap-extend (heap items)
+(defun heap-extend (heap items &optional compare)
   (let ((start (length heap)))
     (do-iter (item items) (vector-push-extend item heap))
-    (heap-rebuild-tail heap start)))
+    (heap-rebuild-tail heap start compare)))
 
-(defun heap-append (heap other)
+(defun heap-append (heap other &optional compare)
   "append: what OTHER has goes into HEAP. The longer of the two is the one
 that is added to, so they change places first if that is OTHER."
   (when (< (length heap) (length other))
@@ -241,9 +250,9 @@ that is added to, so they change places first if that is OTHER."
   (let ((start (length heap)))
     (loop for item across other do (vector-push-extend item heap))
     (setf (fill-pointer other) 0)
-    (heap-rebuild-tail heap start)))
+    (heap-rebuild-tail heap start compare)))
 
-(defun heap-retain (heap keep &optional how)
+(defun heap-retain (heap keep &optional how compare)
   "retain: what KEEP says no to goes, and is dropped as HOW says. The heap is
 a heap still as far as the first that went."
   (declare (type function keep))
@@ -258,7 +267,7 @@ a heap still as far as the first that went."
                      (t (unless first-gone (setf first-gone at))
                         (drop-as item how)))))
     (setf (fill-pointer heap) kept)
-    (when first-gone (heap-rebuild-tail heap first-gone))
+    (when first-gone (heap-rebuild-tail heap first-gone compare))
     nil))
 
 (defun heap-drain (heap)
@@ -271,36 +280,49 @@ a heap still as far as the first that went."
 ;;; ------------------------------------------------------------------
 ;;; BTreeMap<K, V> and BTreeSet<T>: the row
 
-(defstruct (sorted-map (:constructor %make-sorted-map (keys vals)) (:copier nil))
+(defstruct (sorted-map (:constructor %make-sorted-map (keys vals &optional compare))
+                       (:copier nil))
   "A BTreeMap; or a BTreeSet, where VALS is NIL. The keys are in KEYS from
 START to END, in ascending order, and the value of each is at the same place
-in VALS. What is outside that is room to grow into, at either end."
+in VALS. What is outside that is room to grow into, at either end. COMPARE
+is the order of the keys, where their type has one of its own: a function of
+two keys that gives :LESS, :EQUAL or :GREATER, which the compiler hands over
+when the map is made (docs/adr/0022). Where it is NIL, as in a map that Lisp
+made without saying, the keys are in the order that RUST-COMPARE has."
   (keys #() :type simple-vector)
   (vals nil :type (or null simple-vector))
   (start 0 :type fixnum)
-  (end 0 :type fixnum))
+  (end 0 :type fixnum)
+  (compare nil :type (or null function)))
 
-(defun make-btree-map ()
-  "BTreeMap::new"
-  (%make-sorted-map (make-array 8 :initial-element 0) (make-array 8 :initial-element 0)))
+(defun make-btree-map (&optional compare)
+  "BTreeMap::new, of keys that are in order by COMPARE"
+  (%make-sorted-map (make-array 8 :initial-element 0) (make-array 8 :initial-element 0)
+                    compare))
 
-(defun make-btree-set ()
+(defun make-btree-set (&optional compare)
   "BTreeSet::new"
-  (%make-sorted-map (make-array 8 :initial-element 0) nil))
+  (%make-sorted-map (make-array 8 :initial-element 0) nil compare))
 
-(declaim (inline sorted-set-p sorted-count))
+(declaim (inline sorted-set-p sorted-count sorted-order))
 (defun sorted-set-p (m) (null (sorted-map-vals m)))
 (defun sorted-count (m) (- (sorted-map-end m) (sorted-map-start m)))
+(defun sorted-order (compare a b)
+  "-1, 0 or 1: how the key A stands to the key B, by COMPARE, which is a map's."
+  (if compare
+      (ordering-sign (funcall (the function compare) a b))
+      (rust-compare a b)))
 
 (defun sorted-position (m key)
   "Where KEY is in M's rows, and true; or where it would go, and false."
   (let ((keys (sorted-map-keys m))
         (low (sorted-map-start m))
-        (high (sorted-map-end m)))
+        (high (sorted-map-end m))
+        (compare (sorted-map-compare m)))
     (declare (type fixnum low high))
     (loop while (< low high)
           do (let* ((mid (ash (+ low high) -1))
-                    (c (rust-compare key (svref keys mid))))
+                    (c (sorted-order compare key (svref keys mid))))
                (declare (type fixnum mid c))
                (cond ((zerop c) (return-from sorted-position (values mid t)))
                      ((minusp c) (setf high mid))
@@ -487,7 +509,8 @@ places alone. A NIL block surrounds it. M is as it was when this began."
 BOUNDS is what the compiler makes of `a..b`, for keys: whether there is a
 lower bound, the bound, the same of the upper one, and whether that is `..=`."
   (destructuring-bind (lower-p lower upper-p upper inclusive) bounds
-    (when (and lower-p upper-p (plusp (rust-compare lower upper)))
+    (when (and lower-p upper-p
+               (plusp (the fixnum (sorted-order (sorted-map-compare m) lower upper))))
       (panic (format nil "range start is greater than range end in ~:[BTreeMap~;BTreeSet~]"
                      (sorted-set-p m))))
     (let ((from (if lower-p
@@ -525,23 +548,25 @@ to where the map keeps the value."
                     (replace new row :start2 at :end2 end)
                     (fill row 0 :start at :end end)
                     new))))
-      (let ((rest (%make-sorted-map (tail (sorted-map-keys m)) (tail (sorted-map-vals m)))))
+      (let ((rest (%make-sorted-map (tail (sorted-map-keys m)) (tail (sorted-map-vals m))
+                                    (sorted-map-compare m))))
         (setf (sorted-map-end rest) n
               (sorted-map-end m) at)
         rest))))
 
-(defun iter-collect-sorted-map (entries &optional how)
+(defun iter-collect-sorted-map (entries &optional how compare)
   "What `collect` and `from` make a BTreeMap of. Of two entries whose keys
 compare as equal, the later is the one that is kept, its key and its value, and
-the earlier is dropped. HOW: how the map is dropped."
-  (let ((map (make-btree-map)))
+the earlier is dropped. HOW: how the map is dropped. COMPARE: the order of
+its keys, as MAKE-BTREE-MAP is handed it."
+  (let ((map (make-btree-map compare)))
     (do-iter (entry entries)
       (sorted-supplant map (aref entry 0) (aref entry 1) (second how) (third how)))
     map))
 
-(defun iter-collect-sorted-set (items &optional how)
+(defun iter-collect-sorted-set (items &optional how compare)
   "The same, of a BTreeSet. HOW: how an element of it is dropped."
-  (let ((set (make-btree-set)))
+  (let ((set (make-btree-set compare)))
     (do-iter (item items)
       (sorted-supplant set item nil how nil))
     set))
@@ -563,13 +588,15 @@ VALUE-COPY of each value."
       (setf (svref keys i) (funcall key-copy key))
       (when vals (setf (svref vals i) (funcall value-copy value)))
       (incf i))
-    (let ((copy (%make-sorted-map keys vals)))
+    (let ((copy (%make-sorted-map keys vals (sorted-map-compare m))))
       (setf (sorted-map-end copy) n)
       copy)))
 
-(defun sorted-maps-equal (a b)
+(defun sorted-maps-equal (a b &optional (key-test #'rust-equal) (value-test #'rust-equal))
   "`==`: as many entries, and each equal to the one at its place in the
-other. (This asks `==` of the keys, where finding a key asks `Ord`.)"
+other, the keys by KEY-TEST and the values by VALUE-TEST. (This asks `==` of
+the keys, where finding a key asks `Ord`.)"
+  (declare (type function key-test value-test))
   (and (sorted-map-p b)
        (= (sorted-count a) (sorted-count b))
        (let ((set (sorted-set-p a))
@@ -578,28 +605,32 @@ other. (This asks `==` of the keys, where finding a key asks `Ord`.)"
              (i (sorted-map-start b)))
          (declare (type fixnum i))
          (do-sorted (key value a)
-           (unless (and (rust-equal key (svref other-keys i))
-                        (or set (rust-equal value (svref other-vals i))))
+           (unless (and (funcall key-test key (svref other-keys i))
+                        (or set (funcall value-test value (svref other-vals i))))
              (return-from sorted-maps-equal nil))
            (incf i))
          t)))
 
-(defun sorted-maps-compare (a b)
-  "`cmp`: by the first entries that differ, a key before its value, or else
-by which has fewer."
+(defun sorted-maps-compare (a b &optional key-compare value-compare)
+  "`cmp`, and `partial_cmp`: by the first entries that differ, a key before
+its value, or else by which has fewer. KEY-COMPARE and VALUE-COMPARE put two
+keys and two values in order (see ORDERING-BY in rt-values.lisp), and what
+they give for the first two that are not equal is what this gives."
   (let ((set (sorted-set-p a))
         (other-keys (sorted-map-keys b))
         (other-vals (sorted-map-vals b))
         (i (sorted-map-start b))
-        (end (sorted-map-end b)))
+        (end (sorted-map-end b))
+        ;; (a map knows the order of its keys, where nothing else was said)
+        (key-compare (or key-compare (sorted-map-compare a))))
     (declare (type fixnum i end))
     (do-sorted (key value a)
       (when (= i end) (return-from sorted-maps-compare :greater))
-      (let ((c (rust-compare key (svref other-keys i))))
-        (when (and (zerop c) (not set))
-          (setf c (rust-compare value (svref other-vals i))))
-        (unless (zerop c)
-          (return-from sorted-maps-compare (if (minusp c) :less :greater))))
+      (let ((o (ordering-by key-compare key (svref other-keys i))))
+        (when (and (eq o :equal) (not set))
+          (setf o (ordering-by value-compare value (svref other-vals i))))
+        (unless (eq o :equal)
+          (return-from sorted-maps-compare o)))
       (incf i))
     (if (= i end) :equal :less)))
 
@@ -621,6 +652,6 @@ by which has fewer."
 (setf (get 'sorted-map 'rust-impls)
       (list :eq 'sorted-maps-equal
             :cmp 'sorted-maps-compare
-            :hash 'sorted-map-hash
+            :hash-code 'sorted-map-hash
             :clone (lambda (m) (sorted-map-copy m #'clone-value #'clone-value)))
       (get 'sorted-map 'dropped-by) 'sorted-map-drop)

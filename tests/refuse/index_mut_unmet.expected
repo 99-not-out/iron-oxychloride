@@ -1,0 +1,14 @@
+E0594 37:5 cannot assign to data in an index of `HashMap<u32, u32>`
+E0594 38:5 cannot assign to data in an index of `HashMap<u32, u32>`
+E0594 39:5 cannot assign to data in an index of `HashMap<String, Slot>`
+E0594 40:5 cannot assign to data in an index of `HashMap<String, Slot>`
+E0594 41:5 cannot assign to data in an index of `Shelf`
+E0594 42:5 cannot assign to data in an index of `Shelf`
+E0596 45:10 cannot borrow data in an index of `HashMap<u32, u32>` as mutable
+E0596 46:10 cannot borrow data in an index of `Shelf` as mutable
+E0596 47:5 cannot borrow data in an index of `HashMap<String, Slot>` as mutable
+E0596 48:5 cannot borrow data in an index of `HashMap<String, Slot>` as mutable
+E0596 49:5 cannot borrow data in an index of `BTreeMap<u32, Vec<u32>>` as mutable
+E0596 50:5 cannot borrow data in an index of `BTreeMap<u32, Vec<u32>>` as mutable
+E0596 51:14 cannot borrow data in an index of `BTreeMap<u32, Vec<u32>>` as mutable
+E0596 54:16 cannot borrow data in an index of `HashMap<String, Slot>` as mutable

@@ -917,7 +917,9 @@ all. => what a value made of them holds."
 (deflower (:lit-char value) nil)
 (deflower (:lit-str value) nil)
 (deflower (:lit-bytes value) nil)
-(deflower (:path segs targs &optional type-targs) nil)
+(deflower (:path segs targs &optional type-targs)
+  ;; `Clone::clone`, handed over: the closure that it stands for (PATH-AS-CLOSURE)
+  (and (eq (info node :kind) :rewrite) (lower (info node :rewrite))))
 (deflower (:qpath ty-syn trait-syn name &optional targs) nil)
 (deflower (:rest) nil)
 
@@ -1563,8 +1565,8 @@ goes? It has if that owns what it gives out: `for x in v`, `v.into_iter()`,
 (defparameter *views*
   '((:row "first" "last" "get" "iter" "first_mut" "last_mut" "get_mut" "iter_mut" "as_slice"
      "chunks" "chunks_exact" "rchunks" "chunks_mut" "chunks_exact_mut" "windows"
-     "split_at" "split_at_mut" "split_first" "split_last" "deref" "deref_mut")
-    (:text "as_str" "as_bytes" "as_ref" "borrow" "deref" "deref_mut" "trim" "trim_start" "trim_end" "trim_matches"
+     "split_at" "split_at_mut" "split_first" "split_last" "deref" "deref_mut" "as_ref" "as_mut")
+    (:text "as_str" "as_bytes" "as_ref" "as_mut" "deref" "deref_mut" "trim" "trim_start" "trim_end" "trim_matches"
      "trim_start_matches" "trim_end_matches" "strip_prefix" "strip_suffix" "split_once"
      "rsplit_once" "split_at" "splitn" "rsplit" "matches" "chars" "bytes" "char_indices" "split"
      "split_whitespace" "lines" "escape_default")
@@ -1592,11 +1594,11 @@ goes? It has if that owns what it gives out: `for x in v`, `v.into_iter()`,
     (arc "as_ref")
     (:box "as_ref" "as_mut" "deref" "deref_mut")
     (:path "parent" "file_name" "extension" "file_stem" "to_str" "as_os_str" "iter" "ancestors"
-     "strip_prefix" "as_ref" "borrow")
+     "strip_prefix" "as_ref")
     (:path-buf "parent" "file_name" "extension" "file_stem" "to_str" "as_os_str" "as_path" "iter"
-     "ancestors" "strip_prefix" "as_ref" "borrow")
-    (:os-str "to_str" "as_ref" "borrow")
-    (:os-string "to_str" "as_os_str" "as_ref" "borrow")
+     "ancestors" "strip_prefix" "as_ref")
+    (:os-str "to_str" "as_ref")
+    (:os-string "to_str" "as_os_str" "as_ref")
     (:from-utf8-error "as_bytes")
     (join-handle "thread")
     (scoped-join-handle "thread")
@@ -1712,6 +1714,11 @@ arguments, which is of the same type.")
     "max_by_key" "reduce")
   "Methods of an iterator that hand back one of the things it gives.")
 
+(defparameter *views-of-any* '("borrow" "borrow_mut")
+  "The methods of the library's that hand back a view of what they are asked
+of whatever its type is: every type is lent as itself, `impl<T> Borrow<T> for
+T`, and some as what they hold besides.")
+
 (defun type-family (ty)
   "What kind of type TY is, as the lists of methods name them."
   (let ((ty (prune ty)))
@@ -1789,7 +1796,8 @@ lent where it was lent something; TEMPS is where its arguments wait."
           ((null temp) nil)
           ;; a view of what the method was lent; and of the other set as well,
           ;; where it goes over two
-          ((and lent (listed-p *views* family name))
+          ((and lent (or (listed-p *views* family name)
+                         (member name *views-of-any* :test #'string=)))
            (let ((mine (held-by temp))
                  (other (and (listed-p *views-of-both* family name) (first temps))))
              (if other

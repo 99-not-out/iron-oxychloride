@@ -1,0 +1,56 @@
+E0369 59:18 binary operation `==` cannot be applied to type `Bare`
+E0369 60:18 binary operation `!=` cannot be applied to type `Bare`
+E0369 61:18 binary operation `<` cannot be applied to type `Bare`
+E0369 62:17 binary operation `<` cannot be applied to type `Peg`
+E0369 63:17 binary operation `>=` cannot be applied to type `Peg`
+E0369 64:18 binary operation `==` cannot be applied to type `BinaryHeap<i32>`
+E0369 65:19 binary operation `<` cannot be applied to type `HashMap<u8, u8>`
+E0369 66:19 binary operation `==` cannot be applied to type `&Bare`
+E0369 67:19 binary operation `<` cannot be applied to type `&&Peg`
+E0308 68:29 mismatched types
+E0308 71:22 mismatched types
+E0308 72:22 mismatched types
+E0308 73:21 mismatched types
+E0308 74:20 mismatched types
+E0308 75:22 mismatched types
+E0308 76:22 mismatched types
+E0308 77:22 mismatched types
+E0308 78:22 mismatched types
+E0308 79:20 mismatched types
+E0308 80:22 mismatched types
+E0308 81:25 mismatched types
+E0308 82:22 mismatched types
+E0308 83:19 mismatched types
+E0277 86:15 can't compare `{integer}` with `&str`
+E0277 87:18 can't compare `&Peg` with `Peg`
+E0277 88:18 can't compare `String` with `{integer}`
+E0277 89:19 can't compare `&str` with `char`
+E0277 90:18 can't compare `Vec<u8>` with `&str`
+E0277 91:21 can't compare `&i32` with `i32`
+E0277 92:19 can't compare `PathBuf` with `{integer}`
+E0277 93:19 can't compare `&str` with `usize`
+E0277 94:23 can't compare `[u8; 2]` with `[u8; 3]`
+E0277 95:20 can't compare `VecDeque<u8>` with `&str`
+E0277 98:18 can't compare `{float}` with `{integer}`
+E0308 98:20 mismatched types
+E0277 99:16 can't compare `{integer}` with `bool`
+E0308 99:19 mismatched types
+E0277 100:18 can't compare `{float}` with `char`
+E0308 100:21 mismatched types
+E0277 103:5 `Bare` doesn't implement `Debug`
+E0277 103:5 `Bare` doesn't implement `Debug`
+E0369 103:5 binary operation `==` cannot be applied to type `Bare`
+E0277 104:5 `Bare` doesn't implement `Debug`
+E0277 104:5 `Bare` doesn't implement `Debug`
+E0369 104:5 binary operation `==` cannot be applied to type `Bare`
+E0308 105:21 mismatched types
+E0308 106:23 mismatched types
+E0308 107:5 mismatched types
+E0277 108:5 can't compare `&Peg` with `Peg`
+E0277 109:5 can't compare `{integer}` with `&str`
+E0277 110:5 can't compare `{float}` with `{integer}`
+E0308 110:5 mismatched types
+E0277 111:5 `Mute` doesn't implement `Debug`
+E0277 111:5 `Mute` doesn't implement `Debug`
+E0308 112:29 mismatched types
+E0308 113:5 mismatched types

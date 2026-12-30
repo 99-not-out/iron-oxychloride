@@ -1,0 +1,45 @@
+true false
+false false
+true true
+true false
+true false
+true
+false
+false
+true
+true
+true
+false
+true
+true
+false
+false
+true
+true
+true
+true
+true
+true
+true
+true false
+[Hidden, Dim, Out]
+true
+true
+Some(2)
+true
+[Hail("Ahoy"), Hail("avast"), Hail("ahoy")]
+3
+true
+true
+false
+true
+true false true
+true
+true
+false
+false
+true
+true
+false
+true
+exit: 0

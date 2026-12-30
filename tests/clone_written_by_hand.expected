@@ -1,0 +1,40 @@
+[Recast, Recast] [Whole, Cracked]
+[Recast, Recast] [Recast]
+[Recast, Recast]
+Some(Recast) Some(Recast)
+Some(Recast) None
+Ok(Recast) Err(Deed { holder: "ann", removes: 1 })
+(Recast, 3, Recast) [Recast, Recast]
+Recast Recast
+[Recast, Recast, Whole]
+[1, 1, 1, 0]
+[Cracked, Recast, Whole, Recast, Recast, Recast, Recast]
+[0, 1, 0, 1]
+[1, 1, 1]
+[Recast, Recast]
+[Recast, Recast]
+[Recast, Recast] [Whole, Cracked]
+{1: Recast, 2: Recast} {1: Cracked, 2: Whole}
+1 0
+[Recast, Recast]
+([Recast, Recast], [Recast, Recast])
+(Recast, Recast) 1
+Whole Whole Recast
+Recast Whole 2
+RefCell { value: Recast } RefCell { value: Whole }
+Whole [1] Recast
+[0, 0]
+[Whole, Whole] [Recast, Recast]
+Recast [1, 1]
+Pressed(Recast) Bare
+Dated { seal: Recast, year: 1703 }
+[Pressed(Recast), Bare]
+Recast [1, 1] Some(1)
+Recast 1 1
+[Pressed(Recast), Dated { seal: Recast, year: 1688 }] {1: Recast} Whole RefCell { value: Recast }
+Whole [0, 0]
+[2, 2] 2
+Labelled { label: "north", held: Recast } [1, 1]
+Labelled { label: "east", held: Labelled { label: "inner", held: Some(Recast) } } Labelled { label: "north", held: Recast }
+[Labelled { label: "north", held: Recast }, Labelled { label: "north", held: Recast }]
+exit: 0

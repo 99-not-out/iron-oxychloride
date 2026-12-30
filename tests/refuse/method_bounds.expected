@@ -1,0 +1,82 @@
+E0277 21:13 the trait bound `f32: Ord` is not satisfied
+E0277 22:13 the trait bound `f32: Ord` is not satisfied
+E0277 24:11 the trait bound `Slate: Ord` is not satisfied
+E0277 25:21 the trait bound `Slate: Ord` is not satisfied
+E0277 26:11 the trait bound `Grit: Ord` is not satisfied
+E0277 27:11 the trait bound `Grit: Ord` is not satisfied
+E0277 28:11 the trait bound `Grit: Ord` is not satisfied
+E0277 30:10 the trait bound `f64: Ord` is not satisfied
+E0277 32:11 the trait bound `{float}: Ord` is not satisfied
+E0277 34:11 the trait bound `f32: Ord` is not satisfied
+E0277 36:11 the trait bound `Slate: Ord` is not satisfied
+E0277 42:22 can't compare `Slate` with `Slate`
+E0277 44:23 can't compare `Slate` with `Slate`
+E0277 47:24 can't compare `Slate` with `Slate`
+E0277 49:26 can't compare `Pebble` with `Pebble`
+E0277 51:23 can't compare `Slate` with `Slate`
+E0277 57:26 the trait bound `Pebble: Clone` is not satisfied
+E0277 58:32 the trait bound `Pebble: Clone` is not satisfied
+E0277 59:26 the trait bound `Pebble: Copy` is not satisfied
+E0277 61:30 the trait bound `Slate: Copy` is not satisfied
+E0277 63:22 the trait bound `Pebble: Clone` is not satisfied
+E0277 65:24 the trait bound `Slate: Copy` is not satisfied
+E0277 67:25 the trait bound `Pebble: Clone` is not satisfied
+E0599 69:22 the method `concat` exists for struct `Vec<Vec<Pebble>>`, but its trait bounds were not satisfied
+E0277 75:22 the trait bound `Pebble: Default` is not satisfied
+E0277 77:22 the trait bound `Pebble: Default` is not satisfied
+E0277 79:30 the trait bound `Pebble: Default` is not satisfied
+E0277 85:22 `Pebble` doesn't implement `Debug`
+E0277 87:20 `Pebble` doesn't implement `Debug`
+E0277 89:21 `Pebble` doesn't implement `Debug`
+E0277 95:31 the trait bound `f64: Ord` is not satisfied
+E0277 96:40 the trait bound `f64: Ord` is not satisfied
+E0277 98:28 the trait bound `Grit: Ord` is not satisfied
+E0277 99:31 the trait bound `Grit: Ord` is not satisfied
+E0277 100:35 the trait bound `Slate: Ord` is not satisfied
+E0277 102:36 the trait bound `f32: Ord` is not satisfied
+E0277 104:30 the trait bound `Grit: Ord` is not satisfied
+E0599 110:13 the method `dedup` exists for struct `Vec<Pebble>`, but its trait bounds were not satisfied
+E0599 111:13 the method `resize` exists for struct `Vec<Pebble>`, but its trait bounds were not satisfied
+E0599 112:13 the method `extend_from_slice` exists for struct `Vec<Pebble>`, but its trait bounds were not satisfied
+E0599 114:10 the method `dedup` exists for struct `Vec<Vec<Pebble>>`, but its trait bounds were not satisfied
+E0599 116:22 the method `get` exists for struct `Cell<String>`, but its trait bounds were not satisfied
+E0599 119:24 the method `get` exists for struct `Cell<Vec<u8>>`, but its trait bounds were not satisfied
+E0599 125:11 the method `insert` exists for struct `HashMap<Slate, u32>`, but its trait bounds were not satisfied
+E0599 126:20 the method `get` exists for struct `HashMap<Slate, u32>`, but its trait bounds were not satisfied
+E0599 127:24 the method `contains_key` exists for struct `HashMap<Slate, u32>`, but its trait bounds were not satisfied
+E0599 128:23 the method `entry` exists for struct `HashMap<Slate, u32>`, but its trait bounds were not satisfied
+E0599 129:23 the method `remove` exists for struct `HashMap<Slate, u32>`, but its trait bounds were not satisfied
+E0599 130:26 the method `get_mut` exists for struct `HashMap<Slate, u32>`, but its trait bounds were not satisfied
+E0599 137:10 the method `insert` exists for struct `HashSet<Slate>`, but its trait bounds were not satisfied
+E0599 138:21 the method `contains` exists for struct `HashSet<Slate>`, but its trait bounds were not satisfied
+E0599 139:25 the method `remove` exists for struct `HashSet<Slate>`, but its trait bounds were not satisfied
+E0599 142:22 the method `union` exists for struct `HashSet<Slate>`, but its trait bounds were not satisfied
+E0599 144:15 the method `insert` exists for struct `HashMap<f64, u8>`, but its trait bounds were not satisfied
+E0599 146:12 the method `insert` exists for struct `HashMap<Vec<Slate>, u32>`, but its trait bounds were not satisfied
+E0599 148:11 the method `insert` exists for struct `HashSet<(Grit, u8)>`, but its trait bounds were not satisfied
+E0599 154:10 the method `push` exists for struct `BinaryHeap<Slate>`, but its trait bounds were not satisfied
+E0599 155:21 the method `pop` exists for struct `BinaryHeap<Slate>`, but its trait bounds were not satisfied
+E0277 164:11 the trait bound `Slate: Ord` is not satisfied
+E0277 165:20 the trait bound `Slate: Ord` is not satisfied
+E0277 165:24 the trait bound `Slate: Ord` is not satisfied
+E0277 166:22 the trait bound `Slate: Ord` is not satisfied
+E0277 166:35 the trait bound `Slate: Ord` is not satisfied
+E0277 167:23 the trait bound `Slate: Ord` is not satisfied
+E0277 167:30 the trait bound `Slate: Ord` is not satisfied
+E0277 168:23 the trait bound `Slate: Ord` is not satisfied
+E0277 170:25 the trait bound `Slate: Ord` is not satisfied
+E0277 172:11 the trait bound `f64: Ord` is not satisfied
+E0277 173:21 the trait bound `f64: Ord` is not satisfied
+E0277 173:30 the trait bound `f64: Ord` is not satisfied
+E0277 175:22 the trait bound `Slate: Ord` is not satisfied
+E0277 175:29 the trait bound `Slate: Ord` is not satisfied
+E0277 181:11 the trait bound `Slate: Eq` is not satisfied
+E0277 181:11 the trait bound `Slate: Hash` is not satisfied
+E0277 183:10 the trait bound `Slate: Eq` is not satisfied
+E0277 183:10 the trait bound `Slate: Hash` is not satisfied
+E0277 185:10 the trait bound `Slate: Ord` is not satisfied
+E0277 187:11 the trait bound `Slate: Ord` is not satisfied
+E0277 189:13 can't compare `Pebble` with `Pebble`
+E0277 192:11 the trait bound `Slate: Ord` is not satisfied
+E0277 195:23 can't compare `Slate` with `Slate`
+E0277 198:19 the trait bound `String: Copy` is not satisfied

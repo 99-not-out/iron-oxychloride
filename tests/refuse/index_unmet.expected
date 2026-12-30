@@ -1,0 +1,55 @@
+E0608 55:29 cannot index into a value of type `&mut u32`
+E0608 67:18 cannot index into a value of type `LinkedList<u8>`
+E0608 68:17 cannot index into a value of type `BinaryHeap<u8>`
+E0608 69:17 cannot index into a value of type `HashSet<u8>`
+E0608 70:17 cannot index into a value of type `Crate`
+E0608 71:17 cannot index into a value of type `(u8, u8)`
+E0608 72:18 cannot index into a value of type `Option<Vec<u8>>`
+E0608 73:18 cannot index into a value of type `u8`
+E0608 74:14 cannot index into a value of type `{integer}`
+E0608 75:22 cannot index into a value of type `u32`
+E0608 76:20 cannot index into a value of type `&Crate`
+E0277 91:17 the type `[u8]` cannot be indexed by `u8`
+E0277 92:17 the type `[u8]` cannot be indexed by `i32`
+E0277 93:19 the type `[u8]` cannot be indexed by `&str`
+E0277 94:18 the type `[u8]` cannot be indexed by `{float}`
+E0277 95:17 the type `[u8]` cannot be indexed by `char`
+E0277 96:20 the type `[u8]` cannot be indexed by `u8`
+E0277 97:19 the type `[u8]` cannot be indexed by `i32`
+E0277 98:21 the type `[u8]` cannot be indexed by `String`
+E0277 99:23 the type `[u8]` cannot be indexed by `u8`
+E0277 102:18 the type `[u8]` cannot be indexed by `std::ops::RangeFrom<u8>`
+E0277 103:19 the type `[u8]` cannot be indexed by `RangeTo<i32>`
+E0277 104:18 the type `[u8]` cannot be indexed by `std::ops::RangeInclusive<u8>`
+E0277 105:18 the type `[u8]` cannot be indexed by `std::ops::RangeToInclusive<u8>`
+E0277 106:20 the type `[u8]` cannot be indexed by `std::ops::Range<u8>`
+E0277 107:18 the type `[u8]` cannot be indexed by `std::ops::Range<u8>`
+E0277 108:19 the type `[u8]` cannot be indexed by `std::ops::RangeFrom<{float}>`
+E0277 111:9 the type `[u8]` cannot be indexed by `u8`
+E0277 112:9 the type `[u8]` cannot be indexed by `&str`
+E0277 113:12 the type `[Vec<u8>]` cannot be indexed by `u8`
+E0277 114:12 the type `[Vec<u8>]` cannot be indexed by `u8`
+E0277 115:22 the type `[u8]` cannot be indexed by `i32`
+E0277 123:18 the type `str` cannot be indexed by `{integer}`
+E0277 124:18 the type `str` cannot be indexed by `{integer}`
+E0277 125:18 the type `str` cannot be indexed by `u8`
+E0277 126:19 the type `str` cannot be indexed by `std::ops::RangeFrom<u8>`
+E0277 127:19 the type `str` cannot be indexed by `std::ops::Range<u8>`
+E0277 128:19 the type `str` cannot be indexed by `RangeTo<{float}>`
+E0277 129:19 the type `str` cannot be indexed by `std::ops::RangeFrom<char>`
+E0308 139:19 mismatched types
+E0308 140:19 mismatched types
+E0308 141:19 mismatched types
+E0277 143:13 the trait bound `String: Borrow<{integer}>` is not satisfied
+E0277 144:13 the trait bound `String: Borrow<char>` is not satisfied
+E0308 145:19 mismatched types
+E0308 152:18 mismatched types
+E0308 153:18 mismatched types
+E0308 154:18 mismatched types
+E0308 155:10 mismatched types
+E0308 165:19 mismatched types
+E0308 166:19 mismatched types
+E0277 168:19 the type `Atlas` cannot be indexed by `&str`
+E0277 169:19 the type `Atlas` cannot be indexed by `u8`
+E0277 171:13 the trait bound `u8: Marked` is not satisfied
+E0277 172:13 the trait bound `&str: Marked` is not satisfied

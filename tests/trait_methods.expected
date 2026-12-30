@@ -1,0 +1,23 @@
+true true false true
+true false false
+true true
+true true false true
+true true
+false true
+true false true
+Some(Less)
+5 -1 2
+Knot(5) Knot(2)
+Knot(9) Knot(1)
+plum 'f'
+Less Greater
+true true false
+Reading { depth: 4.5, at: "spit" } Knot(9) ["new", "newer"]
+4! four! tag 4!
+buoy east! tag 7
+["1.5", "2.5"]
+["tag 1", "tag 2"]
+{"1": 1, "2": 2, "3": 3}
+Knot(8)
+flood
+exit: 0

@@ -9,7 +9,7 @@ which this page condenses.
 clrust compiles Rust to Common Lisp. Each Rust `fn` becomes an ordinary Lisp
 function, which SBCL compiles to machine code. The compiler is written in
 Common Lisp, runs on SBCL only, and has no dependencies. `src/` is about
-45,000 lines.
+53,000 lines.
 
 rustc is the judge of everything. A Rust program in the tests is run by
 rustc and by clrust, and the two have to agree.
@@ -22,10 +22,12 @@ bin/clrust test FILE.rs           # run its #[test] functions
 bin/clrust expand FILE.rs         # print the Lisp it compiles to
 bin/clrust eval 'RUST'            # one expression or some statements
 
-tests/run.sh                      # the whole suite: 465 checks, about forty seconds
+tests/run.sh                      # the whole suite: 553 checks, about a minute
 tests/run.sh NAME                 # one Rust program of the suite
 tests/run.sh --rustc NAME         # write NAME's expected output again, from rustc
 sbcl --noinform --non-interactive --load tests/interop.lisp    # the Lisp-side checks alone
+sbcl --noinform --non-interactive --load tests/impls.lisp      # the library's impls against rustc's, alone
+python3 tests/impls.py            # write tests/impls.expected again, from rustc
 python3 tests/docs.py             # every link between the pages
 tests/emacs.sh                    # the Emacs side; only on a machine doing nothing else
 ```
@@ -41,7 +43,7 @@ After a build, `grep -a -c WARNING build/image.log` must print 0.
 | `src/check/`: `types`, `names`, `typeck`, `check-*`, `traits`, `generics`, `modules` | type inference and checking; `names` is what each thing of Rust is called in Lisp |
 | `src/ownership/`: `moves`, `lifetimes`, `borrows`, `drops` | ownership: what is refused, and where a value is dropped |
 | `src/backend/`: `codegen`, `gen-*` | the tree to Lisp forms |
-| `src/library/`: `builtins*.lisp` | the standard library's methods: signature and what to emit |
+| `src/library/`: `std.rs`, `builtins*.lisp` | the standard library: its traits, types and impls, declared in Rust and read when the compiler is built; and its methods, each a signature and what to emit |
 | `src/runtime/`: `runtime`, `rt-*` | what compiled code calls when it runs; it needs nothing of the compiler |
 | `src/tools/`: `driver`, `repl`, `cli`, `emacs`, `macroexpand` | loading, the prompt, the command line, the editor's entry points |
 | `src/runtime/package.lisp`, `src/package.lisp` | the three packages: `RUST`, the 55 names that a Lisp program uses; `CLRUST.RUNTIME`, whose exports are what compiled code may use; `CLRUST.COMPILER`, also called `CLRUST`, the rest |
@@ -139,6 +141,17 @@ Read the decision that covers a part before redesigning it.
   After a declaration has changed, `docs/reference/syntax-tree.md` is
   written again:
   `CLRUST_NODES_PAGE=write sbcl --noinform --non-interactive --load tests/nodes.lisp`.
+- **`src/library/std.rs` is read when the compiler is built.** A mistake in
+  it stops the build, and what is wrong is said in `build/image.log` and
+  nowhere else. An impl that is declared there is one that Rust's library
+  has, written out in our own words from what rustc answers: the suite asks
+  the compiler nearly 60,000 pairs of a type and a bound
+  (`tests/impls.lisp`) and compares with rustc's answers in
+  `tests/impls.expected`, which `python3 tests/impls.py` writes. A pair that
+  has to differ is listed in the check with the reason, and in
+  `docs/known-gaps.md`. The check also fails if declaring the library
+  leaves something in the compiler that only the reading needed, since
+  every executable would carry it.
 - **`tests/syn_text_crlf.rs` and `tests/files/syn_ledger/mod.rs` begin with
   a byte-order mark and end their lines with CR LF on purpose.** Do not
   write them again with a tool that tidies either.

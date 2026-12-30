@@ -1,0 +1,4 @@
+E0499 8:5 cannot borrow `name` as mutable more than once at a time
+E0499 13:5 cannot borrow `row` as mutable more than once at a time
+E0502 18:5 cannot borrow `soundings` as mutable because it is also borrowed as immutable
+E0506 23:5 cannot assign to `berth` because it is borrowed

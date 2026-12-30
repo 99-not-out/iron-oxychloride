@@ -1,10 +1,14 @@
-;;;; rt-hash.lisp -- HashMap and HashSet at run time
+;;;; rt-hash.lisp -- hashing, and HashMap and HashSet at run time
 ;;;;
-;;;; A HashMap is a Lisp hash table whose test is RUST-EQUAL: `==`, as Rust
-;;;; has it. A HashSet is one that holds each of its elements under itself,
-;;;; and whose test goes by another name, RUST-SET-EQUAL: so a set can be told
-;;;; from a map that happens to hold a value under itself (HASH-SET-P).
-;;;; GETHASH, MAPHASH and HASH-TABLE-COUNT work on both from Lisp.
+;;;; A HashMap is a Lisp hash table, and a HashSet is one that holds each of
+;;;; its elements under itself. A table finds a key by what `==` and `hash`
+;;;; are for the type of its keys (docs/adr/0022). Where that type is all the
+;;;; library's, they are RUST-EQUAL and RUST-HASH, which go by the value; and
+;;;; a set's test goes by another name, RUST-SET-EQUAL, so that a set can be
+;;;; told from a map that happens to hold a value under itself (HASH-SET-P).
+;;;; Where the type has functions of its own, the table is made with them,
+;;;; and its test is a KEY-TEST, which says the rest. GETHASH, MAPHASH and
+;;;; HASH-TABLE-COUNT work on all of them from Lisp.
 ;;;;
 ;;;; Rust hands out the entries of a map in an order that is different each
 ;;;; time a program runs. Here they come in the order they went in, until
@@ -12,9 +16,227 @@
 
 (in-package :clrust.runtime)
 
+;;; ------------------------------------------------------------------
+;;; DefaultHasher
+;;;
+;;; The `hash` of a type feeds a hasher bytes, and `finish` makes a number of
+;;; all that it was fed. The one hasher there is makes it as Rust's
+;;; `DefaultHasher::new()` does, by SipHash-1-3 with a key of nothing: so the
+;;; number is the one that the program prints under rustc, where it was fed
+;;; the same bytes, and that is for the type to see to (gen-hash.lisp).
+;;;
+;;; The bytes are taken eight at a time, as one word of 64 bits with the
+;;; first byte lowest. Those that do not make a word yet wait in TAIL.
+
+(deftype hash-word () '(unsigned-byte 64))
+
+(defstruct (default-hasher (:constructor make-default-hasher ())
+                           (:copier copy-default-hasher))
+  (v0 #x736f6d6570736575 :type hash-word)
+  (v1 #x646f72616e646f6d :type hash-word)
+  (v2 #x6c7967656e657261 :type hash-word)
+  (v3 #x7465646279746573 :type hash-word)
+  (tail 0 :type hash-word)              ; the bytes that wait, the first lowest
+  (ntail 0 :type (integer 0 7))         ; how many of them there are
+  (length 0 :type hash-word))           ; how many bytes there have been in all
+
+(defmacro hash-word+ (a b)
+  `(logand #xFFFFFFFFFFFFFFFF (+ ,a ,b)))
+
+(defmacro hash-word-turned (x by)
+  "The word X with its bits moved BY places up, those that fall off the top
+coming back in at the bottom."
+  `(logior (logand #xFFFFFFFFFFFFFFFF (ash ,x ,by)) (ash ,x ,(- by 64))))
+
+(defmacro sip-round (v0 v1 v2 v3)
+  "One round of SipHash over the four words that the variables hold."
+  `(setf ,v0 (hash-word+ ,v0 ,v1) ,v1 (hash-word-turned ,v1 13) ,v1 (logxor ,v1 ,v0)
+         ,v0 (hash-word-turned ,v0 32)
+         ,v2 (hash-word+ ,v2 ,v3) ,v3 (hash-word-turned ,v3 16) ,v3 (logxor ,v3 ,v2)
+         ,v0 (hash-word+ ,v0 ,v3) ,v3 (hash-word-turned ,v3 21) ,v3 (logxor ,v3 ,v0)
+         ,v2 (hash-word+ ,v2 ,v1) ,v1 (hash-word-turned ,v1 17) ,v1 (logxor ,v1 ,v2)
+         ,v2 (hash-word-turned ,v2 32)))
+
+(declaim (inline hasher-word %hasher-finish))
+
+(defun hasher-word (state word)
+  "WORD, which is eight bytes, goes into the hasher STATE."
+  (declare (type default-hasher state) (type hash-word word) (optimize speed))
+  (let ((v0 (default-hasher-v0 state)) (v1 (default-hasher-v1 state))
+        (v2 (default-hasher-v2 state)) (v3 (logxor (default-hasher-v3 state) word)))
+    (declare (type hash-word v0 v1 v2 v3))
+    (sip-round v0 v1 v2 v3)
+    (setf (default-hasher-v0 state) (logxor v0 word) (default-hasher-v1 state) v1
+          (default-hasher-v2 state) v2 (default-hasher-v3 state) v3)
+    nil))
+
+(defun %hasher-finish (state)
+  (declare (type default-hasher state) (optimize speed))
+  (let* ((last (logior (ash (logand (default-hasher-length state) #xFF) 56)
+                       (default-hasher-tail state)))
+         (v0 (default-hasher-v0 state)) (v1 (default-hasher-v1 state))
+         (v2 (default-hasher-v2 state)) (v3 (logxor (default-hasher-v3 state) last)))
+    (declare (type hash-word last v0 v1 v2 v3))
+    (sip-round v0 v1 v2 v3)
+    (setf v0 (logxor v0 last)
+          v2 (logxor v2 #xFF))
+    (sip-round v0 v1 v2 v3)
+    (sip-round v0 v1 v2 v3)
+    (sip-round v0 v1 v2 v3)
+    (logxor v0 v1 v2 v3)))
+
+(defun hasher-finish (state)
+  "`finish`: the number that all the bytes so far make. The hasher is as it
+was, and may be fed more."
+  (%hasher-finish state))
+
+(defun hasher-code (state)
+  "What HASHER-FINISH gives, as much of it as a hash table takes for a code."
+  (declare (optimize speed))
+  (logand (%hasher-finish state) most-positive-fixnum))
+
+(defun hasher-write-int (state value bytes)
+  "The integer VALUE goes into the hasher STATE as BYTES bytes, the lowest
+first: what `write_u8`, `write_i32` and the others do, and so what the `hash`
+of an integer does. One that is below nothing goes in as its two's complement."
+  (declare (type default-hasher state) (type integer value) (type (integer 1 8) bytes)
+           (optimize speed))
+  (let* ((whole (if (typep value 'fixnum)
+                    (logand value #xFFFFFFFFFFFFFFFF)
+                    (ldb (byte 64 0) value)))
+         (word (if (= bytes 8) whole (logand whole (1- (ash 1 (* 8 bytes))))))
+         (held (default-hasher-ntail state))
+         (all (+ held bytes))
+         (joined (logior (default-hasher-tail state)
+                         (logand #xFFFFFFFFFFFFFFFF (ash word (* 8 held))))))
+    (declare (type hash-word whole word joined))
+    (setf (default-hasher-length state) (hash-word+ (default-hasher-length state) bytes))
+    (cond ((< all 8)
+           (setf (default-hasher-tail state) joined
+                 (default-hasher-ntail state) all))
+          (t (hasher-word state joined)
+             (setf (default-hasher-ntail state) (- all 8)
+                   (default-hasher-tail state)
+                   (if (zerop held) 0 (ash word (* -8 (- 8 held)))))))
+    nil))
+
+(defun hasher-write-wide (state value)
+  "An integer of 128 bits goes into the hasher STATE: sixteen bytes."
+  (hasher-write-int state (ldb (byte 64 0) value) 8)
+  (hasher-write-int state (ldb (byte 64 64) value) 8))
+
+(defun hasher-write-bytes (state bytes)
+  "`write`: each of BYTES goes into the hasher STATE."
+  (map nil (lambda (byte) (hasher-write-int state byte 1)) bytes)
+  nil)
+
+(defun hasher-write-text (state text)
+  "The bytes of TEXT, as UTF-8 has it, go into the hasher STATE. => how many
+they were."
+  (declare (type string text))
+  (let ((count 0))
+    (declare (type fixnum count))
+    (loop for char across text
+          for code = (char-code char)
+          do (flet ((put (bytes value)
+                      (hasher-write-int state value bytes)
+                      (incf count bytes))
+                    (more (shift) (logior #x80 (logand (ash code shift) #x3F))))
+               (cond ((< code #x80) (put 1 code))
+                     ((< code #x800)
+                      (put 2 (logior #xC0 (ash code -6) (ash (more 0) 8))))
+                     ((< code #x10000)
+                      (put 3 (logior #xE0 (ash code -12) (ash (more -6) 8) (ash (more 0) 16))))
+                     (t (put 4 (logior #xF0 (ash code -18) (ash (more -12) 8)
+                                       (ash (more -6) 16) (ash (more 0) 24)))))))
+    count))
+
+(defun hasher-write-str (state text)
+  "What the `hash` of a str or a String feeds the hasher STATE: its bytes,
+and one more that no text has, so that \"ab\" and then \"c\" are not \"a\" and
+then \"bc\"."
+  (hasher-write-text state text)
+  (hasher-write-int state #xFF 1))
+
+(defun text-size (text)
+  "How many bytes TEXT is, as UTF-8 has it."
+  (declare (type string text))
+  (loop for char across text
+        sum (let ((code (char-code char)))
+              (cond ((< code #x80) 1) ((< code #x800) 2) ((< code #x10000) 3) (t 4)))))
+
+(defun hasher-write-os-str (state text)
+  "What the `hash` of an OsStr or an OsString feeds the hasher STATE: how
+many bytes it is, and then the bytes, as a row of bytes would."
+  (hasher-write-int state (text-size text) 8)
+  (hasher-write-text state text)
+  nil)
+
+(defun hasher-write-duration (state nanos)
+  "What the `hash` of a Duration feeds the hasher STATE: its whole seconds,
+and what is left over. A SystemTime feeds the same, of the time since the
+epoch: for one before it, the seconds are below nothing and the rest is not."
+  (multiple-value-bind (secs rest) (floor nanos 1000000000)
+    (hasher-write-int state secs 8)
+    (hasher-write-int state rest 4)))
+
+(defun hash-code (hash x)
+  "A hash code for X, by HASH: the `hash` of its type, which feeds a hasher
+that it is handed after X. (A function, or the name of one.)"
+  (let ((state (make-default-hasher)))
+    (declare (dynamic-extent state))
+    (funcall hash x state)
+    (hasher-code state)))
+
+;;; {:?} and clone()
+
+(setf (get :default-hasher 'debug-writer)
+      (lambda (state stream indent)
+        (flet ((number (label value)
+                 (cons label (lambda (stream indent)
+                               (declare (ignore indent))
+                               (format stream "~D" value))))
+               (inside (name items)
+                 (lambda (stream indent)
+                   (write-items stream indent name "}" items :braces t))))
+          (write-items
+           stream indent "DefaultHasher(" ")"
+           (list
+            (cons nil
+                  (inside
+                   "SipHasher13"
+                   (list
+                    (cons "hasher"
+                          (inside
+                           "Hasher"
+                           (list (number "k0" 0)
+                                 (number "k1" 0)
+                                 (number "length" (default-hasher-length state))
+                                 (cons "state"
+                                       (inside "State"
+                                               (list (number "v0" (default-hasher-v0 state))
+                                                     (number "v2" (default-hasher-v2 state))
+                                                     (number "v1" (default-hasher-v1 state))
+                                                     (number "v3" (default-hasher-v3 state)))))
+                                 (number "tail" (default-hasher-tail state))
+                                 (number "ntail" (default-hasher-ntail state))
+                                 (cons "_marker"
+                                       (lambda (stream indent)
+                                         (declare (ignore indent))
+                                         (write-string
+                                          "PhantomData<core::hash::sip::Sip13Rounds>"
+                                          stream)))))))))))))
+      (get 'default-hasher 'rust-impls) (list :clone 'copy-default-hasher))
+
+;;; ------------------------------------------------------------------
+;;; A hash going by the value
+
 (defun rust-hash (x)
-  "A hash code for the Rust value X: the same for any two that RUST-EQUAL
-calls equal, which is all that #[derive(Hash)] promises."
+  "A hash code for the Rust value X, going by the value: the same for any
+two that RUST-EQUAL calls equal. It is what a table goes by whose keys are of
+a type that is all the library's, and what Lisp has, which knows no type. A
+struct or an enum that has a `hash` of its own is asked for it (:hash, which
+feeds a hasher); a struct of the runtime's may give a code itself (:hash-code)."
   (typecase x
     (string (sxhash x))
     (vector (let ((hash (sxhash (length x))))
@@ -23,38 +245,203 @@ calls equal, which is all that #[derive(Hash)] promises."
               hash))
     (loc (rust-hash (loc-value x)))
     (structure-object
-     (let ((own (impl-of x :hash)))     ; where `==` is its own, so is this
-       (if own
-           (funcall own x)
-           (let ((hash (sxhash (type-of x))))
-             (dolist (name (struct-slot-names x) hash)
-               (setf hash (sb-int:mix hash (rust-hash (slot-value x name)))))))))
+     (let ((code (impl-of x :hash-code)))
+       (if code
+           (funcall code x)
+           (let ((own (impl-of x :hash)))
+             (if own
+                 (hash-code own x)
+                 (let ((hash (sxhash (type-of x))))
+                   (dolist (name (struct-slot-names x) hash)
+                     (setf hash (sb-int:mix hash (rust-hash (slot-value x name)))))))))))
     (t (sxhash x))))
+
+(defun hash-into (x state)
+  "X goes into the hasher STATE going by the value, as RUST-HASH goes: for
+Lisp, and for a type of the library's that says nothing more of itself. A
+struct or an enum that has a `hash` of its own is asked for it, and a trait
+object, which holds its type, feeds what that type feeds (HASH-AS). Text and
+a char feed what their types feed, and an integer what one of 64 bits feeds:
+a value does not say how wide its type is. Anything else feeds its RUST-HASH."
+  (typecase x
+    (string (hasher-write-str state x))
+    (character (hasher-write-int state (char-code x) 4))
+    (integer (if (typep x '(or (signed-byte 64) (unsigned-byte 64)))
+                 (hasher-write-int state x 8)
+                 (hasher-write-wide state x)))
+    (loc (hash-into (loc-value x) state))
+    (dyn-box (hash-as (dyn-value x) (dyn-box-type x) state))
+    (t (let ((own (and (typep x 'structure-object) (impl-of x :hash))))
+         (if own
+             (funcall own x state)
+             (hasher-write-int state (rust-hash x) 8)))))
+  nil)
+
+(defun hash-ordering (ordering state)
+  "An Ordering, which is the library's: an i8 that is -1, 0 or 1."
+  (hasher-write-int state (ecase ordering (:less -1) (:equal 0) (:greater 1)) 1)
+  nil)
+
+(defun hash-as (x type state)
+  "X goes into the hasher STATE as a value of the Rust type TYPE, which is a
+type as compiled code holds one, a keyword or a list: what the `hash` of the
+type feeds a hasher. This is the `hash` of a value whose type is not known
+until it is hashed: of a trait object, an `impl Hash`, which holds its type.
+\(Where the compiler knows the type it writes the same out, with no type to
+read: see gen-hash.lisp, which has to feed what this does.)"
+  (declare (notinline rc-cell-value))   ; (an Rc is defined after this: rt-rc.lisp)
+  (flet ((held (part) (lambda (item state) (hash-as item part state))))
+    (if (atom type)
+        (case type
+          ((:u8 :i8) (hasher-write-int state x 1))
+          ((:u16 :i16) (hasher-write-int state x 2))
+          ((:u32 :i32) (hasher-write-int state x 4))
+          ((:u64 :i64 :usize :isize) (hasher-write-int state x 8))
+          ((:u128 :i128) (hasher-write-wide state x))
+          (:bool (hasher-write-int state (if x 1 0) 1))
+          (:char (hasher-write-int state (char-code x) 4))
+          ((:str :string) (hasher-write-str state x))
+          (:unit nil)
+          ((:os-str :os-string) (hasher-write-os-str state x))
+          ((:duration :system-time) (hasher-write-duration state x))
+          (t (hash-into x state)))
+        (case (first type)
+          (:ref (hash-as (if (loc-p x) (loc-value x) x) (third type) state))
+          (:box (hash-as x (second type) state))
+          ((:vec :slice :array) (hash-seq x state (held (second type))))
+          (:tuple (loop for part in (rest type)
+                        for i from 0
+                        do (hash-as (svref x i) part state)))
+          (:option (hash-option x state (held (second type))))
+          (:result (hash-result x state (held (second type)) (held (third type))))
+          (:adt (let ((own (type-impl type :hash)))
+                  (cond (own (funcall own x state))
+                        ((eq (second type) 'ordering) (hash-ordering x state))
+                        (t (hash-into x state)))))
+          (:std (case (second type)
+                  ((rc arc) (hash-as (rc-cell-value x) (third type) state))
+                  ((vec-deque linked-list) (hash-seq x state (held (third type))))
+                  (btree-map (hash-sorted-map x state (held (third type)) (held (fourth type))))
+                  (btree-set (hash-sorted-map x state (held (third type))))
+                  (t (hash-into x state))))
+          (t (hash-into x state)))))
+  nil)
+
+;;; What the `hash` of a type of the library's feeds a hasher, where what it
+;;; holds has a `hash` of its own: each is handed that, a function of a value
+;;; and the hasher.
+
+(defun hash-seq (row state each)
+  "A Vec, an array, a slice, a VecDeque or a LinkedList: how many it holds,
+and then each."
+  (declare (type function each))
+  (hasher-write-int state (length row) 8)
+  (map nil (lambda (item) (funcall each item state)) row)
+  nil)
+
+(defun hash-option (option state each)
+  "An Option: which of the two it is, and what a Some holds."
+  (declare (type function each))
+  (cond ((some-p option)
+         (hasher-write-int state 1 8)
+         (funcall each (some-value option) state))
+        (t (hasher-write-int state 0 8)))
+  nil)
+
+(defun hash-result (result state each-ok each-err)
+  "A Result: which of the two it is, and what it holds."
+  (declare (type function each-ok each-err))
+  (cond ((ok-p result)
+         (hasher-write-int state 0 8)
+         (funcall each-ok (ok-value result) state))
+        (t (hasher-write-int state 1 8)
+           (funcall each-err (err-value result) state)))
+  nil)
+
+(defun hash-sorted-map (map state each-key &optional each-value)
+  "A BTreeMap: how many entries it has, and then the key and the value of
+each, in the map's order. A BTreeSet, which is handed no EACH-VALUE: each
+element."
+  (declare (type function each-key))
+  (hasher-write-int state (sorted-count map) 8)
+  (do-sorted (key value map)
+    (funcall each-key key state)
+    (when each-value (funcall (the function each-value) value state)))
+  nil)
 
 ;;; Two paths are one when their components are, however they are written:
 ;;; `a//b` is `a/b`.
 (defun fs-path-hash (path)
   (rust-hash (coerce (fs-path-components path) 'vector)))
 
-(setf (getf (get 'fs-path 'rust-impls) :hash) 'fs-path-hash)
+(defun fs-path-hash-into (path state)
+  "What the `hash` of a Path feeds the hasher STATE: the bytes of each
+component but the root, and then a number that is made of how long each was,
+so that `ab/c` is not `a/bc`."
+  (let ((lengths 0))
+    (declare (type hash-word lengths))
+    (dolist (component (fs-path-components path))
+      (unless (eq component :root)
+        (let ((size (hasher-write-text state (case component
+                                               (:cur ".")
+                                               (:parent "..")
+                                               (t component)))))
+          (setf lengths (hash-word+ lengths size)
+                lengths (hash-word-turned lengths 62)))))
+    (hasher-write-int state lengths 8)))
 
-(defun make-hash-map (&optional (capacity 0))
-  "HashMap::new, and with_capacity."
-  (make-hash-table :test 'rust-equal :hash-function 'rust-hash :size (max capacity 7)))
+(setf (getf (get 'fs-path 'rust-impls) :hash-code) 'fs-path-hash
+      (getf (get 'fs-path 'rust-impls) :hash) 'fs-path-hash-into)
+
+;;; ------------------------------------------------------------------
+;;; Making a table
+
+(defclass key-test (sb-mop:funcallable-standard-object)
+  ((hash :initarg :hash :reader key-test-hash)
+   (set :initarg :set :reader key-test-set-p))
+  (:metaclass sb-mop:funcallable-standard-class)
+  (:documentation "The test of a hash table that was made for keys of a type
+with an `==` or a `hash` of its own: called with two keys, it says whether
+they are equal. It also has the function that makes a hash code of a key,
+and says whether the table is a HashSet: so that a table like it can be
+made (MAKE-TABLE-LIKE), which HASH-TABLE-TEST is all there is to go by for."))
+
+(defun keyed-table (equal hash set capacity)
+  "A hash table for keys of a type that has EQUAL for its `==`, and HASH for
+its `hash`: a function of a key and the hasher that it feeds."
+  (declare (type function equal hash))
+  (let ((test (make-instance 'key-test
+                             :hash (lambda (key) (hash-code hash key))
+                             :set set)))
+    (sb-mop:set-funcallable-instance-function test equal)
+    (make-hash-table :test test :hash-function (key-test-hash test) :size (max capacity 7))))
+
+(defun make-hash-map (&optional (capacity 0) equal hash)
+  "HashMap::new, and with_capacity. With EQUAL and HASH, the `==` and the
+`hash` of the type of its keys, it finds a key by those (KEYED-TABLE); else by
+RUST-EQUAL and RUST-HASH, which go by the value."
+  (if equal
+      (keyed-table equal hash nil capacity)
+      (make-hash-table :test 'rust-equal :hash-function 'rust-hash :size (max capacity 7))))
 
 (defun rust-set-equal (a b)
   "RUST-EQUAL, by the name that a HashSet has for its test."
   (rust-equal a b))
 
-(defun make-hash-set (&optional (capacity 0))
-  "HashSet::new, and with_capacity."
-  (make-hash-table :test 'rust-set-equal :hash-function 'rust-hash :size (max capacity 7)))
+(defun make-hash-set (&optional (capacity 0) equal hash)
+  "HashSet::new, and with_capacity: see MAKE-HASH-MAP."
+  (if equal
+      (keyed-table equal hash t capacity)
+      (make-hash-table :test 'rust-set-equal :hash-function 'rust-hash :size (max capacity 7))))
 
 (defun hash-set-p (table)
   "Is the hash table TABLE a HashSet? An element of a set and the value it is
 kept under are one thing, with one owner; a key of a map and its value are two,
 though a program may have put the same `Rc` in as both."
-  (eq (hash-table-test table) 'rust-set-equal))
+  (let ((test (hash-table-test table)))
+    (if (symbolp test)
+        (eq test 'rust-set-equal)
+        (and (typep test 'key-test) (key-test-set-p test)))))
 
 (declaim (inline key-value))
 (defun key-value (key)
@@ -144,7 +531,14 @@ a table that keeps an order."
 (defun make-table-like (table)
   "An empty table of TABLE's kind, with room for what TABLE holds."
   (cond ((not (hash-table-p table))
-         (if (sorted-set-p table) (make-btree-set) (make-btree-map)))
+         (if (sorted-set-p table)
+             (make-btree-set (sorted-map-compare table))
+             (make-btree-map (sorted-map-compare table))))
+        ;; (one that was made for its keys' type: by the same two functions)
+        ((typep (hash-table-test table) 'key-test)
+         (let ((test (hash-table-test table)))
+           (make-hash-table :test test :hash-function (key-test-hash test)
+                            :size (max (hash-table-count table) 7))))
         ((hash-set-p table) (make-hash-set (hash-table-count table)))
         (t (make-hash-map (hash-table-count table)))))
 
@@ -186,8 +580,9 @@ locative to where the map keeps it."
   "The key of MAP that is equal to KEY: the map's own, which a program can
 tell from KEY when its `==` does not look at everything."
   (if (hash-table-p map)
-      (loop for mine being the hash-keys of map
-            when (rust-equal mine key) return mine)
+      (let ((test (hash-table-test map)))
+        (loop for mine being the hash-keys of map
+              when (funcall test mine key) return mine))
       (sorted-stored-key map key)))
 
 (defun hash-map-get-key-value (map key)
@@ -242,9 +637,11 @@ gives way to the one it came with. With VALUE-FIRST, the value goes first."
       (setf (table-get key map) (aref entry 1))))
   nil)
 
-(defun iter-collect-map (entries &optional how)
-  "What `collect` and `from` make a HashMap of: see HASH-MAP-EXTEND."
-  (let ((map (make-hash-map)))
+(defun iter-collect-map (entries &optional how equal hash)
+  "What `collect` and `from` make a HashMap of: see HASH-MAP-EXTEND. EQUAL
+and HASH are the `==` and the `hash` of the type of its keys, where that has
+them of its own: see MAKE-HASH-MAP."
+  (let ((map (make-hash-map 0 equal hash)))
     (hash-map-extend map entries how)
     map))
 
@@ -330,9 +727,10 @@ it is dropped, as HOW says."
       (drop-as item how)))              ; the set has one like it
   nil)
 
-(defun iter-collect-set (items &optional how)
-  "What `collect` and `from` make a HashSet of. HOW: how an element is dropped."
-  (let ((set (make-hash-set)))
+(defun iter-collect-set (items &optional how equal hash)
+  "What `collect` and `from` make a HashSet of. HOW: how an element is dropped.
+EQUAL and HASH: see MAKE-HASH-MAP."
+  (let ((set (make-hash-set 0 equal hash)))
     (hash-set-extend set items how)
     set))
 
@@ -358,7 +756,7 @@ nothing in common: the one and then the other, or all in their order where
 SET keeps one."
   (list-iter (if (hash-table-p set)
                  (nconc items more)
-                 (merge 'list items more #'rust-less))))
+                 (merge 'list items more (less-by (sorted-map-compare set))))))
 
 (defun hash-set-union (a b)
   "The elements of A, and those of B that A lacks."
@@ -406,12 +804,15 @@ of a set, for what gives way."
              table)
     copy))
 
-(defun hash-tables-equal (a b)
-  "`==` on two maps, or on two sets: the same keys, with equal values."
+(defun hash-tables-equal (a b &optional (test #'rust-equal))
+  "`==` on two maps: the same keys, with values that are equal by TEST. And
+on two sets: the same elements, which is for the sets to say."
+  (declare (type function test))
   (and (= (hash-table-count a) (hash-table-count b))
-       (loop for key being the hash-keys of a using (hash-value value)
-             always (multiple-value-bind (other found) (gethash key b)
-                      (and found (rust-equal value other))))))
+       (let ((set (hash-set-p a)))
+         (loop for key being the hash-keys of a using (hash-value value)
+               always (multiple-value-bind (other found) (gethash key b)
+                        (and found (or set (funcall test value other))))))))
 
 (defun assign-hash-table (target source)
   "`*map = other`: TARGET comes to hold what SOURCE holds."

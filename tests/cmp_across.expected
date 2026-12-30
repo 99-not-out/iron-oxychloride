@@ -1,0 +1,104 @@
+String == &str                     true
+&str == String                     true
+String == str                      true
+str == String                      true
+&String == &str                    true
+&str == &String                    true
+String != &str                     true
+String == String                   false
+String < String                    true
+&str < &str                        true
+&&str == &&str                     true
+Vec == [T; N]                      true
+Vec == &[T; N]                     true
+Vec == &[T]                        true
+Vec == [T]                         true
+Vec == &mut [T]                    false
+&[T] == Vec                        true
+[T] == Vec                         true
+&mut [T] == Vec                    false
+[T; N] == [T]                      true
+[T; N] == &[T]                     true
+[T] == [T; N]                      true
+&[T] == [T; N]                     true
+&[T] == &[T; N]                    true
+&[T; N] == &[T]                    true
+&Vec == &[T]                       true
+Vec == Vec                         true
+Vec == [integer; N]                true
+Vec < Vec                          true
+[T; N] < [T; N]                    true
+&[T] < &[T]                        true
+Vec<String> == [&str; N]           true
+Vec<String> == Vec<&str>           false
+[&str; N] == [String] slice        true
+Vec<Vec<u8>> == [&[u8]; N]         true
+VecDeque == Vec                    true
+VecDeque == &[T]                   true
+VecDeque == [T; N]                 true
+VecDeque == &[T; N]                true
+VecDeque == &mut [T; N]            true
+VecDeque == &mut [T]               false
+VecDeque == VecDeque               true
+VecDeque < VecDeque                true
+PathBuf == Path                    true
+PathBuf == &Path                   true
+Path == PathBuf                    true
+&Path == PathBuf                   true
+PathBuf == str                     true
+PathBuf == String                  true
+Path == str                        true
+Path == String                     true
+str == Path                        true
+String == PathBuf                  true
+String == Path                     true
+&Path == &str                      true
+PathBuf == OsStr                   true
+PathBuf == &OsStr                  true
+PathBuf == OsString                true
+Path == OsString                   true
+&Path == OsStr                     true
+OsStr == Path                      true
+&OsStr == PathBuf                  true
+OsString == PathBuf                true
+OsString == &Path                  true
+PathBuf < Path                     true
+&Path < PathBuf                    false
+Path < OsString                    true
+OsStr > PathBuf                    true
+OsString == str                    true
+OsString == &str                   false
+str == OsString                    true
+&str == OsString                   true
+OsStr == str                       true
+str == OsStr                       false
+OsString == OsStr                  false
+OsString == &OsStr                 false
+&OsStr == OsString                 false
+OsStr < OsString                   true
+OsString < &OsStr                  false
+OsStr < str                        true
+OsString >= str                    true
+Crate == Crate                     false
+Crate < Crate                      true
+&Crate == &Crate                   true
+&Crate < &Crate                    false
+&mut Crate == &Crate               true
+&&Crate != &&Crate                 true
+Box<Crate> == Box<Crate>           true
+Rc<Crate> > Rc<Crate>              true
+Tally == u32                       true
+Tally != u32                       false
+Tally < u32                        true
+Tally >= u32                       false
+&Tally == &u32                     true
+Option == Option                   true
+Option < Option                    true
+Result == Result                   true
+tuple == tuple                     true
+tuple < tuple                      true
+char <= char                       true
+bool < bool                        true
+f64 != f64                         true
+() == ()                           true
+exit: 0

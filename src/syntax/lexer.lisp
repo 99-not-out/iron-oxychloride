@@ -51,6 +51,9 @@ among those of the rest of the program. With NIL, it is what it was."
    ;; true of a name that nothing was found for, where what a name means is
    ;; not known for sure: nothing is said of it (see NAMES-IN-DOUBT-P)
    (unsaid :initarg :unsaid :initform nil :reader compile-error-unsaid-p)
+   ;; which time this is that the same thing is said of the same place, where
+   ;; rustc says it more than once: see *SAID-AGAIN*
+   (again :initarg :again :initform nil :reader compile-error-again)
    ;; the other errors found in the same program, to be reported after this one
    (more :initarg :more :initform nil :accessor compile-error-more))
   (:report (lambda (c s)
@@ -83,9 +86,15 @@ among those of the rest of the program. With NIL, it is what it was."
                    (destructuring-bind (text &optional at-line at-col at-text) note
                      (if (and shown at-text)
                          (excerpt at-line at-text at-col "-" text)
-                         ;; (what rustc calls help says so itself)
+                         ;; (what rustc calls help says so itself; and the
+                         ;; lines of a note that has several begin under the first)
                          (format s "~% ~A = ~:[note: ~;~]~A~@[ (at ~{~D:~D~})~]"
-                                 margin (eql 0 (search "help: " text)) text
+                                 margin (eql 0 (search "help: " text))
+                                 (with-output-to-string (out)
+                                   (loop for c across text
+                                         do (write-char c out)
+                                            (when (char= c #\Newline)
+                                              (dotimes (i (+ width 10)) (write-char #\Space out)))))
                                  (and at-line (list at-line at-col))))))))
              (dolist (other (compile-error-more c))
                (format s "~2%~A" other)))))
@@ -151,6 +160,13 @@ found: there is no text, or what is there is not a string literal."
                (if (peek) (adv) (return-from literal-char-loc nil)))
              (cons line col))))))))
 
+(defvar *said-again* nil
+  "Which time it is that the errors made now say what has been said of the
+same place already: 2 the second time. What is found twice over is one
+mistake, and is said once (SAME-COMPILE-ERROR-P); but rustc says twice that a
+type has no Debug where both of the values that `assert_eq!` is to show are
+of it, and that is how many times it is said here.")
+
 (defun compile-error (line col message &key incomplete code label notes)
   "The error that MESSAGE is, at LINE and COL of the text being compiled.
 LABEL is said beside the mark under that line. NOTES is what else there is to
@@ -161,7 +177,7 @@ of which EXCERPT is the line, or NIL."
                   :message message
                   :line (and line (+ line *line-offset*)) :col col
                   :source *source-name* :excerpt (source-line line)
-                  :incomplete incomplete :code code :label label
+                  :incomplete incomplete :code code :label label :again *said-again*
                   :unsaid (and (member code '("E0405" "E0422" "E0424" "E0425" "E0433" "E0531")
                                        :test #'equal)
                                (names-in-doubt-p))
@@ -188,6 +204,7 @@ same mistake in two instances of something generic is one mistake, though
 the types that are named are not the same.)"
   (and (eql (compile-error-line a) (compile-error-line b))
        (eql (compile-error-col a) (compile-error-col b))
+       (eql (compile-error-again a) (compile-error-again b))
        (equal (compile-error-source a) (compile-error-source b))
        (equal (compile-error-code a) (compile-error-code b))
        (string= (headline (compile-error-message a)) (headline (compile-error-message b)))

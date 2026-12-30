@@ -81,11 +81,245 @@ So a Rust trait is open to Lisp in ways it is not open to Rust:
 An object that does not implement the trait gets CLOS's own error, "There is
 no applicable method for the generic function", when Rust calls the method.
 
+## One table of impls
+
+Whether a type implements a trait has one answer, and one table gives it.
+The table holds the impls that a program writes, those that a `#[derive]`
+writes, and those that the library has for its own types. The library's are
+declared in Rust, in `src/library/std.rs`, as a program would write them:
+
+```rust
+impl<T: Clone> Clone for Vec<T> {}
+impl<T: ?Sized + Display> ToString for T {}
+impl<K: Eq + Hash, V> Extend<(K, V)> for HashMap<K, V> {}
+```
+
+Such an impl has no functions in it: what `clone` does to a `Vec` is the
+compiler's to write. What it says is that there is an impl, and for which
+types. A `#[derive(Clone)]` on a `struct Pair<T>` says the same of a `Pair`,
+with the bound that rustc's derive gives it, `impl<T: Clone> Clone for
+Pair<T>`. `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`, `PartialOrd`, `Ord`,
+`Hash` and `Default` are derived, and a type that derives none of them has
+none of them: of a `Skiff` that is to be cloned, clrust says what rustc
+says, ``no method named `clone` found for struct `Skiff` in the current
+scope`` (E0599).
+
+A bound, an associated type such as `T::Output`, a conversion, an operator,
+`{}` and `{:?}`, and the search for a method all ask this table. Where it has
+no impl, the program is refused with rustc's error, at rustc's place:
+
+```rust
+fn deepest<T: Ord>(soundings: &[T]) -> Option<&T> {
+    soundings.iter().max()
+}
+
+fn main() {
+    println!("{:?}", deepest(&[4, 9, 2]));
+    println!("{:?}", deepest(&[4.5, 9.0]));
+}
+```
+
+```
+$ bin/clrust deepest.rs
+error[E0277]: the trait bound `{float}: Ord` is not satisfied
+  --> deepest.rs:7:30
+   |
+ 7 |     println!("{:?}", deepest(&[4.5, 9.0]));
+   |                              ^ the trait `Ord` is not implemented for `{float}`
+```
+
+[A check of the suite](../contributing.md#the-test-suite) asks the compiler
+about every pair of a type and a bound of the library's that rustc was asked
+about, nearly 60,000 of them, and the two have to agree, but for five pairs that
+the check lists.
+[Known gaps](../known-gaps.md#generics-and-traits) says what is outside the
+table: iterators and closures, `Sized`, and `Send` and `Sync`.
+
+## Comparing, hashing and cloning
+
+`PartialEq`, `PartialOrd`, `Ord`, `Hash` and `Clone` of a type are each a
+Lisp function that is made for the type: the one that the program wrote in
+its impl, or the one that a `#[derive]` writes, field by field.
+
+```rust
+use std::cmp::Ordering;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Tide { Low, High }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Alarm { High, Low }
+
+// The watches of a night: the latest comes first in the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Watch { First, Middle, Morning }
+
+impl PartialOrd for Watch {
+    fn partial_cmp(&self, other: &Watch) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Watch {
+    fn cmp(&self, other: &Watch) -> Ordering {
+        (*other as u8).cmp(&(*self as u8))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, PartialOrd)]
+struct Sounding {
+    fathoms: f32,
+    at: Tide,
+}
+
+fn main() {
+    let mut tides = vec![Tide::High, Tide::Low];
+    let mut alarms = vec![Alarm::Low, Alarm::High];
+    tides.sort();
+    alarms.sort();
+    println!("{:?} {:?}", tides, alarms);
+
+    let mut log = vec![Watch::First, Watch::Morning, Watch::Middle];
+    log.sort();
+    println!("{:?} {:?}", log, log.iter().max());
+
+    let ebb = Sounding { fathoms: 4.5, at: Tide::Low };
+    let flood = Sounding { fathoms: 4.5, at: Tide::High };
+    println!("{} {:?} {}", ebb == flood, ebb.partial_cmp(&flood), Some(&ebb) < Some(&flood));
+    println!("{}", vec![ebb.clone()].contains(&ebb));
+}
+```
+
+```
+[Low, High] [High, Low]
+[Morning, Middle, First] Some(First)
+false Some(Less) true
+true
+```
+
+A `Low` is the keyword `:LOW` in both enums, and a keyword cannot say which
+enum it is of. The compiler can, at each place: `tides.sort()` is handed
+`TIDE.ORD.CMP` and `alarms.sort()` is handed `ALARM.ORD.CMP`, and
+`log.iter().max()` the `cmp` that the program wrote. What the derives of
+`Sounding` write, as `clrust expand` shows them, asks each field by the
+function of the field's type:
+
+```lisp
+(defun sounding.partial-eq.eq (a b)
+  (declare (ignorable a b))
+  (with-rust-floats
+    (and (= (sounding-fathoms a) (sounding-fathoms b))
+         (eq (sounding-at a) (sounding-at b)))))
+(defun sounding.partial-ord.partial-cmp (a b)
+  (declare (ignorable a b))
+  (option-of
+   (ordering-chain (float-ordering (sounding-fathoms a) (sounding-fathoms b))
+                   (tide.ord.cmp (sounding-at a) (sounding-at b)))))
+(defun sounding.clone.clone (self)
+  (declare (ignorable self))
+  (%make-sounding (sounding-fathoms self) (sounding-at self)))
+```
+
+| Rust | Lisp |
+| --- | --- |
+| `PartialEq` of `Sounding`, derived or by hand | function `SOUNDING.PARTIAL-EQ.EQ`, which `a == b` and `a != b` call |
+| `PartialOrd`, `Ord` | `SOUNDING.PARTIAL-ORD.PARTIAL-CMP`, `WATCH.ORD.CMP`, which give an `Option<Ordering>` and an `Ordering`; `<` and the other three call the first |
+| `Hash` | `BERTH.HASH.HASH`, of a value and the hasher that it feeds; see [hashing](hashmap.md#hashing) |
+| `Clone` | `SOUNDING.CLONE.CLONE` |
+| `Some(a) == Some(b)`, `(a, 1) < (b, 1)`, two `Vec<Sounding>` | put together where they are compared, out of the function of what is inside |
+| `sort`, `dedup`, `contains`, `binary_search`, `max`, `min` | functions of the library's, handed the function of the type |
+| a `HashMap`, a `HashSet`, a `BTreeMap`, a `BTreeSet` | made with the functions of the type of their keys, which they keep |
+
+A type that has nothing of a program's in it, a `Vec<u8>` or an
+`Option<(String, u32)>`, is compared, ordered and cloned by functions of the
+runtime that look at the value, and a map finds such keys by the value:
+nothing of what is inside could have said otherwise. Those functions are
+also what Lisp has, which knows no types;
+[known gaps](../known-gaps.md#from-lisp) says where they and the functions
+of a type part.
+
+A comparison goes by the impl that the table has for the two types, and they
+need not be one type. A program may write one for a type of the library's,
+with a type of its own on the right, and what a `Vec`, an array or a slice
+holds is compared by it as well, as in Rust's library. An impl may also write
+again the `ne` that `PartialEq` provides, or the `lt`, `le`, `gt` and `ge` of
+`PartialOrd`, and the operator calls what it wrote:
+
+```rust
+use std::cmp::Ordering;
+
+#[derive(Debug, Clone, Copy)]
+struct Feet(u32);
+
+impl PartialEq<Feet> for u32 {
+    fn eq(&self, other: &Feet) -> bool {
+        *self == other.0
+    }
+}
+
+impl PartialOrd<Feet> for u32 {
+    fn partial_cmp(&self, other: &Feet) -> Option<Ordering> {
+        self.partial_cmp(&other.0)
+    }
+}
+
+impl PartialEq for Feet {
+    fn eq(&self, other: &Feet) -> bool {
+        self.0 == other.0
+    }
+
+    fn ne(&self, other: &Feet) -> bool {
+        println!("  (ne of {} and {})", self.0, other.0);
+        self.0 != other.0
+    }
+}
+
+fn main() {
+    let marks = vec![3u32, 6];
+    println!("{} {}", 3 == Feet(3), 7 < Feet(6));
+    println!("{}", marks == vec![Feet(3), Feet(6)]);
+    println!("{}", Feet(1) != Feet(2));
+}
+```
+
+```
+true false
+true
+  (ne of 1 and 2)
+true
+```
+
+Two rows of things that have no impl between them are not compared. Of
+`short == long`, a `Vec<u8>` and a `Vec<i64>`, clrust says what rustc says,
+at the operator:
+
+```
+error[E0277]: can't compare `u8` with `i64`
+  --> unlike.rs:4:26
+   |
+ 4 |     println!("{}", short == long);
+   |                          ^ no implementation for `u8 == i64`
+   = note: required for `Vec<u8>` to implement `PartialEq<Vec<i64>>`
+```
+
+[Known gaps](../known-gaps.md#generics-and-traits) says where comparing
+parts from rustc's: which method is asked of what a row holds, and the `eq`
+and `ne` of the library's types called as methods.
+
+## What a program can implement
+
 The standard library's traits that a program can implement are `Display`,
-`Debug`, `Clone`, `Default`, `PartialEq`, `PartialOrd`, `Ord`, the operators
-(`Add` to `Shr`, `Neg`, `Not`, `AddAssign` and the rest, `Index`,
-`IndexMut`), `From`, `Into`, `TryFrom`, `FromStr`, `Iterator`, `IntoIterator`,
-`FromIterator`, `ToOwned`, `Borrow` and `Error`.
+`Debug`, `Clone`, `Copy`, `Default`, `PartialEq`, `Eq`, `PartialOrd`, `Ord`,
+`Hash`, the operators (`Add` to `Shr`, `Neg`, `Not`, `AddAssign` and the rest,
+`Index`, `IndexMut`), `From`, `Into`, `TryFrom`, `FromStr`, `ToString`,
+`AsRef`, `AsMut`, `Borrow`, `BorrowMut`, `ToOwned`, `Deref`, `DerefMut`,
+`Iterator`, `IntoIterator`, `FromIterator`, `Extend`, `Sum`, `Product` and
+`Error`. An impl of the program's is found wherever the library's own would
+be: by a bound, and by what the library calls it for, so that `.sum()` makes
+a `Load` where there is an `impl Sum for Load`, and `.extend(..)` and
+`.collect()` go to the program's `Extend` and `FromIterator`. (`Deref` is
+the exception: it is called by name, and
+[a `*` does not call it](../known-gaps.md#generics-and-traits).)
 With `Error` come `Box<dyn Error>`, `?` converting an error through `From`,
 and `source()`. Printed with `~A`, a boxed error is its message.
 
@@ -94,6 +328,155 @@ A closure is made into a trait object wherever one is asked for: a
 `Rc<dyn Fn(u8) -> u8>` and a `Box<dyn FnOnce() -> String>` are each the Lisp
 function that the closure is. A `&mut Box<dyn Solid>` is a place that holds
 one, so that `*solid = Box::new(Cube { side: 2.0 });` puts another there.
+
+## A method that a trait provides
+
+The body of a method that a trait provides is checked where the trait is
+declared, with `Self` known by the trait and by nothing else, as
+[something generic is](generics.md#the-body-is-checked-where-it-is-written).
+What it calls on `self` is the trait's, or that of a trait above it, whatever
+a type that implements the trait has of the same name. And a trait that
+nothing implements is checked all the same.
+
+Such a method may ask more of `Self` than the trait does, in a `where` of its
+own. It is there for the types that meet that:
+
+```rust
+trait Laden {
+    fn load(&self) -> u32;
+}
+
+trait Berth {
+    fn length(&self) -> u32;
+
+    fn strained(&self) -> u32
+    where
+        Self: Laden,
+    {
+        self.length() + self.load()
+    }
+}
+
+struct Quay(u32);
+struct Slipway(u32);
+
+impl Berth for Quay {
+    fn length(&self) -> u32 { self.0 }
+}
+
+impl Laden for Quay {
+    fn load(&self) -> u32 { 500 }
+}
+
+impl Berth for Slipway {
+    fn length(&self) -> u32 { self.0 }
+}
+
+fn main() {
+    println!("{} {}", Quay(40).strained(), Slipway(9).length());
+}
+```
+
+```
+540 9
+```
+
+The generic function `BERTH.STRAINED` has a method on the class `QUAY` and
+none on `SLIPWAY`: nothing is made for a type that does not meet the `where`.
+To call it there is rustc's error, as with
+`println!("{}", Slipway(9).strained());` for a last line:
+
+```
+error[E0277]: the trait bound `Slipway: Laden` is not satisfied
+  --> berth2.rs:33:31
+    |
+ 33 |     println!("{}", Slipway(9).strained());
+    |                               ^ the trait `Laden` is not implemented for `Slipway`
+```
+
+The `where` may ask of a part of `Self` as well, of an associated type:
+under `where Self::Item: Display` the method is there for the types whose
+`Item` is shown, and to call it on another is the same error, of the `Item`.
+
+## By a path
+
+A method is a function, and can be named as one: by the path of its trait,
+`Rig::sails(&sloop)`; by the path of the type, `Sloop::sails(&sloop)`,
+whether the type has the method of its own or through a trait; and by both,
+`<Sloop as Rig>::sails(&sloop)`. What it is called on is handed over as the
+method takes it, with its `&` where the method takes `&self`. A function
+that is named and not called is a value, to hand to whatever takes a
+function.
+
+```rust
+use std::fmt;
+
+trait Rig {
+    fn sails(&self) -> u32;
+    fn fresh() -> Self;
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Sloop {
+    masts: u32,
+}
+
+impl Rig for Sloop {
+    fn sails(&self) -> u32 {
+        self.masts * 2
+    }
+    fn fresh() -> Sloop {
+        Sloop { masts: 1 }
+    }
+}
+
+impl fmt::Display for Sloop {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "sloop of {}", self.masts)
+    }
+}
+
+fn main() {
+    let fleet = vec![Sloop { masts: 1 }, Sloop { masts: 3 }];
+
+    // called by the trait's path, by the type's, and by both
+    println!("{} {}", Rig::sails(&fleet[0]), Sloop::sails(&fleet[1]));
+    println!("{}", <Sloop as Rig>::sails(&fleet[1]) + <u32 as From<u8>>::from(7));
+
+    // and handed on, to be called by whatever takes it
+    let sails: Vec<u32> = fleet.iter().map(Rig::sails).collect();
+    let names: Vec<String> = fleet.iter().map(ToString::to_string).collect();
+    let copies: Vec<Sloop> = fleet.iter().map(Clone::clone).collect();
+    let spare = fleet.get(2).cloned().unwrap_or_else(Rig::fresh);
+    let wide: Vec<u64> = sails.iter().copied().map(u64::from).collect();
+    println!("{sails:?} {names:?} {} {spare} {wide:?}", copies == fleet);
+}
+```
+
+```
+$ bin/clrust rig.rs
+2 6
+13
+[2, 6] ["sloop of 1", "sloop of 3"] true sloop of 1 [2, 6]
+```
+
+A function that is handed on is the closure that calls it:
+`fleet.iter().map(Rig::sails)` compiles to
+
+```lisp
+(iter-map (vec-iter fleet) (lambda (arg#0) (rig.sails arg#0)))
+```
+
+which is what `.map(|ship| ship.sails())` compiles to, but for the name of
+the variable. Kept in a variable, `let sails = Rig::sails;`, it is typed
+where it stands: it is the function of the one type that has the trait, and
+where several have it the type has to be said, `<Sloop as Rig>::sails`. Which impl a path means is asked of the table above, so one
+that there is no impl for is refused as rustc refuses it: `Clone::clone(&x)`
+of a type that is not `Clone` is E0277, and `Sloop::missing(&sloop)` is
+``no associated function or constant named `missing` found for struct
+`Sloop` in the current scope`` (E0599).
+
+## `IntoIterator`
 
 `IntoIterator` is what a `for` loop asks of a value. Implemented for a type
 of the program's, the loop takes the value; implemented for a reference to
@@ -154,6 +537,8 @@ BRISK
 `longest` asks nothing of `C` itself. Its bound is on `&'a C`, a reference to
 whatever can be gone through for `&String`s, and a `&Vec<String>` would do as
 well as a `&Convoy`.
+
+## `ToOwned` and `Borrow`
 
 `ToOwned` and `Borrow` are the two halves of one thing: what a borrowed value
 is when it is owned, and what an owned value lends. `T::Owned` is `String`

@@ -152,7 +152,7 @@ error[E0382]: borrow of moved value: `wind`
      = note: move occurs because `wind` is a closure that does not implement the `Copy` trait
 
 error[E0382]: use of moved value: `goods`
-  (in `twice_over::<String>`: something generic is checked for each set of types it is used with; this one is used at 165:15)
+  (in `twice_over::<String>`: something generic is compiled for each set of types it is used with; this one is used at 165:15)
   --> 131:10
      |
  131 |     sell(goods);

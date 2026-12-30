@@ -24,6 +24,7 @@
   variants                              ; enums: list of VARIANT
   copy-p                                ; #[derive(Copy)]
   derives                               ; names of the traits in #[derive(...)]
+  functions                             ; what a derive wrote for it: (:eq POINT.PARTIAL-EQ.EQ ...)
   repr                                  ; the words of its #[repr(...)], if it has one
   ctor                                  ; internal positional constructor
   shape                                 ; for spotting redefinitions
@@ -555,9 +556,15 @@ then as many are left of it as of what it adapts."
     (do-iter (x it) (vector-push-extend x v))
     v))
 
+(defun string-extend (s items)
+  "String::extend: the chars that ITEMS gives are put at the end of S, and
+the text of what it gives that is text."
+  (do-iter (x items) (if (characterp x) (vector-push-extend x s) (push-str s x)))
+  nil)
+
 (defun iter-collect-string (it)
   (let ((s (new-string)))
-    (do-iter (x it) (if (characterp x) (vector-push-extend x s) (push-str s x)))
+    (string-extend s it)
     s))
 
 (defun iter-fold-while (it fold some)
@@ -817,10 +824,19 @@ Option (zero or one item) or a Result."
 (defun iter-min (it) (iter-extreme it #'rust-less))
 (defun iter-max (it) (iter-extreme it (lambda (a b) (not (rust-less a b)))))
 
-(defun iter-min-by-key (it key)
-  (iter-extreme it (lambda (a b) (rust-less (funcall key a) (funcall key b)))))
-(defun iter-max-by-key (it key)
-  (iter-extreme it (lambda (a b) (not (rust-less (funcall key a) (funcall key b))))))
+(defun iter-min-by-key (it key &optional compare)
+  "min_by_key: the first of the items whose key is the least, the keys being
+put in order by COMPARE (see ORDERING-BY)."
+  (declare (type function key))
+  (let ((less (less-by compare)))
+    (declare (type function less))
+    (iter-extreme it (lambda (a b) (funcall less (funcall key a) (funcall key b))))))
+(defun iter-max-by-key (it key &optional compare)
+  "max_by_key: the last of the items whose key is the greatest."
+  (declare (type function key))
+  (let ((less (less-by compare)))
+    (declare (type function less))
+    (iter-extreme it (lambda (a b) (not (funcall less (funcall key a) (funcall key b)))))))
 
 ;;; std::cmp::Ordering is one of the keywords :LESS, :EQUAL and :GREATER.
 
@@ -831,6 +847,51 @@ Option (zero or one item) or a Result."
 
 (defun ordering-reverse (o)
   (ecase o (:less :greater) (:equal :equal) (:greater :less)))
+
+;;; The order of two values of a type that has an order of its own is a
+;;; function of that type, and the compiler, which knows the type, hands it
+;;; to whatever of the runtime puts such values in order (docs/adr/0022). It
+;;; is called COMPARE there: a function of two values that gives :LESS, :EQUAL
+;;; or :GREATER; or NIL, where the two have no order, as a float that is no
+;;; number has none. Where COMPARE is left out, or is NIL, the values are
+;;; compared as RUST-COMPARE has them, going by what they are.
+
+(declaim (inline ordering-by))
+(defun ordering-by (compare a b)
+  "The order of A and B: by COMPARE, or as RUST-COMPARE has it."
+  (if compare
+      (funcall (the function compare) a b)
+      (ordering-of (rust-compare a b))))
+
+(defun less-by (compare)
+  "A function that says whether the first of two values comes before the
+second: by COMPARE, or as RUST-LESS has it."
+  (if compare
+      (lambda (a b) (eq (funcall (the function compare) a b) :less))
+      #'rust-less))
+
+(defun known-ordering (option)
+  "The Ordering that OPTION holds, which a `partial_cmp` gave; NIL for None."
+  (and (some-p option) (some-value option)))
+
+(defun float-ordering (a b)
+  "`partial_cmp` of two floats: NIL where either is no number."
+  (cond ((or (sb-ext:float-nan-p a) (sb-ext:float-nan-p b)) nil)
+        ((< a b) :less)
+        ((> a b) :greater)
+        (t :equal)))
+
+(defmacro ordering-chain (&rest orderings)
+  "The first of the forms ORDERINGS whose value is not :EQUAL, each being
+worked out only if those before it gave :EQUAL; and :EQUAL where they all
+do. This is the order of two tuples, and of two structs field by field."
+  (cond ((null orderings) :equal)
+        ((null (rest orderings)) (first orderings))
+        (t (let ((order (gensym "ORDER")))
+             `(let ((,order ,(first orderings)))
+                (if (eq ,order :equal)
+                    (ordering-chain ,@(rest orderings))
+                    ,order))))))
 
 (defun partial-ordering (a b)
   "partial_cmp(): None when a NaN is involved."
@@ -870,28 +931,31 @@ B-DONE or BOTH-DONE is what the loop gives."
                           (,b (if (loc-p ,b) (loc-value ,b) ,b)))
                       ,body))))))))
 
-(defun iter-equal (a b)
-  "Iterator::eq: the same number of items, each equal to the one it meets."
+(defun iter-equal (a b &optional (test #'rust-equal))
+  "Iterator::eq: the same number of items, each equal by TEST to the one it
+meets."
+  (declare (type function test))
   (do-iter-pairs (x y) (a b)
     :both-done t :a-done nil :b-done nil
-    :body (unless (rust-equal x y) (return nil))))
+    :body (unless (funcall test x y) (return nil))))
 
-(defun iter-cmp (a b)
+(defun iter-cmp (a b &optional compare)
   "Iterator::cmp: by the first two items that differ, or else by which runs
-out first."
+out first. COMPARE puts two items in order (see ORDERING-BY)."
   (do-iter-pairs (x y) (a b)
     :both-done :equal :a-done :less :b-done :greater
-    :body (let ((c (rust-compare x y)))
-            (unless (zerop c) (return (ordering-of c))))))
+    :body (let ((o (ordering-by compare x y)))
+            (unless (eq o :equal) (return o)))))
 
-(defun iter-partial-cmp (a b)
+(defun iter-partial-cmp (a b &optional compare)
   "Iterator::partial_cmp: the same, and None where two items cannot be put
 in order."
   (do-iter-pairs (x y) (a b)
     :both-done (some :equal) :a-done (some :less) :b-done (some :greater)
-    :body (let ((o (partial-ordering x y)))
-            (unless (and (some-p o) (eq (some-value o) :equal))
-              (return o)))))
+    :body (let ((o (if compare
+                       (funcall (the function compare) x y)
+                       (known-ordering (partial-ordering x y)))))
+            (unless (eq o :equal) (return (option-of o))))))
 
 (defun iter-last (it)
   (let ((last '%done))
@@ -967,9 +1031,11 @@ at the same thing."
     (t x)))
 
 (defun clone-struct (x)
-  "#[derive(Clone)]: a struct like X, with a clone of each field. A field
-that is a reference, or has one in it, is cloned as the struct's CLONE-PLAN
-says (drops.lisp): a reference is cloned by referring to the same thing."
+  "A struct like X, with a clone of each field: what `#[derive(Clone)]` is,
+for a struct that has no `clone` of its own to call. Only Lisp comes here,
+with a struct that derives no `Clone`, or one of the library's. A field that
+CLONE-VALUE would get wrong is cloned as the struct's CLONE-PLAN says
+\(gen-clone.lisp): a reference is cloned by referring to the same thing."
   (let ((plan (get (type-of x) 'clone-plan)))
     (if (null plan)
         (map-struct x #'clone-value)
@@ -981,8 +1047,31 @@ says (drops.lisp): a reference is cloned by referring to the same thing."
                     ((or (vectorp value) (typep value 'structure-object))
                      (setf (slot-value copy name) (clone-value value))))))))))
 
+(declaim (inline loc-free))
+(defun loc-free (x)
+  "X, or what is at the place that X is a `&mut` to."
+  (if (loc-p x) (loc-value x) x))
+
+(defun of-one-type-p (a b)
+  "Is B a value of the struct or the enum that A is a value of, A being a
+struct that was compiled from Rust? A variant that has no fields is a
+keyword, which may be a variant of several enums."
+  (let ((type (type-of a)))
+    (if (typep b 'structure-object)
+        (let ((other (type-of b)))
+          (or (eq type other)
+              (let ((adt (get type 'variant-of)))
+                (and adt (eq adt (get other 'variant-of))))))
+        (and (keywordp b)
+             (let ((adt (get type 'variant-of)))
+               (and adt (member (adt-sym adt) (get b 'rust-enums)) t))))))
+
 (defun rust-equal (a b)
-  "#[derive(PartialEq)] for everything; an `impl PartialEq` of yours where there is one."
+  "`==` of two values, going by what they are: for Lisp to call, and for
+whatever of the library holds only what the library has (docs/adr/0022). A
+struct is asked for the `==` of its type, which an `impl PartialEq` of the
+program's or a `#[derive(PartialEq)]` wrote; a variant without fields is a
+keyword, which is equal to itself and to nothing else."
   (typecase a
     (number (and (numberp b) (= a b)))
     (character (and (characterp b) (char= a b)))
@@ -992,11 +1081,62 @@ says (drops.lisp): a reference is cloned by referring to the same thing."
     (hash-table (and (hash-table-p b) (hash-tables-equal a b)))
     (structure-object
      (let ((own (impl-of a :eq)))
-       (cond (own (and (funcall own a b) t))
-             (t (and (eq (type-of a) (type-of b))
-                     (every (lambda (name) (rust-equal (slot-value a name) (slot-value b name)))
-                            (struct-slot-names a)))))))
+       (cond ((null own)
+              (and (eq (type-of a) (type-of b))
+                   (every (lambda (name) (rust-equal (slot-value a name) (slot-value b name)))
+                          (struct-slot-names a))))
+             ;; (a function of a program's type is written for two of that type)
+             ((typep a 'rust-object) (and (of-one-type-p a b) (funcall own a b) t))
+             (t (and (funcall own a b) t)))))
     (t (eq a b))))
+
+;;; `==` of what holds values of a type that has an `==` of its own. TEST is
+;;; that: the compiler knows the type, and hands the function over
+;;; (docs/adr/0022). Left out, it is RUST-EQUAL.
+
+(defun seq-equal (a b &optional (test #'rust-equal))
+  "`==` of two rows: as many elements, and each equal by TEST to the one at
+its place in the other."
+  (and (= (length a) (length b))
+       (every test a b)))
+
+(defun option-equal (a b &optional (test #'rust-equal))
+  "`==` of two Options."
+  (if (some-p a)
+      (and (some-p b) (funcall test (some-value a) (some-value b)) t)
+      (not (some-p b))))
+
+(defun result-equal (a b &optional (ok-test #'rust-equal) (err-test #'rust-equal))
+  "`==` of two Results."
+  (if (ok-p a)
+      (and (ok-p b) (funcall ok-test (ok-value a) (ok-value b)) t)
+      (and (err-p b) (funcall err-test (err-value a) (err-value b)) t)))
+
+;;; And the order of what holds such values: COMPARE is the order of two of
+;;; them (see ORDERING-BY), and each of these gives what COMPARE gives.
+
+(defun seq-compare (a b &optional compare)
+  "The order of two rows: that of the first two elements, at one place in
+both, that are not equal; and where there are none, the shorter is first."
+  (let ((mine (length a)) (theirs (length b)))
+    (dotimes (i (min mine theirs)
+                (cond ((< mine theirs) :less) ((> mine theirs) :greater) (t :equal)))
+      (let ((o (ordering-by compare (aref a i) (aref b i))))
+        (unless (eq o :equal) (return o))))))
+
+(defun option-compare (a b &optional compare)
+  "The order of two Options: None is before every Some."
+  (cond ((some-p a)
+         (if (some-p b) (ordering-by compare (some-value a) (some-value b)) :greater))
+        ((some-p b) :less)
+        (t :equal)))
+
+(defun result-compare (a b &optional ok-compare err-compare)
+  "The order of two Results: every Ok is before every Err."
+  (cond ((ok-p a)
+         (if (ok-p b) (ordering-by ok-compare (ok-value a) (ok-value b)) :less))
+        ((ok-p b) :greater)
+        (t (ordering-by err-compare (err-value a) (err-value b)))))
 
 ;;; The variants of an enum are ordered as they were declared. A variant with
 ;;; fields is a struct that knows its enum; a unit variant is a bare keyword,
@@ -1015,12 +1155,16 @@ says (drops.lisp): a reference is cloned by referring to the same thing."
     (and sym (find-adt sym))))
 
 (defun variant-rank (x adt)
-  (or (position-if (lambda (v)
-                     (if (variant-keyword v)
-                         (eq x (variant-keyword v))
-                         (typep x (variant-sym v))))
-                   (adt-variants adt))
-      0))
+  "Where the variant that X is comes among those of the enum ADT: by its
+discriminant, which is its place among them unless the enum gives numbers."
+  (let ((at (position-if (lambda (v)
+                           (if (variant-keyword v)
+                               (eq x (variant-keyword v))
+                               (typep x (variant-sym v))))
+                         (adt-variants adt))))
+    (cond ((null at) 0)
+          ((variant-disc (nth at (adt-variants adt))))
+          (t at))))
 
 (defun compare-fields (a b)
   (dolist (name (struct-slot-names a) 0)
@@ -1031,8 +1175,12 @@ says (drops.lisp): a reference is cloned by referring to the same thing."
   (ecase ordering (:less -1) (:equal 0) (:greater 1)))
 
 (defun rust-compare (a b)
-  "-1, 0 or 1: #[derive(PartialOrd)] for everything; an `impl Ord` or
-`impl PartialOrd` of yours where there is one."
+  "-1, 0 or 1: the order of two values, going by what they are: for Lisp to
+call, and for whatever of the library holds only what the library has
+\(docs/adr/0022). A struct is asked for the order of its type, which an
+`impl Ord` or an `impl PartialOrd` of the program's, or a derive, wrote. A
+variant without fields is a keyword, and is ranked in the first enum that
+has both keywords: the compiler, which knows the enum, does not ask here."
   (typecase a
     (real (macrolet ((side (a b) `(cond ((< ,a ,b) -1) ((> ,a ,b) 1) (t 0))))
             ;; most of what is compared is integers that fit a word, and those
@@ -1055,7 +1203,10 @@ says (drops.lisp): a reference is cloned by referring to the same thing."
                               (t 1))))))
     (loc (rust-compare (loc-value a) (if (loc-p b) (loc-value b) b)))
     (structure-object
-     (let ((cmp (impl-of a :cmp)) (partial (impl-of a :partial-cmp)))
+     ;; (a function of a program's type is written for two of that type)
+     (let* ((asked (or (not (typep a 'rust-object)) (of-one-type-p a b)))
+            (cmp (and asked (impl-of a :cmp)))
+            (partial (and asked (not cmp) (impl-of a :partial-cmp))))
        (cond (cmp (ordering-sign (funcall cmp a b)))
              (partial (let ((o (funcall partial a b)))
                         (if (some-p o) (ordering-sign (some-value o)) 0)))

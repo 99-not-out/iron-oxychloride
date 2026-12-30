@@ -1,0 +1,35 @@
+E0277 18:25 the trait bound `Pebble: AsRef<Path>` is not satisfied
+E0277 19:26 the trait bound `Pebble: AsRef<Path>` is not satisfied
+E0277 20:33 the trait bound `{integer}: AsRef<Path>` is not satisfied
+E0277 21:38 the trait bound `Pebble: AsRef<Path>` is not satisfied
+E0277 22:24 the trait bound `Pebble: AsRef<Path>` is not satisfied
+E0277 23:30 the trait bound `{float}: AsRef<Path>` is not satisfied
+E0277 24:25 the trait bound `Option<&str>: AsRef<Path>` is not satisfied
+E0277 25:25 the trait bound `(&str, {integer}): AsRef<Path>` is not satisfied
+E0277 26:23 the trait bound `Vec<u8>: AsRef<Path>` is not satisfied
+E0277 27:44 the trait bound `u8: AsRef<Path>` is not satisfied
+E0277 29:15 the trait bound `char: AsRef<Path>` is not satisfied
+E0277 33:27 the trait bound `Pebble: AsRef<OsStr>` is not satisfied
+E0277 34:36 the trait bound `{integer}: AsRef<OsStr>` is not satisfied
+E0277 35:41 the trait bound `{float}: AsRef<OsStr>` is not satisfied
+E0277 36:48 the trait bound `u8: AsRef<OsStr>` is not satisfied
+E0277 37:43 the trait bound `char: AsRef<OsStr>` is not satisfied
+E0277 41:32 the trait bound `{integer}: AsRef<OsStr>` is not satisfied
+E0277 45:29 the trait bound `Pebble: AsRef<[u8]>` is not satisfied
+E0277 46:29 the trait bound `{integer}: AsRef<[u8]>` is not satisfied
+E0277 47:30 the trait bound `Option<u8>: AsRef<[u8]>` is not satisfied
+E0277 51:38 the trait bound `Stdio: From<Pebble>` is not satisfied
+E0277 52:39 the trait bound `Stdio: From<{integer}>` is not satisfied
+E0277 56:51 the trait bound `Pebble: Into<Box<(dyn std::error::Error + Send + Sync + 'static)>>` is not satisfied
+E0277 57:31 the trait bound `{integer}: Into<Box<(dyn std::error::Error + Send + Sync + 'static)>>` is not satisfied
+E0277 62:23 the trait bound `Pebble: std::io::Read` is not satisfied
+E0277 63:29 the trait bound `Pebble: std::io::Read` is not satisfied
+E0277 68:34 the trait bound `Pebble: std::io::Write` is not satisfied
+E0277 69:34 the trait bound `u8: std::io::Write` is not satisfied
+E0308 75:24 mismatched types
+E0308 76:24 mismatched types
+E0277 77:24 the trait bound `Pebble: AsRef<OsStr>` is not satisfied
+E0277 78:25 the trait bound `u8: AsRef<OsStr>` is not satisfied
+E0599 83:21 cannot write into `Pebble`
+E0599 84:23 the method `write_fmt` exists for mutable reference `&mut Pebble`, but its trait bounds were not satisfied
+E0599 85:21 cannot write into `u8`

@@ -1,0 +1,79 @@
+E0277 26:49 the trait bound `Grit: Eq` is not satisfied
+E0277 26:49 the trait bound `Grit: Hash` is not satisfied
+E0277 28:11 the trait bound `f32: Ord` is not satisfied
+E0277 28:11 the trait bound `f64: Ord` is not satisfied
+E0277 30:22 can't compare `Pebble` with `Pebble`
+E0277 30:22 can't compare `Slate` with `Slate`
+E0277 32:58 the trait bound `Slate: Eq` is not satisfied
+E0277 32:58 the trait bound `Slate: Hash` is not satisfied
+E0277 34:61 the trait bound `f32: Ord` is not satisfied
+E0277 34:61 the trait bound `Slate: Ord` is not satisfied
+E0277 36:29 the trait bound `Pebble: Ord` is not satisfied
+E0277 36:29 the trait bound `Slate: Ord` is not satisfied
+E0277 37:36 the trait bound `Slate: Ord` is not satisfied
+E0277 43:11 the trait bound `f32: Ord` is not satisfied
+E0277 44:12 the trait bound `Grit: Eq` is not satisfied
+E0277 44:12 the trait bound `Grit: Hash` is not satisfied
+E0277 50:21 the trait bound `Pebble: Clone` is not satisfied in `(Pebble, Slate)`
+E0277 51:10 the trait bound `Pebble: Clone` is not satisfied in `(Pebble, u8)`
+E0277 53:10 the trait bound `Pebble: Clone` is not satisfied in `(Pebble, u8)`
+E0277 54:10 the trait bound `Pebble: Clone` is not satisfied in `((Pebble, u8), u8)`
+E0277 55:10 the trait bound `Pebble: Clone` is not satisfied in `(Pebble, u8)`
+E0277 60:11 the trait bound `Grit: Eq` is not satisfied
+E0277 60:11 the trait bound `Grit: Hash` is not satisfied
+E0277 61:12 the trait bound `Grit: Eq` is not satisfied
+E0277 61:12 the trait bound `Grit: Hash` is not satisfied
+E0277 61:23 the trait bound `f64: Eq` is not satisfied
+E0277 61:23 the trait bound `f64: Hash` is not satisfied
+E0277 62:16 the trait bound `Grit: Eq` is not satisfied
+E0277 62:16 the trait bound `Grit: Hash` is not satisfied
+E0277 63:11 the trait bound `Grit: Eq` is not satisfied
+E0277 63:11 the trait bound `Grit: Hash` is not satisfied
+E0277 65:11 the trait bound `Grit: Eq` is not satisfied
+E0277 65:11 the trait bound `Grit: Hash` is not satisfied
+E0277 66:11 the trait bound `Grit: Eq` is not satisfied
+E0277 66:11 the trait bound `Grit: Hash` is not satisfied
+E0277 67:17 the trait bound `Grit: Eq` is not satisfied
+E0277 67:17 the trait bound `Grit: Hash` is not satisfied
+E0277 69:11 the trait bound `Grit: Eq` is not satisfied
+E0277 69:11 the trait bound `Grit: Hash` is not satisfied
+E0277 70:12 the trait bound `Grit: Eq` is not satisfied
+E0277 70:12 the trait bound `Grit: Hash` is not satisfied
+E0277 71:11 the trait bound `Grit: Eq` is not satisfied
+E0277 71:11 the trait bound `Grit: Hash` is not satisfied
+E0277 72:12 the trait bound `Grit: Eq` is not satisfied
+E0277 72:12 the trait bound `Grit: Hash` is not satisfied
+E0277 73:11 the trait bound `f32: Eq` is not satisfied
+E0277 73:11 the trait bound `f32: Hash` is not satisfied
+E0277 74:11 the trait bound `Grit: Eq` is not satisfied
+E0277 74:11 the trait bound `Grit: Hash` is not satisfied
+E0277 75:27 the trait bound `Grit: Eq` is not satisfied
+E0277 75:27 the trait bound `Grit: Hash` is not satisfied
+E0277 76:17 the trait bound `Grit: Eq` is not satisfied
+E0277 76:17 the trait bound `Grit: Hash` is not satisfied
+E0277 81:15 the trait bound `Option<Pebble>: Clone` is not satisfied
+E0277 82:10 the trait bound `Pebble: Clone` is not satisfied
+E0277 83:10 the trait bound `Vec<Pebble>: Clone` is not satisfied
+E0277 85:10 the trait bound `Vec<Pebble>: Clone` is not satisfied
+E0277 87:10 the trait bound `Option<Pebble>: Clone` is not satisfied
+E0277 88:10 the trait bound `[Pebble; 1]: Clone` is not satisfied
+E0277 89:20 the trait bound `Option<Pebble>: Clone` is not satisfied
+E0277 90:10 the trait bound `Box<Pebble>: Clone` is not satisfied
+E0277 91:27 the trait bound `Result<Pebble, u8>: Clone` is not satisfied
+E0277 92:10 the trait bound `&mut Pebble: Clone` is not satisfied
+E0277 93:10 the trait bound `Pebble: Clone` is not satisfied
+E0277 98:17 the trait bound `Slate: Ord` is not satisfied
+E0277 99:18 the trait bound `f64: Ord` is not satisfied
+E0277 101:31 the trait bound `Pebble: Default` is not satisfied
+E0277 102:34 the trait bound `Pebble: Clone` is not satisfied
+E0277 103:40 the trait bound `Option<Pebble>: Clone` is not satisfied
+E0277 105:36 the trait bound `Pebble: Clone` is not satisfied
+E0277 107:40 the trait bound `Slate: Ord` is not satisfied
+E0277 109:66 the trait bound `Pebble: Clone` is not satisfied
+E0277 115:14 the trait bound `Slate: Eq` is not satisfied
+E0277 115:14 the trait bound `Slate: Hash` is not satisfied
+E0277 118:14 the trait bound `f32: Eq` is not satisfied
+E0277 118:14 the trait bound `f32: Hash` is not satisfied
+E0277 120:14 the trait bound `Slate: Eq` is not satisfied
+E0277 120:14 the trait bound `Slate: Hash` is not satisfied
+E0608 122:20 cannot index into a value of type `Pebble`

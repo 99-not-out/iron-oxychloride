@@ -15,7 +15,10 @@
 ;;;; rest are its type arguments. The signature of a generic function or impl
 ;;;; is written over (:param "T"), its type parameters, and (:proj T trait
 ;;;; "Item"), an associated type of one; both are gone, replaced by inference
-;;;; variables or by types, before a body is checked. See generics.lisp.
+;;;; variables or by types, before a body is checked. See generics.lisp. (A
+;;;; trait with type parameters of its own has its arguments there as well,
+;;;; where they are known: (:proj I slice-index "Output" ((:slice T))) is
+;;;; `<I as SliceIndex<[T]>>::Output`.)
 
 (in-package :clrust.compiler)
 
@@ -38,6 +41,17 @@
 (defun prune (ty)
   (loop while (and (tv-p ty) (tv-ref ty)) do (setf ty (tv-ref ty)))
   ty)
+
+(defvar *as-written* nil
+  "True while the body of something generic is checked as it is written,
+where it is declared (docs/adr/0023): a type parameter stands for itself
+there, and all that is known of it is its bounds. Nothing is made from a
+template then, and nothing is compiled from what is checked: an instance is
+checked again with its types, and takes what was decided here (DECISION-OF).")
+
+(defvar *provided-by* nil
+  "The trait whose method is being checked as written, where it is one that
+the trait provides and `Self` stands for itself: NIL elsewhere.")
 
 (defvar *trail* nil
   "Inside WITH-TRIAL-UNIFICATION: a box holding the inference variables bound so far.")
@@ -84,11 +98,15 @@
     ((:vec :option :box :slice :iter) (list (car ty) (funcall fn (second ty))))
     (:result (list :result (funcall fn (second ty)) (funcall fn (third ty))))
     (:tuple (cons :tuple (mapcar fn (cdr ty))))
-    (:array (list :array (funcall fn (second ty)) (third ty)))
+    ;; (its length is a number: but for the `[T; N]` of an impl of the
+    ;; library's, where it is a parameter, or what that stands for this time)
+    (:array (list :array (funcall fn (second ty))
+                  (if (integerp (third ty)) (third ty) (funcall fn (third ty)))))
     (:adt (if (cddr ty) (list* :adt (second ty) (mapcar fn (cddr ty))) ty))
     (:std (list* :std (second ty) (mapcar fn (cddr ty))))
     ((:dyn :param) ty)
-    (:proj (list :proj (funcall fn (second ty)) (third ty) (fourth ty)))
+    (:proj (list* :proj (funcall fn (second ty)) (third ty) (fourth ty)
+                  (and (fifth ty) (list (mapcar fn (fifth ty))))))
     ;; (what follows the result says how it may be called: see FN-TRAIT-MARK)
     (:fn (list* :fn (mapcar fn (second ty)) (funcall fn (third ty)) (cdddr ty)))))
 
@@ -111,7 +129,9 @@ Nothing follows it in the type of a closure as it is written, or of a
   "The types that TY, which is not atomic, is made of."
   (ecase (car ty)
     (:ref (list (third ty)))
-    ((:vec :option :box :slice :iter :array :proj) (list (second ty)))
+    ((:vec :option :box :slice :iter) (list (second ty)))
+    (:proj (cons (second ty) (fifth ty)))
+    (:array (if (integerp (third ty)) (list (second ty)) (list (second ty) (third ty))))
     (:result (list (second ty) (third ty)))
     (:tuple (cdr ty))
     ((:adt :std) (cddr ty))
@@ -170,6 +190,7 @@ Nothing follows it in the type of a closure as it is written, or of a
   (consts (make-hash-table :test 'equal))    ; name -> GVAR
   defaults                              ; names of the methods and consts taken from the trait's defaults
   item
+  derived                               ; true of one that a `#[derive]` wrote: see DERIVE-IMPLS
   ;; `impl<T> Trait for Wrapper<T>`: a template. See generics.lisp.
   params                                ; names of its type parameters
   bounds                                ; what they have to implement: list of BOUND
@@ -191,8 +212,10 @@ Nothing follows it in the type of a closure as it is written, or of a
     (:stdin-lock . "StdinLock") (:stdout-lock . "StdoutLock") (:stderr-lock . "StderrLock")
     (:utf8-error . "Utf8Error") (:from-utf8-error . "FromUtf8Error")
     (:try-from-int-error . "TryFromIntError") (:try-from-slice-error . "TryFromSliceError")
+    (:parse-bool-error . "ParseBoolError") (:parse-char-error . "ParseCharError")
+    (:char-try-from-error . "CharTryFromError") (:try-from-char-error . "TryFromCharError")
     (:borrow-error . "BorrowError") (:borrow-mut-error . "BorrowMutError")
-    (:duration . "Duration") (:instant . "Instant")
+    (:duration . "Duration") (:instant . "Instant") (:default-hasher . "DefaultHasher")
     (:system-time . "SystemTime") (:system-time-error . "SystemTimeError")
     (:thread . "Thread") (:thread-id . "ThreadId") (:thread-builder . "thread::Builder")
     (:thread-scope . "thread::Scope") (:panic-payload . "Box<dyn Any + Send>")
@@ -212,10 +235,13 @@ with `::` in it is one that only means the type after its module. See
 builtins-io.lisp for what can be done with each.")
 
 (defparameter *copy-opaque-types*
-  '(:strip-prefix-error :file-type :utf8-error :try-from-int-error :try-from-slice-error
+  '(:file-type :utf8-error :try-from-int-error :try-from-slice-error
+    :char-try-from-error :try-from-char-error
     :duration :instant :system-time :thread-id
     :wait-timeout-result :recv-error :exit-status)
-  "Those of *OPAQUE-TYPES* that are Copy, or might as well be: nothing changes one.")
+  "Those of *OPAQUE-TYPES* that are Copy. The suite holds the list to rustc
+\(tests/impls.lisp): a type of the library is Copy here if it is for rustc, and
+a value of one that is not is gone once it has been handed over.")
 
 (defparameter *dropped-opaque-types* '(:file :command :child-stdin :child-stdout :child-stderr)
   "Those of *OPAQUE-TYPES* that have something done to them when their owner
@@ -278,6 +304,37 @@ only a type that takes its module to name."
   "The types of the standard library that rustc writes with their modules in
 what it says: the library has another type of the same name somewhere.")
 
+(defparameter *written-with-path*
+  '((:io-error . "std::io::Error") (:fmt-error . "std::fmt::Error") (:once . "std::sync::Once")
+    (:thread-builder . "Builder") (:path-display . "std::path::Display<'_>")
+    (:stdin-lock . "StdinLock<'_>") (:stdout-lock . "StdoutLock<'_>")
+    (:stderr-lock . "StderrLock<'_>") (:thread-scope . "Scope<'_, '_>")
+    (:panic-payload . "Box<(dyn Any + Send + 'static)>")
+    (ordering . "std::cmp::Ordering") (atomic-ordering . "std::sync::atomic::Ordering")
+    (try-recv-error . "std::sync::mpmc::TryRecvError")
+    (recv-timeout-error . "std::sync::mpmc::RecvTimeoutError")
+    ("Range" . "std::ops::Range") ("RangeInclusive" . "std::ops::RangeInclusive")
+    ("RangeFrom" . "std::ops::RangeFrom") ("RangeToInclusive" . "std::ops::RangeToInclusive")
+    (try-lock-error . "std::sync::TryLockError") (cursor . "std::io::Cursor")
+    (map-entry . "std::collections::hash_map::Entry"))
+  "More of the same, for what rustc says of a bound that is not met: there
+it writes these with the whole path, or without their module, and the prompt
+goes on writing them as a program does. Keyed as *WRITTEN-WITH-MODULE* is,
+by the Lisp name of a struct or an enum of the library's, and by the name in
+Rust of one that src/library/std.rs declares. (Which names rustc writes a
+path for is a matter of which the whole library has twice: tests/impls.lisp
+holds this list to what rustc writes.)")
+
+(defparameter *traits-written-with-path*
+  '(("Display" . "std::fmt::Display") ("Error" . "std::error::Error")
+    ("Read" . "std::io::Read") ("Write" . "std::io::Write"))
+  "The traits of the library that rustc writes with their path in what it
+says, for the same reason.")
+
+(defvar *as-rustc-names* nil
+  "True while a type is written out for one of rustc's messages that names
+the library's types as *WRITTEN-WITH-PATH* has them: see TYPE-SAID.")
+
 (defvar *unsettled-literals* nil
   "True while a type is written out as rustc writes it before it has settled
 what the number literals are that no code gives a type: see TYPE-STRING.")
@@ -293,6 +350,8 @@ it was until then."
                       finally (return ty))
                 (prune ty))))
     (cond ((tv-p ty) (ecase (tv-kind ty) (:any "_") (:int "{integer}") (:float "{float}")))
+          ((and *as-rustc-names* (assoc ty *written-with-path*))
+           (cdr (assoc ty *written-with-path*)))
           ((assoc ty *written-with-module*) (cdr (assoc ty *written-with-module*)))
           ((assoc ty *atomic-types*)    ; (AtomicUsize is a name for this)
            (format nil "Atomic<~A>" (type-string (cdr (assoc ty *atomic-types*)))))
@@ -306,40 +365,81 @@ it was until then."
           ((eq ty :fmt-error) "fmt::Error")
           ((keywordp ty) (string-downcase (symbol-name ty)))
           ((stringp ty) ty)             ; a name standing for itself: see TRAIT-SIGNATURE-STRING
+          ;; (the length of an array, which an impl of the library's left open
+          ;; and which turned out to be this)
+          ((integerp ty) (format nil "~D" ty))
           (t (ecase (car ty)
                (:ref (format nil "&~:[~;mut ~]~A" (second ty) (type-string (third ty))))
                (:box (format nil "Box<~A>" (type-string (second ty))))
                (:vec (format nil "Vec<~A>" (type-string (second ty))))
                (:slice (format nil "[~A]" (type-string (second ty))))
-               (:array (format nil "[~A; ~A]" (type-string (second ty)) (third ty)))
+               (:array (format nil "[~A; ~A]" (type-string (second ty))
+                               (if (integerp (third ty)) (third ty) (type-string (third ty)))))
                (:option (format nil "Option<~A>" (type-string (second ty))))
                (:result (format nil "Result<~A, ~A>" (type-string (second ty)) (type-string (third ty))))
                (:tuple (format nil "(~{~A~^, ~}~:[~;,~])" (mapcar #'type-string (cdr ty))
                                (= (length ty) 2)))
                (:adt (let ((adt (find-adt (second ty))))
                        (format nil "~A~@[<~{~A~^, ~}>~]"
-                               (if adt (adt-name adt) (string-downcase (second ty)))
+                               (cond ((and *as-rustc-names*
+                                           (or (cdr (assoc (second ty) *written-with-path*))
+                                               (and adt
+                                                    (eq (symbol-package (second ty))
+                                                        (find-package :clrust-std))
+                                                    (cdr (assoc (adt-name adt) *written-with-path*
+                                                                :test #'equal))))))
+                                     (adt (adt-name adt))
+                                     (t (string-downcase (second ty))))
                                (mapcar #'type-string (cddr ty)))))
                ;; (rustc writes the lifetime that a guard has: Ref<'_, u32>)
                (:std (format nil "~A<~:[~;'_, ~]~{~A~^, ~}>"
-                             (or (cdr (assoc (second ty) *written-with-module*))
+                             (or (and *as-rustc-names*
+                                      (cdr (assoc (second ty) *written-with-path*)))
+                                 (cdr (assoc (second ty) *written-with-module*))
                                  (second (assoc (second ty) *std-generics*)))
-                             (guard-inner ty)
+                             (or (guard-inner ty)
+                                 (and *as-rustc-names*
+                                      (member (second ty) '(map-entry scoped-join-handle))))
                              (mapcar #'type-string (cddr ty))))
-               (:param (second ty))
+               ;; (rustc writes a type of a type parameter in full, with its
+               ;; trait: the program's `T::Item` is `<T as Iterator>::Item`.
+               ;; A parameter that is an iterator has one for its items, which
+               ;; is named as the program names it: see STANDING-TYPE.)
+               (:param (let* ((name (second ty))
+                              (at (and *as-rustc-names* (search "::" name))))
+                         (if at
+                             (format nil "<~A as Iterator>::~A" (subseq name 0 at)
+                                     (subseq name (+ at 2)))
+                             name)))
                (:proj (let ((trait (get (third ty) 'trait)))
-                        (if (eq (type-head (prune (second ty))) :param)
+                        (if (and (not *as-rustc-names*)
+                                 (eq (type-head (prune (second ty))) :param))
                             (format nil "~A::~A" (type-string (second ty)) (fourth ty))
-                            (format nil "<~A as ~A>::~A" (type-string (second ty))
-                                    (if trait (trait-name trait) "_") (fourth ty)))))
+                            (format nil "<~A as ~A~@[<~{~A~^, ~}>~]>::~A" (type-string (second ty))
+                                    (if trait (trait-name trait) "_")
+                                    (mapcar #'type-string (fifth ty)) (fourth ty)))))
                (:fn (format nil "fn(~{~A~^, ~})~:[ -> ~A~;~]" (mapcar #'type-string (second ty))
                             (eq (prune (third ty)) :unit) (type-string (third ty))))
                (:iter (format nil "impl Iterator<Item = ~A>" (type-string (second ty))))
                (:dyn (format nil "~:[dyn~;impl~] ~{~A~^ + ~}" (third ty)
                              (mapcar (lambda (sym)
                                        (let ((trait (get sym 'trait)))
-                                         (if trait (trait-name trait) (string-downcase sym))))
+                                         (if trait (trait-said-name trait) (string-downcase sym))))
                                      (second ty)))))))))
+
+(defun trait-said-name (trait)
+  "The name of TRAIT as a message has it: with its path, where rustc writes
+that and the message is one of rustc's that does (see *AS-RUSTC-NAMES*)."
+  (or (and *as-rustc-names* (trait-std trait)
+           (cdr (assoc (trait-name trait) *traits-written-with-path* :test #'string=)))
+      (trait-name trait)))
+
+(defun type-said (ty)
+  "TY as rustc writes it where it says that a bound is not met: the
+library's types by the names that it has for them there, and a number that
+nothing gave a type as the `{integer}` or the `{float}` that it was."
+  (let ((*as-rustc-names* t) (*unsettled-literals* t))
+    (type-string ty)))
 
 ;;; ------------------------------------------------------------------
 ;;; Unification
@@ -396,7 +496,11 @@ struct or enum whose type arguments were not known yet.")
              ((:vec :option :box :slice :iter) (unify (second a) (second b)))
              (:result (and (unify (second a) (second b)) (unify (third a) (third b))))
              (:tuple (and (= (length a) (length b)) (every #'unify (cdr a) (cdr b))))
-             (:array (and (unify (second a) (second b)) (eql (third a) (third b))))
+             (:array (and (unify (second a) (second b))
+                          (or (eql (third a) (third b))
+                              ;; (a length that an impl of the library's leaves open)
+                              (and (not (and (integerp (third a)) (integerp (third b))))
+                                   (unify (third a) (third b))))))
              ((:adt :std) (and (eq (second a) (second b))
                                (= (length a) (length b))
                                (every #'unify (cddr a) (cddr b))))
@@ -519,9 +623,13 @@ For these, `&mut T` is simply the object. For everything else it is a locative."
   (let ((ty (prune ty)))
     (cond ((tv-p ty) (and (member (tv-kind ty) '(:int :float)) t))
           ((opaque-type-p ty) (and (member ty *copy-opaque-types*) t))
-          ((keywordp ty) (not (member ty '(:string :str :formatter))))
+          ((keywordp ty)
+           (not (member ty '(:string :str :formatter :parse-int-error :parse-float-error))))
           (t (case (car ty)
                (:ref (not (second ty)))
+               ;; what a channel hands back when it did not take it
+               (:std (and (member (second ty) '(send-error try-send-error))
+                          (copy-type-p (third ty))))
                (:tuple (every #'copy-type-p (cdr ty)))
                (:array (copy-type-p (second ty)))
                (:option (copy-type-p (second ty)))
@@ -607,8 +715,13 @@ out of a place has to duplicate it to keep Rust's value semantics."
                                         ; stand for closures, or for an instance's types
   use                                   ; of a generic function at one call: the USE that
                                         ; will say which Lisp function SYM is
-  flow)                                 ; what its signature says of lifetimes: a FLOW, for the
+  flow                                  ; what its signature says of lifetimes: a FLOW, for the
                                         ; borrow checker
+  promise                               ; of what a bound promises a type parameter: the impl
+                                        ; that stands for the bound (see PROMISED-IMPLS)
+  asks)                                 ; of a method that a trait provides to the types that
+                                        ; meet a `where` of its own: what that asks of the type
+                                        ; this is for, a list of BOUND (see REQUIRE-PROVIDED)
 
 ;;; A generic function: `fn largest<T: PartialOrd>(items: &[T]) -> T`. Each
 ;;; set of type arguments it is used with gets a Lisp function of its own.
@@ -618,6 +731,8 @@ out of a place has to duplicate it to keep Rust's value semantics."
   params                                ; names of the type parameters, an impl's before its own
   own                                   ; how many of them are its own: what a turbofish gives
   bounds                                ; what they have to implement: list of BOUND
+  own-bounds                            ; of a method of a type's own impl: those of BOUNDS that it
+                                        ; asks itself, and not its impl: see IMPL-BOUND-P
   sig                                   ; FSIG over (:param ...) types; SYM is not set
   env                                   ; *type-env* where it was written
   self-type                             ; of a method: Self, over (:param ...) types
@@ -631,7 +746,8 @@ out of a place has to duplicate it to keep Rust's value semantics."
   subject                               ; the type that has to implement the trait
   trait
   args                                  ; the trait's type arguments
-  assoc)                                ; alist: associated type name -> type
+  assoc                                 ; alist: associated type name -> type
+  origin)                               ; of one written out for a use: the bound as declared
 
 (defstruct gvar name sym type mutable kind value   ; consts and statics
   local                                 ; one of a `thread_local!`: VALUE makes a thread's own

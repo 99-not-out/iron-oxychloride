@@ -1,0 +1,28 @@
+E0277 37:25 a value of type `Flint` cannot be made by summing an iterator over elements of type `u8`
+E0277 38:25 a value of type `String` cannot be made by multiplying all elements of type `f64` from an iterator
+E0277 39:11 the trait bound `Vec<u8>: Extend<char>` is not satisfied
+E0277 40:11 the trait bound `Flint: Extend<char>` is not satisfied
+E0277 41:33 a value of type `VecDeque<char>` cannot be built from an iterator over elements of type `u8`
+E0277 42:25 a value of type `Tally` cannot be built from an iterator over elements of type `u8`
+E0277 43:12 the trait bound `u8: Deref` is not satisfied
+E0271 44:12 type mismatch resolving `<Vec<u8> as Deref>::Target == str`
+E0277 45:10 the trait bound `String: BorrowMut<[u8]>` is not satisfied
+E0277 49:45 a value of type `Flint` cannot be made by summing an iterator over elements of type `u8`
+E0277 50:40 a value of type `String` cannot be made by multiplying all elements of type `&u8` from an iterator
+E0277 51:39 a value of type `i64` cannot be made by summing an iterator over elements of type `&i32`
+E0277 52:48 a value of type `Tally` cannot be made by summing an iterator over elements of type `Tally`
+E0277 53:37 a value of type `u32` cannot be made by summing an iterator over elements of type `char`
+E0277 54:45 a value of type `Tally` cannot be made by multiplying all elements of type `&f64` from an iterator
+E0277 58:45 a value of type `Flint` cannot be built from an iterator over elements of type `u8`
+E0277 59:46 a value of type `String` cannot be built from an iterator over elements of type `u8`
+E0277 60:44 a value of type `HashSet<i32>` cannot be built from an iterator over elements of type `&str`
+E0277 61:55 a value of type `BTreeMap<u8, u8>` cannot be built from an iterator over elements of type `u8`
+E0277 62:49 a value of type `Box<str>` cannot be built from an iterator over elements of type `u8`
+E0277 67:10 the trait bound `String: Extend<u8>` is not satisfied
+E0277 69:10 the trait bound `HashSet<i32>: Extend<&str>` is not satisfied
+E0271 71:18 type mismatch resolving `<Vec<u8> as IntoIterator>::Item == String`
+E0277 77:29 a value of type `String` cannot be built from an iterator over elements of type `u8`
+E0277 78:26 a value of type `String` cannot be made by summing an iterator over elements of type `u8`
+E0277 79:28 a value of type `Flint` cannot be made by multiplying all elements of type `u32` from an iterator
+E0277 80:33 a value of type `Flint` cannot be made by summing an iterator over elements of type `u8`
+E0277 82:33 a value of type `String` cannot be built from an iterator over elements of type `u8`

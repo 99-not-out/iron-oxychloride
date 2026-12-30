@@ -1,0 +1,8 @@
+Some(40) None
+true false
+Some(40) None 1
+5 0
+Some("seven") false
+Some('b') Some('a')
+(true, true) (false, false)
+exit: 0

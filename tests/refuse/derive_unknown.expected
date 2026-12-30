@@ -1,0 +1,23 @@
+E---- 8:10 cannot find derive macro `Display` in this scope
+E---- 11:17 cannot find derive macro `Iterator` in this scope
+E---- 14:17 cannot find derive macro `Add` in this scope
+E---- 14:22 cannot find derive macro `Sub` in this scope
+E---- 17:10 cannot find derive macro `Send` in this scope
+E---- 20:10 cannot find derive macro `debug` in this scope
+E0433 23:20 cannot find `Display` in `fmt`
+E0433 26:17 cannot find `Carved` in the crate root
+E0433 29:10 cannot find module or crate `serde` in this scope
+E---- 32:33 cannot find derive macro `Shown` in this scope
+E0665 35:10 `#[derive(Default)]` on enum with no `#[default]`
+E---- 41:10 multiple declared defaults
+E---- 53:5 the `#[default]` attribute may only be used on unit enum variants
+E0433 59:21 cannot find `Clamp` in `super`
+E0433 62:20 cannot find `Clamp` in `self`
+E0433 66:17 cannot find `Clamp` in `bench`
+E0433 69:17 cannot find `Vice` in `bench`
+E---- 69:23 cannot find derive macro `Vice` in this scope
+E0433 72:15 cannot find `Debug` in `std`
+E0774 75:1 `derive` may only be applied to `struct`s, `enum`s and `union`s
+E0774 78:1 `derive` may only be applied to `struct`s, `enum`s and `union`s
+E0774 81:1 `derive` may only be applied to `struct`s, `enum`s and `union`s
+E0774 84:1 `derive` may only be applied to `struct`s, `enum`s and `union`s

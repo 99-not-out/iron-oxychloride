@@ -1,6 +1,9 @@
 # 0008. Generics are compiled for each set of types
 
-- Status: accepted
+- Status: accepted. The second paragraph of the decision, and the last two
+  consequences, are replaced by
+  [0023](0023-what-a-generic-body-calls-is-decided-by-its-bounds.md): a body
+  is checked where it is written, against its bounds.
 - Date: 2026-12-23
 
 ## Context

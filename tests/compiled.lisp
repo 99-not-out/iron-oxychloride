@@ -165,7 +165,7 @@ fn longer(q: Quay) -> u32 { quay_length(q) + 1 }
            (rust:rust-compile-error (e)
              (let ((text (princ-to-string e)))
                (subseq text 0 (position #\Newline text)))))
-         "error: the trait bound `String: Copy` is not satisfied; `mid` requires it")
+         "error[E0277]: the trait bound `String: Copy` is not satisfied")
   (check "readers, writers and their errors come through a fasl"
          (list (with-output-to-string (out) (stamp out 42))
                (kind-name (garbled)) (princ-to-string (garbled))

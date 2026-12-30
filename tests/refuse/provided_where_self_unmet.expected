@@ -1,0 +1,10 @@
+E0277 47:11 the trait bound `B: Laden` is not satisfied
+E0277 52:31 the trait bound `Slipway: Laden` is not satisfied
+E0277 56:25 the trait bound `Slipway: Laden` is not satisfied
+E0277 57:36 the trait bound `Slipway: Laden` is not satisfied
+E0277 58:21 the trait bound `Slipway: Laden` is not satisfied
+E0277 59:20 the trait bound `Slipway: Laden` is not satisfied
+E0277 60:21 the trait bound `Slipway: Laden` is not satisfied
+E0277 61:19 the trait bound `Slipway: Laden` is not satisfied
+E0277 62:21 the trait bound `Slipway: Laden` is not satisfied
+E0277 64:30 the trait bound `Slipway: Laden` is not satisfied

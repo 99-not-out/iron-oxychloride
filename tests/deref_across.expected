@@ -1,0 +1,20 @@
+kestrel 7 true
+shouted
+KESTREL 7
+kestrel
+Some("north.txt") Some("txt")
+"mizzen" 6
+[30, 10, 20] 3 Some(30)
+[5, 20, 30]
+[30, 21, 5]
+[3, 5]
+[9, 2, 3, 4]
+AHOY!
+6 14 [1, 20]
+4 4 4 7
+Some(4) Some(6) None
+[1, 5, 10] 3 3
+3 Purse { coins: [] }
+3 3 []
+3 true true true
+exit: 0

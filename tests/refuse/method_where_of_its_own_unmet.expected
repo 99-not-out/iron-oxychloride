@@ -1,0 +1,11 @@
+E0277 76:7 `Opaque` doesn't implement `std::fmt::Display`
+E0277 81:7 `Opaque` doesn't implement `std::fmt::Display`
+E0277 81:7 the trait bound `Opaque: Clone` is not satisfied
+E0277 86:7 `Opaque` doesn't implement `std::fmt::Display`
+E0277 91:7 `Opaque` doesn't implement `std::fmt::Display`
+E0277 96:14 `Opaque` doesn't implement `std::fmt::Display`
+E0277 101:7 the trait bound `Opaque: Clone` is not satisfied
+E0277 101:14 `Opaque` doesn't implement `std::fmt::Display`
+E0277 106:29 `Opaque` doesn't implement `std::fmt::Display`
+E0599 111:7 the method `shown` exists for struct `Shelf<Opaque>`, but its trait bounds were not satisfied
+E0599 116:7 the method `shown` exists for struct `Rack<Opaque>`, but its trait bounds were not satisfied

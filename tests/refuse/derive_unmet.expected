@@ -1,0 +1,46 @@
+E0277 11:5 the trait bound `Flint: Clone` is not satisfied
+E0277 16:18 `Flint` doesn't implement `Debug`
+E0369 20:5 binary operation `==` cannot be applied to type `Flint`
+E0277 25:5 the trait bound `f64: Eq` is not satisfied
+E0277 30:5 can't compare `Flint` with `_`
+E0369 30:5 binary operation `==` cannot be applied to type `Flint`
+E0277 36:5 the trait bound `HashMap<u8, u8>: Ord` is not satisfied
+E0277 37:5 the trait bound `Flint: Eq` is not satisfied
+E0277 37:5 the trait bound `Flint: Ord` is not satisfied
+E0369 37:5 binary operation `==` cannot be applied to type `Flint`
+E0277 38:5 the trait bound `f64: Eq` is not satisfied
+E0277 38:5 the trait bound `f64: Ord` is not satisfied
+E0277 43:5 the trait bound `f32: Hash` is not satisfied
+E0277 47:18 the trait bound `Flint: Default` is not satisfied
+E0277 52:11 `Flint` doesn't implement `Debug`
+E0277 52:11 the trait bound `Flint: Clone` is not satisfied
+E0277 53:12 `Flint` doesn't implement `Debug`
+E0277 53:12 the trait bound `Flint: Clone` is not satisfied
+E0277 61:5 `Flint` doesn't implement `Debug`
+E0277 61:5 the trait bound `Flint: Clone` is not satisfied
+E0277 68:5 `Flint` doesn't implement `Debug`
+E0277 68:5 the trait bound `Flint: Clone` is not satisfied
+E0277 68:5 the trait bound `Flint: Hash` is not satisfied
+E0369 68:5 binary operation `==` cannot be applied to type `Vec<Flint>`
+E0277 69:5 `Chert` doesn't implement `Debug`
+E0277 69:5 the trait bound `Chert: Clone` is not satisfied
+E0277 69:5 the trait bound `Chert: Hash` is not satisfied
+E0369 69:5 binary operation `==` cannot be applied to type `Option<Chert>`
+E0277 70:5 the trait bound `Flint: Clone` is not satisfied
+E0277 70:5 the trait bound `Flint: Default` is not satisfied
+E0277 70:5 the trait bound `Flint: Hash` is not satisfied
+E0369 70:5 binary operation `==` cannot be applied to type `Box<Flint>`
+E0277 77:5 `Flint` doesn't implement `Debug`
+E0277 79:5 `Chert` doesn't implement `Debug`
+E0277 87:5 the trait bound `Flint: Clone` is not satisfied
+E0277 88:5 the trait bound `Chert: Clone` is not satisfied in `(Flint, Chert)`
+E0277 88:5 the trait bound `Flint: Clone` is not satisfied in `(Flint, Chert)`
+E0277 95:11 can't compare `Flint` with `_`
+E0369 95:11 binary operation `==` cannot be applied to type `&Flint`
+E0277 100:5 `Flint` doesn't implement `Debug`
+E0369 100:5 binary operation `==` cannot be applied to type `&Flint`
+E0277 106:8 can't compare `Same` with `Same`
+E0277 109:8 can't compare `Ranked` with `Ranked`
+E0277 109:8 the trait bound `Ranked: Eq` is not satisfied
+E0277 112:8 can't compare `Half` with `Half`
+E0277 115:8 the trait bound `Alone: Clone` is not satisfied

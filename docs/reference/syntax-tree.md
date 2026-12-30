@@ -319,16 +319,18 @@ The kinds of item:
   - `items`: `(list (or :fn :const :assoc-type))`
   - `generics`: `(list generic)`
   - `where`: `(list where-clause)`
-- **`(:trait &key name params supers items pub attrs)`**: A trait. `supers` are the traits after its `:`.
+- **`(:trait &key name params supers where items pub attrs)`**: A trait. `supers` are the traits after its `:`, and `where` is what it asks of its implementors beside, as in `where u64: From<Self>`: with what it asks of its own parameters where it names them, `trait Store<K: Hash>`, as the clause `K: Hash`.
   - `name`: `string`
   - `params`: `(list alias-parameter)`
   - `supers`: `(list type)`
+  - `where`: `(list where-clause)`
   - `items`: `(list (or :fn :const :assoc-type))`
   - `pub`: `visibility`
   - `attrs`: `(list attribute)`
-- **`(:assoc-type &key name type)`**: `type Item = u32;` in an impl, or `type Item;` in a trait.
+- **`(:assoc-type &key name type bounds)`**: `type Item = u32;` in an impl, or `type Item;` in a trait. `bounds` is what a trait asks of it, as in `type Item: Display + Clone;`.
   - `name`: `string`
   - `type`: `(optional type)`
+  - `bounds`: `(list type)`
 - **`(:const &key name type value pub mut attrs)`**: `const NAME: Type = value;`. `value` is NIL for one that a trait only declares.
   - `name`: `string`
   - `type`: `type`

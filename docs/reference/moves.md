@@ -99,8 +99,9 @@ Only what is certain is refused, which leaves these out:
   has its value from its `let` cannot be given another unless it is `let
   mut`, and that is refused. But one that was declared with none (`let n;`)
   can be given a value twice here, which rustc refuses (E0384).
-- **Something generic that nothing uses.** It is checked for each set of
-  types it is used with, like everything else about it; the error says which.
+- **Something generic that nothing uses.** What it moves is checked for
+  each set of types it is used with, and the error says which. Its types
+  are checked [where it is written](generics.md#the-body-is-checked-where-it-is-written).
 - **A closure where the library wants something else.** A closure that gives
   away what it took, handed to `str::find` or `split` as the pattern, is
   refused by rustc for not being an `FnMut` (E0525), and not here.

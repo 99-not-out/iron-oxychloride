@@ -1,0 +1,4196 @@
+use
+	use std::any::Any;
+	use std::array::TryFromSliceError;
+	use std::borrow::{Borrow, BorrowMut};
+	use std::cell::{BorrowError, BorrowMutError, Cell, LazyCell, OnceCell, Ref, RefCell, RefMut};
+	use std::cmp::{Ordering, Reverse};
+	use std::collections::hash_map::Entry;
+	use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, LinkedList, VecDeque};
+	use std::char::{CharTryFromError, ParseCharError, TryFromCharError};
+	use std::convert::{TryFrom, TryInto};
+	use std::env::VarError;
+	use std::error::Error;
+	use std::ffi::{OsStr, OsString};
+	use std::fmt::{self, Debug, Display};
+	use std::fs::{DirEntry, File, FileType, Metadata, OpenOptions};
+	use std::collections::hash_map::DefaultHasher;
+	use std::hash::{Hash, Hasher};
+	use std::io::{self, BufRead, BufReader, BufWriter, Cursor, Read, Write};
+	use std::io::{Stderr, StderrLock, Stdin, StdinLock, Stdout, StdoutLock};
+	use std::iter::{Product, Sum};
+	use std::marker::PhantomData;
+	use std::num::{ParseFloatError, ParseIntError, TryFromIntError};
+	use std::ops::{Add, AddAssign, BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign};
+	use std::ops::{Deref, DerefMut};
+	use std::ops::{Div, DivAssign, Index, IndexMut, Mul, MulAssign, Neg, Not, Range, RangeInclusive};
+	use std::ops::{RangeFrom, RangeFull, RangeTo, RangeToInclusive};
+	use std::ops::{Rem, RemAssign, Shl, ShlAssign, Shr, ShrAssign, Sub, SubAssign};
+	use std::path::{Path, PathBuf, StripPrefixError};
+	use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio};
+	use std::rc::Rc;
+	use std::slice::SliceIndex;
+	use std::str::{FromStr, ParseBoolError, Utf8Error};
+	use std::string::FromUtf8Error;
+	use std::sync::atomic::{AtomicBool, AtomicI16, AtomicI32, AtomicI64, AtomicI8, AtomicIsize};
+	use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, AtomicU8, AtomicUsize};
+	use std::sync::mpsc::{Receiver, RecvError, RecvTimeoutError, SendError, Sender, SyncSender};
+	use std::sync::mpsc::{TryRecvError, TrySendError};
+	use std::sync::{Arc, Barrier, BarrierWaitResult, Condvar, LazyLock, Mutex, MutexGuard, Once, OnceLock};
+	use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError, WaitTimeoutResult};
+	use std::thread::{JoinHandle, LocalKey, Scope, ScopedJoinHandle, Thread, ThreadId};
+	use std::time::{Duration, Instant, SystemTime, SystemTimeError};
+types
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	bool
+	char
+	()
+	str
+	String
+	&str
+	&&str
+	&String
+	&i32
+	&mut i32
+	&f64
+	&mut Vec<u8>
+	[u8]
+	&[u8]
+	&mut [u8]
+	[u8; 4]
+	&[u8; 4]
+	[f64; 2]
+	[String; 2]
+	[[u8; 2]; 2]
+	[i32; 0]
+	[i32; 33]
+	(u8,)
+	(i32, String)
+	(f64, u8)
+	(u8, u8, u8)
+	(String, Vec<u8>)
+	(u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8)
+	(u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8)
+	Vec<u8>
+	Vec<String>
+	Vec<f64>
+	Vec<Vec<i32>>
+	Vec<Option<f64>>
+	Vec<(String, f64)>
+	Vec<Rc<i32>>
+	&Vec<u8>
+	Option<i32>
+	Option<String>
+	Option<f64>
+	Option<&str>
+	Option<Box<i32>>
+	Option<Ordering>
+	Option<fn(i32) -> i32>
+	Option<Rc<RefCell<i32>>>
+	Result<i32, String>
+	Result<u8, ParseIntError>
+	Result<(), io::Error>
+	Box<i32>
+	Box<str>
+	Box<[u8]>
+	Box<f64>
+	Box<dyn Error>
+	Box<dyn Error + Send + Sync>
+	Box<dyn Display>
+	Box<dyn Any + Send>
+	dyn Error
+	&dyn Error
+	dyn Display
+	Rc<i32>
+	Rc<str>
+	Rc<[u8]>
+	Rc<f64>
+	Rc<RefCell<i32>>
+	Rc<RefCell<Vec<String>>>
+	std::rc::Weak<i32>
+	Arc<i32>
+	Arc<str>
+	Arc<Mutex<i32>>
+	Arc<Mutex<HashMap<String, i32>>>
+	std::sync::Weak<i32>
+	Cell<i32>
+	Cell<String>
+	RefCell<i32>
+	Ref<'static, i32>
+	RefMut<'static, i32>
+	OnceCell<i32>
+	LazyCell<i32>
+	Mutex<i32>
+	MutexGuard<'static, i32>
+	RwLock<i32>
+	RwLockReadGuard<'static, i32>
+	RwLockWriteGuard<'static, i32>
+	OnceLock<i32>
+	LazyLock<i32>
+	PoisonError<i32>
+	TryLockError<i32>
+	Condvar
+	WaitTimeoutResult
+	Barrier
+	BarrierWaitResult
+	Once
+	AtomicBool
+	AtomicI8
+	AtomicI16
+	AtomicI32
+	AtomicI64
+	AtomicIsize
+	AtomicU8
+	AtomicU16
+	AtomicU32
+	AtomicU64
+	AtomicUsize
+	std::sync::atomic::Ordering
+	Sender<i32>
+	SyncSender<i32>
+	Receiver<i32>
+	SendError<i32>
+	SendError<String>
+	TrySendError<i32>
+	RecvError
+	TryRecvError
+	RecvTimeoutError
+	HashMap<String, i32>
+	HashMap<u8, f64>
+	HashMap<String, Vec<f64>>
+	Entry<'static, String, i32>
+	HashSet<i32>
+	&HashSet<i32>
+	&HashSet<f64>
+	BTreeMap<i32, String>
+	BTreeMap<i32, f64>
+	BTreeSet<i32>
+	&BTreeSet<i32>
+	VecDeque<i32>
+	VecDeque<u8>
+	LinkedList<i32>
+	BinaryHeap<i32>
+	Range<i32>
+	Range<f64>
+	RangeInclusive<i32>
+	Range<usize>
+	RangeInclusive<usize>
+	RangeFrom<usize>
+	RangeTo<usize>
+	RangeToInclusive<usize>
+	RangeFrom<u8>
+	RangeFull
+	Reverse<i32>
+	Reverse<f64>
+	PhantomData<i32>
+	PhantomData<File>
+	Ordering
+	DefaultHasher
+	Duration
+	Instant
+	SystemTime
+	SystemTimeError
+	Path
+	&Path
+	PathBuf
+	&PathBuf
+	std::path::Display<'static>
+	StripPrefixError
+	OsStr
+	&OsStr
+	OsString
+	File
+	OpenOptions
+	Metadata
+	FileType
+	DirEntry
+	BufReader<File>
+	BufWriter<File>
+	Cursor<Vec<u8>>
+	Stdin
+	Stdout
+	Stderr
+	StdinLock<'static>
+	StdoutLock<'static>
+	StderrLock<'static>
+	io::Error
+	io::ErrorKind
+	fmt::Error
+	ParseIntError
+	ParseFloatError
+	ParseBoolError
+	ParseCharError
+	CharTryFromError
+	TryFromCharError
+	TryFromIntError
+	TryFromSliceError
+	Utf8Error
+	FromUtf8Error
+	BorrowError
+	BorrowMutError
+	VarError
+	Thread
+	ThreadId
+	std::thread::Builder
+	JoinHandle<i32>
+	ScopedJoinHandle<'static, i32>
+	Scope<'static, 'static>
+	LocalKey<i32>
+	Command
+	Stdio
+	ExitStatus
+	Child
+	ChildStdin
+	ChildStdout
+	ChildStderr
+	Output
+	fn() -> u8
+	fn(i32) -> i32
+	fn(i32, i32) -> bool
+Display
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	bool
+	char
+	str
+	String
+	&str
+	&&str
+	&String
+	&i32
+	&mut i32
+	&f64
+	Box<i32>
+	Box<str>
+	Box<f64>
+	Box<dyn Error>
+	Box<dyn Error + Send + Sync>
+	Box<dyn Display>
+	dyn Error
+	&dyn Error
+	dyn Display
+	Rc<i32>
+	Rc<str>
+	Rc<f64>
+	Arc<i32>
+	Arc<str>
+	Ref<'static, i32>
+	RefMut<'static, i32>
+	MutexGuard<'static, i32>
+	RwLockReadGuard<'static, i32>
+	RwLockWriteGuard<'static, i32>
+	PoisonError<i32>
+	TryLockError<i32>
+	SendError<i32>
+	SendError<String>
+	TrySendError<i32>
+	RecvError
+	TryRecvError
+	RecvTimeoutError
+	SystemTimeError
+	std::path::Display<'static>
+	StripPrefixError
+	io::Error
+	io::ErrorKind
+	fmt::Error
+	ParseIntError
+	ParseFloatError
+	ParseBoolError
+	ParseCharError
+	CharTryFromError
+	TryFromCharError
+	TryFromIntError
+	TryFromSliceError
+	Utf8Error
+	FromUtf8Error
+	BorrowError
+	BorrowMutError
+	VarError
+	ExitStatus
+Debug
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	bool
+	char
+	()
+	str
+	String
+	&str
+	&&str
+	&String
+	&i32
+	&mut i32
+	&f64
+	&mut Vec<u8>
+	[u8]
+	&[u8]
+	&mut [u8]
+	[u8; 4]
+	&[u8; 4]
+	[f64; 2]
+	[String; 2]
+	[[u8; 2]; 2]
+	[i32; 0]
+	[i32; 33]
+	(u8,)
+	(i32, String)
+	(f64, u8)
+	(u8, u8, u8)
+	(String, Vec<u8>)
+	(u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8)
+	Vec<u8>
+	Vec<String>
+	Vec<f64>
+	Vec<Vec<i32>>
+	Vec<Option<f64>>
+	Vec<(String, f64)>
+	Vec<Rc<i32>>
+	&Vec<u8>
+	Option<i32>
+	Option<String>
+	Option<f64>
+	Option<&str>
+	Option<Box<i32>>
+	Option<Ordering>
+	Option<fn(i32) -> i32>
+	Option<Rc<RefCell<i32>>>
+	Result<i32, String>
+	Result<u8, ParseIntError>
+	Result<(), io::Error>
+	Box<i32>
+	Box<str>
+	Box<[u8]>
+	Box<f64>
+	Box<dyn Error>
+	Box<dyn Error + Send + Sync>
+	Box<dyn Any + Send>
+	dyn Error
+	&dyn Error
+	Rc<i32>
+	Rc<str>
+	Rc<[u8]>
+	Rc<f64>
+	Rc<RefCell<i32>>
+	Rc<RefCell<Vec<String>>>
+	std::rc::Weak<i32>
+	Arc<i32>
+	Arc<str>
+	Arc<Mutex<i32>>
+	Arc<Mutex<HashMap<String, i32>>>
+	std::sync::Weak<i32>
+	Cell<i32>
+	RefCell<i32>
+	Ref<'static, i32>
+	RefMut<'static, i32>
+	OnceCell<i32>
+	LazyCell<i32>
+	Mutex<i32>
+	MutexGuard<'static, i32>
+	RwLock<i32>
+	RwLockReadGuard<'static, i32>
+	RwLockWriteGuard<'static, i32>
+	OnceLock<i32>
+	LazyLock<i32>
+	PoisonError<i32>
+	TryLockError<i32>
+	Condvar
+	WaitTimeoutResult
+	Barrier
+	BarrierWaitResult
+	Once
+	AtomicBool
+	AtomicI8
+	AtomicI16
+	AtomicI32
+	AtomicI64
+	AtomicIsize
+	AtomicU8
+	AtomicU16
+	AtomicU32
+	AtomicU64
+	AtomicUsize
+	std::sync::atomic::Ordering
+	Sender<i32>
+	SyncSender<i32>
+	Receiver<i32>
+	SendError<i32>
+	SendError<String>
+	TrySendError<i32>
+	RecvError
+	TryRecvError
+	RecvTimeoutError
+	HashMap<String, i32>
+	HashMap<u8, f64>
+	HashMap<String, Vec<f64>>
+	Entry<'static, String, i32>
+	HashSet<i32>
+	&HashSet<i32>
+	&HashSet<f64>
+	BTreeMap<i32, String>
+	BTreeMap<i32, f64>
+	BTreeSet<i32>
+	&BTreeSet<i32>
+	VecDeque<i32>
+	VecDeque<u8>
+	LinkedList<i32>
+	BinaryHeap<i32>
+	Range<i32>
+	Range<f64>
+	RangeInclusive<i32>
+	Range<usize>
+	RangeInclusive<usize>
+	RangeFrom<usize>
+	RangeTo<usize>
+	RangeToInclusive<usize>
+	RangeFrom<u8>
+	RangeFull
+	Reverse<i32>
+	Reverse<f64>
+	PhantomData<i32>
+	PhantomData<File>
+	Ordering
+	DefaultHasher
+	Duration
+	Instant
+	SystemTime
+	SystemTimeError
+	Path
+	&Path
+	PathBuf
+	&PathBuf
+	std::path::Display<'static>
+	StripPrefixError
+	OsStr
+	&OsStr
+	OsString
+	File
+	OpenOptions
+	Metadata
+	FileType
+	DirEntry
+	BufReader<File>
+	BufWriter<File>
+	Cursor<Vec<u8>>
+	Stdin
+	Stdout
+	Stderr
+	StdinLock<'static>
+	StdoutLock<'static>
+	StderrLock<'static>
+	io::Error
+	io::ErrorKind
+	fmt::Error
+	ParseIntError
+	ParseFloatError
+	ParseBoolError
+	ParseCharError
+	CharTryFromError
+	TryFromCharError
+	TryFromIntError
+	TryFromSliceError
+	Utf8Error
+	FromUtf8Error
+	BorrowError
+	BorrowMutError
+	VarError
+	Thread
+	ThreadId
+	std::thread::Builder
+	JoinHandle<i32>
+	ScopedJoinHandle<'static, i32>
+	Scope<'static, 'static>
+	LocalKey<i32>
+	Command
+	Stdio
+	ExitStatus
+	Child
+	ChildStdin
+	ChildStdout
+	ChildStderr
+	Output
+	fn() -> u8
+	fn(i32) -> i32
+	fn(i32, i32) -> bool
+Clone
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	bool
+	char
+	()
+	String
+	&str
+	&&str
+	&String
+	&i32
+	&f64
+	&[u8]
+	[u8; 4]
+	&[u8; 4]
+	[f64; 2]
+	[String; 2]
+	[[u8; 2]; 2]
+	[i32; 0]
+	[i32; 33]
+	(u8,)
+	(i32, String)
+	(f64, u8)
+	(u8, u8, u8)
+	(String, Vec<u8>)
+	(u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8)
+	(u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8)
+	Vec<u8>
+	Vec<String>
+	Vec<f64>
+	Vec<Vec<i32>>
+	Vec<Option<f64>>
+	Vec<(String, f64)>
+	Vec<Rc<i32>>
+	&Vec<u8>
+	Option<i32>
+	Option<String>
+	Option<f64>
+	Option<&str>
+	Option<Box<i32>>
+	Option<Ordering>
+	Option<fn(i32) -> i32>
+	Option<Rc<RefCell<i32>>>
+	Result<i32, String>
+	Result<u8, ParseIntError>
+	Box<i32>
+	Box<str>
+	Box<[u8]>
+	Box<f64>
+	&dyn Error
+	Rc<i32>
+	Rc<str>
+	Rc<[u8]>
+	Rc<f64>
+	Rc<RefCell<i32>>
+	Rc<RefCell<Vec<String>>>
+	std::rc::Weak<i32>
+	Arc<i32>
+	Arc<str>
+	Arc<Mutex<i32>>
+	Arc<Mutex<HashMap<String, i32>>>
+	std::sync::Weak<i32>
+	Cell<i32>
+	RefCell<i32>
+	OnceCell<i32>
+	OnceLock<i32>
+	WaitTimeoutResult
+	std::sync::atomic::Ordering
+	Sender<i32>
+	SyncSender<i32>
+	SendError<i32>
+	SendError<String>
+	TrySendError<i32>
+	RecvError
+	TryRecvError
+	RecvTimeoutError
+	HashMap<String, i32>
+	HashMap<u8, f64>
+	HashMap<String, Vec<f64>>
+	HashSet<i32>
+	&HashSet<i32>
+	&HashSet<f64>
+	BTreeMap<i32, String>
+	BTreeMap<i32, f64>
+	BTreeSet<i32>
+	&BTreeSet<i32>
+	VecDeque<i32>
+	VecDeque<u8>
+	LinkedList<i32>
+	BinaryHeap<i32>
+	Range<i32>
+	Range<f64>
+	RangeInclusive<i32>
+	Range<usize>
+	RangeInclusive<usize>
+	RangeFrom<usize>
+	RangeTo<usize>
+	RangeToInclusive<usize>
+	RangeFrom<u8>
+	RangeFull
+	Reverse<i32>
+	Reverse<f64>
+	PhantomData<i32>
+	PhantomData<File>
+	Ordering
+	DefaultHasher
+	Duration
+	Instant
+	SystemTime
+	SystemTimeError
+	&Path
+	PathBuf
+	&PathBuf
+	StripPrefixError
+	&OsStr
+	OsString
+	OpenOptions
+	Metadata
+	FileType
+	Cursor<Vec<u8>>
+	io::ErrorKind
+	fmt::Error
+	ParseIntError
+	ParseFloatError
+	ParseBoolError
+	ParseCharError
+	CharTryFromError
+	TryFromCharError
+	TryFromIntError
+	TryFromSliceError
+	Utf8Error
+	FromUtf8Error
+	VarError
+	Thread
+	ThreadId
+	ExitStatus
+	Output
+	fn() -> u8
+	fn(i32) -> i32
+	fn(i32, i32) -> bool
+Copy
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	bool
+	char
+	()
+	&str
+	&&str
+	&String
+	&i32
+	&f64
+	&[u8]
+	[u8; 4]
+	&[u8; 4]
+	[f64; 2]
+	[[u8; 2]; 2]
+	[i32; 0]
+	[i32; 33]
+	(u8,)
+	(f64, u8)
+	(u8, u8, u8)
+	(u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8)
+	(u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8)
+	&Vec<u8>
+	Option<i32>
+	Option<f64>
+	Option<&str>
+	Option<Ordering>
+	Option<fn(i32) -> i32>
+	&dyn Error
+	WaitTimeoutResult
+	std::sync::atomic::Ordering
+	SendError<i32>
+	TrySendError<i32>
+	RecvError
+	TryRecvError
+	RecvTimeoutError
+	&HashSet<i32>
+	&HashSet<f64>
+	&BTreeSet<i32>
+	RangeTo<usize>
+	RangeToInclusive<usize>
+	RangeFull
+	Reverse<i32>
+	Reverse<f64>
+	PhantomData<i32>
+	PhantomData<File>
+	Ordering
+	Duration
+	Instant
+	SystemTime
+	&Path
+	&PathBuf
+	&OsStr
+	FileType
+	io::ErrorKind
+	fmt::Error
+	CharTryFromError
+	TryFromCharError
+	TryFromIntError
+	TryFromSliceError
+	Utf8Error
+	ThreadId
+	ExitStatus
+	fn() -> u8
+	fn(i32) -> i32
+	fn(i32, i32) -> bool
+Default
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	bool
+	char
+	()
+	String
+	&str
+	&[u8]
+	&mut [u8]
+	[u8; 4]
+	[f64; 2]
+	[String; 2]
+	[[u8; 2]; 2]
+	[i32; 0]
+	(u8,)
+	(i32, String)
+	(f64, u8)
+	(u8, u8, u8)
+	(String, Vec<u8>)
+	(u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8)
+	Vec<u8>
+	Vec<String>
+	Vec<f64>
+	Vec<Vec<i32>>
+	Vec<Option<f64>>
+	Vec<(String, f64)>
+	Vec<Rc<i32>>
+	Option<i32>
+	Option<String>
+	Option<f64>
+	Option<&str>
+	Option<Box<i32>>
+	Option<Ordering>
+	Option<fn(i32) -> i32>
+	Option<Rc<RefCell<i32>>>
+	Box<i32>
+	Box<str>
+	Box<[u8]>
+	Box<f64>
+	Rc<i32>
+	Rc<str>
+	Rc<[u8]>
+	Rc<f64>
+	Rc<RefCell<i32>>
+	Rc<RefCell<Vec<String>>>
+	std::rc::Weak<i32>
+	Arc<i32>
+	Arc<str>
+	Arc<Mutex<i32>>
+	Arc<Mutex<HashMap<String, i32>>>
+	std::sync::Weak<i32>
+	Cell<i32>
+	Cell<String>
+	RefCell<i32>
+	OnceCell<i32>
+	LazyCell<i32>
+	Mutex<i32>
+	RwLock<i32>
+	OnceLock<i32>
+	LazyLock<i32>
+	Condvar
+	Once
+	AtomicBool
+	AtomicI8
+	AtomicI16
+	AtomicI32
+	AtomicI64
+	AtomicIsize
+	AtomicU8
+	AtomicU16
+	AtomicU32
+	AtomicU64
+	AtomicUsize
+	HashMap<String, i32>
+	HashMap<u8, f64>
+	HashMap<String, Vec<f64>>
+	HashSet<i32>
+	BTreeMap<i32, String>
+	BTreeMap<i32, f64>
+	BTreeSet<i32>
+	VecDeque<i32>
+	VecDeque<u8>
+	LinkedList<i32>
+	BinaryHeap<i32>
+	Range<i32>
+	Range<f64>
+	Range<usize>
+	RangeFull
+	Reverse<i32>
+	Reverse<f64>
+	PhantomData<i32>
+	PhantomData<File>
+	DefaultHasher
+	Duration
+	PathBuf
+	&OsStr
+	OsString
+	Cursor<Vec<u8>>
+	fmt::Error
+	ExitStatus
+PartialEq
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	bool
+	char
+	()
+	str
+	String
+	&str
+	&&str
+	&String
+	&i32
+	&mut i32
+	&f64
+	&mut Vec<u8>
+	[u8]
+	&[u8]
+	&mut [u8]
+	[u8; 4]
+	&[u8; 4]
+	[f64; 2]
+	[String; 2]
+	[[u8; 2]; 2]
+	[i32; 0]
+	[i32; 33]
+	(u8,)
+	(i32, String)
+	(f64, u8)
+	(u8, u8, u8)
+	(String, Vec<u8>)
+	(u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8)
+	Vec<u8>
+	Vec<String>
+	Vec<f64>
+	Vec<Vec<i32>>
+	Vec<Option<f64>>
+	Vec<(String, f64)>
+	Vec<Rc<i32>>
+	&Vec<u8>
+	Option<i32>
+	Option<String>
+	Option<f64>
+	Option<&str>
+	Option<Box<i32>>
+	Option<Ordering>
+	Option<fn(i32) -> i32>
+	Option<Rc<RefCell<i32>>>
+	Result<i32, String>
+	Result<u8, ParseIntError>
+	Box<i32>
+	Box<str>
+	Box<[u8]>
+	Box<f64>
+	Rc<i32>
+	Rc<str>
+	Rc<[u8]>
+	Rc<f64>
+	Rc<RefCell<i32>>
+	Rc<RefCell<Vec<String>>>
+	Arc<i32>
+	Arc<str>
+	Cell<i32>
+	RefCell<i32>
+	OnceCell<i32>
+	OnceLock<i32>
+	WaitTimeoutResult
+	std::sync::atomic::Ordering
+	SendError<i32>
+	SendError<String>
+	TrySendError<i32>
+	RecvError
+	TryRecvError
+	RecvTimeoutError
+	HashMap<String, i32>
+	HashMap<u8, f64>
+	HashMap<String, Vec<f64>>
+	HashSet<i32>
+	&HashSet<i32>
+	BTreeMap<i32, String>
+	BTreeMap<i32, f64>
+	BTreeSet<i32>
+	&BTreeSet<i32>
+	VecDeque<i32>
+	VecDeque<u8>
+	LinkedList<i32>
+	Range<i32>
+	Range<f64>
+	RangeInclusive<i32>
+	Range<usize>
+	RangeInclusive<usize>
+	RangeFrom<usize>
+	RangeTo<usize>
+	RangeToInclusive<usize>
+	RangeFrom<u8>
+	RangeFull
+	Reverse<i32>
+	Reverse<f64>
+	PhantomData<i32>
+	PhantomData<File>
+	Ordering
+	Duration
+	Instant
+	SystemTime
+	Path
+	&Path
+	PathBuf
+	&PathBuf
+	StripPrefixError
+	OsStr
+	&OsStr
+	OsString
+	FileType
+	Cursor<Vec<u8>>
+	io::ErrorKind
+	fmt::Error
+	ParseIntError
+	ParseFloatError
+	ParseBoolError
+	ParseCharError
+	CharTryFromError
+	TryFromCharError
+	TryFromIntError
+	Utf8Error
+	FromUtf8Error
+	VarError
+	ThreadId
+	ExitStatus
+	Output
+	fn() -> u8
+	fn(i32) -> i32
+	fn(i32, i32) -> bool
+Eq
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	bool
+	char
+	()
+	str
+	String
+	&str
+	&&str
+	&String
+	&i32
+	&mut i32
+	&mut Vec<u8>
+	[u8]
+	&[u8]
+	&mut [u8]
+	[u8; 4]
+	&[u8; 4]
+	[String; 2]
+	[[u8; 2]; 2]
+	[i32; 0]
+	[i32; 33]
+	(u8,)
+	(i32, String)
+	(u8, u8, u8)
+	(String, Vec<u8>)
+	(u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8)
+	Vec<u8>
+	Vec<String>
+	Vec<Vec<i32>>
+	Vec<Rc<i32>>
+	&Vec<u8>
+	Option<i32>
+	Option<String>
+	Option<&str>
+	Option<Box<i32>>
+	Option<Ordering>
+	Option<fn(i32) -> i32>
+	Option<Rc<RefCell<i32>>>
+	Result<i32, String>
+	Result<u8, ParseIntError>
+	Box<i32>
+	Box<str>
+	Box<[u8]>
+	Rc<i32>
+	Rc<str>
+	Rc<[u8]>
+	Rc<RefCell<i32>>
+	Rc<RefCell<Vec<String>>>
+	Arc<i32>
+	Arc<str>
+	Cell<i32>
+	RefCell<i32>
+	OnceCell<i32>
+	OnceLock<i32>
+	WaitTimeoutResult
+	std::sync::atomic::Ordering
+	SendError<i32>
+	SendError<String>
+	TrySendError<i32>
+	RecvError
+	TryRecvError
+	RecvTimeoutError
+	HashMap<String, i32>
+	HashSet<i32>
+	&HashSet<i32>
+	BTreeMap<i32, String>
+	BTreeSet<i32>
+	&BTreeSet<i32>
+	VecDeque<i32>
+	VecDeque<u8>
+	LinkedList<i32>
+	Range<i32>
+	RangeInclusive<i32>
+	Range<usize>
+	RangeInclusive<usize>
+	RangeFrom<usize>
+	RangeTo<usize>
+	RangeToInclusive<usize>
+	RangeFrom<u8>
+	RangeFull
+	Reverse<i32>
+	PhantomData<i32>
+	PhantomData<File>
+	Ordering
+	Duration
+	Instant
+	SystemTime
+	Path
+	&Path
+	PathBuf
+	&PathBuf
+	StripPrefixError
+	OsStr
+	&OsStr
+	OsString
+	FileType
+	Cursor<Vec<u8>>
+	io::ErrorKind
+	fmt::Error
+	ParseIntError
+	ParseFloatError
+	ParseBoolError
+	ParseCharError
+	CharTryFromError
+	TryFromCharError
+	TryFromIntError
+	Utf8Error
+	FromUtf8Error
+	VarError
+	ThreadId
+	ExitStatus
+	Output
+	fn() -> u8
+	fn(i32) -> i32
+	fn(i32, i32) -> bool
+PartialOrd
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	bool
+	char
+	()
+	str
+	String
+	&str
+	&&str
+	&String
+	&i32
+	&mut i32
+	&f64
+	&mut Vec<u8>
+	[u8]
+	&[u8]
+	&mut [u8]
+	[u8; 4]
+	&[u8; 4]
+	[f64; 2]
+	[String; 2]
+	[[u8; 2]; 2]
+	[i32; 0]
+	[i32; 33]
+	(u8,)
+	(i32, String)
+	(f64, u8)
+	(u8, u8, u8)
+	(String, Vec<u8>)
+	(u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8)
+	Vec<u8>
+	Vec<String>
+	Vec<f64>
+	Vec<Vec<i32>>
+	Vec<Option<f64>>
+	Vec<(String, f64)>
+	Vec<Rc<i32>>
+	&Vec<u8>
+	Option<i32>
+	Option<String>
+	Option<f64>
+	Option<&str>
+	Option<Box<i32>>
+	Option<Ordering>
+	Option<fn(i32) -> i32>
+	Option<Rc<RefCell<i32>>>
+	Result<i32, String>
+	Box<i32>
+	Box<str>
+	Box<[u8]>
+	Box<f64>
+	Rc<i32>
+	Rc<str>
+	Rc<[u8]>
+	Rc<f64>
+	Rc<RefCell<i32>>
+	Rc<RefCell<Vec<String>>>
+	Arc<i32>
+	Arc<str>
+	Cell<i32>
+	RefCell<i32>
+	BTreeMap<i32, String>
+	BTreeMap<i32, f64>
+	BTreeSet<i32>
+	&BTreeSet<i32>
+	VecDeque<i32>
+	VecDeque<u8>
+	LinkedList<i32>
+	Reverse<i32>
+	Reverse<f64>
+	PhantomData<i32>
+	PhantomData<File>
+	Ordering
+	Duration
+	Instant
+	SystemTime
+	Path
+	&Path
+	PathBuf
+	&PathBuf
+	OsStr
+	&OsStr
+	OsString
+	io::ErrorKind
+	fmt::Error
+	fn() -> u8
+	fn(i32) -> i32
+	fn(i32, i32) -> bool
+Ord
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	bool
+	char
+	()
+	str
+	String
+	&str
+	&&str
+	&String
+	&i32
+	&mut i32
+	&mut Vec<u8>
+	[u8]
+	&[u8]
+	&mut [u8]
+	[u8; 4]
+	&[u8; 4]
+	[String; 2]
+	[[u8; 2]; 2]
+	[i32; 0]
+	[i32; 33]
+	(u8,)
+	(i32, String)
+	(u8, u8, u8)
+	(String, Vec<u8>)
+	(u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8)
+	Vec<u8>
+	Vec<String>
+	Vec<Vec<i32>>
+	Vec<Rc<i32>>
+	&Vec<u8>
+	Option<i32>
+	Option<String>
+	Option<&str>
+	Option<Box<i32>>
+	Option<Ordering>
+	Option<fn(i32) -> i32>
+	Option<Rc<RefCell<i32>>>
+	Result<i32, String>
+	Box<i32>
+	Box<str>
+	Box<[u8]>
+	Rc<i32>
+	Rc<str>
+	Rc<[u8]>
+	Rc<RefCell<i32>>
+	Rc<RefCell<Vec<String>>>
+	Arc<i32>
+	Arc<str>
+	Cell<i32>
+	RefCell<i32>
+	BTreeMap<i32, String>
+	BTreeSet<i32>
+	&BTreeSet<i32>
+	VecDeque<i32>
+	VecDeque<u8>
+	LinkedList<i32>
+	Reverse<i32>
+	PhantomData<i32>
+	PhantomData<File>
+	Ordering
+	Duration
+	Instant
+	SystemTime
+	Path
+	&Path
+	PathBuf
+	&PathBuf
+	OsStr
+	&OsStr
+	OsString
+	io::ErrorKind
+	fmt::Error
+	fn() -> u8
+	fn(i32) -> i32
+	fn(i32, i32) -> bool
+Hash
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	bool
+	char
+	()
+	str
+	String
+	&str
+	&&str
+	&String
+	&i32
+	&mut i32
+	&mut Vec<u8>
+	[u8]
+	&[u8]
+	&mut [u8]
+	[u8; 4]
+	&[u8; 4]
+	[String; 2]
+	[[u8; 2]; 2]
+	[i32; 0]
+	[i32; 33]
+	(u8,)
+	(i32, String)
+	(u8, u8, u8)
+	(String, Vec<u8>)
+	(u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8)
+	Vec<u8>
+	Vec<String>
+	Vec<Vec<i32>>
+	Vec<Rc<i32>>
+	&Vec<u8>
+	Option<i32>
+	Option<String>
+	Option<&str>
+	Option<Box<i32>>
+	Option<Ordering>
+	Option<fn(i32) -> i32>
+	Result<i32, String>
+	Box<i32>
+	Box<str>
+	Box<[u8]>
+	Rc<i32>
+	Rc<str>
+	Rc<[u8]>
+	Arc<i32>
+	Arc<str>
+	std::sync::atomic::Ordering
+	BTreeMap<i32, String>
+	BTreeSet<i32>
+	&BTreeSet<i32>
+	VecDeque<i32>
+	VecDeque<u8>
+	LinkedList<i32>
+	Range<i32>
+	RangeInclusive<i32>
+	Range<usize>
+	RangeInclusive<usize>
+	RangeFrom<usize>
+	RangeTo<usize>
+	RangeToInclusive<usize>
+	RangeFrom<u8>
+	RangeFull
+	Reverse<i32>
+	PhantomData<i32>
+	PhantomData<File>
+	Ordering
+	Duration
+	Instant
+	SystemTime
+	Path
+	&Path
+	PathBuf
+	&PathBuf
+	OsStr
+	&OsStr
+	OsString
+	FileType
+	io::ErrorKind
+	fmt::Error
+	ThreadId
+	fn() -> u8
+	fn(i32) -> i32
+	fn(i32, i32) -> bool
+Hasher
+	DefaultHasher
+Error
+	dyn Error
+	&dyn Error
+	PoisonError<i32>
+	TryLockError<i32>
+	SendError<i32>
+	SendError<String>
+	TrySendError<i32>
+	RecvError
+	TryRecvError
+	RecvTimeoutError
+	SystemTimeError
+	StripPrefixError
+	io::Error
+	fmt::Error
+	ParseIntError
+	ParseFloatError
+	ParseBoolError
+	ParseCharError
+	CharTryFromError
+	TryFromCharError
+	TryFromIntError
+	TryFromSliceError
+	Utf8Error
+	FromUtf8Error
+	BorrowError
+	BorrowMutError
+	VarError
+Read
+	&[u8]
+	VecDeque<u8>
+	File
+	BufReader<File>
+	Cursor<Vec<u8>>
+	Stdin
+	StdinLock<'static>
+	ChildStdout
+	ChildStderr
+BufRead
+	&[u8]
+	VecDeque<u8>
+	BufReader<File>
+	Cursor<Vec<u8>>
+	StdinLock<'static>
+Write
+	&mut Vec<u8>
+	&mut [u8]
+	Vec<u8>
+	VecDeque<u8>
+	File
+	BufWriter<File>
+	Cursor<Vec<u8>>
+	Stdout
+	Stderr
+	StdoutLock<'static>
+	StderrLock<'static>
+	ChildStdin
+Add
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	&i32
+	&f64
+	Duration
+Sub
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	&i32
+	&f64
+	&HashSet<i32>
+	&BTreeSet<i32>
+	Duration
+	Instant
+Mul
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	&i32
+	&f64
+Div
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	&i32
+	&f64
+Rem
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	&i32
+	&f64
+BitAnd
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	bool
+	&i32
+	&HashSet<i32>
+	&BTreeSet<i32>
+BitOr
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	bool
+	&i32
+	&HashSet<i32>
+	&BTreeSet<i32>
+BitXor
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	bool
+	&i32
+	&HashSet<i32>
+	&BTreeSet<i32>
+Shl
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	&i32
+Shr
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	&i32
+Neg
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	f32
+	f64
+	&i32
+	&f64
+Not
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	bool
+	&i32
+AddAssign
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	Duration
+SubAssign
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	Duration
+MulAssign
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+DivAssign
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+RemAssign
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+BitAndAssign
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	bool
+BitOrAssign
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	bool
+BitXorAssign
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	bool
+ShlAssign
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+ShrAssign
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+Add<Output = i32>
+	i32
+	&i32
+Add<&'static str>
+	String
+Add<&'static str, Output = String>
+	String
+Add<f64>
+	f64
+	&f64
+Add<Duration>
+	Duration
+	Instant
+	SystemTime
+Add<Duration, Output = Instant>
+	Instant
+Sub<Instant>
+	Instant
+Sub<Instant, Output = Duration>
+	Instant
+Mul<u32>
+	u32
+	Duration
+Mul<f64>
+	f64
+	&f64
+Mul<u32, Output = Duration>
+	Duration
+Div<u32>
+	u32
+	Duration
+Shl<u32>
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	&i32
+Shl<usize>
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	&i32
+Neg<Output = f64>
+	f64
+	&f64
+Not<Output = bool>
+	bool
+AddAssign<&'static str>
+	String
+AddAssign<Duration>
+	Duration
+	Instant
+	SystemTime
+Add<&'static i32>
+	i32
+	&i32
+Sub<Duration>
+	Duration
+	Instant
+	SystemTime
+Mul<Duration>
+	u32
+BitAnd<bool>
+	bool
+Shl<&'static u8>
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	&i32
+AddAssign<&'static i32>
+	i32
+ShlAssign<u8>
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+BitOr<&'static HashSet<i32>>
+	&HashSet<i32>
+BitOr<&'static HashSet<i32>, Output = HashSet<i32>>
+	&HashSet<i32>
+Sub<&'static BTreeSet<i32>>
+	&BTreeSet<i32>
+Index<usize>
+	[u8]
+	[u8; 4]
+	[f64; 2]
+	[String; 2]
+	[[u8; 2]; 2]
+	[i32; 0]
+	[i32; 33]
+	Vec<u8>
+	Vec<String>
+	Vec<f64>
+	Vec<Vec<i32>>
+	Vec<Option<f64>>
+	Vec<(String, f64)>
+	Vec<Rc<i32>>
+	VecDeque<i32>
+	VecDeque<u8>
+Index<usize, Output = u8>
+	[u8]
+	[u8; 4]
+	Vec<u8>
+	VecDeque<u8>
+Index<Range<usize>>
+	str
+	String
+	[u8]
+	[u8; 4]
+	[f64; 2]
+	[String; 2]
+	[[u8; 2]; 2]
+	[i32; 0]
+	[i32; 33]
+	Vec<u8>
+	Vec<String>
+	Vec<f64>
+	Vec<Vec<i32>>
+	Vec<Option<f64>>
+	Vec<(String, f64)>
+	Vec<Rc<i32>>
+Index<&'static str>
+	HashMap<String, i32>
+	HashMap<String, Vec<f64>>
+Index<&'static i32>
+	BTreeMap<i32, String>
+	BTreeMap<i32, f64>
+Index<&'static String>
+	HashMap<String, i32>
+	HashMap<String, Vec<f64>>
+Index<RangeFull>
+	str
+	String
+	[u8]
+	[u8; 4]
+	[f64; 2]
+	[String; 2]
+	[[u8; 2]; 2]
+	[i32; 0]
+	[i32; 33]
+	Vec<u8>
+	Vec<String>
+	Vec<f64>
+	Vec<Vec<i32>>
+	Vec<Option<f64>>
+	Vec<(String, f64)>
+	Vec<Rc<i32>>
+	OsString
+Index<RangeFrom<usize>>
+	str
+	String
+	[u8]
+	[u8; 4]
+	[f64; 2]
+	[String; 2]
+	[[u8; 2]; 2]
+	[i32; 0]
+	[i32; 33]
+	Vec<u8>
+	Vec<String>
+	Vec<f64>
+	Vec<Vec<i32>>
+	Vec<Option<f64>>
+	Vec<(String, f64)>
+	Vec<Rc<i32>>
+Index<RangeFrom<usize>, Output = str>
+	str
+	String
+Index<Range<usize>, Output = [u8]>
+	[u8]
+	[u8; 4]
+	Vec<u8>
+IndexMut<usize>
+	[u8]
+	[u8; 4]
+	[f64; 2]
+	[String; 2]
+	[[u8; 2]; 2]
+	[i32; 0]
+	[i32; 33]
+	Vec<u8>
+	Vec<String>
+	Vec<f64>
+	Vec<Vec<i32>>
+	Vec<Option<f64>>
+	Vec<(String, f64)>
+	Vec<Rc<i32>>
+	VecDeque<i32>
+	VecDeque<u8>
+IndexMut<Range<usize>>
+	str
+	String
+	[u8]
+	[u8; 4]
+	[f64; 2]
+	[String; 2]
+	[[u8; 2]; 2]
+	[i32; 0]
+	[i32; 33]
+	Vec<u8>
+	Vec<String>
+	Vec<f64>
+	Vec<Vec<i32>>
+	Vec<Option<f64>>
+	Vec<(String, f64)>
+	Vec<Rc<i32>>
+SliceIndex<[u8]>
+	usize
+	Range<usize>
+	RangeInclusive<usize>
+	RangeFrom<usize>
+	RangeTo<usize>
+	RangeToInclusive<usize>
+	RangeFull
+SliceIndex<[u8], Output = [u8]>
+	Range<usize>
+	RangeInclusive<usize>
+	RangeFrom<usize>
+	RangeTo<usize>
+	RangeToInclusive<usize>
+	RangeFull
+SliceIndex<str>
+	Range<usize>
+	RangeInclusive<usize>
+	RangeFrom<usize>
+	RangeTo<usize>
+	RangeToInclusive<usize>
+	RangeFull
+PartialEq<str>
+	str
+	String
+	Path
+	PathBuf
+	OsStr
+	OsString
+PartialEq<&'static str>
+	String
+	&str
+	&String
+	&Path
+	&PathBuf
+	&OsStr
+	OsString
+PartialEq<String>
+	str
+	String
+	&str
+	Path
+	PathBuf
+PartialEq<i32>
+	i32
+PartialEq<f64>
+	f64
+PartialOrd<str>
+	str
+	OsStr
+	OsString
+PartialOrd<f64>
+	f64
+PartialEq<&'static i32>
+	&i32
+	&mut i32
+PartialEq<&'static String>
+	&str
+	&&str
+	&String
+	&Path
+	&PathBuf
+PartialEq<[u8]>
+	[u8]
+	[u8; 4]
+	Vec<u8>
+PartialEq<&'static [u8]>
+	&mut Vec<u8>
+	&[u8]
+	&mut [u8]
+	[u8; 4]
+	&[u8; 4]
+	Vec<u8>
+	&Vec<u8>
+	VecDeque<u8>
+PartialEq<&'static mut [u8]>
+	&mut Vec<u8>
+	&[u8]
+	&mut [u8]
+	[u8; 4]
+	&[u8; 4]
+	Vec<u8>
+	&Vec<u8>
+	VecDeque<u8>
+PartialEq<Vec<u8>>
+	[u8]
+	&[u8]
+	&mut [u8]
+	Vec<u8>
+	VecDeque<u8>
+PartialEq<[u8; 4]>
+	[u8]
+	&[u8]
+	&mut [u8]
+	[u8; 4]
+	Vec<u8>
+	VecDeque<u8>
+PartialEq<&'static [u8; 4]>
+	&mut Vec<u8>
+	&[u8]
+	&mut [u8]
+	&[u8; 4]
+	Vec<u8>
+	&Vec<u8>
+	VecDeque<u8>
+PartialEq<VecDeque<u8>>
+	VecDeque<u8>
+PartialEq<Path>
+	str
+	String
+	Path
+	PathBuf
+	OsStr
+	&OsStr
+	OsString
+PartialEq<&'static Path>
+	&str
+	&String
+	&Path
+	PathBuf
+	&PathBuf
+	OsStr
+	&OsStr
+	OsString
+PartialEq<PathBuf>
+	str
+	String
+	Path
+	&Path
+	PathBuf
+	OsStr
+	&OsStr
+	OsString
+PartialEq<OsStr>
+	str
+	Path
+	&Path
+	PathBuf
+	OsStr
+	OsString
+PartialEq<&'static OsStr>
+	&str
+	Path
+	&Path
+	PathBuf
+	&PathBuf
+	&OsStr
+	OsString
+PartialEq<OsString>
+	str
+	&str
+	Path
+	&Path
+	PathBuf
+	OsStr
+	&OsStr
+	OsString
+PartialOrd<i32>
+	i32
+PartialOrd<&'static i32>
+	&i32
+PartialOrd<String>
+	String
+PartialOrd<&'static str>
+	&str
+	&OsStr
+PartialOrd<[u8]>
+	[u8]
+PartialOrd<Vec<u8>>
+	Vec<u8>
+PartialOrd<Path>
+	Path
+	PathBuf
+	OsStr
+	&OsStr
+	OsString
+PartialOrd<&'static Path>
+	&Path
+	PathBuf
+	&PathBuf
+	OsStr
+	&OsStr
+	OsString
+PartialOrd<PathBuf>
+	Path
+	&Path
+	PathBuf
+	OsStr
+	&OsStr
+	OsString
+PartialOrd<OsStr>
+	Path
+	&Path
+	PathBuf
+	OsStr
+	OsString
+PartialOrd<OsString>
+	Path
+	&Path
+	PathBuf
+	OsStr
+	&OsStr
+	OsString
+PartialOrd<&'static OsStr>
+	Path
+	&Path
+	PathBuf
+	&PathBuf
+	&OsStr
+	OsString
+PartialEq<&'static mut [u8; 4]>
+	&mut Vec<u8>
+	&[u8]
+	&mut [u8]
+	&[u8; 4]
+	&Vec<u8>
+	VecDeque<u8>
+PartialEq<&'static PathBuf>
+	&str
+	&String
+	&Path
+	&PathBuf
+	&OsStr
+PartialEq<&'static OsString>
+	&str
+	&&str
+	&Path
+	&PathBuf
+	&OsStr
+PartialOrd<&'static [u8]>
+	&[u8]
+PartialOrd<&'static String>
+	&String
+From<u8>
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	char
+	AtomicU8
+From<i32>
+	i32
+	i64
+	i128
+	f64
+	Option<i32>
+	Box<i32>
+	Rc<i32>
+	Arc<i32>
+	Cell<i32>
+	RefCell<i32>
+	OnceCell<i32>
+	LazyCell<i32>
+	Mutex<i32>
+	RwLock<i32>
+	OnceLock<i32>
+	LazyLock<i32>
+	AtomicI32
+From<u32>
+	i64
+	i128
+	u32
+	u64
+	u128
+	f64
+	AtomicU32
+From<i64>
+	i64
+	i128
+	AtomicI64
+From<f32>
+	f32
+	f64
+From<bool>
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	bool
+	AtomicBool
+From<char>
+	u32
+	u64
+	u128
+	char
+	String
+From<&'static str>
+	String
+	&str
+	Vec<u8>
+	Option<&str>
+	Box<str>
+	Box<dyn Error>
+	Box<dyn Error + Send + Sync>
+	Rc<str>
+	Arc<str>
+	PathBuf
+	OsString
+From<String>
+	String
+	Vec<u8>
+	Option<String>
+	Box<str>
+	Box<dyn Error>
+	Box<dyn Error + Send + Sync>
+	Rc<str>
+	Arc<str>
+	Cell<String>
+	PathBuf
+	OsString
+From<Vec<u8>>
+	Vec<u8>
+	Box<[u8]>
+	Rc<[u8]>
+	VecDeque<u8>
+From<[u8; 4]>
+	[u8; 4]
+	Vec<u8>
+	Box<[u8]>
+	Rc<[u8]>
+	VecDeque<u8>
+From<io::Error>
+	Box<dyn Error>
+	Box<dyn Error + Send + Sync>
+	io::Error
+From<ParseIntError>
+	Box<dyn Error>
+	Box<dyn Error + Send + Sync>
+	ParseIntError
+Into<i64>
+	i8
+	i16
+	i32
+	i64
+	u8
+	u16
+	u32
+	bool
+Into<u64>
+	u8
+	u16
+	u32
+	u64
+	bool
+	char
+Into<usize>
+	u8
+	u16
+	usize
+	bool
+Into<f64>
+	i8
+	i16
+	i32
+	u8
+	u16
+	u32
+	f32
+	f64
+	bool
+Into<String>
+	char
+	String
+	&str
+	&String
+	Box<str>
+Into<Vec<u8>>
+	String
+	&str
+	&[u8]
+	&mut [u8]
+	[u8; 4]
+	&[u8; 4]
+	Vec<u8>
+	Box<[u8]>
+	VecDeque<u8>
+Into<PathBuf>
+	String
+	&str
+	&&str
+	&String
+	&Path
+	PathBuf
+	&PathBuf
+	&OsStr
+	OsString
+Into<Box<dyn Error>>
+	String
+	&str
+	Box<dyn Error>
+	&dyn Error
+	PoisonError<i32>
+	TryLockError<i32>
+	SendError<i32>
+	SendError<String>
+	TrySendError<i32>
+	RecvError
+	TryRecvError
+	RecvTimeoutError
+	SystemTimeError
+	StripPrefixError
+	io::Error
+	fmt::Error
+	ParseIntError
+	ParseFloatError
+	ParseBoolError
+	ParseCharError
+	CharTryFromError
+	TryFromCharError
+	TryFromIntError
+	TryFromSliceError
+	Utf8Error
+	FromUtf8Error
+	BorrowError
+	BorrowMutError
+	VarError
+Into<Option<i32>>
+	i32
+	Option<i32>
+TryFrom<i64>
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	bool
+	AtomicI64
+TryFrom<u8>
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	bool
+	char
+	AtomicU8
+TryFrom<usize>
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	AtomicUsize
+TryFrom<i64, Error = TryFromIntError>
+	i8
+	i16
+	i32
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	bool
+TryFrom<u32>
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f64
+	bool
+	char
+	AtomicU32
+TryFrom<char>
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	char
+	String
+TryFrom<&'static [u8]>
+	&[u8]
+	[u8; 4]
+	&[u8; 4]
+	Vec<u8>
+	Box<[u8]>
+	Rc<[u8]>
+TryFrom<Vec<u8>>
+	String
+	[u8; 4]
+	Vec<u8>
+	Box<[u8]>
+	Rc<[u8]>
+	VecDeque<u8>
+TryInto<u8>
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	bool
+	char
+TryInto<i64>
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	bool
+TryInto<u8, Error = TryFromIntError>
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u16
+	u32
+	u64
+	u128
+	usize
+TryInto<[u8; 4]>
+	&[u8]
+	&mut [u8]
+	[u8; 4]
+	Vec<u8>
+From<i8>
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	f32
+	f64
+	AtomicI8
+From<i16>
+	i16
+	i32
+	i64
+	i128
+	isize
+	f32
+	f64
+	AtomicI16
+From<u16>
+	i32
+	i64
+	i128
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	AtomicU16
+From<u64>
+	i128
+	u64
+	u128
+	AtomicU64
+From<isize>
+	isize
+	AtomicIsize
+From<usize>
+	usize
+	AtomicUsize
+From<&'static String>
+	String
+	&String
+	PathBuf
+	OsString
+From<&'static mut str>
+	String
+	Box<str>
+	Rc<str>
+	Arc<str>
+From<Box<str>>
+	String
+	Box<str>
+	Box<[u8]>
+	Rc<str>
+	Arc<str>
+From<&'static [u8]>
+	&[u8]
+	Vec<u8>
+	Box<[u8]>
+	Rc<[u8]>
+From<&'static mut [u8]>
+	&mut [u8]
+	Vec<u8>
+	Box<[u8]>
+	Rc<[u8]>
+From<&'static [u8; 4]>
+	&[u8; 4]
+	Vec<u8>
+From<Box<[u8]>>
+	Vec<u8>
+	Box<[u8]>
+	Rc<[u8]>
+From<VecDeque<u8>>
+	Vec<u8>
+	VecDeque<u8>
+From<BinaryHeap<i32>>
+	BinaryHeap<i32>
+From<BinaryHeap<u8>>
+	Vec<u8>
+From<Vec<i32>>
+	VecDeque<i32>
+	BinaryHeap<i32>
+From<[i32; 3]>
+	HashSet<i32>
+	BTreeSet<i32>
+	VecDeque<i32>
+	LinkedList<i32>
+	BinaryHeap<i32>
+From<[(String, i32); 2]>
+	HashMap<String, i32>
+From<[(i32, String); 2]>
+	BTreeMap<i32, String>
+From<PathBuf>
+	PathBuf
+	OsString
+From<OsString>
+	PathBuf
+	OsString
+From<&'static Path>
+	&Path
+	PathBuf
+	OsString
+From<&'static OsStr>
+	PathBuf
+	&OsStr
+	OsString
+From<io::ErrorKind>
+	io::Error
+	io::ErrorKind
+From<File>
+	File
+	Stdio
+From<ChildStdin>
+	Stdio
+	ChildStdin
+From<ChildStdout>
+	Stdio
+	ChildStdout
+From<ChildStderr>
+	Stdio
+	ChildStderr
+FromStr
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	bool
+	char
+	String
+	PathBuf
+	OsString
+FromStr<Err = ParseIntError>
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+FromStr<Err = ParseBoolError>
+	bool
+AsRef<str>
+	str
+	String
+	&str
+	&&str
+	&String
+	Box<str>
+	Rc<str>
+	Arc<str>
+AsRef<[u8]>
+	str
+	String
+	&str
+	&&str
+	&String
+	&mut Vec<u8>
+	[u8]
+	&[u8]
+	&mut [u8]
+	[u8; 4]
+	&[u8; 4]
+	Vec<u8>
+	&Vec<u8>
+	Box<[u8]>
+	Rc<[u8]>
+AsRef<Path>
+	str
+	String
+	&str
+	&&str
+	&String
+	Path
+	&Path
+	PathBuf
+	&PathBuf
+	OsStr
+	&OsStr
+	OsString
+AsRef<OsStr>
+	str
+	String
+	&str
+	&&str
+	&String
+	Path
+	&Path
+	PathBuf
+	&PathBuf
+	OsStr
+	&OsStr
+	OsString
+AsRef<Vec<u8>>
+	&mut Vec<u8>
+	Vec<u8>
+	&Vec<u8>
+AsRef<i32>
+	Box<i32>
+	Rc<i32>
+	Arc<i32>
+AsRef<[i32]>
+	[i32; 0]
+	[i32; 33]
+AsMut<[u8]>
+	&mut Vec<u8>
+	[u8]
+	&mut [u8]
+	[u8; 4]
+	Vec<u8>
+	Box<[u8]>
+AsMut<str>
+	str
+	String
+	Box<str>
+AsMut<i32>
+	Box<i32>
+AsMut<Vec<u8>>
+	&mut Vec<u8>
+	Vec<u8>
+ToOwned
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	bool
+	char
+	()
+	str
+	String
+	&str
+	&&str
+	&String
+	&i32
+	&f64
+	[u8]
+	&[u8]
+	[u8; 4]
+	&[u8; 4]
+	[f64; 2]
+	[String; 2]
+	[[u8; 2]; 2]
+	[i32; 0]
+	[i32; 33]
+	(u8,)
+	(i32, String)
+	(f64, u8)
+	(u8, u8, u8)
+	(String, Vec<u8>)
+	(u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8)
+	(u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8)
+	Vec<u8>
+	Vec<String>
+	Vec<f64>
+	Vec<Vec<i32>>
+	Vec<Option<f64>>
+	Vec<(String, f64)>
+	Vec<Rc<i32>>
+	&Vec<u8>
+	Option<i32>
+	Option<String>
+	Option<f64>
+	Option<&str>
+	Option<Box<i32>>
+	Option<Ordering>
+	Option<fn(i32) -> i32>
+	Option<Rc<RefCell<i32>>>
+	Result<i32, String>
+	Result<u8, ParseIntError>
+	Box<i32>
+	Box<str>
+	Box<[u8]>
+	Box<f64>
+	&dyn Error
+	Rc<i32>
+	Rc<str>
+	Rc<[u8]>
+	Rc<f64>
+	Rc<RefCell<i32>>
+	Rc<RefCell<Vec<String>>>
+	std::rc::Weak<i32>
+	Arc<i32>
+	Arc<str>
+	Arc<Mutex<i32>>
+	Arc<Mutex<HashMap<String, i32>>>
+	std::sync::Weak<i32>
+	Cell<i32>
+	RefCell<i32>
+	OnceCell<i32>
+	OnceLock<i32>
+	WaitTimeoutResult
+	std::sync::atomic::Ordering
+	Sender<i32>
+	SyncSender<i32>
+	SendError<i32>
+	SendError<String>
+	TrySendError<i32>
+	RecvError
+	TryRecvError
+	RecvTimeoutError
+	HashMap<String, i32>
+	HashMap<u8, f64>
+	HashMap<String, Vec<f64>>
+	HashSet<i32>
+	&HashSet<i32>
+	&HashSet<f64>
+	BTreeMap<i32, String>
+	BTreeMap<i32, f64>
+	BTreeSet<i32>
+	&BTreeSet<i32>
+	VecDeque<i32>
+	VecDeque<u8>
+	LinkedList<i32>
+	BinaryHeap<i32>
+	Range<i32>
+	Range<f64>
+	RangeInclusive<i32>
+	Range<usize>
+	RangeInclusive<usize>
+	RangeFrom<usize>
+	RangeTo<usize>
+	RangeToInclusive<usize>
+	RangeFrom<u8>
+	RangeFull
+	Reverse<i32>
+	Reverse<f64>
+	PhantomData<i32>
+	PhantomData<File>
+	Ordering
+	DefaultHasher
+	Duration
+	Instant
+	SystemTime
+	SystemTimeError
+	Path
+	&Path
+	PathBuf
+	&PathBuf
+	StripPrefixError
+	OsStr
+	&OsStr
+	OsString
+	OpenOptions
+	Metadata
+	FileType
+	Cursor<Vec<u8>>
+	io::ErrorKind
+	fmt::Error
+	ParseIntError
+	ParseFloatError
+	ParseBoolError
+	ParseCharError
+	CharTryFromError
+	TryFromCharError
+	TryFromIntError
+	TryFromSliceError
+	Utf8Error
+	FromUtf8Error
+	VarError
+	Thread
+	ThreadId
+	ExitStatus
+	Output
+	fn() -> u8
+	fn(i32) -> i32
+	fn(i32, i32) -> bool
+ToOwned<Owned = String>
+	str
+	String
+ToOwned<Owned = Vec<u8>>
+	[u8]
+	Vec<u8>
+ToString
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	bool
+	char
+	str
+	String
+	&str
+	&&str
+	&String
+	&i32
+	&mut i32
+	&f64
+	Box<i32>
+	Box<str>
+	Box<f64>
+	Box<dyn Error>
+	Box<dyn Error + Send + Sync>
+	Box<dyn Display>
+	dyn Error
+	&dyn Error
+	dyn Display
+	Rc<i32>
+	Rc<str>
+	Rc<f64>
+	Arc<i32>
+	Arc<str>
+	Ref<'static, i32>
+	RefMut<'static, i32>
+	MutexGuard<'static, i32>
+	RwLockReadGuard<'static, i32>
+	RwLockWriteGuard<'static, i32>
+	PoisonError<i32>
+	TryLockError<i32>
+	SendError<i32>
+	SendError<String>
+	TrySendError<i32>
+	RecvError
+	TryRecvError
+	RecvTimeoutError
+	SystemTimeError
+	std::path::Display<'static>
+	StripPrefixError
+	io::Error
+	io::ErrorKind
+	fmt::Error
+	ParseIntError
+	ParseFloatError
+	ParseBoolError
+	ParseCharError
+	CharTryFromError
+	TryFromCharError
+	TryFromIntError
+	TryFromSliceError
+	Utf8Error
+	FromUtf8Error
+	BorrowError
+	BorrowMutError
+	VarError
+	ExitStatus
+Borrow<str>
+	str
+	String
+	&str
+	Box<str>
+	Rc<str>
+	Arc<str>
+Borrow<[u8]>
+	[u8]
+	&[u8]
+	&mut [u8]
+	[u8; 4]
+	Vec<u8>
+	Box<[u8]>
+	Rc<[u8]>
+Borrow<i32>
+	i32
+	&i32
+	&mut i32
+	Box<i32>
+	Rc<i32>
+	Arc<i32>
+Borrow<Path>
+	Path
+	&Path
+	PathBuf
+Borrow<String>
+	String
+	&String
+Borrow<OsStr>
+	OsStr
+	&OsStr
+	OsString
+BorrowMut<str>
+	str
+	String
+	Box<str>
+BorrowMut<[u8]>
+	[u8]
+	&mut [u8]
+	[u8; 4]
+	Vec<u8>
+	Box<[u8]>
+BorrowMut<i32>
+	i32
+	&mut i32
+	Box<i32>
+BorrowMut<Vec<u8>>
+	&mut Vec<u8>
+	Vec<u8>
+BorrowMut<String>
+	String
+Deref
+	String
+	&str
+	&&str
+	&String
+	&i32
+	&mut i32
+	&f64
+	&mut Vec<u8>
+	&[u8]
+	&mut [u8]
+	&[u8; 4]
+	Vec<u8>
+	Vec<String>
+	Vec<f64>
+	Vec<Vec<i32>>
+	Vec<Option<f64>>
+	Vec<(String, f64)>
+	Vec<Rc<i32>>
+	&Vec<u8>
+	Box<i32>
+	Box<str>
+	Box<[u8]>
+	Box<f64>
+	Box<dyn Error>
+	Box<dyn Error + Send + Sync>
+	Box<dyn Display>
+	Box<dyn Any + Send>
+	&dyn Error
+	Rc<i32>
+	Rc<str>
+	Rc<[u8]>
+	Rc<f64>
+	Rc<RefCell<i32>>
+	Rc<RefCell<Vec<String>>>
+	Arc<i32>
+	Arc<str>
+	Arc<Mutex<i32>>
+	Arc<Mutex<HashMap<String, i32>>>
+	Ref<'static, i32>
+	RefMut<'static, i32>
+	LazyCell<i32>
+	MutexGuard<'static, i32>
+	RwLockReadGuard<'static, i32>
+	RwLockWriteGuard<'static, i32>
+	LazyLock<i32>
+	&HashSet<i32>
+	&HashSet<f64>
+	&BTreeSet<i32>
+	&Path
+	PathBuf
+	&PathBuf
+	&OsStr
+	OsString
+Deref<Target = str>
+	String
+	&str
+	Box<str>
+	Rc<str>
+	Arc<str>
+Deref<Target = [u8]>
+	&[u8]
+	&mut [u8]
+	Vec<u8>
+	Box<[u8]>
+	Rc<[u8]>
+Deref<Target = i32>
+	&i32
+	&mut i32
+	Box<i32>
+	Rc<i32>
+	Arc<i32>
+	Ref<'static, i32>
+	RefMut<'static, i32>
+	LazyCell<i32>
+	MutexGuard<'static, i32>
+	RwLockReadGuard<'static, i32>
+	RwLockWriteGuard<'static, i32>
+	LazyLock<i32>
+Deref<Target = Vec<u8>>
+	&mut Vec<u8>
+	&Vec<u8>
+Deref<Target = Path>
+	&Path
+	PathBuf
+Deref<Target = OsStr>
+	&OsStr
+	OsString
+DerefMut
+	String
+	&mut i32
+	&mut Vec<u8>
+	&mut [u8]
+	Vec<u8>
+	Vec<String>
+	Vec<f64>
+	Vec<Vec<i32>>
+	Vec<Option<f64>>
+	Vec<(String, f64)>
+	Vec<Rc<i32>>
+	Box<i32>
+	Box<str>
+	Box<[u8]>
+	Box<f64>
+	Box<dyn Error>
+	Box<dyn Error + Send + Sync>
+	Box<dyn Display>
+	Box<dyn Any + Send>
+	RefMut<'static, i32>
+	LazyCell<i32>
+	MutexGuard<'static, i32>
+	RwLockWriteGuard<'static, i32>
+	LazyLock<i32>
+	PathBuf
+	OsString
+Any
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	bool
+	char
+	()
+	str
+	String
+	&str
+	&&str
+	&String
+	&i32
+	&mut i32
+	&f64
+	&mut Vec<u8>
+	[u8]
+	&[u8]
+	&mut [u8]
+	[u8; 4]
+	&[u8; 4]
+	[f64; 2]
+	[String; 2]
+	[[u8; 2]; 2]
+	[i32; 0]
+	[i32; 33]
+	(u8,)
+	(i32, String)
+	(f64, u8)
+	(u8, u8, u8)
+	(String, Vec<u8>)
+	(u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8)
+	(u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8)
+	Vec<u8>
+	Vec<String>
+	Vec<f64>
+	Vec<Vec<i32>>
+	Vec<Option<f64>>
+	Vec<(String, f64)>
+	Vec<Rc<i32>>
+	&Vec<u8>
+	Option<i32>
+	Option<String>
+	Option<f64>
+	Option<&str>
+	Option<Box<i32>>
+	Option<Ordering>
+	Option<fn(i32) -> i32>
+	Option<Rc<RefCell<i32>>>
+	Result<i32, String>
+	Result<u8, ParseIntError>
+	Result<(), io::Error>
+	Box<i32>
+	Box<str>
+	Box<[u8]>
+	Box<f64>
+	Box<dyn Error>
+	Box<dyn Error + Send + Sync>
+	Box<dyn Display>
+	Box<dyn Any + Send>
+	dyn Error
+	&dyn Error
+	dyn Display
+	Rc<i32>
+	Rc<str>
+	Rc<[u8]>
+	Rc<f64>
+	Rc<RefCell<i32>>
+	Rc<RefCell<Vec<String>>>
+	std::rc::Weak<i32>
+	Arc<i32>
+	Arc<str>
+	Arc<Mutex<i32>>
+	Arc<Mutex<HashMap<String, i32>>>
+	std::sync::Weak<i32>
+	Cell<i32>
+	Cell<String>
+	RefCell<i32>
+	Ref<'static, i32>
+	RefMut<'static, i32>
+	OnceCell<i32>
+	LazyCell<i32>
+	Mutex<i32>
+	MutexGuard<'static, i32>
+	RwLock<i32>
+	RwLockReadGuard<'static, i32>
+	RwLockWriteGuard<'static, i32>
+	OnceLock<i32>
+	LazyLock<i32>
+	PoisonError<i32>
+	TryLockError<i32>
+	Condvar
+	WaitTimeoutResult
+	Barrier
+	BarrierWaitResult
+	Once
+	AtomicBool
+	AtomicI8
+	AtomicI16
+	AtomicI32
+	AtomicI64
+	AtomicIsize
+	AtomicU8
+	AtomicU16
+	AtomicU32
+	AtomicU64
+	AtomicUsize
+	std::sync::atomic::Ordering
+	Sender<i32>
+	SyncSender<i32>
+	Receiver<i32>
+	SendError<i32>
+	SendError<String>
+	TrySendError<i32>
+	RecvError
+	TryRecvError
+	RecvTimeoutError
+	HashMap<String, i32>
+	HashMap<u8, f64>
+	HashMap<String, Vec<f64>>
+	Entry<'static, String, i32>
+	HashSet<i32>
+	&HashSet<i32>
+	&HashSet<f64>
+	BTreeMap<i32, String>
+	BTreeMap<i32, f64>
+	BTreeSet<i32>
+	&BTreeSet<i32>
+	VecDeque<i32>
+	VecDeque<u8>
+	LinkedList<i32>
+	BinaryHeap<i32>
+	Range<i32>
+	Range<f64>
+	RangeInclusive<i32>
+	Range<usize>
+	RangeInclusive<usize>
+	RangeFrom<usize>
+	RangeTo<usize>
+	RangeToInclusive<usize>
+	RangeFrom<u8>
+	RangeFull
+	Reverse<i32>
+	Reverse<f64>
+	PhantomData<i32>
+	PhantomData<File>
+	Ordering
+	DefaultHasher
+	Duration
+	Instant
+	SystemTime
+	SystemTimeError
+	Path
+	&Path
+	PathBuf
+	&PathBuf
+	std::path::Display<'static>
+	StripPrefixError
+	OsStr
+	&OsStr
+	OsString
+	File
+	OpenOptions
+	Metadata
+	FileType
+	DirEntry
+	BufReader<File>
+	BufWriter<File>
+	Cursor<Vec<u8>>
+	Stdin
+	Stdout
+	Stderr
+	StdinLock<'static>
+	StdoutLock<'static>
+	StderrLock<'static>
+	io::Error
+	io::ErrorKind
+	fmt::Error
+	ParseIntError
+	ParseFloatError
+	ParseBoolError
+	ParseCharError
+	CharTryFromError
+	TryFromCharError
+	TryFromIntError
+	TryFromSliceError
+	Utf8Error
+	FromUtf8Error
+	BorrowError
+	BorrowMutError
+	VarError
+	Thread
+	ThreadId
+	std::thread::Builder
+	JoinHandle<i32>
+	ScopedJoinHandle<'static, i32>
+	Scope<'static, 'static>
+	LocalKey<i32>
+	Command
+	Stdio
+	ExitStatus
+	Child
+	ChildStdin
+	ChildStdout
+	ChildStderr
+	Output
+	fn() -> u8
+	fn(i32) -> i32
+	fn(i32, i32) -> bool
+Sum
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	Option<i32>
+	Option<f64>
+	Result<i32, String>
+	Result<u8, ParseIntError>
+	Duration
+Sum<i32>
+	i32
+Sum<&'static i32>
+	i32
+Sum<u8>
+	u8
+Sum<f64>
+	f64
+Sum<&'static f64>
+	f64
+Sum<Duration>
+	Duration
+Sum<&'static Duration>
+	Duration
+Sum<Option<i32>>
+	Option<i32>
+Sum<Result<i32, String>>
+	Result<i32, String>
+Product
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	Option<i32>
+	Option<f64>
+	Result<i32, String>
+	Result<u8, ParseIntError>
+Product<i32>
+	i32
+Product<&'static i32>
+	i32
+Product<f64>
+	f64
+Product<Option<i32>>
+	Option<i32>
+Product<Result<i32, String>>
+	Result<i32, String>
+Extend<u8>
+	Vec<u8>
+	VecDeque<u8>
+Extend<&'static u8>
+	Vec<u8>
+	VecDeque<u8>
+Extend<i32>
+	HashSet<i32>
+	BTreeSet<i32>
+	VecDeque<i32>
+	LinkedList<i32>
+	BinaryHeap<i32>
+Extend<&'static i32>
+	HashSet<i32>
+	BTreeSet<i32>
+	VecDeque<i32>
+	LinkedList<i32>
+	BinaryHeap<i32>
+Extend<f64>
+	Vec<f64>
+Extend<char>
+	String
+Extend<&'static char>
+	String
+Extend<&'static str>
+	String
+	PathBuf
+Extend<String>
+	String
+	Vec<String>
+	PathBuf
+Extend<(String, i32)>
+	HashMap<String, i32>
+Extend<(i32, String)>
+	BTreeMap<i32, String>
+Extend<(&'static i32, &'static f64)>
+	BTreeMap<i32, f64>
+Extend<PathBuf>
+	PathBuf
+Extend<&'static Path>
+	PathBuf
+Extend<OsString>
+	PathBuf
+	OsString
+Extend<()>
+	()
+Extend<(char, u8)>
+	(String, Vec<u8>)
+FromIterator<u8>
+	Vec<u8>
+	Box<[u8]>
+	Rc<[u8]>
+	VecDeque<u8>
+FromIterator<&'static u8>
+FromIterator<i32>
+	HashSet<i32>
+	BTreeSet<i32>
+	VecDeque<i32>
+	LinkedList<i32>
+	BinaryHeap<i32>
+FromIterator<f64>
+	Vec<f64>
+FromIterator<char>
+	String
+	Box<str>
+FromIterator<&'static char>
+	String
+	Box<str>
+FromIterator<&'static str>
+	String
+	Box<str>
+	PathBuf
+FromIterator<String>
+	String
+	Vec<String>
+	Box<str>
+	PathBuf
+FromIterator<(String, i32)>
+	HashMap<String, i32>
+FromIterator<(i32, String)>
+	BTreeMap<i32, String>
+FromIterator<Option<i32>>
+FromIterator<Result<i32, String>>
+FromIterator<Result<u8, ParseIntError>>
+FromIterator<Result<(), io::Error>>
+	Result<(), io::Error>
+FromIterator<()>
+	()
+FromIterator<PathBuf>
+	PathBuf
+FromIterator<&'static Path>
+	PathBuf
+FromIterator<OsString>
+	PathBuf
+	OsString
+FromIterator<(char, u8)>
+	(String, Vec<u8>)
+said
+	Never	i8	E0277	the trait bound `i8: Never` is not satisfied
+	Never	i16	E0277	the trait bound `i16: Never` is not satisfied
+	Never	i32	E0277	the trait bound `i32: Never` is not satisfied
+	Never	i64	E0277	the trait bound `i64: Never` is not satisfied
+	Never	i128	E0277	the trait bound `i128: Never` is not satisfied
+	Never	isize	E0277	the trait bound `isize: Never` is not satisfied
+	Never	u8	E0277	the trait bound `u8: Never` is not satisfied
+	Never	u16	E0277	the trait bound `u16: Never` is not satisfied
+	Never	u32	E0277	the trait bound `u32: Never` is not satisfied
+	Never	u64	E0277	the trait bound `u64: Never` is not satisfied
+	Never	u128	E0277	the trait bound `u128: Never` is not satisfied
+	Never	usize	E0277	the trait bound `usize: Never` is not satisfied
+	Never	f32	E0277	the trait bound `f32: Never` is not satisfied
+	Never	f64	E0277	the trait bound `f64: Never` is not satisfied
+	Never	bool	E0277	the trait bound `bool: Never` is not satisfied
+	Never	char	E0277	the trait bound `char: Never` is not satisfied
+	Never	()	E0277	the trait bound `(): Never` is not satisfied
+	Never	str	E0277	the trait bound `str: Never` is not satisfied
+	Never	String	E0277	the trait bound `String: Never` is not satisfied
+	Never	&str	E0277	the trait bound `&str: Never` is not satisfied
+	Never	&&str	E0277	the trait bound `&&str: Never` is not satisfied
+	Never	&String	E0277	the trait bound `&String: Never` is not satisfied
+	Never	&i32	E0277	the trait bound `&i32: Never` is not satisfied
+	Never	&mut i32	E0277	the trait bound `&mut i32: Never` is not satisfied
+	Never	&f64	E0277	the trait bound `&f64: Never` is not satisfied
+	Never	&mut Vec<u8>	E0277	the trait bound `&mut Vec<u8>: Never` is not satisfied
+	Never	[u8]	E0277	the trait bound `[u8]: Never` is not satisfied
+	Never	&[u8]	E0277	the trait bound `&[u8]: Never` is not satisfied
+	Never	&mut [u8]	E0277	the trait bound `&mut [u8]: Never` is not satisfied
+	Never	[u8; 4]	E0277	the trait bound `[u8; 4]: Never` is not satisfied
+	Never	&[u8; 4]	E0277	the trait bound `&[u8; 4]: Never` is not satisfied
+	Never	[f64; 2]	E0277	the trait bound `[f64; 2]: Never` is not satisfied
+	Never	[String; 2]	E0277	the trait bound `[String; 2]: Never` is not satisfied
+	Never	[[u8; 2]; 2]	E0277	the trait bound `[[u8; 2]; 2]: Never` is not satisfied
+	Never	[i32; 0]	E0277	the trait bound `[i32; 0]: Never` is not satisfied
+	Never	[i32; 33]	E0277	the trait bound `[i32; 33]: Never` is not satisfied
+	Never	(u8,)	E0277	the trait bound `(u8,): Never` is not satisfied
+	Never	(i32, String)	E0277	the trait bound `(i32, String): Never` is not satisfied
+	Never	(f64, u8)	E0277	the trait bound `(f64, u8): Never` is not satisfied
+	Never	(u8, u8, u8)	E0277	the trait bound `(u8, u8, u8): Never` is not satisfied
+	Never	(String, Vec<u8>)	E0277	the trait bound `(String, Vec<u8>): Never` is not satisfied
+	Never	(u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8)	E0277	the trait bound `(u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8): Never` is not satisfied
+	Never	(u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8)	E0277	the trait bound `(u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8): Never` is not satisfied
+	Never	Vec<u8>	E0277	the trait bound `Vec<u8>: Never` is not satisfied
+	Never	Vec<String>	E0277	the trait bound `Vec<String>: Never` is not satisfied
+	Never	Vec<f64>	E0277	the trait bound `Vec<f64>: Never` is not satisfied
+	Never	Vec<Vec<i32>>	E0277	the trait bound `Vec<Vec<i32>>: Never` is not satisfied
+	Never	Vec<Option<f64>>	E0277	the trait bound `Vec<Option<f64>>: Never` is not satisfied
+	Never	Vec<(String, f64)>	E0277	the trait bound `Vec<(String, f64)>: Never` is not satisfied
+	Never	Vec<Rc<i32>>	E0277	the trait bound `Vec<Rc<i32>>: Never` is not satisfied
+	Never	&Vec<u8>	E0277	the trait bound `&Vec<u8>: Never` is not satisfied
+	Never	Option<i32>	E0277	the trait bound `Option<i32>: Never` is not satisfied
+	Never	Option<String>	E0277	the trait bound `Option<String>: Never` is not satisfied
+	Never	Option<f64>	E0277	the trait bound `Option<f64>: Never` is not satisfied
+	Never	Option<&str>	E0277	the trait bound `Option<&str>: Never` is not satisfied
+	Never	Option<Box<i32>>	E0277	the trait bound `Option<Box<i32>>: Never` is not satisfied
+	Never	Option<Ordering>	E0277	the trait bound `Option<std::cmp::Ordering>: Never` is not satisfied
+	Never	Option<fn(i32) -> i32>	E0277	the trait bound `Option<fn(i32) -> i32>: Never` is not satisfied
+	Never	Option<Rc<RefCell<i32>>>	E0277	the trait bound `Option<Rc<RefCell<i32>>>: Never` is not satisfied
+	Never	Result<i32, String>	E0277	the trait bound `Result<i32, String>: Never` is not satisfied
+	Never	Result<u8, ParseIntError>	E0277	the trait bound `Result<u8, ParseIntError>: Never` is not satisfied
+	Never	Result<(), io::Error>	E0277	the trait bound `Result<(), std::io::Error>: Never` is not satisfied
+	Never	Box<i32>	E0277	the trait bound `Box<i32>: Never` is not satisfied
+	Never	Box<str>	E0277	the trait bound `Box<str>: Never` is not satisfied
+	Never	Box<[u8]>	E0277	the trait bound `Box<[u8]>: Never` is not satisfied
+	Never	Box<f64>	E0277	the trait bound `Box<f64>: Never` is not satisfied
+	Never	Box<dyn Error>	E0277	the trait bound `Box<dyn std::error::Error>: Never` is not satisfied
+	Never	Box<dyn Error + Send + Sync>	E0277	the trait bound `Box<dyn std::error::Error + Send + Sync>: Never` is not satisfied
+	Never	Box<dyn Display>	E0277	the trait bound `Box<dyn std::fmt::Display>: Never` is not satisfied
+	Never	Box<dyn Any + Send>	E0277	the trait bound `Box<(dyn Any + Send + 'static)>: Never` is not satisfied
+	Never	dyn Error	E0277	the trait bound `dyn std::error::Error: Never` is not satisfied
+	Never	&dyn Error	E0277	the trait bound `&dyn std::error::Error: Never` is not satisfied
+	Never	dyn Display	E0277	the trait bound `dyn std::fmt::Display: Never` is not satisfied
+	Never	Rc<i32>	E0277	the trait bound `Rc<i32>: Never` is not satisfied
+	Never	Rc<str>	E0277	the trait bound `Rc<str>: Never` is not satisfied
+	Never	Rc<[u8]>	E0277	the trait bound `Rc<[u8]>: Never` is not satisfied
+	Never	Rc<f64>	E0277	the trait bound `Rc<f64>: Never` is not satisfied
+	Never	Rc<RefCell<i32>>	E0277	the trait bound `Rc<RefCell<i32>>: Never` is not satisfied
+	Never	Rc<RefCell<Vec<String>>>	E0277	the trait bound `Rc<RefCell<Vec<String>>>: Never` is not satisfied
+	Never	std::rc::Weak<i32>	E0277	the trait bound `std::rc::Weak<i32>: Never` is not satisfied
+	Never	Arc<i32>	E0277	the trait bound `Arc<i32>: Never` is not satisfied
+	Never	Arc<str>	E0277	the trait bound `Arc<str>: Never` is not satisfied
+	Never	Arc<Mutex<i32>>	E0277	the trait bound `Arc<std::sync::Mutex<i32>>: Never` is not satisfied
+	Never	Arc<Mutex<HashMap<String, i32>>>	E0277	the trait bound `Arc<std::sync::Mutex<HashMap<String, i32>>>: Never` is not satisfied
+	Never	std::sync::Weak<i32>	E0277	the trait bound `std::sync::Weak<i32>: Never` is not satisfied
+	Never	Cell<i32>	E0277	the trait bound `Cell<i32>: Never` is not satisfied
+	Never	Cell<String>	E0277	the trait bound `Cell<String>: Never` is not satisfied
+	Never	RefCell<i32>	E0277	the trait bound `RefCell<i32>: Never` is not satisfied
+	Never	Ref<'static, i32>	E0277	the trait bound `Ref<'static, i32>: Never` is not satisfied
+	Never	RefMut<'static, i32>	E0277	the trait bound `RefMut<'static, i32>: Never` is not satisfied
+	Never	OnceCell<i32>	E0277	the trait bound `OnceCell<i32>: Never` is not satisfied
+	Never	LazyCell<i32>	E0277	the trait bound `LazyCell<i32>: Never` is not satisfied
+	Never	Mutex<i32>	E0277	the trait bound `std::sync::Mutex<i32>: Never` is not satisfied
+	Never	MutexGuard<'static, i32>	E0277	the trait bound `std::sync::MutexGuard<'static, i32>: Never` is not satisfied
+	Never	RwLock<i32>	E0277	the trait bound `std::sync::RwLock<i32>: Never` is not satisfied
+	Never	RwLockReadGuard<'static, i32>	E0277	the trait bound `std::sync::RwLockReadGuard<'static, i32>: Never` is not satisfied
+	Never	RwLockWriteGuard<'static, i32>	E0277	the trait bound `std::sync::RwLockWriteGuard<'static, i32>: Never` is not satisfied
+	Never	OnceLock<i32>	E0277	the trait bound `OnceLock<i32>: Never` is not satisfied
+	Never	LazyLock<i32>	E0277	the trait bound `LazyLock<i32>: Never` is not satisfied
+	Never	PoisonError<i32>	E0277	the trait bound `PoisonError<i32>: Never` is not satisfied
+	Never	TryLockError<i32>	E0277	the trait bound `std::sync::TryLockError<i32>: Never` is not satisfied
+	Never	Condvar	E0277	the trait bound `std::sync::Condvar: Never` is not satisfied
+	Never	WaitTimeoutResult	E0277	the trait bound `WaitTimeoutResult: Never` is not satisfied
+	Never	Barrier	E0277	the trait bound `Barrier: Never` is not satisfied
+	Never	BarrierWaitResult	E0277	the trait bound `BarrierWaitResult: Never` is not satisfied
+	Never	Once	E0277	the trait bound `std::sync::Once: Never` is not satisfied
+	Never	AtomicBool	E0277	the trait bound `Atomic<bool>: Never` is not satisfied
+	Never	AtomicI8	E0277	the trait bound `Atomic<i8>: Never` is not satisfied
+	Never	AtomicI16	E0277	the trait bound `Atomic<i16>: Never` is not satisfied
+	Never	AtomicI32	E0277	the trait bound `Atomic<i32>: Never` is not satisfied
+	Never	AtomicI64	E0277	the trait bound `Atomic<i64>: Never` is not satisfied
+	Never	AtomicIsize	E0277	the trait bound `Atomic<isize>: Never` is not satisfied
+	Never	AtomicU8	E0277	the trait bound `Atomic<u8>: Never` is not satisfied
+	Never	AtomicU16	E0277	the trait bound `Atomic<u16>: Never` is not satisfied
+	Never	AtomicU32	E0277	the trait bound `Atomic<u32>: Never` is not satisfied
+	Never	AtomicU64	E0277	the trait bound `Atomic<u64>: Never` is not satisfied
+	Never	AtomicUsize	E0277	the trait bound `Atomic<usize>: Never` is not satisfied
+	Never	std::sync::atomic::Ordering	E0277	the trait bound `std::sync::atomic::Ordering: Never` is not satisfied
+	Never	Sender<i32>	E0277	the trait bound `std::sync::mpsc::Sender<i32>: Never` is not satisfied
+	Never	SyncSender<i32>	E0277	the trait bound `SyncSender<i32>: Never` is not satisfied
+	Never	Receiver<i32>	E0277	the trait bound `std::sync::mpsc::Receiver<i32>: Never` is not satisfied
+	Never	SendError<i32>	E0277	the trait bound `SendError<i32>: Never` is not satisfied
+	Never	SendError<String>	E0277	the trait bound `SendError<String>: Never` is not satisfied
+	Never	TrySendError<i32>	E0277	the trait bound `TrySendError<i32>: Never` is not satisfied
+	Never	RecvError	E0277	the trait bound `RecvError: Never` is not satisfied
+	Never	TryRecvError	E0277	the trait bound `std::sync::mpmc::TryRecvError: Never` is not satisfied
+	Never	RecvTimeoutError	E0277	the trait bound `std::sync::mpmc::RecvTimeoutError: Never` is not satisfied
+	Never	HashMap<String, i32>	E0277	the trait bound `HashMap<String, i32>: Never` is not satisfied
+	Never	HashMap<u8, f64>	E0277	the trait bound `HashMap<u8, f64>: Never` is not satisfied
+	Never	HashMap<String, Vec<f64>>	E0277	the trait bound `HashMap<String, Vec<f64>>: Never` is not satisfied
+	Never	Entry<'static, String, i32>	E0277	the trait bound `std::collections::hash_map::Entry<'static, String, i32>: Never` is not satisfied
+	Never	HashSet<i32>	E0277	the trait bound `HashSet<i32>: Never` is not satisfied
+	Never	&HashSet<i32>	E0277	the trait bound `&HashSet<i32>: Never` is not satisfied
+	Never	&HashSet<f64>	E0277	the trait bound `&HashSet<f64>: Never` is not satisfied
+	Never	BTreeMap<i32, String>	E0277	the trait bound `BTreeMap<i32, String>: Never` is not satisfied
+	Never	BTreeMap<i32, f64>	E0277	the trait bound `BTreeMap<i32, f64>: Never` is not satisfied
+	Never	BTreeSet<i32>	E0277	the trait bound `BTreeSet<i32>: Never` is not satisfied
+	Never	&BTreeSet<i32>	E0277	the trait bound `&BTreeSet<i32>: Never` is not satisfied
+	Never	VecDeque<i32>	E0277	the trait bound `VecDeque<i32>: Never` is not satisfied
+	Never	VecDeque<u8>	E0277	the trait bound `VecDeque<u8>: Never` is not satisfied
+	Never	LinkedList<i32>	E0277	the trait bound `LinkedList<i32>: Never` is not satisfied
+	Never	BinaryHeap<i32>	E0277	the trait bound `BinaryHeap<i32>: Never` is not satisfied
+	Never	Range<i32>	E0277	the trait bound `std::ops::Range<i32>: Never` is not satisfied
+	Never	Range<f64>	E0277	the trait bound `std::ops::Range<f64>: Never` is not satisfied
+	Never	RangeInclusive<i32>	E0277	the trait bound `std::ops::RangeInclusive<i32>: Never` is not satisfied
+	Never	Range<usize>	E0277	the trait bound `std::ops::Range<usize>: Never` is not satisfied
+	Never	RangeInclusive<usize>	E0277	the trait bound `std::ops::RangeInclusive<usize>: Never` is not satisfied
+	Never	RangeFrom<usize>	E0277	the trait bound `std::ops::RangeFrom<usize>: Never` is not satisfied
+	Never	RangeTo<usize>	E0277	the trait bound `RangeTo<usize>: Never` is not satisfied
+	Never	RangeToInclusive<usize>	E0277	the trait bound `std::ops::RangeToInclusive<usize>: Never` is not satisfied
+	Never	RangeFrom<u8>	E0277	the trait bound `std::ops::RangeFrom<u8>: Never` is not satisfied
+	Never	RangeFull	E0277	the trait bound `RangeFull: Never` is not satisfied
+	Never	Reverse<i32>	E0277	the trait bound `Reverse<i32>: Never` is not satisfied
+	Never	Reverse<f64>	E0277	the trait bound `Reverse<f64>: Never` is not satisfied
+	Never	PhantomData<i32>	E0277	the trait bound `PhantomData<i32>: Never` is not satisfied
+	Never	PhantomData<File>	E0277	the trait bound `PhantomData<File>: Never` is not satisfied
+	Never	Ordering	E0277	the trait bound `std::cmp::Ordering: Never` is not satisfied
+	Never	DefaultHasher	E0277	the trait bound `DefaultHasher: Never` is not satisfied
+	Never	Duration	E0277	the trait bound `Duration: Never` is not satisfied
+	Never	Instant	E0277	the trait bound `Instant: Never` is not satisfied
+	Never	SystemTime	E0277	the trait bound `SystemTime: Never` is not satisfied
+	Never	SystemTimeError	E0277	the trait bound `SystemTimeError: Never` is not satisfied
+	Never	Path	E0277	the trait bound `Path: Never` is not satisfied
+	Never	&Path	E0277	the trait bound `&Path: Never` is not satisfied
+	Never	PathBuf	E0277	the trait bound `PathBuf: Never` is not satisfied
+	Never	&PathBuf	E0277	the trait bound `&PathBuf: Never` is not satisfied
+	Never	std::path::Display<'static>	E0277	the trait bound `std::path::Display<'static>: Never` is not satisfied
+	Never	StripPrefixError	E0277	the trait bound `StripPrefixError: Never` is not satisfied
+	Never	OsStr	E0277	the trait bound `OsStr: Never` is not satisfied
+	Never	&OsStr	E0277	the trait bound `&OsStr: Never` is not satisfied
+	Never	OsString	E0277	the trait bound `OsString: Never` is not satisfied
+	Never	File	E0277	the trait bound `File: Never` is not satisfied
+	Never	OpenOptions	E0277	the trait bound `OpenOptions: Never` is not satisfied
+	Never	Metadata	E0277	the trait bound `Metadata: Never` is not satisfied
+	Never	FileType	E0277	the trait bound `FileType: Never` is not satisfied
+	Never	DirEntry	E0277	the trait bound `DirEntry: Never` is not satisfied
+	Never	BufReader<File>	E0277	the trait bound `BufReader<File>: Never` is not satisfied
+	Never	BufWriter<File>	E0277	the trait bound `BufWriter<File>: Never` is not satisfied
+	Never	Cursor<Vec<u8>>	E0277	the trait bound `std::io::Cursor<Vec<u8>>: Never` is not satisfied
+	Never	Stdin	E0277	the trait bound `Stdin: Never` is not satisfied
+	Never	Stdout	E0277	the trait bound `Stdout: Never` is not satisfied
+	Never	Stderr	E0277	the trait bound `Stderr: Never` is not satisfied
+	Never	StdinLock<'static>	E0277	the trait bound `StdinLock<'static>: Never` is not satisfied
+	Never	StdoutLock<'static>	E0277	the trait bound `StdoutLock<'static>: Never` is not satisfied
+	Never	StderrLock<'static>	E0277	the trait bound `StderrLock<'static>: Never` is not satisfied
+	Never	io::Error	E0277	the trait bound `std::io::Error: Never` is not satisfied
+	Never	io::ErrorKind	E0277	the trait bound `ErrorKind: Never` is not satisfied
+	Never	fmt::Error	E0277	the trait bound `std::fmt::Error: Never` is not satisfied
+	Never	ParseIntError	E0277	the trait bound `ParseIntError: Never` is not satisfied
+	Never	ParseFloatError	E0277	the trait bound `ParseFloatError: Never` is not satisfied
+	Never	ParseBoolError	E0277	the trait bound `ParseBoolError: Never` is not satisfied
+	Never	ParseCharError	E0277	the trait bound `ParseCharError: Never` is not satisfied
+	Never	CharTryFromError	E0277	the trait bound `CharTryFromError: Never` is not satisfied
+	Never	TryFromCharError	E0277	the trait bound `TryFromCharError: Never` is not satisfied
+	Never	TryFromIntError	E0277	the trait bound `TryFromIntError: Never` is not satisfied
+	Never	TryFromSliceError	E0277	the trait bound `TryFromSliceError: Never` is not satisfied
+	Never	Utf8Error	E0277	the trait bound `Utf8Error: Never` is not satisfied
+	Never	FromUtf8Error	E0277	the trait bound `FromUtf8Error: Never` is not satisfied
+	Never	BorrowError	E0277	the trait bound `BorrowError: Never` is not satisfied
+	Never	BorrowMutError	E0277	the trait bound `BorrowMutError: Never` is not satisfied
+	Never	VarError	E0277	the trait bound `VarError: Never` is not satisfied
+	Never	Thread	E0277	the trait bound `Thread: Never` is not satisfied
+	Never	ThreadId	E0277	the trait bound `ThreadId: Never` is not satisfied
+	Never	std::thread::Builder	E0277	the trait bound `Builder: Never` is not satisfied
+	Never	JoinHandle<i32>	E0277	the trait bound `JoinHandle<i32>: Never` is not satisfied
+	Never	ScopedJoinHandle<'static, i32>	E0277	the trait bound `ScopedJoinHandle<'static, i32>: Never` is not satisfied
+	Never	Scope<'static, 'static>	E0277	the trait bound `Scope<'static, 'static>: Never` is not satisfied
+	Never	LocalKey<i32>	E0277	the trait bound `LocalKey<i32>: Never` is not satisfied
+	Never	Command	E0277	the trait bound `Command: Never` is not satisfied
+	Never	Stdio	E0277	the trait bound `Stdio: Never` is not satisfied
+	Never	ExitStatus	E0277	the trait bound `ExitStatus: Never` is not satisfied
+	Never	Child	E0277	the trait bound `Child: Never` is not satisfied
+	Never	ChildStdin	E0277	the trait bound `ChildStdin: Never` is not satisfied
+	Never	ChildStdout	E0277	the trait bound `ChildStdout: Never` is not satisfied
+	Never	ChildStderr	E0277	the trait bound `ChildStderr: Never` is not satisfied
+	Never	Output	E0277	the trait bound `Output: Never` is not satisfied
+	Never	fn() -> u8	E0277	the trait bound `fn() -> u8: Never` is not satisfied
+	Never	fn(i32) -> i32	E0277	the trait bound `fn(i32) -> i32: Never` is not satisfied
+	Never	fn(i32, i32) -> bool	E0277	the trait bound `fn(i32, i32) -> bool: Never` is not satisfied
+	Display	Flint	E0277	`Flint` doesn't implement `std::fmt::Display`
+	Debug	Flint	E0277	`Flint` doesn't implement `Debug`
+	Clone	Flint	E0277	the trait bound `Flint: Clone` is not satisfied
+	Copy	Flint	E0277	the trait bound `Flint: Copy` is not satisfied
+	Default	Flint	E0277	the trait bound `Flint: Default` is not satisfied
+	PartialEq	Flint	E0277	can't compare `Flint` with `Flint`
+	Eq	Flint	E0277	the trait bound `Flint: Eq` is not satisfied
+	PartialOrd	Flint	E0277	can't compare `Flint` with `Flint`
+	Ord	Flint	E0277	the trait bound `Flint: Ord` is not satisfied
+	Hash	Flint	E0277	the trait bound `Flint: Hash` is not satisfied
+	Hasher	Flint	E0277	the trait bound `Flint: Hasher` is not satisfied
+	Error	Flint	E0277	the trait bound `Flint: std::error::Error` is not satisfied
+	Read	Flint	E0277	the trait bound `Flint: std::io::Read` is not satisfied
+	BufRead	Flint	E0277	the trait bound `Flint: BufRead` is not satisfied
+	Write	Flint	E0277	the trait bound `Flint: std::io::Write` is not satisfied
+	Add	Flint	E0277	cannot add `Flint` to `Flint`
+	Sub	Flint	E0277	cannot subtract `Flint` from `Flint`
+	Mul	Flint	E0277	cannot multiply `Flint` by `Flint`
+	Div	Flint	E0277	cannot divide `Flint` by `Flint`
+	Rem	Flint	E0277	cannot calculate the remainder of `Flint` divided by `Flint`
+	BitAnd	Flint	E0277	no implementation for `Flint & Flint`
+	BitOr	Flint	E0277	no implementation for `Flint | Flint`
+	BitXor	Flint	E0277	no implementation for `Flint ^ Flint`
+	Shl	Flint	E0277	no implementation for `Flint << Flint`
+	Shr	Flint	E0277	no implementation for `Flint >> Flint`
+	Neg	Flint	E0277	the trait bound `Flint: Neg` is not satisfied
+	Not	Flint	E0277	the trait bound `Flint: Not` is not satisfied
+	AddAssign	Flint	E0277	cannot add-assign `Flint` to `Flint`
+	SubAssign	Flint	E0277	cannot subtract-assign `Flint` from `Flint`
+	MulAssign	Flint	E0277	cannot multiply-assign `Flint` by `Flint`
+	DivAssign	Flint	E0277	cannot divide-assign `Flint` by `Flint`
+	RemAssign	Flint	E0277	cannot calculate and assign the remainder of `Flint` divided by `Flint`
+	BitAndAssign	Flint	E0277	no implementation for `Flint &= Flint`
+	BitOrAssign	Flint	E0277	no implementation for `Flint |= Flint`
+	BitXorAssign	Flint	E0277	no implementation for `Flint ^= Flint`
+	ShlAssign	Flint	E0277	no implementation for `Flint <<= Flint`
+	ShrAssign	Flint	E0277	no implementation for `Flint >>= Flint`
+	Add<Output = i32>	Flint	E0277	cannot add `Flint` to `Flint`
+	Add<&'static str>	Flint	E0277	cannot add `&'static str` to `Flint`
+	Add<&'static str, Output = String>	Flint	E0277	cannot add `&'static str` to `Flint`
+	Add<f64>	Flint	E0277	cannot add `f64` to `Flint`
+	Add<Duration>	Flint	E0277	cannot add `Duration` to `Flint`
+	Add<Duration, Output = Instant>	Flint	E0277	cannot add `Duration` to `Flint`
+	Sub<Instant>	Flint	E0277	cannot subtract `Instant` from `Flint`
+	Sub<Instant, Output = Duration>	Flint	E0277	cannot subtract `Instant` from `Flint`
+	Mul<u32>	Flint	E0277	cannot multiply `Flint` by `u32`
+	Mul<f64>	Flint	E0277	cannot multiply `Flint` by `f64`
+	Mul<u32, Output = Duration>	Flint	E0277	cannot multiply `Flint` by `u32`
+	Div<u32>	Flint	E0277	cannot divide `Flint` by `u32`
+	Shl<u32>	Flint	E0277	no implementation for `Flint << u32`
+	Shl<usize>	Flint	E0277	no implementation for `Flint << usize`
+	Neg<Output = f64>	Flint	E0277	the trait bound `Flint: Neg` is not satisfied
+	Not<Output = bool>	Flint	E0277	the trait bound `Flint: Not` is not satisfied
+	AddAssign<&'static str>	Flint	E0277	cannot add-assign `&'static str` to `Flint`
+	AddAssign<Duration>	Flint	E0277	cannot add-assign `Duration` to `Flint`
+	Add<&'static i32>	Flint	E0277	cannot add `&'static i32` to `Flint`
+	Sub<Duration>	Flint	E0277	cannot subtract `Duration` from `Flint`
+	Mul<Duration>	Flint	E0277	cannot multiply `Flint` by `Duration`
+	BitAnd<bool>	Flint	E0277	no implementation for `Flint & bool`
+	Shl<&'static u8>	Flint	E0277	no implementation for `Flint << &'static u8`
+	AddAssign<&'static i32>	Flint	E0277	cannot add-assign `&'static i32` to `Flint`
+	ShlAssign<u8>	Flint	E0277	no implementation for `Flint <<= u8`
+	BitOr<&'static HashSet<i32>>	Flint	E0277	no implementation for `Flint | &'static HashSet<i32>`
+	BitOr<&'static HashSet<i32>, Output = HashSet<i32>>	Flint	E0277	no implementation for `Flint | &'static HashSet<i32>`
+	Sub<&'static BTreeSet<i32>>	Flint	E0277	cannot subtract `&'static BTreeSet<i32>` from `Flint`
+	Index<usize>	Flint	E0277	the type `Flint` cannot be indexed by `usize`
+	Index<usize, Output = u8>	Flint	E0277	the type `Flint` cannot be indexed by `usize`
+	Index<Range<usize>>	Flint	E0277	the type `Flint` cannot be indexed by `std::ops::Range<usize>`
+	Index<&'static str>	Flint	E0277	the type `Flint` cannot be indexed by `&'static str`
+	Index<&'static i32>	Flint	E0277	the type `Flint` cannot be indexed by `&'static i32`
+	Index<&'static String>	Flint	E0277	the type `Flint` cannot be indexed by `&'static String`
+	Index<RangeFull>	Flint	E0277	the type `Flint` cannot be indexed by `RangeFull`
+	Index<RangeFrom<usize>>	Flint	E0277	the type `Flint` cannot be indexed by `std::ops::RangeFrom<usize>`
+	Index<RangeFrom<usize>, Output = str>	Flint	E0277	the type `Flint` cannot be indexed by `std::ops::RangeFrom<usize>`
+	Index<Range<usize>, Output = [u8]>	Flint	E0277	the type `Flint` cannot be indexed by `std::ops::Range<usize>`
+	IndexMut<usize>	Flint	E0277	the type `Flint` cannot be mutably indexed by `usize`
+	IndexMut<Range<usize>>	Flint	E0277	the type `Flint` cannot be mutably indexed by `std::ops::Range<usize>`
+	SliceIndex<[u8]>	Flint	E0277	the type `[u8]` cannot be indexed by `Flint`
+	SliceIndex<[u8], Output = [u8]>	Flint	E0277	the type `[u8]` cannot be indexed by `Flint`
+	SliceIndex<str>	Flint	E0277	the type `str` cannot be indexed by `Flint`
+	PartialEq<str>	Flint	E0277	can't compare `Flint` with `str`
+	PartialEq<&'static str>	Flint	E0277	can't compare `Flint` with `&'static str`
+	PartialEq<String>	Flint	E0277	can't compare `Flint` with `String`
+	PartialEq<i32>	Flint	E0277	can't compare `Flint` with `i32`
+	PartialEq<f64>	Flint	E0277	can't compare `Flint` with `f64`
+	PartialOrd<str>	Flint	E0277	can't compare `Flint` with `str`
+	PartialOrd<f64>	Flint	E0277	can't compare `Flint` with `f64`
+	PartialEq<&'static i32>	Flint	E0277	can't compare `Flint` with `&'static i32`
+	PartialEq<&'static String>	Flint	E0277	can't compare `Flint` with `&'static String`
+	PartialEq<[u8]>	Flint	E0277	can't compare `Flint` with `[u8]`
+	PartialEq<&'static [u8]>	Flint	E0277	can't compare `Flint` with `&'static [u8]`
+	PartialEq<&'static mut [u8]>	Flint	E0277	can't compare `Flint` with `&'static mut [u8]`
+	PartialEq<Vec<u8>>	Flint	E0277	can't compare `Flint` with `Vec<u8>`
+	PartialEq<[u8; 4]>	Flint	E0277	can't compare `Flint` with `[u8; 4]`
+	PartialEq<&'static [u8; 4]>	Flint	E0277	can't compare `Flint` with `&'static [u8; 4]`
+	PartialEq<VecDeque<u8>>	Flint	E0277	can't compare `Flint` with `VecDeque<u8>`
+	PartialEq<Path>	Flint	E0277	can't compare `Flint` with `Path`
+	PartialEq<&'static Path>	Flint	E0277	can't compare `Flint` with `&'static Path`
+	PartialEq<PathBuf>	Flint	E0277	can't compare `Flint` with `PathBuf`
+	PartialEq<OsStr>	Flint	E0277	can't compare `Flint` with `OsStr`
+	PartialEq<&'static OsStr>	Flint	E0277	can't compare `Flint` with `&'static OsStr`
+	PartialEq<OsString>	Flint	E0277	can't compare `Flint` with `OsString`
+	PartialOrd<i32>	Flint	E0277	can't compare `Flint` with `i32`
+	PartialOrd<&'static i32>	Flint	E0277	can't compare `Flint` with `&'static i32`
+	PartialOrd<String>	Flint	E0277	can't compare `Flint` with `String`
+	PartialOrd<&'static str>	Flint	E0277	can't compare `Flint` with `&'static str`
+	PartialOrd<[u8]>	Flint	E0277	can't compare `Flint` with `[u8]`
+	PartialOrd<Vec<u8>>	Flint	E0277	can't compare `Flint` with `Vec<u8>`
+	PartialOrd<Path>	Flint	E0277	can't compare `Flint` with `Path`
+	PartialOrd<&'static Path>	Flint	E0277	can't compare `Flint` with `&'static Path`
+	PartialOrd<PathBuf>	Flint	E0277	can't compare `Flint` with `PathBuf`
+	PartialOrd<OsStr>	Flint	E0277	can't compare `Flint` with `OsStr`
+	PartialOrd<OsString>	Flint	E0277	can't compare `Flint` with `OsString`
+	PartialOrd<&'static OsStr>	Flint	E0277	can't compare `Flint` with `&'static OsStr`
+	PartialEq<&'static mut [u8; 4]>	Flint	E0277	can't compare `Flint` with `&'static mut [u8; 4]`
+	PartialEq<&'static PathBuf>	Flint	E0277	can't compare `Flint` with `&'static PathBuf`
+	PartialEq<&'static OsString>	Flint	E0277	can't compare `Flint` with `&'static OsString`
+	PartialOrd<&'static [u8]>	Flint	E0277	can't compare `Flint` with `&'static [u8]`
+	PartialOrd<&'static String>	Flint	E0277	can't compare `Flint` with `&'static String`
+	From<u8>	Flint	E0277	the trait bound `Flint: From<u8>` is not satisfied
+	From<i32>	Flint	E0277	the trait bound `Flint: From<i32>` is not satisfied
+	From<u32>	Flint	E0277	the trait bound `Flint: From<u32>` is not satisfied
+	From<i64>	Flint	E0277	the trait bound `Flint: From<i64>` is not satisfied
+	From<f32>	Flint	E0277	the trait bound `Flint: From<f32>` is not satisfied
+	From<bool>	Flint	E0277	the trait bound `Flint: From<bool>` is not satisfied
+	From<char>	Flint	E0277	the trait bound `Flint: From<char>` is not satisfied
+	From<&'static str>	Flint	E0277	the trait bound `Flint: From<&'static str>` is not satisfied
+	From<String>	Flint	E0277	the trait bound `Flint: From<String>` is not satisfied
+	From<Vec<u8>>	Flint	E0277	the trait bound `Flint: From<Vec<u8>>` is not satisfied
+	From<[u8; 4]>	Flint	E0277	the trait bound `Flint: From<[u8; 4]>` is not satisfied
+	From<io::Error>	Flint	E0277	the trait bound `Flint: From<std::io::Error>` is not satisfied
+	From<ParseIntError>	Flint	E0277	the trait bound `Flint: From<ParseIntError>` is not satisfied
+	Into<i64>	Flint	E0277	the trait bound `i64: From<Flint>` is not satisfied
+	Into<u64>	Flint	E0277	the trait bound `u64: From<Flint>` is not satisfied
+	Into<usize>	Flint	E0277	the trait bound `usize: From<Flint>` is not satisfied
+	Into<f64>	Flint	E0277	the trait bound `f64: From<Flint>` is not satisfied
+	Into<String>	Flint	E0277	the trait bound `String: From<Flint>` is not satisfied
+	Into<Vec<u8>>	Flint	E0277	the trait bound `Vec<u8>: From<Flint>` is not satisfied
+	Into<PathBuf>	Flint	E0277	the trait bound `PathBuf: From<Flint>` is not satisfied
+	Into<Box<dyn Error>>	Flint	E0277	the trait bound `Flint: Into<Box<(dyn std::error::Error + 'static)>>` is not satisfied
+	Into<Option<i32>>	Flint	E0277	the trait bound `Option<i32>: From<Flint>` is not satisfied
+	TryFrom<i64>	Flint	E0277	the trait bound `Flint: TryFrom<i64>` is not satisfied
+	TryFrom<u8>	Flint	E0277	the trait bound `Flint: TryFrom<u8>` is not satisfied
+	TryFrom<usize>	Flint	E0277	the trait bound `Flint: TryFrom<usize>` is not satisfied
+	TryFrom<i64, Error = TryFromIntError>	Flint	E0271	type mismatch resolving `<Flint as TryFrom<i64>>::Error == TryFromIntError`
+	TryFrom<u32>	Flint	E0277	the trait bound `Flint: TryFrom<u32>` is not satisfied
+	TryFrom<char>	Flint	E0277	the trait bound `Flint: TryFrom<char>` is not satisfied
+	TryFrom<&'static [u8]>	Flint	E0277	the trait bound `Flint: TryFrom<&'static [u8]>` is not satisfied
+	TryFrom<Vec<u8>>	Flint	E0277	the trait bound `Flint: TryFrom<Vec<u8>>` is not satisfied
+	TryInto<u8>	Flint	E0277	the trait bound `u8: From<Flint>` is not satisfied
+	TryInto<i64>	Flint	E0277	the trait bound `i64: From<Flint>` is not satisfied
+	TryInto<u8, Error = TryFromIntError>	Flint	E0271	type mismatch resolving `<Flint as TryInto<u8>>::Error == TryFromIntError`
+	TryInto<[u8; 4]>	Flint	E0277	the trait bound `[u8; 4]: From<Flint>` is not satisfied
+	From<i8>	Flint	E0277	the trait bound `Flint: From<i8>` is not satisfied
+	From<i16>	Flint	E0277	the trait bound `Flint: From<i16>` is not satisfied
+	From<u16>	Flint	E0277	the trait bound `Flint: From<u16>` is not satisfied
+	From<u64>	Flint	E0277	the trait bound `Flint: From<u64>` is not satisfied
+	From<isize>	Flint	E0277	the trait bound `Flint: From<isize>` is not satisfied
+	From<usize>	Flint	E0277	the trait bound `Flint: From<usize>` is not satisfied
+	From<&'static String>	Flint	E0277	the trait bound `Flint: From<&'static String>` is not satisfied
+	From<&'static mut str>	Flint	E0277	the trait bound `Flint: From<&'static mut str>` is not satisfied
+	From<Box<str>>	Flint	E0277	the trait bound `Flint: From<Box<str>>` is not satisfied
+	From<&'static [u8]>	Flint	E0277	the trait bound `Flint: From<&'static [u8]>` is not satisfied
+	From<&'static mut [u8]>	Flint	E0277	the trait bound `Flint: From<&'static mut [u8]>` is not satisfied
+	From<&'static [u8; 4]>	Flint	E0277	the trait bound `Flint: From<&'static [u8; 4]>` is not satisfied
+	From<Box<[u8]>>	Flint	E0277	the trait bound `Flint: From<Box<[u8]>>` is not satisfied
+	From<VecDeque<u8>>	Flint	E0277	the trait bound `Flint: From<VecDeque<u8>>` is not satisfied
+	From<BinaryHeap<i32>>	Flint	E0277	the trait bound `Flint: From<BinaryHeap<i32>>` is not satisfied
+	From<BinaryHeap<u8>>	Flint	E0277	the trait bound `Flint: From<BinaryHeap<u8>>` is not satisfied
+	From<Vec<i32>>	Flint	E0277	the trait bound `Flint: From<Vec<i32>>` is not satisfied
+	From<[i32; 3]>	Flint	E0277	the trait bound `Flint: From<[i32; 3]>` is not satisfied
+	From<[(String, i32); 2]>	Flint	E0277	the trait bound `Flint: From<[(String, i32); 2]>` is not satisfied
+	From<[(i32, String); 2]>	Flint	E0277	the trait bound `Flint: From<[(i32, String); 2]>` is not satisfied
+	From<PathBuf>	Flint	E0277	the trait bound `Flint: From<PathBuf>` is not satisfied
+	From<OsString>	Flint	E0277	the trait bound `Flint: From<OsString>` is not satisfied
+	From<&'static Path>	Flint	E0277	the trait bound `Flint: From<&'static Path>` is not satisfied
+	From<&'static OsStr>	Flint	E0277	the trait bound `Flint: From<&'static OsStr>` is not satisfied
+	From<io::ErrorKind>	Flint	E0277	the trait bound `Flint: From<ErrorKind>` is not satisfied
+	From<File>	Flint	E0277	the trait bound `Flint: From<File>` is not satisfied
+	From<ChildStdin>	Flint	E0277	the trait bound `Flint: From<ChildStdin>` is not satisfied
+	From<ChildStdout>	Flint	E0277	the trait bound `Flint: From<ChildStdout>` is not satisfied
+	From<ChildStderr>	Flint	E0277	the trait bound `Flint: From<ChildStderr>` is not satisfied
+	FromStr	Flint	E0277	the trait bound `Flint: FromStr` is not satisfied
+	FromStr<Err = ParseIntError>	Flint	E0277	the trait bound `Flint: FromStr` is not satisfied
+	FromStr<Err = ParseBoolError>	Flint	E0277	the trait bound `Flint: FromStr` is not satisfied
+	AsRef<str>	Flint	E0277	the trait bound `Flint: AsRef<str>` is not satisfied
+	AsRef<[u8]>	Flint	E0277	the trait bound `Flint: AsRef<[u8]>` is not satisfied
+	AsRef<Path>	Flint	E0277	the trait bound `Flint: AsRef<Path>` is not satisfied
+	AsRef<OsStr>	Flint	E0277	the trait bound `Flint: AsRef<OsStr>` is not satisfied
+	AsRef<Vec<u8>>	Flint	E0277	the trait bound `Flint: AsRef<Vec<u8>>` is not satisfied
+	AsRef<i32>	Flint	E0277	the trait bound `Flint: AsRef<i32>` is not satisfied
+	AsRef<[i32]>	Flint	E0277	the trait bound `Flint: AsRef<[i32]>` is not satisfied
+	AsMut<[u8]>	Flint	E0277	the trait bound `Flint: AsMut<[u8]>` is not satisfied
+	AsMut<str>	Flint	E0277	the trait bound `Flint: AsMut<str>` is not satisfied
+	AsMut<i32>	Flint	E0277	the trait bound `Flint: AsMut<i32>` is not satisfied
+	AsMut<Vec<u8>>	Flint	E0277	the trait bound `Flint: AsMut<Vec<u8>>` is not satisfied
+	ToOwned	Flint	E0277	the trait bound `Flint: ToOwned` is not satisfied
+	ToOwned<Owned = String>	Flint	E0271	type mismatch resolving `<Flint as ToOwned>::Owned == String`
+	ToOwned<Owned = Vec<u8>>	Flint	E0271	type mismatch resolving `<Flint as ToOwned>::Owned == Vec<u8>`
+	ToString	Flint	E0277	the trait bound `Flint: ToString` is not satisfied
+	Borrow<str>	Flint	E0277	the trait bound `Flint: Borrow<str>` is not satisfied
+	Borrow<[u8]>	Flint	E0277	the trait bound `Flint: Borrow<[u8]>` is not satisfied
+	Borrow<i32>	Flint	E0277	the trait bound `Flint: Borrow<i32>` is not satisfied
+	Borrow<Path>	Flint	E0277	the trait bound `Flint: Borrow<Path>` is not satisfied
+	Borrow<String>	Flint	E0277	the trait bound `Flint: Borrow<String>` is not satisfied
+	Borrow<OsStr>	Flint	E0277	the trait bound `Flint: Borrow<OsStr>` is not satisfied
+	BorrowMut<str>	Flint	E0277	the trait bound `Flint: BorrowMut<str>` is not satisfied
+	BorrowMut<[u8]>	Flint	E0277	the trait bound `Flint: BorrowMut<[u8]>` is not satisfied
+	BorrowMut<i32>	Flint	E0277	the trait bound `Flint: BorrowMut<i32>` is not satisfied
+	BorrowMut<Vec<u8>>	Flint	E0277	the trait bound `Flint: BorrowMut<Vec<u8>>` is not satisfied
+	BorrowMut<String>	Flint	E0277	the trait bound `Flint: BorrowMut<String>` is not satisfied
+	Deref	Flint	E0277	the trait bound `Flint: Deref` is not satisfied
+	Deref<Target = str>	Flint	E0277	the trait bound `Flint: Deref` is not satisfied
+	Deref<Target = [u8]>	Flint	E0277	the trait bound `Flint: Deref` is not satisfied
+	Deref<Target = i32>	Flint	E0277	the trait bound `Flint: Deref` is not satisfied
+	Deref<Target = Vec<u8>>	Flint	E0277	the trait bound `Flint: Deref` is not satisfied
+	Deref<Target = Path>	Flint	E0277	the trait bound `Flint: Deref` is not satisfied
+	Deref<Target = OsStr>	Flint	E0277	the trait bound `Flint: Deref` is not satisfied
+	DerefMut	Flint	E0277	the trait bound `Flint: DerefMut` is not satisfied
+	Sum	Flint	E0277	a value of type `Flint` cannot be made by summing an iterator over elements of type `Flint`
+	Sum<i32>	Flint	E0277	a value of type `Flint` cannot be made by summing an iterator over elements of type `i32`
+	Sum<&'static i32>	Flint	E0277	a value of type `Flint` cannot be made by summing an iterator over elements of type `&'static i32`
+	Sum<u8>	Flint	E0277	a value of type `Flint` cannot be made by summing an iterator over elements of type `u8`
+	Sum<f64>	Flint	E0277	a value of type `Flint` cannot be made by summing an iterator over elements of type `f64`
+	Sum<&'static f64>	Flint	E0277	a value of type `Flint` cannot be made by summing an iterator over elements of type `&'static f64`
+	Sum<Duration>	Flint	E0277	a value of type `Flint` cannot be made by summing an iterator over elements of type `Duration`
+	Sum<&'static Duration>	Flint	E0277	a value of type `Flint` cannot be made by summing an iterator over elements of type `&'static Duration`
+	Sum<Option<i32>>	Flint	E0277	a value of type `Flint` cannot be made by summing an iterator over elements of type `Option<i32>`
+	Sum<Result<i32, String>>	Flint	E0277	a value of type `Flint` cannot be made by summing an iterator over elements of type `Result<i32, String>`
+	Product	Flint	E0277	a value of type `Flint` cannot be made by multiplying all elements of type `Flint` from an iterator
+	Product<i32>	Flint	E0277	a value of type `Flint` cannot be made by multiplying all elements of type `i32` from an iterator
+	Product<&'static i32>	Flint	E0277	a value of type `Flint` cannot be made by multiplying all elements of type `&'static i32` from an iterator
+	Product<f64>	Flint	E0277	a value of type `Flint` cannot be made by multiplying all elements of type `f64` from an iterator
+	Product<Option<i32>>	Flint	E0277	a value of type `Flint` cannot be made by multiplying all elements of type `Option<i32>` from an iterator
+	Product<Result<i32, String>>	Flint	E0277	a value of type `Flint` cannot be made by multiplying all elements of type `Result<i32, String>` from an iterator
+	Extend<u8>	Flint	E0277	the trait bound `Flint: Extend<u8>` is not satisfied
+	Extend<&'static u8>	Flint	E0277	the trait bound `Flint: Extend<&'static u8>` is not satisfied
+	Extend<i32>	Flint	E0277	the trait bound `Flint: Extend<i32>` is not satisfied
+	Extend<&'static i32>	Flint	E0277	the trait bound `Flint: Extend<&'static i32>` is not satisfied
+	Extend<f64>	Flint	E0277	the trait bound `Flint: Extend<f64>` is not satisfied
+	Extend<char>	Flint	E0277	the trait bound `Flint: Extend<char>` is not satisfied
+	Extend<&'static char>	Flint	E0277	the trait bound `Flint: Extend<&'static char>` is not satisfied
+	Extend<&'static str>	Flint	E0277	the trait bound `Flint: Extend<&'static str>` is not satisfied
+	Extend<String>	Flint	E0277	the trait bound `Flint: Extend<String>` is not satisfied
+	Extend<(String, i32)>	Flint	E0277	the trait bound `Flint: Extend<(String, i32)>` is not satisfied
+	Extend<(i32, String)>	Flint	E0277	the trait bound `Flint: Extend<(i32, String)>` is not satisfied
+	Extend<(&'static i32, &'static f64)>	Flint	E0277	the trait bound `Flint: Extend<(&'static i32, &'static f64)>` is not satisfied
+	Extend<PathBuf>	Flint	E0277	the trait bound `Flint: Extend<PathBuf>` is not satisfied
+	Extend<&'static Path>	Flint	E0277	the trait bound `Flint: Extend<&'static Path>` is not satisfied
+	Extend<OsString>	Flint	E0277	the trait bound `Flint: Extend<OsString>` is not satisfied
+	Extend<()>	Flint	E0277	the trait bound `Flint: Extend<()>` is not satisfied
+	Extend<(char, u8)>	Flint	E0277	the trait bound `Flint: Extend<(char, u8)>` is not satisfied
+	FromIterator<u8>	Flint	E0277	a value of type `Flint` cannot be built from an iterator over elements of type `u8`
+	FromIterator<&'static u8>	Flint	E0277	a value of type `Flint` cannot be built from an iterator over elements of type `&'static u8`
+	FromIterator<i32>	Flint	E0277	a value of type `Flint` cannot be built from an iterator over elements of type `i32`
+	FromIterator<f64>	Flint	E0277	a value of type `Flint` cannot be built from an iterator over elements of type `f64`
+	FromIterator<char>	Flint	E0277	a value of type `Flint` cannot be built from an iterator over elements of type `char`
+	FromIterator<&'static char>	Flint	E0277	a value of type `Flint` cannot be built from an iterator over elements of type `&'static char`
+	FromIterator<&'static str>	Flint	E0277	a value of type `Flint` cannot be built from an iterator over elements of type `&'static str`
+	FromIterator<String>	Flint	E0277	a value of type `Flint` cannot be built from an iterator over elements of type `String`
+	FromIterator<(String, i32)>	Flint	E0277	a value of type `Flint` cannot be built from an iterator over elements of type `(String, i32)`
+	FromIterator<(i32, String)>	Flint	E0277	a value of type `Flint` cannot be built from an iterator over elements of type `(i32, String)`
+	FromIterator<Option<i32>>	Flint	E0277	a value of type `Flint` cannot be built from an iterator over elements of type `Option<i32>`
+	FromIterator<Result<i32, String>>	Flint	E0277	a value of type `Flint` cannot be built from an iterator over elements of type `Result<i32, String>`
+	FromIterator<Result<u8, ParseIntError>>	Flint	E0277	a value of type `Flint` cannot be built from an iterator over elements of type `Result<u8, ParseIntError>`
+	FromIterator<Result<(), io::Error>>	Flint	E0277	a value of type `Flint` cannot be built from an iterator over elements of type `Result<(), std::io::Error>`
+	FromIterator<()>	Flint	E0277	a value of type `Flint` cannot be built from an iterator over elements of type `()`
+	FromIterator<PathBuf>	Flint	E0277	a value of type `Flint` cannot be built from an iterator over elements of type `PathBuf`
+	FromIterator<&'static Path>	Flint	E0277	a value of type `Flint` cannot be built from an iterator over elements of type `&'static Path`
+	FromIterator<OsString>	Flint	E0277	a value of type `Flint` cannot be built from an iterator over elements of type `OsString`
+	FromIterator<(char, u8)>	Flint	E0277	a value of type `Flint` cannot be built from an iterator over elements of type `(char, u8)`
+	Eq	&f64	E0277	the trait bound `f64: Eq` is not satisfied
+	Ord	Option<f64>	E0277	the trait bound `f64: Ord` is not satisfied
+	Hash	Vec<f64>	E0277	the trait bound `f64: Hash` is not satisfied
+	Hash	Option<Rc<RefCell<i32>>>	E0277	the trait bound `RefCell<i32>: Hash` is not satisfied
+	Debug	Cell<String>	E0277	the trait bound `String: Copy` is not satisfied
+	Copy	[String; 2]	E0277	the trait bound `String: Copy` is not satisfied
+	Clone	Result<(), io::Error>	E0277	the trait bound `std::io::Error: Clone` is not satisfied
+	Display	Arc<Mutex<i32>>	E0277	`std::sync::Mutex<i32>` doesn't implement `std::fmt::Display`
+	Default	Box<dyn Display>	E0277	the trait bound `dyn std::fmt::Display: Default` is not satisfied
+	PartialEq	Arc<Mutex<i32>>	E0277	can't compare `std::sync::Mutex<i32>` with `std::sync::Mutex<i32>`
+	PartialOrd	Box<dyn Error>	E0277	can't compare `dyn std::error::Error` with `dyn std::error::Error`
+	Ord	(f64, u8)	E0277	the trait bound `f64: Ord` is not satisfied
+	Eq	HashMap<u8, f64>	E0277	the trait bound `f64: Eq` is not satisfied
+	Hash	BTreeMap<i32, f64>	E0277	the trait bound `f64: Hash` is not satisfied

@@ -52,12 +52,26 @@ sight of its size or of what it is: a `&[T; 3]` as a `&[T]`, a `&String` as a
     (check-expr element elt)
     ;; (the length may name a constant of a block around this: the name is
     ;; looked up here, where the blocks are known)
-    (list :array elt (setf (info node :length) (const-usize count)))))
+    (let ((length (setf (info node :length) (const-usize count))))
+      ;; more than one of it are copies of it: unless it is a constant that is
+      ;; named, which is worked out again for each
+      (when (and (integerp length) (> length 1)
+                 (not (written-for-any-type-p))
+                 (not (and (eq (car element) :path)
+                           (eq (info element :kind) :global)
+                           (eq (gvar-kind (info element :gvar)) :const))))
+        (require-of-call
+         node (list (trait-bound elt (std-trait "Copy"))) (expr-start element)
+         '("the `Copy` trait is required because this value will be copied for each element of the array")))
+      (list :array elt length))))
 
 (defcheck (:vec-repeat element count)
   (let ((elt (element-hint expected '(:vec))))
     (check-expr element elt)
     (check-expr count :usize)
+    ;; (clones of it, however many: it is what a function is given)
+    (unless (written-for-any-type-p)
+      (require-of-call node (list (trait-bound elt (std-trait "Clone"))) element))
     (list :vec elt)))
 
 (defcheck (:struct-lit segs fields base &optional targs)
@@ -231,42 +245,127 @@ whatever else is cast, which is of the type it is of."
                     (t (rust-error node "cannot cast `~A` as `~A`" (type-string s) (type-string dst)))))))
     target))
 
+(defun try-enclosure ()
+  "What a `?` is written in, as rustc names it where the `?` will not do
+there: a closure; a method, which is any function of an impl; a trait method,
+which is one that a trait gives; or a function."
+  (cond ((plusp *closure-depth*) "a closure")
+        ((or *default-self* *provided-by*) "a trait method")
+        (*self-type* "a method")
+        (t "a function")))
+
+(defun say-try (where message label &rest notes)
+  "Say what is wrong with a `?`, as rustc says it: E0277 at WHERE, which is a
+place, or an expression that is pointed at where it begins. It is said with
+whatever else is wrong, and the function is gone on with."
+  (say-kept (loc-error (said-place where) message
+                       :code "E0277" :label label :notes (mapcar #'list notes))))
+
+(defun say-unconverted (where to from)
+  "Say that the error of a `?`, a FROM, is not made into the TO that the
+function returns: rustc's E0277 at the `?`, which WHERE is. Where one impl is
+written for the two types and something that it asks is not met, that is
+what is said: a `Box<dyn Error>` is made From any error, and from a Flint
+that is none, because `Flint: Error` is not satisfied."
+  (let ((trait (std-trait "From")))
+    (multiple-value-bind (of leaf with) (unmet-leaf to trait (list from))
+      (let ((*as-rustc-names* t)
+            (asked (and (eq leaf trait) (equal (resolve of) (resolve to)))))
+        (apply #'say-try where
+               (if asked
+                   (format nil "`?` couldn't convert the error to `~A`" (type-said to))
+                   (format nil "`?` couldn't convert the error: `~A: ~A` is not satisfied"
+                           (type-said of) (trait-said leaf with of)))
+               (format nil "the trait `~A` is not implemented for `~A`"
+                       (trait-said leaf with of) (type-said of))
+               (format nil "the question mark operation (`?`) implicitly performs a conversion ~
+                            on the error value using the `From` trait")
+               (and (not asked)
+                    (list (format nil "required for `~A` to implement `~A`"
+                                  (type-said to) (trait-said trait (list from) to)))))))))
+
 (defcheck (:try operand)
-  (let ((ty (prune (check-expr operand)))
-        (ret (and *fn-ret* (prune *fn-ret*))))
+  (let* ((ty (prune (check-expr operand)))
+         (ret (and *fn-ret* (prune *fn-ret*)))
+         (mark (node-loc node)))
     (unless ret (rust-error node "the `?` operator can only be used inside a function"))
-    (case (type-head ty)
-      (:result
-       (let ((target (fresh)))
-         (unless (unify ret (list :result (fresh) target))
-           (rust-error node "`?` on a `~A` needs the function to return `Result<_, ~A>`, but it returns `~A`"
-                       (type-string ty) (type-string (third ty)) (type-string ret)))
-         ;; The error is passed on as it is, or converted with `From`. Which
-         ;; of the two may only show later: in `text.parse()?` nothing has
-         ;; said yet what is being parsed, so what can go wrong is not known.
-         (flet ((settle (finally)
-                  (let ((from (prune (third ty))) (to (prune target)))
-                    (cond ((and (tv-p from) (not finally)) nil)
-                          ((could-unify from to) (unify from to))
-                          (t
-                           (let ((conversion (find-conversion from to)))
-                             (unless conversion
-                               (rust-error node "`?` couldn't convert the error to `~A`: the trait ~
-                                                 `From<~A>` is not implemented for `~:*~:*~A`"
-                                           (type-string to) (type-string from)))
-                             (setf (info node :conversion) (list conversion (resolve to)))))))))
-           (unless (settle nil)
-             (defer (settle t)))))
-       (setf (info node :kind) :result)
-       (second ty))
-      (:option
-       (unless (unify ret (list :option (fresh)))
-         (rust-error node "`?` on an `Option` needs the function to return `Option<_>`, but it returns `~A`"
-                     (type-string ret)))
-       (setf (info node :kind) :option)
-       (second ty))
-      (t (rust-error node "the `?` operator can only be applied to `Result` or `Option`, not `~A`"
-                     (type-string ty))))))
+    ;; What is returned where the `?` is: a Result, an Option, or neither. Of a
+    ;; closure nothing may have said yet, and then it is what the `?` needs.
+    (let ((returned (cond ((member (type-head ret) '(:result :option)) (type-head ret))
+                          ((and (tv-p ret) (eq (tv-kind ret) :any)) nil)
+                          (t :neither)))
+          (enclosure (try-enclosure)))
+      (flet ((returns-neither ()
+               (say-try mark
+                        (format nil "the `?` operator can only be used in ~A that returns `Result` ~
+                                     or `Option` (or another type that implements `FromResidual`)"
+                                enclosure)
+                        (format nil "cannot use the `?` operator in ~A that returns `~A`"
+                                enclosure (type-said ret)))))
+        (case (type-head ty)
+          (:result
+           (ecase (or returned :result)
+             (:result
+              (let ((target (fresh)))
+                (must-unify node ret (list :result (fresh) target))
+                ;; The error is passed on as it is, or converted with `From`. Which
+                ;; of the two may only show later: in `text.parse()?` nothing has
+                ;; said yet what is being parsed, so what can go wrong is not known.
+                (flet ((settle (finally)
+                         (let ((from (prune (third ty))) (to (prune target)))
+                           (cond ((and (tv-p from) (not finally)) nil)
+                                 ((could-unify from to) (unify from to))
+                                 (t
+                                  (setf (info node :conversion)
+                                        (list (conversion-of
+                                               node from to
+                                               (lambda (said) (say-unconverted mark to said))
+                                               :from)
+                                              (resolve to)))
+                                  t)))))
+                  (unless (settle nil)
+                    (defer (settle t)))))
+              (setf (info node :kind) :result))
+             (:option
+              (say-try mark
+                       (format nil "the `?` operator can only be used on `Option`s, not `Result`s, ~
+                                    in ~A that returns `Option`"
+                               enclosure)
+                       (format nil "use `.ok()?` if you want to discard the `Result<!, ~A>` error ~
+                                    information"
+                               (type-said (third ty)))))
+             (:neither (returns-neither)))
+           (second ty))
+          (:option
+           (ecase (or returned :option)
+             (:option
+              (must-unify node ret (list :option (fresh)))
+              (setf (info node :kind) :option))
+             (:result
+              (say-try mark
+                       (format nil "the `?` operator can only be used on `Result`s, not `Option`s, ~
+                                    in ~A that returns `Result`"
+                               enclosure)
+                       (format nil "use `.ok_or(...)?` to provide an error compatible with `~A`"
+                               (type-said ret))))
+             (:neither (returns-neither)))
+           (second ty))
+          (t
+           (cond ((and (tv-p ty) (eq (tv-kind ty) :any))
+                  ;; nothing says what it is: after something that has been said of
+                  ;; the body, that is no wonder
+                  (unless *type-faults*
+                    (rust-error node "type annotations needed: nothing says what this `?` is applied to"))
+                  (unknown-after-fault))
+                 (t
+                  ;; (rustc points at the whole of it, and so at where it begins)
+                  (say-try operand "the `?` operator can only be applied to values that implement `Try`"
+                           (format nil "the `?` operator cannot be applied to type `~A`" (type-said ty))
+                           (format nil "help: the nightly-only, unstable trait `Try` is not ~
+                                        implemented for `~A`"
+                                   (type-said ty)))
+                  (when (eq returned :neither) (returns-neither))
+                  (unknown-after-fault)))))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Blocks and branches
@@ -354,11 +453,6 @@ whatever else is cast, which is of the type it is of."
 ;;; when the question is whether the code generator may count on the match
 ;;; covering every case. A type whose constructors are not known has none
 ;;; that can be named, and only a pattern that takes anything covers it.
-
-(defvar *pattern-checks* '()
-  "What is to be asked of the patterns of the body being checked once its
-types are known, the latest first: functions of no arguments. See
-PATTERNS-AT-FAULT-P.")
 
 (defvar *pattern-unsure* nil
   "Set true when a pattern is taken apart that is not understood: it has been
@@ -902,9 +996,10 @@ TY that is no reference."
 (defmacro with-inference (&body body)
   `(let ((*tvs* nil) (*deferred* nil) (*before-defaults* nil) (*int-literals* nil) (*loops* nil)
          (*scope* nil) (*macro-ribs* nil) (*or-vars* nil) (*repl-level* nil) (*fn-ret* nil)
-         (*self-type* nil)
+         (*fn-ret-at* nil) (*self-type* nil)
          (*uses* nil) (*view-infos* nil) (*closure-depth* 0)
-         (*pattern-checks* '()) (*pattern-faults* nil))
+         (*pattern-checks* '()) (*pattern-faults* nil) (*type-faults* nil)
+         (*faulted-before-defaults* nil) (*tried-conversions* '()))
      ,@body))
 
 (defvar *constants-being-read* '()
@@ -1510,14 +1605,17 @@ ask of its patterns. => true if something is wrong with them, which has been
 said: T, and rustc goes on to nothing of the body's moves and borrows; or
 :UNBOUND, if all that is wrong is a name that the alternatives of a `|` do
 not all bind, and then it does. (Nothing is asked where the compiler went on
-after a mistake in a name: what the patterns are of is then anybody's guess.)"
+after a mistake in a name: what the patterns are of is then anybody's guess.
+And nothing where something was said of the body's types, *TYPE-FAULTS*: that
+is a body that rustc asks nothing more of, and so T.)"
   (let ((checks (reverse *pattern-checks*))
         (found *pattern-faults*))
     (setf *pattern-checks* '())
-    (unless *tainted*
-      (dolist (check checks)
-        (when (funcall check) (setf found t))))
-    found))
+    (cond (*type-faults* t)
+          (t (unless *tainted*
+               (dolist (check checks)
+                 (when (funcall check) (setf found t))))
+             found))))
 
 (defcheck (:match scrutinee arms)
   (let ((ty (check-expr scrutinee)) (types '()))
@@ -1594,6 +1692,11 @@ after a mistake in a name: what the patterns are of is then anybody's guess.)"
                       (setf (info iter :coerce) (list :into-iter impl))
                       (how :iter)
                       (iterator-item-type impl))))
+                (promised (ty)          ; what a bound says is gone through: `&'a C: IntoIterator`
+                  (let ((item (promised-item ty)))
+                    (when item
+                      (how :iter)
+                      item)))
                 (ranged (ty)            ; a `Range<T>` that is a value of its own
                   (multiple-value-bind (kind item) (range-kind ty)
                     (when (and kind (stepped-type-p item))
@@ -1617,11 +1720,13 @@ after a mistake in a name: what the patterns are of is then anybody's guess.)"
                        (how (if (second ty) :vec-mut :vec))
                        (list :ref (second ty) (second inner)))
                       ((eq (type-head inner) :iter) (how :iter) (second inner))
+                      ((promised ty))
                       ((yours inner))
                       ((gone-into ty))  ; impl IntoIterator for &Locker
                       ((and (second ty) (ranged inner))) ; for x in &mut range
                       (t (rust-error iter "`~A` is not an iterator" (type-string ty))))))
-             (t (or (yours ty)
+             (t (or (promised ty)
+                    (yours ty)
                     (gone-into ty)
                     (ranged ty)
                     (rust-error iter "`~A` is not an iterator~:[~;; try `.chars()`~]"
@@ -1719,7 +1824,7 @@ macro's own and one of its caller's are two labels."
               for ty in param-types
               do (check-pattern pat ty)
                  (binding-must-match pat ty "closure argument")))
-      (let ((*fn-ret* ret-type) (*loops* nil))
+      (let ((*fn-ret* ret-type) (*fn-ret-at* nil) (*loops* nil))
         (check-expr body ret-type)))
     (list :fn param-types ret-type)))
 
@@ -1788,7 +1893,16 @@ is :next, a position, or a name; AT is where in STRING a name is written."
                        ((and (char= c #\}) (< (1+ i) n) (char= (char string (1+ i)) #\}))
                         (write-char #\} text) (incf i 2))
                        ((char= c #\{)
-                        (let ((close (position #\} string :start i)))
+                        (let* ((colon (position-if (lambda (c) (or (char= c #\:) (char= c #\})))
+                                                   string :start i))
+                               ;; (a `}` that the gaps are filled with, as in `{:}<4}`:
+                               ;; it stands before `<`, `^` or `>` and closes nothing)
+                               (close (position #\} string
+                                                :start (if (and colon (char= (char string colon) #\:)
+                                                                (< (+ colon 2) n)
+                                                                (find (char string (+ colon 2)) "<^>"))
+                                                           (+ colon 2)
+                                                           i))))
                           (unless close (rust-error node "invalid format string: expected `}` but the string ended"))
                           (let* ((inside (subseq string (1+ i) close))
                                  (colon (position #\: inside))
@@ -1864,7 +1978,7 @@ its items."
                                      (not (member ty seen :test #'equal))
                                      (push ty seen)
                                      ;; an `impl Debug` of the program's own writes what it chooses to
-                                     (not (trait-impls-for (std-trait "Debug") ty))
+                                     (not (written-impls-for (std-trait "Debug") ty))
                                      (cl:some #'in (adt-field-types adt)))))
                         (t (cl:some #'in (cdr ty))))))))
       (in ty))))
@@ -1880,7 +1994,8 @@ its items."
   (unless (and args (eq (car (first args)) :lit-str))
     (rust-error node "the format string must be a string literal"))
   (let* ((pieces (parse-format-string (first args) (second (first args))))
-         (positional '()) (named '()) (used '()) (next 0))
+         (positional '()) (named '()) (used '()) (next 0)
+         (captured '()))                ; the variables that the string itself names
     (dolist (arg (rest args))
       (if (and (eq (car arg) :assign) (eq (car (second arg)) :path) (null (cdr (second (second arg)))))
           (push (cons (first (second (second arg))) (third arg)) named)
@@ -1907,6 +2022,7 @@ its items."
                               (or (and at string (literal-char-loc (car string) (cdr string) at))
                                   (node-loc node)))
                         (push (cons which path) named)
+                        (push path captured)
                         path))))
              (counted (count)
                ;; a width or a precision: as written, or (:arg expr) for the
@@ -1937,15 +2053,43 @@ its items."
                               (push expr used))
                             (let ((kind (getf spec :kind)) (ty (ty-of expr)))
                               (defer
-                                (let ((ty (shown-type ty)))
+                                (let ((whole ty) (ty (shown-type ty))
+                                      ;; where rustc says that it cannot be written: at
+                                      ;; the argument, or at the `{` of what names it
+                                      (place (let ((start (expr-start expr)))
+                                               (if (and start (member expr captured))
+                                                   (cons (car start) (1- (cdr start)))
+                                                   start))))
                                   (case kind
                                     (:display
-                                     (unless (displayable-p ty)
-                                       (rust-error expr "`~A` doesn't implement `Display`; try ~:[~;`.display()`, or ~]~
-                                                         `{:?}` instead"
-                                                   (type-string ty) (member ty '(:path :path-buf)))))
+                                     ;; (of a type that is not known, because something
+                                     ;; else is wrong, nothing is said)
+                                     (when (and (eq (implements whole (std-trait "Display")) :no)
+                                                (not (char-iter-type-p ty)))
+                                       ;; (rustc's E0277, with what it notes of a format string)
+                                       (say-unmet
+                                        place whole (std-trait "Display") nil
+                                        :label (format nil "`{Self}` cannot be formatted with the ~
+                                                            default formatter~:[~;; call `.display()` ~
+                                                            on it~]"
+                                                       (member ty '(:path :path-buf)))
+                                        :notes (append
+                                                (and (member ty '(:path :path-buf))
+                                                     (list (format nil "call `.display()` or ~
+                                                                        `.to_string_lossy()` to safely ~
+                                                                        print paths, as they may ~
+                                                                        contain non-Unicode data")))
+                                                (list (format nil "in format strings you may be able ~
+                                                                   to use `{:?}` (or `{:#?}` for ~
+                                                                   pretty-print) instead"))))))
                                     ((:debug :pretty-debug)
                                      (known-type expr)
+                                     (when (eq (implements whole (std-trait "Debug")) :no)
+                                       (say-unmet
+                                        place whole (std-trait "Debug") nil
+                                        :label (format nil "`{Self}` cannot be formatted using ~
+                                                            `{:?}` because it doesn't implement ~
+                                                            `Debug`")))
                                      (when (iterator-shown-in ty)
                                        (let ((shown (and (eq (type-head ty) :iter)
                                                          (shown-iterator expr))))
@@ -1996,17 +2140,29 @@ its items."
      ;; write!(f, "...", args): into a Formatter, onto the end of a String, or
      ;; to anything of std::io that is written to, a File or a Vec<u8>
      (unless args (rust-error node "`~A!` needs something to write to" name))
-     (let* ((target (peel (check-expr (first args))))
-            (text (member target '(:formatter :string))))
-       (unless (or text (member "Write" (io-traits-of (settle-bytes target)) :test #'string=))
-         (rust-error (first args) "`~A!` writes to a `Formatter`, a `String` or something that ~
-                                   implements `io::Write`, not to `~A`"
-                     name (type-string target)))
-       (setf (info node :io) (not text))
-       (when (rest args) (check-format node (rest args)))
-       (if text
-           (list :result :unit :fmt-error)
-           (io-result-type :unit))))
+     (let* ((given (check-expr (first args)))
+            (target (peel given))
+            (text (member target '(:formatter :string)))
+            (io (and (not text)
+                     (member "Write" (io-traits-of (settle-bytes target)) :test #'string=)))
+            ;; what nothing writes into, as rustc says it
+            (unwritten (and (not text) (not io) (cannot-write-error (first args) given))))
+       (cond (unwritten
+              (say-kept unwritten)
+              (let ((nothing (unknown-after-fault)))
+                (when (rest args) (check-format node (rest args)))
+                nothing))
+             (t
+              ;; (what Rust has an impl for, and nothing here carries out)
+              (unless (or text io)
+                (rust-error (first args) "`~A!` writes to a `Formatter`, a `String` or something ~
+                                          that implements `io::Write`, not to `~A`"
+                            name (type-string target)))
+              (setf (info node :io) (not text))
+              (when (rest args) (check-format node (rest args)))
+              (if text
+                  (list :result :unit :fmt-error)
+                  (io-result-type :unit))))))
     (("panic" "unreachable" "todo" "unimplemented")
      (when args (check-format node args))
      :never)
@@ -2019,12 +2175,28 @@ its items."
      :unit)
     (("assert_eq" "assert_ne" "debug_assert_eq" "debug_assert_ne")
      (unless (>= (length args) 2) (rust-error node "`~A!` needs two values to compare" name))
-     (let* ((left (peel (check-expr (first args))))
-            (right (peel (check-expr (second args) nil (comparison-hint left)))))
-       (unless (comparable-p left right)
-         (rust-error node "mismatched types: cannot compare `~A` with `~A`"
-                     (type-string left) (type-string right)))
-       (defer (known-type (first args)))
+     ;; the two are compared as `a == b` compares them, and rustc says what it
+     ;; has to say of that at the macro; but that B is not what the one impl
+     ;; for A takes, it says at B where the macro is one that asserts equality
+     (let ((at (node-loc node))
+           (debug (std-trait "Debug")))
+       (multiple-value-bind (left right)
+           (check-comparison node :eq (first args) (second args)
+                             :at at
+                             :mismatch-at (if (member name '("assert_eq" "debug_assert_eq")
+                                                      :test #'string=)
+                                              (expr-start (second args))
+                                              at)
+                             :unlike-at at)
+         (defer (known-type (first args))
+                ;; (the two are shown where the assertion fails: and what
+                ;; rustc says of the one it says of the other, if need be in
+                ;; the same words)
+                (let ((*said-again* nil))
+                  (dolist (ty (list left right))
+                    (when (eq (implements ty debug) :no)
+                      (say-unmet at ty debug nil)
+                      (setf *said-again* 2))))))
        (when (cddr args)
          (setf (info node :message) (list :macro "format" (cddr args)))
          (check-expr (info node :message))))
@@ -2084,14 +2256,20 @@ its items."
 ;;; Entry points: a function body, a global's initializer, REPL statements
 
 (defun check-fn (item sig)
+  ;; (a generic body that was refused where it is written has had said what
+  ;; is wrong with it: an instance of it is not gone over)
+  (when (and (not *as-written*) (refused-as-written-p item))
+    (return-from check-fn nil))
   (with-inference
     (let* ((plist (cdr item))
            ;; what the type parameters in scope mean in this body
            (*type-env* (append (fsig-env sig) *type-env*))
            ;; (one made from a template says, by its item, what they stand for)
            (*from-template* (or *from-template* (and (info item :instance-env) t)))
-           (*view-bounds* (view-bounds item)))
+           (*view-bounds* (view-bounds item))
+           (*into-parameters* '()))
       (setf *fn-ret* (fsig-ret sig)
+            *fn-ret-at* (and (getf plist :ret) (node-loc (getf plist :ret)))
             *self-type* (fsig-self-type sig))
       (when (fsig-self-kind sig)
         (setf (info item :self-var) (bind-var "self" (first (fsig-all-params sig)) t
@@ -2101,9 +2279,18 @@ its items."
               for ty in (fsig-params sig)
               do (check-pattern pat ty)
                  (binding-must-match pat ty "function argument")))
+      ;; (a parameter that was declared `impl Into<T>`: see INTO-METHOD)
+      (loop for (pat nil) in (getf plist :params)
+            for how in (fsig-conv sig)
+            do (when (and (eq how :into) (eq (car pat) :p-bind) (info pat :var))
+                 (push (info pat :var) *into-parameters*)))
       (check-expr (getf plist :body) *fn-ret*)
       (finish-inference)
-      (case (patterns-at-fault-p)
+      (case (if *as-written*
+                ;; (the moves and the borrows of a generic body are those of
+                ;; each instance of it: docs/adr/0023)
+                (progn (patterns-at-fault-p) t)
+                (patterns-at-fault-p))
         ;; a body whose patterns leave a case out, or bind a name twice: rustc
         ;; goes on to nothing of its moves
         ((t))
@@ -2137,6 +2324,15 @@ its items."
       (:unbound (check-moves (gvar-value gvar)))
       (t (check-moves (gvar-value gvar))
          (check-borrows (gvar-value gvar) :global t)))))
+
+(defun check-value-as-written (value type self-type)
+  "Check VALUE, what a constant of something generic is declared with, for
+the type TYPE that the constant is of: as it is written, SELF-TYPE being what
+`Self` is there (docs/adr/0023). Its types only: see CHECK-FN."
+  (with-inference
+    (setf *self-type* self-type)
+    (check-expr value type)
+    (finish-inference)))
 
 (defun check-repl (stmts tail)
   "Check statements typed at the rust> prompt. Returns (values type new-vars

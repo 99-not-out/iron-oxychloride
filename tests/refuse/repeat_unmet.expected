@@ -1,0 +1,14 @@
+E0277 20:19 the trait bound `Slate: Copy` is not satisfied
+E0277 21:19 the trait bound `String: Copy` is not satisfied
+E0277 22:19 the trait bound `Vec<u8>: Copy` is not satisfied
+E0277 23:17 the trait bound `Pebble: Copy` is not satisfied
+E0277 28:40 the trait bound `String: Copy` is not satisfied
+E0277 29:18 the trait bound `Slate: Copy` is not satisfied
+E0277 33:18 the trait bound `Slate: Copy` is not satisfied
+E0277 37:19 the trait bound `Slate: Copy` is not satisfied in `(u8, Slate)`
+E0277 41:20 the trait bound `Slate: Copy` is not satisfied
+E0277 63:22 the trait bound `Pebble: Clone` is not satisfied
+E0277 64:23 the trait bound `Pebble: Clone` is not satisfied in `(Pebble, u8)`
+E0277 65:22 the trait bound `Vec<Pebble>: Clone` is not satisfied
+E0277 66:27 the trait bound `Option<Pebble>: Clone` is not satisfied
+E0277 67:22 the trait bound `Pebble: Clone` is not satisfied

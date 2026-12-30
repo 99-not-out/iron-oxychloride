@@ -156,7 +156,7 @@ error[E0502]: cannot borrow `casks` as mutable because it is also borrowed as im
 ```
 
 That is rustc's error, down to the three places it points at. clrust's tests
-hold it to rustc's number, line, column and first line for close to two
+hold it to rustc's number, line, column and first line for over three
 thousand mistakes of these kinds:
 
 | What is wrong | For example |
@@ -164,15 +164,20 @@ thousand mistakes of these kinds:
 | a value is used after it was moved | E0382, E0505, E0507 |
 | something is changed, moved or dropped while it is lent | E0499, E0502, E0506, E0597, E0515 |
 | a closure or a thread is given what it may not have | E0373, E0277 |
+| a type has not the trait that is asked of it, or the method, or the operator | E0277, E0599, E0369 |
+| a `match` leaves a case out | E0004, E0005 |
 | a name cannot be found, or may not be seen from here | E0425, E0433, E0603 |
 | the program cannot be read | `expected expression, found` and its kin |
 
-A type that does not fit is refused as well, but in clrust's own words,
-without rustc's number:
+A type that is simply another than the one wanted is refused as well, but
+in clrust's own words, without rustc's number:
 
 ```
 error: mismatched types: expected `u32`, found `&str`
 ```
+
+[Known gaps](known-gaps.md#errors-and-messages) says which errors have
+rustc's number and which have not.
 
 Three things differ from rustc in what is refused, and each is written up:
 
@@ -261,7 +266,7 @@ prompt the line is given up, and the session goes on.
 How deep that is depends on what is called, as it does under rustc, and it
 is not the same depth. `fathom` goes past 250,000 calls here, where what
 rustc builds without `-O` stops short of that; a derived `==` over a chain
-of boxes gives out before 30,000 links here, and goes past 60,000 there.
+of boxes goes past 200,000 links here, and gives out before 80,000 there.
 Built with `-O`, rustc's program does either a million deep.
 
 `thread::Builder::stack_size` and the variable `RUST_MIN_STACK` are taken
@@ -342,13 +347,13 @@ $ build/hold 70
 bin/clrust build FILE.rs                  # the output is named after the file, here
 bin/clrust build FILE.rs -o OUT
 bin/clrust build --release FILE.rs -o OUT   # integer overflow wraps
-bin/clrust build --compress FILE.rs -o OUT  # 13 MB, where it is 48 without
+bin/clrust build --compress FILE.rs -o OUT  # 14 MB, where it is 54 without
 ```
 
 An executable needs nothing else on the machine it runs on: no SBCL, no
 clrust. That is because it is a whole Lisp with the program in it, which is
-why it is 48 MB however small the program. It starts in under 20 ms, or
-about 40 ms compressed, and making one takes a fifth of a second.
+why it is 54 MB however small the program. It starts in under 20 ms, or
+about 40 ms compressed, and making one takes a quarter of a second.
 
 Since it contains SBCL, SBCL's `COPYING` applies to it and should go with
 it: see [the licence](../README.md#licence).
@@ -422,12 +427,13 @@ said it was, and SBCL compiles that to machine code.
   lists what there is.
 - **No `async`, no raw pointers, no procedural macros.** `macro_rules!` is
   there, and `#[derive]` for the standard traits.
-- **Something generic is checked when it is used**, for each set of types
-  it is used with, as a C++ template is. A generic function that nothing
-  calls is parsed and no more.
+- **What something generic moves is checked when it is used**, for each set
+  of types it is used with. What it asks of its type parameters is checked
+  where it is written, against its bounds, as rustc checks it:
+  [generics](reference/generics.md#the-body-is-checked-where-it-is-written).
 - **The borrow checker refuses only what it is sure of**, as said above.
 - **It is slower, and its executables are large.** About as fast as rustc
-  without `-O`, about five times slower than with it, and 48 MB for
+  without `-O`, about five times slower than with it, and 54 MB for
   `hello world`. [How fast it is](performance.md) has the numbers.
 - **Compiling is quick**, since nothing is linked or written to disk.
   `examples/demo.rs`, 173 lines, is compiled and run in a twentieth of a

@@ -1,0 +1,40 @@
+  ne of 1 and 2
+true
+  eq of 1 and 2
+false
+  lt of 1 and 2
+true
+  partial_cmp of 1 and 2
+false
+  partial_cmp of 1 and 2
+true
+  ge of 1 and 2
+false
+  ne of 1 and 1
+false
+  lt of 3 and 4
+true
+  partial_cmp of 3 and 4
+true
+  ne of 5 and the number 5
+false
+false
+  ne of 1 and 1
+false
+  ne of 1 and the number 2
+true
+  lt of 1 and 2
+true
+  eq of plain 1 and 2
+true
+  partial_cmp of plain 1 and 2
+true
+  partial_cmp of plain 2 and 2
+true
+  eq of plain 1 and 1
+false
+  eq of plain 1 and 2
+true
+  partial_cmp of plain 2 and 1
+false
+exit: 0

@@ -1,0 +1,18 @@
+E0277 17:20 the trait bound `Lamp: Default` is not satisfied
+E0277 18:24 the trait bound `Lamp: Default` is not satisfied
+E0277 19:25 the trait bound `Lamp: Default` is not satisfied
+E0277 20:29 the trait bound `Lamp: Default` is not satisfied
+E0277 21:25 the trait bound `Lamp: Default` is not satisfied
+E0277 22:26 the trait bound `Lamp: Default` is not satisfied
+E0277 23:33 the trait bound `Lamp: Default` is not satisfied
+E0277 24:24 the trait bound `Lamp: Default` is not satisfied
+E0277 25:20 the trait bound `Wick: Default` is not satisfied
+E0599 29:26 the associated function or constant `default` exists for struct `Rc<Lamp>`, but its trait bounds were not satisfied
+E0599 30:28 the associated function or constant `default` exists for tuple `(Lamp, u8)`, but its trait bounds were not satisfied
+E0599 31:28 the associated function or constant `default` exists for struct `Cell<Lamp>`, but its trait bounds were not satisfied
+E0599 32:27 the associated function or constant `default` exists for struct `Box<Wick>`, but its trait bounds were not satisfied
+E0599 33:27 the associated function or constant `default` exists for array `[Lamp; 2]`, but its trait bounds were not satisfied
+E0599 34:35 the associated function or constant `default` exists for struct `Rc<RefCell<Lamp>>`, but its trait bounds were not satisfied
+E0599 35:26 the associated function or constant `default` exists for struct `Rc<Lamp>`, but its trait bounds were not satisfied
+E0277 36:15 the trait bound `Lamp: Default` is not satisfied
+E0277 37:15 the trait bound `Wick: Default` is not satisfied

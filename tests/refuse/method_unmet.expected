@@ -1,0 +1,43 @@
+E0599 37:24 no method named `clone` found for struct `Flint` in the current scope
+E0599 39:24 the method `clone` exists for struct `Vec<Flint>`, but its trait bounds were not satisfied
+E0599 41:24 the method `clone` exists for enum `Option<Flint>`, but its trait bounds were not satisfied
+E0599 43:26 the method `clone` exists for struct `Crate<Flint>`, but its trait bounds were not satisfied
+E0599 45:24 the method `clone` exists for struct `Box<Flint>`, but its trait bounds were not satisfied
+E0599 47:22 the method `clone` exists for tuple `(Flint, u8)`, but its trait bounds were not satisfied
+E0599 49:20 the method `clone` exists for array `[Flint; 2]`, but its trait bounds were not satisfied
+E0599 51:22 the method `clone` exists for struct `RefCell<Flint>`, but its trait bounds were not satisfied
+E0599 52:24 the method `to_owned` exists for struct `Flint`, but its trait bounds were not satisfied
+E0599 54:11 no method named `clone_from` found for struct `Flint` in the current scope
+E0599 63:19 `Chert` is not an iterator
+E0599 64:21 `Chert` is not an iterator
+E0599 65:20 `Chert` is not an iterator
+E0599 66:20 `Chert` is not an iterator
+E0599 67:19 `Chert` is not an iterator
+E0599 69:22 the method `cmp` exists for reference `&Chert`, but its trait bounds were not satisfied
+E0599 70:28 the method `min` exists for struct `Chert`, but its trait bounds were not satisfied
+E0599 71:27 the method `max` exists for struct `Chert`, but its trait bounds were not satisfied
+E0599 72:19 the method `clamp` exists for struct `Chert`, but its trait bounds were not satisfied
+E0599 77:23 `Chert` doesn't implement `std::fmt::Display`
+E0599 79:25 `Vec<Chert>` doesn't implement `std::fmt::Display`
+E0599 80:20 `()` doesn't implement `std::fmt::Display`
+E0599 85:11 no method named `dust` found for struct `Shelf<T>` in the current scope
+E0599 87:10 no method named `dust` found for enum `Find<T>` in the current scope
+E0599 90:25 the method `grams` exists for struct `Crate<&str>`, but its trait bounds were not satisfied
+E0599 92:9 no method named `dust` found for reference `&Flint` in the current scope
+E0599 98:24 `Flint` is not an iterator
+E0599 99:24 no method named `next` found for struct `Flint` in the current scope
+E0599 102:23 no method named `eq` found for enum `Option<Chert>` in the current scope
+E0689 109:20 can't call method `cmp` on ambiguous numeric type `{float}`
+E0599 111:20 `f64` is not an iterator
+E0599 113:23 the method `cmp` exists for tuple `({float}, {integer})`, but its trait bounds were not satisfied
+E0599 115:22 no method named `cmp` found for struct `Vec<{float}>` in the current scope
+E0599 122:23 the method `to_string` exists for struct `Vec<_>`, but its trait bounds were not satisfied
+E0277 125:18 the trait bound `Chert: Ord` is not satisfied
+E0277 128:36 can't compare `Chert` with `Chert`
+E0277 131:25 can't compare `Chert` with `Chert`
+E0277 134:17 the trait bound `Chert: Ord` is not satisfied
+E0277 137:24 the trait bound `Flint: Clone` is not satisfied
+E0277 140:29 can't compare `Chert` with `Chert`
+E0277 143:27 can't compare `Chert` with `Chert`
+E0277 146:18 the trait bound `Chert: Ord` is not satisfied
+E0277 149:17 the trait bound `Chert: Ord` is not satisfied

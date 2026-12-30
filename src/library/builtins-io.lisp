@@ -9,34 +9,74 @@
 ;;;
 ;;; Rust takes `P: AsRef<Path>` wherever it wants a path, and `S: AsRef<OsStr>`
 ;;; where it wants part of one. The same types are both. A parameter written
-;;; (:path-like) here takes any of them, by value or behind references; at run
-;;; time OS-TEXT gets its text.
+;;; (:path-like) here takes any of them, by value or behind references, and
+;;; so does one written (:os-like), which is the second of the two; at run
+;;; time OS-TEXT gets its text. (:os-like :lent) is the `&S` of `Path::new`:
+;;; a reference to one of them.
 
 (defparameter *path-likes* '(:str :string :path :path-buf :os-str :os-string))
 
-(defun require-path-like (node ty)
-  "A value of the type TY is given where a path is wanted."
+(defun unmet-argument-said (node subject trait-name args &optional at)
+  "NODE was given where the library wants what implements a trait, and is
+not known to do: SUBJECT is the type that is to implement TRAIT-NAME<ARGS>
+for that. True, with rustc's E0277 said, where the table has no such impl:
+of the type that is the reason, at AT if that is given, and else at NODE and
+inside it, as of any bound that a function has (SAY-UNMET)."
+  (let ((trait (std-trait trait-name)))
+    (when (and node trait (eq (implements subject trait args) :no))
+      (say-unmet (or at node) subject trait args)
+      t)))
+
+(defun require-path-like (node ty &optional part at lent)
+  "A value of the type TY is given where a path is wanted, or PART of one.
+AT is where rustc says so of what is none, if that is not at NODE. LENT is
+true where a reference is what is taken, as by `Path::new`: what is none is
+of the wrong type then, and what is one is asked for what it refers to."
   (flet ((verdict ()
-           (let ((inner (peel ty)))
-             (cond ((member inner *path-likes*) t)
+           (let ((known (prune ty)) (inner (peel ty)))
+             (cond ((and lent (not (ref-type-p known)) (not (eq known :never))
+                         (not (and (tv-p known) (eq (tv-kind known) :any))))
+                    (if node
+                        (say-operand-mismatch node (list :ref nil (fresh)) known)
+                        (type-mismatch node (list :ref nil (fresh)) known))
+                    t)
+                   ((member inner *path-likes*) t)
+                   ((unmet-argument-said node (if (and lent (ref-type-p known)) (third known) ty)
+                                         "AsRef" (list (if part :os-str :path))
+                                         (or at (and lent node (expr-start node))))
+                    t)
                    ((and (tv-p inner) (eq (tv-kind inner) :any)) nil)
-                   (t (rust-error node "the trait bound `~A: AsRef<Path>` is not satisfied: what is wanted ~
-                                        here is a path, which a `&str`, a `String`, a `Path`, a `PathBuf` ~
-                                        or an `OsStr` will do for"
+                   ;; (a type parameter that is promised to be one, `P: AsRef<Path>`,
+                   ;; in a body that is only checked as written: each instance
+                   ;; hands over what it has)
+                   ((and *as-written* (type-has-params-p inner)) t)
+                   ;; (what Rust has an impl for, and nothing here carries out)
+                   (t (rust-error node "a `~A` is not taken for a path here: a `&str`, a `String`, a ~
+                                        `Path`, a `PathBuf` or an `OsStr` will do"
                                   (type-string ty)))))))
     (unless (verdict)
       (defer (unless (verdict)
                (rust-error node "type annotations needed: a path is wanted here, and nothing says ~
                                  what this is"))))))
 
+(defun path-like-param-p (param)
+  "Is PARAM, a parameter of a built-in function, one that takes whatever will
+do for a path, or for part of one?"
+  (and (consp param) (member (car param) '(:path-like :os-like)) t))
+
+(defun require-path-like-param (node ty param)
+  "REQUIRE-PATH-LIKE, of what is given for the parameter PARAM of a built-in
+function: (:path-like), (:os-like) or (:os-like :lent)."
+  (require-path-like node ty (eq (car param) :os-like) nil (and (member :lent (cdr param)) t)))
+
 (defun open-path-likes (params)
   "PARAMS, the parameters of a built-in function, for when it stands as a
 value, as in `.map(PathBuf::from)`: its type has to say what it takes, so
 anything path-like becomes a type still to be found out, and held to that."
   (mapcar (lambda (param)
-            (if (equal param '(:path-like))
+            (if (path-like-param-p param)
                 (let ((ty (fresh)))
-                  (defer (require-path-like nil ty))
+                  (defer (require-path-like-param nil ty param))
                   ty)
                 param))
           params))
@@ -59,7 +99,8 @@ stands for, references taken off.")
     (flet ((note (subject-syn bounds)
              (dolist (bound bounds)
                (when (and (eq (car bound) :t-path)
-                          (member (car (last (second bound))) '("AsRef" "Borrow") :test #'string=)
+                          (member (car (last (second bound))) '("AsRef" "AsMut" "Borrow" "BorrowMut")
+                                  :test #'string=)
                           (= (length (third bound)) 1))
                  (push (cons (peel (resolve (resolve-type subject-syn)))
                              (resolve (resolve-type (first (third bound)))))
@@ -99,19 +140,44 @@ not to `as_ref()`."
           (views
            (make-bm :ref nil (list :ref nil view) (cdr (assoc view views :test #'equal)))))))
 
-(defun lent-method (ty expected)
+(defun lent-method (ty expected &optional mutable)
   "x.borrow(), for a value of the type TY that has no `borrow` of its own:
 what `Borrow` lends of it. A bound says which Borrow that is, as in `fn
 total<V: Borrow<[u32]>>(v: V)` (see *VIEW-BOUNDS*), or else the type that is
 wanted; with neither it is the value as it is, which anything lends. A Vec
 and an array lend a slice as well, and what is in a Box or an Rc has been
-come to by the time this is asked."
+come to by the time this is asked. With MUTABLE, x.borrow_mut(), which is
+`BorrowMut`: the same, lent to be changed."
+  (let* ((x (and expected (prune expected)))
+         (wanted (and (ref-type-p x) (resolve (third x))))
+         (view (or (cdr (assoc ty *view-bounds* :test #'equal)) wanted))
+         (mode (if mutable :mut :ref)))
+    (if (and (eq (type-head view) :slice) (member (type-head ty) '(:vec :array)))
+        (make-bm mode nil (list :ref mutable (list :slice (second ty))) (lambda (x) x))
+        (make-bm mode nil (list :ref mutable ty) (lambda (x) x)))))
+
+(defun lent-text-method (ty expected)
+  "x.borrow_mut(), for a str or a String TY: the str that it is, to be
+changed; or the String itself, where that is what a bound or the type that is
+wanted asks for."
   (let* ((x (and expected (prune expected)))
          (wanted (and (ref-type-p x) (resolve (third x))))
          (view (or (cdr (assoc ty *view-bounds* :test #'equal)) wanted)))
-    (if (and (eq (type-head view) :slice) (member (type-head ty) '(:vec :array)))
-        (make-bm :ref nil (list :ref nil (list :slice (second ty))) (lambda (x) x))
-        (make-bm :ref nil (list :ref nil ty) (lambda (x) x)))))
+    (make-bm :mut nil (list :ref t (if (and (eq ty :string) (eq view :string)) :string :str))
+             (lambda (x) x))))
+
+(defun row-view-method (ty expected &optional mutable)
+  "x.as_ref(), for a Vec, an array or a slice TY: the slice that it is; or the
+Vec itself, where that is what a bound or the type that is wanted asks for,
+as in `fn rows<V: AsRef<Vec<u8>>>(v: V)`. With MUTABLE, x.as_mut(): the same,
+to be changed."
+  (let* ((x (and expected (prune expected)))
+         (wanted (and (ref-type-p x) (resolve (third x))))
+         (view (or (cdr (assoc ty *view-bounds* :test #'equal)) wanted))
+         (mode (if mutable :mut :ref)))
+    (if (and (eq (type-head ty) :vec) (eq (type-head view) :vec))
+        (make-bm mode nil (list :ref mutable ty) (lambda (x) x))
+        (make-bm mode nil (list :ref mutable (list :slice (second ty))) (lambda (x) x)))))
 
 (defun view-parameter (syn)
   "For a parameter declared `impl AsRef<T>`: the syntax of T. The function
@@ -141,7 +207,8 @@ itself is handed a `&T`, made where it is called."
   (let ((owned (eq ty :path-buf))
         (path-ref (list :ref nil :path))
         (os-ref (list :ref nil :os-str))
-        (like (list '(:path-like))))
+        (like (list '(:path-like)))
+        (os-like (list '(:os-like))))
     (flet ((part (fn) (rt :ref nil (list :option os-ref) fn)))
       (string-case name
         ("parent" (rt :ref nil (list :option path-ref) 'fs-path-parent))
@@ -151,8 +218,8 @@ itself is handed a `&T`, made where it is called."
         (("is_absolute" "has_root") (rt :ref nil :bool 'fs-path-absolute-p))
         ("is_relative" (builtin :ref nil :bool (p) `(not (fs-path-absolute-p ,p))))
         ("join" (rt :ref like :path-buf 'fs-path-join))
-        ("with_file_name" (rt :ref like :path-buf 'fs-path-with-file-name))
-        ("with_extension" (rt :ref like :path-buf 'fs-path-with-extension))
+        ("with_file_name" (rt :ref os-like :path-buf 'fs-path-with-file-name))
+        ("with_extension" (rt :ref os-like :path-buf 'fs-path-with-extension))
         ("starts_with" (rt :ref like :bool 'fs-path-starts-with))
         ("ends_with" (rt :ref like :bool 'fs-path-ends-with))
         ("strip_prefix" (rt :ref like (list :result path-ref :strip-prefix-error) 'fs-path-strip-prefix))
@@ -173,9 +240,11 @@ itself is handed a `&T`, made where it is called."
         ("as_path" (and owned (builtin :ref nil path-ref (p) p)))
         ("into_os_string" (and owned (builtin :value nil :os-string (p) `(to-string (os-text ,p)))))
         ("push" (and owned (rt :mut like :unit 'fs-path-push)))
+        ("extend" (and owned
+                       (extend-method ty nil (lambda (p parts) `(fs-path-extend ,p ,parts)))))
         ("pop" (and owned (rt :mut nil :bool 'fs-path-pop)))
-        ("set_file_name" (and owned (rt :mut like :unit 'fs-path-set-file-name)))
-        ("set_extension" (and owned (rt :mut like :bool 'fs-path-set-extension)))
+        ("set_file_name" (and owned (rt :mut os-like :unit 'fs-path-set-file-name)))
+        ("set_extension" (and owned (rt :mut os-like :bool 'fs-path-set-extension)))
         ("clear" (and owned (builtin :mut nil :unit (p) `(progn (setf (fs-path-text ,p) "") nil))))))))
 
 ;;; ------------------------------------------------------------------
@@ -197,10 +266,12 @@ itself is handed a `&T`, made where it is called."
       ("borrow" (view-method ty expected t))
       ("as_os_str" (and owned (builtin :ref nil os-ref (s) s)))
       ("into_string" (and owned (builtin :value nil (list :result :string :os-string) (s) `(ok ,s))))
-      ("push" (and owned (builtin :mut (list '(:path-like)) :unit (s more) `(push-str ,s (os-text ,more)))))
+      ("push" (and owned (builtin :mut (list '(:os-like)) :unit (s more) `(push-str ,s (os-text ,more)))))
+      ("extend" (and owned
+                     (extend-method ty nil (lambda (s parts) `(os-string-extend ,s ,parts)))))
       ("clear" (and owned (builtin :mut nil :unit (s) `(progn (setf (fill-pointer ,s) 0) nil))))
       ("eq_ignore_ascii_case"
-       (builtin :ref (list '(:path-like)) :bool (a b) `(string-equal ,a (os-text ,b)))))))
+       (builtin :ref (list '(:os-like)) :bool (a b) `(string-equal ,a (os-text ,b)))))))
 
 ;;; ------------------------------------------------------------------
 ;;; std::io: what is read from, and what is written to
@@ -249,39 +320,9 @@ BufWriter::new(Vec::new()) is a Vec<u8>. Returns TY."
 (defun io-traits-of (ty)
   "Which of Read, BufRead and Write the type TY implements: their names."
   (let ((ty (prune ty)))
-    (cond ((eq ty :file) '("Read" "Write"))
-          ((eq ty :stdin) '("Read"))
-          ((eq ty :stdin-lock) '("Read" "BufRead"))
-          ((member ty '(:stdout :stderr :stdout-lock :stderr-lock :child-stdin)) '("Write"))
-          ((member ty '(:child-stdout :child-stderr)) '("Read"))
-          ((atom ty) nil)
-          (t (case (car ty)
-               (:std (let ((inner (prune (third ty))))
-                       (case (second ty)
-                         (buf-reader '("Read" "BufRead"))
-                         (buf-writer '("Write"))
-                         (cursor (append (and (or (bytes-type-p inner)
-                                                  (member (peel inner) '(:str :string)))
-                                              '("Read" "BufRead"))
-                                         ;; a Cursor writes into a Vec<u8>, its own or one lent to it
-                                         (and (eq (type-head (peel inner)) :vec)
-                                              (or (not (ref-type-p inner)) (second inner))
-                                              (byte-type-p (second (peel inner)))
-                                              '("Write")))))))
-               (:vec (and (byte-type-p (second ty)) '("Write")))
-               (:ref (cond ((second ty) (io-traits-of (third ty))) ; a `&mut R` reads as R does
-                           ((byte-slice-ref-p ty) '("Read" "BufRead"))
-                           ;; `impl Read for &File`, `impl Write for &Stdout`
-                           ((shared-handle-p ty) (io-traits-of (third ty)))))
-               (:box (io-traits-of (second ty)))
-               (:dyn (let ((closure (trait-closure (second ty))))
-                       (loop for name in *io-traits*
-                             when (member (std-trait name) closure) collect name)))
-               ;; a struct of the program's own, with an `impl Read for` it
-               (:adt (and (struct-type-p ty)
-                          (loop for name in *io-traits*
-                                when (trait-impls-for (std-trait name) ty) collect name)))
-               (t nil))))))
+    (and (not (tv-p ty))
+         (loop for name in *io-traits*
+               when (implements-p ty (std-trait name)) collect name))))
 
 (defun io-object-type-p (ty)
   "Is TY a `dyn Read`, a `dyn Write` or the like: a trait object that is, at
@@ -326,9 +367,17 @@ else is ready as it is."
   "A value of the type TY is given where TRAIT, Read or Write, is wanted."
   (flet ((verdict ()
            (cond ((member trait (io-traits-of ty) :test #'string=) t)
+                 ;; (what is lent to be changed is asked for what it is itself,
+                 ;; as by `io::copy`, and rustc points at the whole of it)
+                 ((unmet-argument-said node
+                                       (let ((inner (prune ty)))
+                                         (if (and (ref-type-p inner) (second inner)) (third inner) ty))
+                                       trait nil (and node (expr-start node)))
+                  t)
                  ((type-vars-in ty) nil)
-                 (t (rust-error node "the trait bound `~A: ~A` is not satisfied~@[: ~A~]"
-                                (type-string ty) trait
+                 ;; (what Rust has an impl for, and nothing here carries out)
+                 (t (rust-error node "a `~A` is not ~:[written to~;read from~] here~@[: ~A~]"
+                                (type-string ty) (string= trait "Read")
                                 (let ((inner (prune ty)))
                                   (and (ref-type-p inner) (not (second inner))
                                        (io-traits-of (list :ref t (third inner)))
@@ -338,6 +387,33 @@ else is ready as it is."
                (rust-error node "type annotations needed: something to ~:[write to~;read from~] is ~
                                  wanted here, and nothing says what this is"
                            (string= trait "Read")))))))
+
+(defun cannot-write-error (node ty)
+  "The error that rustc reports of NODE, which is of the type TY and was
+given to `write!` to be written into, where nothing in Rust writes into such
+a type: E0599, of the `write_fmt` that the macro calls on it. NIL where the
+table has an impl of `Write` for TY, or TY a `write_fmt` of its own."
+  (let ((trait (std-trait "Write"))
+        (known (prune ty)))
+    (when (and (eq (implements known trait) :no)
+               (not (own-member-p (peel known) "write_fmt")))
+      (let ((said (type-said known)))
+        (if (find-if (lambda (impl) (heading-fits-p impl known nil)) (trait-impls trait))
+            ;; a `&mut` of what is not written into: there is an impl, and it
+            ;; asks what the type has not got
+            (loc-error (expr-start node)
+                       (format nil "the method `write_fmt` exists for ~A `~A`, but its trait bounds were not satisfied"
+                               (type-kind-word known) said)
+                       :code "E0599"
+                       :label (format nil "method cannot be called on `~A` due to unsatisfied trait bounds"
+                                      said)
+                       :notes (list (list (format nil "the following trait bounds were not satisfied:~%~A"
+                                                  (unmet-bound-said known trait nil)))))
+            (loc-error (expr-start node)
+                       (format nil "cannot write into `~A`" said)
+                       :code "E0599"
+                       :label (format nil "method not found in `~A`" said)
+                       :notes (list (list "must implement `io::Write`, `fmt::Write`, or have a `write_fmt` method"))))))))
 
 (defun check-io-argument (arg param)
   "ARG is passed where a reader or a writer is taken by value: PARAM is
@@ -355,10 +431,10 @@ fs::write is to put in the file."
   (flet ((verdict ()
            (let ((inner (peel ty)))
              (cond ((or (member inner '(:str :string)) (bytes-type-p inner)) t)
+                   ((unmet-argument-said node ty "AsRef" (list (list :slice :u8))) t)
                    ((type-vars-in inner) nil)
-                   (t (rust-error node "the trait bound `~A: AsRef<[u8]>` is not satisfied: what is ~
-                                        wanted here is text or bytes"
-                                  (type-string ty)))))))
+                   ;; (what Rust has an impl for, and nothing here carries out)
+                   (t (rust-error node "a `~A` is not taken for text or bytes here" (type-string ty)))))))
     (unless (verdict)
       (defer (unless (verdict)
                (rust-error node "type annotations needed: text or bytes are wanted here, and ~
@@ -369,11 +445,22 @@ fs::write is to put in the file."
   (let* ((actual (check-expr arg))
          (boxed (list :box (trait-object-type (std-trait "Error"))))
          (conversion (find-conversion actual boxed)))
-    (unless conversion
-      (rust-error arg "the trait bound `~A: Into<Box<dyn Error + Send + Sync>>` is not satisfied: ~
-                       an `io::Error` is made from a message or from another error"
-                  (type-string actual)))
-    (setf (info arg :coerce) (list :into conversion boxed))))
+    (cond (conversion (setf (info arg :coerce) (list :into conversion boxed)))
+          (t
+           ;; (the box that rustc names is of an error that can be sent to
+           ;; another thread, which no type here says)
+           (let ((said (type-said actual))
+                 (box "Box<(dyn std::error::Error + Send + Sync + 'static)>"))
+             (say-kept
+              (loc-error (expr-start arg)
+                         (format nil "the trait bound `~A: Into<~A>` is not satisfied" said box)
+                         :code "E0277"
+                         :label (format nil "the trait `std::error::Error` is not implemented for `~A`"
+                                        said)
+                         :notes (list (list (format nil "required for `~A` to implement `From<~A>`"
+                                                    box said))
+                                      (list (format nil "required for `~A` to implement `Into<~A>`"
+                                                    said box))))))))))
 
 ;;; Methods. SELF is the type of the receiver they were found for.
 
@@ -438,12 +525,15 @@ FUNCTION is told how, after the arguments, where there is something to do."
       ("by_ref" (builtin :mut nil (list :ref t self) (w) w)))))
 
 (defun io-trait-method (ty name)
-  "The method NAME that Read, BufRead or Write gives the type TY."
+  "The method NAME that Read, BufRead or Write gives the type TY.
+=> the method; and which of the three traits has it, by its name."
   (let ((traits (io-traits-of ty)))
-    (flet ((has (trait) (member trait traits :test #'string=)))
-      (or (and (has "Read") (reader-method name ty))
-          (and (has "BufRead") (buf-reader-method name ty))
-          (and (has "Write") (writer-method name ty))))))
+    (loop for (trait . table) in '(("Read" . reader-method)
+                                   ("BufRead" . buf-reader-method)
+                                   ("Write" . writer-method))
+          do (when (member trait traits :test #'string=)
+               (let ((method (funcall table name ty)))
+                 (when method (return (values method trait))))))))
 
 (defun own-io-method (ty name)
   "The method NAME that Read or Write provides for TY, a struct of the
@@ -645,12 +735,14 @@ has one."
              (make-bm nil params ret (lambda (&rest arguments) `(,function ,@arguments)))))
       (string-case head
         ("Path" (string-case last
-                  ("new" (fn like (list :ref nil :path) (lambda (s) `(as-fs-path ,s))))))
+                  ("new" (fn (list '(:os-like :lent)) (list :ref nil :path)
+                             (lambda (s) `(as-fs-path ,s))))))
         ("PathBuf" (string-case last
                      ("new" (fn nil :path-buf (lambda () '(make-fs-path ""))))
                      ("from" (fn like :path-buf (lambda (s) `(fs-path-from ,s))))))
         ("OsStr" (string-case last
-                   ("new" (fn like (list :ref nil :os-str) (lambda (s) `(os-text ,s))))))
+                   ("new" (fn (list '(:os-like :lent)) (list :ref nil :os-str)
+                              (lambda (s) `(os-text ,s))))))
         ("OsString" (string-case last
                       ("new" (fn nil :os-string (lambda () '(new-string))))
                       ("from" (fn like :os-string (lambda (s) `(to-string (os-text ,s)))))))

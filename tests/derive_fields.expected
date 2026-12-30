@@ -1,0 +1,12 @@
+true Greater true
+[Knot(3), Knot(1)]
+true RefCell { value: ["cast off"] } 4
+Lent { name: "bowline", row: [1, 2], knot: Knot(9) } true
+Named { what: "salt", of: Many([1, 2]) } true
+Empty
+true 0
+8 true
+Reading { at: 1.5, how: Less, maybe: None, span: (0.0, 2.0) } Some(Equal)
+Slack true Ebb { rate: Knot(2), hours: 6 }
+Hold { items: [(1, 'a')], last: Ok(2) } true
+exit: 0

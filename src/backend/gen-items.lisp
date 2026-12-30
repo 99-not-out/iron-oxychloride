@@ -258,7 +258,7 @@ did to it: where the argument forms alone would not do that, BINDINGS does."
            (left (gensym "LEFT")) (right (gensym "RIGHT")))
        (multiple-value-bind (left-form left-type) (deref-all (gen (first args)) (ty-of (first args)))
          (multiple-value-bind (right-form right-type) (deref-all (gen (second args)) (ty-of (second args)))
-           (let ((same (compare-values :eq left right left-type)))
+           (let ((same (compare-values :eq left right left-type right-type)))
              `(let ((,left ,left-form) (,right ,right-form))
                 (,(if equal-p 'unless 'when) ,same
                  (assert-eq-failed ,(if equal-p "==" "!=")
@@ -330,30 +330,23 @@ a variable of that name; tuple fields are positional."
                     lambda-list)
          ,@body))))
 
-(defun reversed-order-form (adt)
-  "For a struct made from the library's `Reverse<T>`: the form that gives it
-its order, which is the order of what is in it, turned round. Whatever
-compares two values at run time asks a struct for an order of its own first."
-  (let ((definition (gethash "Reverse" *builtin-types*)))
-    (when (and definition (eq (first (adt-instance-of adt)) (adt-sym definition)))
-      (let ((inside (field-accessor (first (adt-fields adt)))))
-        `(register-impl ',(adt-sym adt) :cmp
-                        (lambda (a b) (ordering-of (rust-compare (,inside b) (,inside a)))))))))
-
 (defun gen-adt (adt)
   "The forms defining the struct or enum ADT."
   (progn
     (ecase (adt-kind adt)
       (:struct
-       (remove nil
-               (list (record-form (adt-sym adt) (adt-ctor adt) (adt-fields adt)
-                                  (predicate-name (adt-sym adt) (adt-name adt) (adt-item adt)))
-                     (and (drops-in-use-p) (drop-plan-form (adt-sym adt) (adt-fields adt)))
-                     (clone-plan-form (adt-sym adt) (adt-fields adt))
-                     (simplify-key-parameters
-                      (constructor-form (adt-style adt) (adt-fields adt) (adt-ctor adt)
-                                        (adt-name adt) (adt-item adt)))
-                     (reversed-order-form adt))))
+       (append
+        (remove nil
+                (list (record-form (adt-sym adt) (adt-ctor adt) (adt-fields adt)
+                                   (predicate-name (adt-sym adt) (adt-name adt) (adt-item adt)))
+                      (and (drops-in-use-p) (drop-plan-form (adt-sym adt) (adt-fields adt)))
+                      ;; (a struct that a derive wrote a `clone` for is cloned by that)
+                      (and (not (getf (adt-functions adt) :clone))
+                           (clone-plan-form (adt-sym adt) (adt-fields adt)))
+                      (simplify-key-parameters
+                       (constructor-form (adt-style adt) (adt-fields adt) (adt-ctor adt)
+                                         (adt-name adt) (adt-item adt)))))
+        (derived-forms adt)))
       (:enum
        (let ((keywords (remove nil (mapcar #'variant-keyword (adt-variants adt))))
              (records (remove nil (mapcar #'variant-sym (adt-variants adt)))))
@@ -369,11 +362,13 @@ compares two values at run time asks a struct for an order of its own first."
                                                     (variant-fields v) nil)
                                        (and (drops-in-use-p)
                                             (drop-plan-form (variant-sym v) (variant-fields v)))
-                                       (clone-plan-form (variant-sym v) (variant-fields v))
+                                       (and (not (getf (adt-functions adt) :clone))
+                                            (clone-plan-form (variant-sym v) (variant-fields v)))
                                        (simplify-key-parameters
                                         (constructor-form (variant-style v) (variant-fields v)
                                                           (variant-ctor v)
-                                                          (variant-path adt v) (adt-item adt))))))))))))
+                                                          (variant-path adt v) (adt-item adt))))))
+          (derived-forms adt)))))))
 
 (defun adt-registration (adt)
   "A form that re-creates the compiler's knowledge of ADT when a compiled

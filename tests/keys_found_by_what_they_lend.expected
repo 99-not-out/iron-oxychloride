@@ -1,0 +1,33 @@
+true false
+true Some(Plot { row: 1, bed: 2 })
+true 0
+Some(4) Some(1)
+Some(11) false
+4
+Some("long") None
+Some("long")
+true false
+Some(9) None
+true false
+Some('e') None
+true
+Some("north") None
+Some(Fallow)
+true
+true false Some(Plot { row: 1, bed: 9 })
+true 1
+Some(7) None
+Some(8)
+Some(3) None
+[30, 10]
+[(30, 3), (10, 1)]
+Some(1)
+true false
+true true true true
+false Some(Plot { row: 1, bed: 1 })
+Some(1) Some(1)
+0
+true true false
+Some(1)
+true
+exit: 0

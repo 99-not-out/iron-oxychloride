@@ -1,0 +1,30 @@
+[First, Middle, Morning]
+[Morning, Middle, First]
+Some(Morning) Some(First)
+Some(Morning) Some(First)
+true false
+Morning
+First
+Middle
+true
+Greater
+Less
+Some(Greater)
+Greater
+[(First, 'b'), (First, 'c'), (Morning, 'a')]
+Some(Morning)
+Some((Morning, 'a'))
+[(Morning, 'a'), (First, 'b'), (First, 'c')]
+{First, Middle, Morning} Some(First) Some(Morning)
+[Middle, Morning]
+{First: 5, Middle: 2, Morning: 3} Some((First, 5))
+Some(Morning) Morning Middle First
+["sheet", "bower", "stream", "kedge"]
+Some("kedge")
+Ok(3)
+true
+Some(120)
+true false Less
+[(First, "sheet"), (First, "kedge"), (Middle, "sheet")]
+Some("sheet")
+exit: 0

@@ -448,6 +448,27 @@ tokens they were)."
 (check "nor is one that a `use` brought in"
        (compile-error "use std::hash::BuildHasher; fn trimmed<T: BuildHasher>(lamp: T) -> T { lamp }")
        "error: cannot find trait `BuildHasher` in this scope")
+
+;; A function of a trait that is kept as a value is typed where it stands, which
+;; rustc leaves to the call that comes after. Where several types have the trait
+;; and nothing there says which is meant, that is what is said: the first of them
+;; is not taken for it, to be found wrong at the call.
+(check "a trait's function kept as a value, where two types have it and nothing says which"
+       (compile-error "trait Tally { fn count(&self) -> usize; }
+                       struct Jar(usize);
+                       struct Tin(usize);
+                       impl Tally for Jar { fn count(&self) -> usize { self.0 } }
+                       impl Tally for Tin { fn count(&self) -> usize { self.0 * 10 } }
+                       fn counted() -> usize { let count = Tally::count; count(&Tin(3)) }")
+       "error: type annotations needed: `Tally::count(..)` does not say whose implementation it means; write `<Type as Tally>::count(..)`")
+(check "and so it is of one that takes the value itself"
+       (compile-error "trait Tally { fn spent(self) -> usize; }
+                       struct Jar(usize);
+                       struct Tin(usize);
+                       impl Tally for Jar { fn spent(self) -> usize { self.0 } }
+                       impl Tally for Tin { fn spent(self) -> usize { self.0 * 10 } }
+                       fn counted() -> usize { let spent = Tally::spent; spent(Tin(3)) }")
+       "error: type annotations needed: `Tally::spent(..)` does not say whose implementation it means; write `<Type as Tally>::spent(..)`")
 (check "nor one that a `use` of all that a module has may have brought in"
        (compile-error "use std::ops::*; fn trimmed<T: RangeBounds<u8>>(lamp: T) -> T { lamp }")
        "error: cannot find trait `RangeBounds` in this scope")
@@ -837,16 +858,30 @@ fn heavy() -> f64 { Tagged::new(\"kg\", 2.5).grams() + tagged().grams() }
        '(nil #(#\a #\c) t))
 (check "a bound is checked where the function is used"
        (compile-error "span(&[String::new()])")
-       "error: the trait bound `String: Copy` is not satisfied; `span` requires it")
+       "error[E0277]: the trait bound `String: Copy` is not satisfied")
 (check "the type parameters have to follow from the call"
        (and (search "type annotations needed" (compile-error "let t = Tagged::new(\"x\", None);")) t))
-(check "a mistake inside something generic names the types it was used with"
+(check "what a generic body asks that no bound promises is refused where it is written"
        (let ((text (handler-case
                        (progn (rust:eval "fn doubled<T>(x: T) -> T { x + x }  fn use_it() -> &'static str { doubled(\"a\") }"
                                          :package :clrust-interop-test)
                               "")
                      (rust:rust-compile-error (e) (princ-to-string e)))))
-         (and (search "doubled::<&str>" text) t)))
+         (list (and (search "error[E0369]: cannot add `T` to `T`" text) t)
+               (search "doubled::<" text)))
+       '(t nil))
+(check "and it is refused though nothing uses it"
+       (compile-error "fn never_used<T>(x: T) -> usize { x.len() }")
+       "error[E0599]: no method named `len` found for type parameter `T` in the current scope")
+(check "what is wrong for one set of types names the types"
+       (let ((text (handler-case
+                       (progn (rust:eval "fn twice<T>(x: T) -> (T, T) { (x, x) }  fn use_it() -> (String, String) { twice(String::new()) }"
+                                         :package :clrust-interop-test)
+                              "")
+                     (rust:rust-compile-error (e) (princ-to-string e)))))
+         (list (and (search "error[E0382]: use of moved value: `x`" text) t)
+               (and (search "twice::<String>" text) t)))
+       '(t t))
 
 (rust:rust "fn span<T: PartialOrd + Copy>(items: &[T]) -> (T, T) { (items[0], items[0]) }")
 (check "redefining a generic fn remakes every function made from it"
@@ -1398,14 +1433,15 @@ fn main() {
     let mut yard: HashMap<u8, Hull> = HashMap::new();
     yard.entry(1).or_default();
 }")
-       "error: `.or_default()` needs a value type with a `Default`, and `Hull` has none")
-(check "a hash by hand is refused, in so many words"
-       (compile-error "use std::hash::{Hash, Hasher};
-struct Tag(String);
-impl Hash for Tag {
-    fn hash<H: Hasher>(&self, state: &mut H) { self.0.len().hash(state); }
+       "error[E0599]: the method `or_default` exists for enum `std::collections::hash_map::Entry<'_, u8, Hull>`, but its trait bounds were not satisfied")
+(check "a hasher by hand is refused, in so many words"
+       (compile-error "use std::hash::Hasher;
+struct Sum(u64);
+impl Hasher for Sum {
+    fn finish(&self) -> u64 { self.0 }
+    fn write(&mut self, bytes: &[u8]) { for byte in bytes { self.0 += *byte as u64; } }
 }")
-       "error: `impl Hash` by hand is not supported: write `#[derive(Hash)]`, which hashes every field")
+       "error: `impl Hasher` is not supported: `DefaultHasher` is the one hasher there is")
 
 ;;; ------------------------------------------------------------------
 ;;; An Rc counts its owners, and Lisp can be one of them
@@ -1578,7 +1614,7 @@ struct Wick;
 impl Lit for Wick { fn lit(&self) -> bool { true } }
 fn ask(what: &dyn Lit) -> bool { what.lit() }
 fn asked() -> bool { let wick = Rc::new(Wick); ask(&wick) }")
-       "error: the trait bound `Rc<Wick>: Lit` is not satisfied")
+       "error[E0277]: the trait bound `Rc<Wick>: Lit` is not satisfied")
 (check "a crate with no Rc and no Drop has no Lisp for dropping, whatever its functions are given"
        (let* ((rust:*crate-package* (make-package "CLRUST-INTEROP-PLAIN" :use '()))
               (lisp (with-output-to-string (out)
@@ -2411,7 +2447,7 @@ fn overheard(word: &str) -> String {
        (list (format nil "(the chart is unrolled)~%") (vector "shoal" "reef") 2 t))
 (check "a LazyCell is shown as one, and `{}` has nothing to show of it"
        (compile-error "let wake = std::cell::LazyCell::new(|| 5); println!(\"{}\", wake);")
-       "error: `LazyCell<i32>` doesn't implement `Display`; try `{:?}` instead")
+       "error[E0277]: `LazyCell<{integer}>` doesn't implement `std::fmt::Display`")
 (check "a OnceLock is a box that Lisp can fill before Rust asks"
        (progn (setf (rust:ref-cell-value *pilot*) "a Lisp hand")
               (pilot))
@@ -2754,10 +2790,13 @@ mod south { pub struct Gate; impl crate::Swing for Gate { fn creak(&self) -> u32
 ;;; out of scope where it is only that nothing is known here of what the path means:
 ;;; that would be to say what rustc says of a program that it refuses.
 (check "a path through a trait of the prelude that is not known here is not said to be out of scope"
-       (list (compile-error "fn labels(counts: &[u32]) -> Vec<String> { counts.iter().map(ToString::to_string).collect() }")
-             (compile-error "fn longest(names: &[&str]) -> usize { names.iter().map(ExactSizeIterator::len).max().unwrap_or(0) }"))
-       '("error: cannot find `ToString::to_string` in this scope"
-         "error: cannot find `ExactSizeIterator::len` in this scope"))
+       (compile-error "fn longest(names: &[&str]) -> usize { names.iter().map(ExactSizeIterator::len).max().unwrap_or(0) }")
+       "error: cannot find `ExactSizeIterator::len` in this scope")
+(check "and one that is known is the function that it names, handed over"
+       (rust:eval "fn labels(counts: &[u32]) -> Vec<String> { counts.iter().map(ToString::to_string).collect() }
+                   labels(&[1, 22, 333]).concat().len()"
+                  :package "HANDED-OVER")
+       6)
 (check "a name that nothing knows is, and so is a module that is not there"
        (list (compile-error "fn labels(counts: &[u32]) -> Vec<String> { counts.iter().map(ToText::to_text).collect() }")
              (compile-error "fn roll() -> u8 { dice::throw() }"))
@@ -2772,19 +2811,19 @@ mod south { pub struct Gate; impl crate::Swing for Gate { fn creak(&self) -> u32
                            impl Duration { pub fn from_secs(secs: u64) -> Duration { Duration { watches: (secs / 14_400) as u32 } } }
                            pub fn a_moment() -> Duration { Duration::from_millis(250) }
                        }")
-       "error: cannot find function `Duration::from_millis` in this scope")
+       "error[E0599]: no associated function or constant named `from_millis` found for struct `Duration` in the current scope")
 (check "nor a constant of it"
        (compile-error "mod galley {
                            pub struct Duration { pub watches: u32 }
                            pub fn for_ever() -> Duration { Duration::MAX }
                        }")
-       "error: cannot find `galley::Duration::MAX` in this scope")
+       "error[E0599]: no associated function or constant named `MAX` found for struct `Duration` in the current scope")
 (check "and an Instant of the program's own cannot be asked the time"
        (compile-error "mod galley {
                            pub struct Instant;
                            pub fn cast_off() -> Instant { Instant::now() }
                        }")
-       "error: cannot find function `Instant::now` in this scope")
+       "error[E0599]: no associated function or constant named `now` found for struct `Instant` in the current scope")
 (check "where the path says `time::`, it is the library's all the same"
        (rust:eval "mod galley {
                        pub struct Duration { pub watches: u32 }
@@ -4176,7 +4215,7 @@ fn before(a: &Reverse<u32>, b: &Reverse<u32>) -> bool { a < b }
        "error: mismatched types: expected `&[u8]`, found `&VecDeque<u8>`")
 (check "nor is a range of it one"
        (compile-error (in-main "let line: VecDeque<u8> = VecDeque::new();" "let part = &line[0..1];"))
-       "error: cannot slice a value of type `VecDeque<u8>`")
+       "error[E0308]: mismatched types")
 (check "a VecDeque of one thing is not a VecDeque of another"
        (compile-error (in-main "let line: VecDeque<u8> = VecDeque::new();" "let wide: VecDeque<u16> = line;"))
        "error: mismatched types: expected `VecDeque<u16>`, found `VecDeque<u8>`")
@@ -4186,19 +4225,19 @@ fn before(a: &Reverse<u32>, b: &Reverse<u32>) -> bool { a < b }
 (check "a Vec is compared with a VecDeque only from the VecDeque's side"
        (compile-error (in-main "let line: VecDeque<u8> = VecDeque::new();" "let row = vec![1u8];"
                                "println!(\"{}\", row == line);"))
-       "error: mismatched types: cannot compare `Vec<u8>` with `VecDeque<u8>`")
+       "error[E0277]: can't compare `Vec<u8>` with `VecDeque<u8>`")
 (check "and only for being equal"
        (compile-error (in-main "let line: VecDeque<u8> = VecDeque::new();" "let row = vec![1u8];"
                                "println!(\"{}\", line < row);"))
-       "error: mismatched types: cannot compare `VecDeque<u8>` with `Vec<u8>`")
+       "error[E0308]: mismatched types")
 (check "a VecDeque is not compared with a LinkedList"
        (compile-error (in-main "let line: VecDeque<u8> = VecDeque::new();"
                                "let chain: LinkedList<u8> = LinkedList::new();"
                                "println!(\"{}\", line == chain);"))
-       "error: mismatched types: cannot compare `VecDeque<u8>` with `LinkedList<u8>`")
+       "error[E0277]: can't compare `VecDeque<u8>` with `LinkedList<u8>`")
 (check "a LinkedList has no places to index"
        (compile-error (in-main "let chain: LinkedList<u8> = LinkedList::new();" "let first = chain[0];"))
-       "error: cannot index into a value of type `LinkedList<u8>`")
+       "error[E0608]: cannot index into a value of type `LinkedList<u8>`")
 (check "nor to ask for"
        (compile-error (in-main "let chain: LinkedList<u8> = LinkedList::new();" "let second = chain.get(1);"))
        "error: no method named `get` found for type `LinkedList<u8>`")
@@ -4227,7 +4266,7 @@ fn before(a: &Reverse<u32>, b: &Reverse<u32>) -> bool { a < b }
        (compile-error (in-main "let chart: BTreeMap<u8, u8> = BTreeMap::new();"
                                "let table: HashMap<u8, u8> = HashMap::new();"
                                "println!(\"{}\", chart == table);"))
-       "error: mismatched types: cannot compare `BTreeMap<u8, u8>` with `HashMap<u8, u8>`")
+       "error[E0308]: mismatched types")
 (check "a HashMap has no first key"
        (compile-error (in-main "let mut table: HashMap<u8, u8> = HashMap::new();" "let low = table.pop_first();"))
        "error: no method named `pop_first` found for type `HashMap<u8, u8>`")
@@ -4235,7 +4274,7 @@ fn before(a: &Reverse<u32>, b: &Reverse<u32>) -> bool { a < b }
        (compile-error (in-main "let table: HashMap<u8, u8> = HashMap::new();"
                                "let other: HashMap<u8, u8> = HashMap::new();"
                                "println!(\"{}\", table < other);"))
-       "error: binary operation `<` cannot be applied to type `HashMap<u8, u8>`")
+       "error[E0369]: binary operation `<` cannot be applied to type `HashMap<u8, u8>`")
 (check "the first of a BTreeMap is asked for as a key and its value"
        (compile-error (in-main "let chart: BTreeMap<u8, u8> = BTreeMap::new();" "let low = chart.first();"))
        "error: no method named `first` found for type `BTreeMap<u8, u8>`")
@@ -4247,36 +4286,36 @@ fn before(a: &Reverse<u32>, b: &Reverse<u32>) -> bool { a < b }
        "error: mismatched types: expected `char`, found `{integer}`")
 (check "a BTreeSet has no places to index"
        (compile-error (in-main "let marks: BTreeSet<u8> = BTreeSet::new();" "let low = marks[0];"))
-       "error: cannot index into a value of type `BTreeSet<u8>`")
+       "error[E0608]: cannot index into a value of type `BTreeSet<u8>`")
 (check "nor an end to push onto"
        (compile-error (in-main "let mut marks: BTreeSet<u8> = BTreeSet::new();" "marks.push(3);"))
        "error: no method named `push` found for type `BTreeSet<u8>`")
 (check "a BTreeSet of one thing is not compared with a BTreeSet of another"
        (compile-error (in-main "let marks: BTreeSet<u8> = BTreeSet::new();" "let wide: BTreeSet<u16> = BTreeSet::new();"
                                "println!(\"{}\", marks == wide);"))
-       "error: mismatched types: cannot compare `BTreeSet<u8>` with `BTreeSet<u16>`")
+       "error[E0308]: mismatched types")
 (check "two maps are not joined as two sets are"
        (compile-error (in-main "let chart: BTreeMap<u8, u8> = BTreeMap::new();" "let other: BTreeMap<u8, u8> = BTreeMap::new();"
                                "let both = &chart | &other;"))
-       "error: binary operation `|` cannot be applied to type `BTreeMap<u8, u8>`")
+       "error[E0369]: no implementation for `&BTreeMap<u8, u8> | &BTreeMap<u8, u8>`")
 (check "nor a set of one kind with a set of the other"
        (compile-error (in-main "let marks: BTreeSet<u8> = BTreeSet::new();" "let seen: HashSet<u8> = HashSet::new();"
                                "let both = &seen | &marks;"))
-       "error: mismatched types: expected `HashSet<u8>`, found `BTreeSet<u8>`")
+       "error[E0308]: mismatched types")
 (check "a map that was not declared `mut` is not added to"
        (compile-error (in-main "let chart = BTreeMap::new();" "chart.insert(1, 2);"))
        "error: cannot call `.insert()`, which needs `&mut self`: `chart` is not declared as mutable (write `let mut chart`)")
 (check "a BinaryHeap is not equal to another: it has no `==`"
        (compile-error (in-main "let stack: BinaryHeap<u8> = BinaryHeap::new();" "let other = stack.clone();"
                                "println!(\"{}\", stack == other);"))
-       "error: binary operation `==` cannot be applied to type `BinaryHeap<u8>`")
+       "error[E0369]: binary operation `==` cannot be applied to type `BinaryHeap<u8>`")
 (check "nor less than another"
        (compile-error (in-main "let stack: BinaryHeap<u8> = BinaryHeap::new();" "let other = stack.clone();"
                                "println!(\"{}\", stack < other);"))
-       "error: binary operation `<` cannot be applied to type `BinaryHeap<u8>`")
+       "error[E0369]: binary operation `<` cannot be applied to type `BinaryHeap<u8>`")
 (check "it has no places to index"
        (compile-error (in-main "let stack: BinaryHeap<u8> = BinaryHeap::from([1]);" "let top = stack[0];"))
-       "error: cannot index into a value of type `BinaryHeap<u8>`")
+       "error[E0608]: cannot index into a value of type `BinaryHeap<u8>`")
 (check "nor a first: the greatest is asked for with `peek`"
        (compile-error (in-main "let stack: BinaryHeap<u8> = BinaryHeap::from([1]);" "let top = stack.first();"))
        "error: no method named `first` found for type `BinaryHeap<u8>`")
@@ -4305,7 +4344,7 @@ fn before(a: &Reverse<u32>, b: &Reverse<u32>) -> bool { a < b }
        "error: mismatched types: expected `u8`, found `Reverse<u8>`")
 (check "nor compared with it"
        (compile-error (in-main "println!(\"{}\", std::cmp::Reverse(1) < 2);"))
-       "error: mismatched types: cannot compare `Reverse<{integer}>` with `{integer}`")
+       "error[E0308]: mismatched types")
 (check "and holds one thing"
        (compile-error (in-main "let turned = std::cmp::Reverse(1, 2);"))
        "error: struct `Reverse` takes 1 argument but 2 were supplied")
@@ -4332,16 +4371,16 @@ fn main() {~%~{    ~A~%~}}~%" lines))
 
 (check "`Grid + Grid` is not `&Grid + &Grid`"
        (compile-error (with-grid "let (a, b) = (grid(), grid());" "let c = &a + &b;"))
-       "error: no implementation for `&Grid + &Grid`")
+       "error[E0369]: cannot add `&Grid` to `&Grid`")
 (check "nor `-Grid` what `-&Grid` is"
        (compile-error (with-grid "let a = grid();" "let c = -&a;"))
-       "error: cannot apply unary operator `-` to type `&Grid`")
+       "error[E0600]: cannot apply unary operator `-` to type `&Grid`")
 (check "nor `Grid += Grid` what `Grid += &Grid` is"
        (compile-error (with-grid "let (mut a, b) = (grid(), grid());" "a += &b;"))
-       "error: no implementation for `Grid += &Grid`")
+       "error[E0308]: mismatched types")
 (check "a trait that a reference implements is not one that the value does"
        (compile-error (with-grid "let a = grid();" "println!(\"{}\", total(a));"))
-       "error: the trait bound `Grid: Tally` is not satisfied; `total` requires it")
+       "error[E0277]: the trait bound `Grid: Tally` is not satisfied")
 (check "a method of the impl for `&str` that takes `&self` is not a String's"
        (compile-error (with-grid "let s = String::from(\"x\");" "println!(\"{}\", s.loud());"))
        "error: no method named `loud` found for type `String`")
@@ -4373,13 +4412,13 @@ fn main() {
              (compile-error (with-rack "let mut r = rack;" "r <<= 1;"))
              (compile-error (with-rack "let n: u32 = 1 << rack;"))
              (compile-error (with-rack "println!(\"{:?}\", 1.5 << 2);")))
-       '("error: no implementation for `&Rack << usize`"
-         "error: no implementation for `Rack << &str`"
-         "error: no implementation for `Rack << u8`"
-         "error: no implementation for `Rack >> i32`"
-         "error: binary assignment operation `<<=` cannot be applied to type `Rack`"
-         "error: no implementation for `u32 << Rack`"
-         "error: no implementation for `f64 << i32`"))
+       '("error[E0369]: no implementation for `&Rack << {integer}`"
+         "error[E0308]: mismatched types"
+         "error[E0308]: mismatched types"
+         "error[E0369]: no implementation for `Rack >> {integer}`"
+         "error[E0368]: binary assignment operation `<<=` cannot be applied to type `Rack`"
+         "error[E0277]: no implementation for `u32 << Rack`"
+         "error[E0369]: no implementation for `{float} << {integer}`"))
 (check "and what is shifted by value is moved"
        (compile-error (with-rack "let moved = rack << 1;" "println!(\"{:?} {:?}\", moved, rack);"))
        "error[E0382]: borrow of moved value: `rack`")
@@ -4388,12 +4427,12 @@ fn main() {
 trait Element: Add<Output = Self> + Copy {}
 impl Element for String {}
 fn main() { }")
-       "error: the trait bound `String: Add` is not satisfied: `Element` requires it")
+       "error[E0277]: cannot add `String` to `String`")
 (check "nor is every number made from every other"
        (compile-error "trait Element: From<u8> {}
 impl Element for i8 {}
 fn main() { }")
-       "error: the trait bound `i8: From<u8>` is not satisfied: `Element` requires it")
+       "error[E0277]: the trait bound `i8: From<u8>` is not satisfied")
 (check "an impl's own `T` is not the trait's: what it says of it is held to that"
        (compile-error "struct Stack<T> { items: Vec<T> }
 impl<T> From<Vec<T>> for Stack<T> { fn from(items: Vec<Vec<T>>) -> Self { Stack { items: Vec::new() } } }
@@ -4402,10 +4441,10 @@ fn main() { }")
 
 (check "a SystemTime is not taken from another"
        (compile-error (in-main "use std::time::SystemTime;" "let d = SystemTime::now() - SystemTime::now();"))
-       "error: binary operation `-` cannot be applied to type `SystemTime`")
+       "error[E0308]: mismatched types")
 (check "nor a number added to one"
        (compile-error (in-main "use std::time::UNIX_EPOCH;" "let t = UNIX_EPOCH + 5;"))
-       "error: mismatched types: cannot apply `+` to `SystemTime` and `{integer}`")
+       "error[E0308]: mismatched types")
 (check "nor is it an Instant"
        (compile-error (in-main "use std::time::{Instant, SystemTime};"
                                "let d = SystemTime::now().duration_since(Instant::now());"))
@@ -4425,41 +4464,41 @@ fn main() { }")
        (compile-error "struct Lamp;
 #[derive(Default)] struct Post { lamp: Lamp, n: u8 }
 fn main() { let p = Post::default(); }")
-       "error: the trait bound `Lamp: Default` is not satisfied: `#[derive(Default)]` on `Post` asks it of the field `lamp`")
+       "error[E0277]: the trait bound `Lamp: Default` is not satisfied")
 (check "an Rc has a default if what is in it has"
        (compile-error "struct Lamp;
 fn main() { let a: std::rc::Rc<Lamp> = std::rc::Rc::default(); }")
-       "error: the trait bound `Lamp: Default` is not satisfied")
+       "error[E0277]: the trait bound `Lamp: Default` is not satisfied")
 (check "and has to be an Rc of something"
        (compile-error (in-main "let a = std::rc::Rc::default();"))
        "error: type annotations needed for `Rc<_>`")
 (check "a String is not collected from numbers"
        (compile-error (in-main "let s: String = (1..3).collect();"))
-       "error: a value of type `String` cannot be built from an iterator over elements of type `{integer}`")
+       "error[E0277]: a value of type `String` cannot be built from an iterator over elements of type `{integer}`")
 (check "nor a Vec of Strings"
        (compile-error (in-main "let v: Vec<String> = vec![1, 2].into_iter().collect();"))
-       "error: mismatched types: expected `Vec<String>`, found `Vec<{integer}>`")
+       "error[E0277]: a value of type `Vec<String>` cannot be built from an iterator over elements of type `{integer}`")
 (check "nor a number from anything"
        (compile-error (in-main "let n: u8 = vec![1u8, 2].into_iter().collect();"))
-       "error: mismatched types: expected `u8`, found `Vec<u8>`")
+       "error[E0277]: a value of type `u8` cannot be built from an iterator over elements of type `u8`")
 (check "nor does `from_iter` make a Vec of other things than it is given"
        (compile-error (in-main "let v: Vec<u8> = Vec::from_iter(vec![\"a\"]);"))
        "error: mismatched types: expected `Vec<u8>`, found `Vec<&str>`")
 (check "a Vec of Strings is compared with a Vec of `&str`, but not with a Vec of numbers"
        (compile-error (in-main "let v = vec![String::from(\"a\")];" "let w = vec![1];" "println!(\"{}\", v == w);"))
-       "error: mismatched types: cannot compare `Vec<String>` with `Vec<{integer}>`")
+       "error[E0277]: can't compare `String` with `{integer}`")
 (check "arrays of different lengths are not compared"
        (compile-error (in-main "let a = [1, 2, 3];" "let b = [1, 2];" "println!(\"{}\", a == b);"))
-       "error: mismatched types: cannot compare `[{integer}; 3]` with `[{integer}; 2]`")
+       "error[E0277]: can't compare `[{integer}; 3]` with `[{integer}; 2]`")
 (check "an Option of a String is not compared with an Option of a `&str`"
        (compile-error (in-main "let o = Some(String::from(\"x\"));" "println!(\"{}\", o == Some(\"x\"));"))
        "error: mismatched types: expected `String`, found `&str`")
 (check "a Vec is not made from a number"
        (compile-error (in-main "let v = Vec::from(5);"))
-       "error: the trait bound `Vec<_>: From<{integer}>` is not satisfied")
+       "error[E0277]: the trait bound `Vec<_>: From<{integer}>` is not satisfied")
 (check "a slice of what is not Copy is not repeated"
        (compile-error (in-main "let v = vec![String::from(\"a\")];" "let w = v.repeat(2);"))
-       "error: the trait bound `String: Copy` is not satisfied")
+       "error[E0277]: the trait bound `String: Copy` is not satisfied")
 
 ;;; ------------------------------------------------------------------
 ;;; A range that is kept is a value of its own: a struct of the library's,
@@ -4552,10 +4591,10 @@ fn main() { let a: std::rc::Rc<Lamp> = std::rc::Rc::default(); }")
              (compile-error (in-main "let a = 1..3;" "println!(\"{}\", a);"))
              (compile-error (in-main "let a: std::ops::Range<i32> = 0..3;" "let v = vec![1, 2, 3, 4];" "println!(\"{:?}\", &v[a]);"))
              (compile-error (in-main "let a = 0..3;" "let b = 'a'..'c';" "println!(\"{}\", a == b);")))
-       '("error: binary operation `<` cannot be applied to type `Range<i32>`"
-         "error: `Range<i32>` doesn't implement `Display`; try `{:?}` instead"
-         "error: mismatched types: expected `usize`, found `i32`"
-         "error: mismatched types: cannot compare `Range<{integer}>` with `Range<char>`"))
+       '("error[E0369]: binary operation `<` cannot be applied to type `std::ops::Range<{integer}>`"
+         "error[E0277]: `std::ops::Range<{integer}>` doesn't implement `std::fmt::Display`"
+         "error[E0277]: the type `[{integer}]` cannot be indexed by `std::ops::Range<i32>`"
+         "error[E0308]: mismatched types"))
 (check "`eq` asks a range that is an iterator as one: it takes it, and takes no `&` of another"
        (list (compile-error (in-main "let a = 0..4;" "let same = a.eq(0..4);" "println!(\"{} {}\", same, a.start);"))
              (compile-error (in-main "let a = 0..4;" "let b = 0..4;" "println!(\"{}\", a.eq(&b));")))
@@ -5139,7 +5178,7 @@ fn both() -> (u32, u32) { let m = Mast { height: 30 }; (m.height, mast_height(&m
                 ;; (the name that the accessor had while the function was there is nothing's)
                 (let ((aside (find-symbol "SPAR-GIRTH~2" "TY-NAMES-UNDONE")))
                   (and aside (fboundp aside))))
-       '("error: mismatched types: cannot apply `+` to `u32` and `bool`" () 8 nil))
+       '("error[E0277]: cannot add `bool` to `u32`" () 8 nil))
 
 (check "nothing is said about a Lisp name where nobody is there to call it by that name"
        (let ((clrust::*lisp-callers* nil))
@@ -5463,6 +5502,7 @@ an iterator, a guard, the entry of a map?"
 takes to hand back what holds a loan? The four names at the end are the ones
 that METHOD-RESULT itself knows."
   (or (clrust::listed-p clrust::*views* family name)
+      (and (member name clrust::*views-of-any* :test #'string=) t)
       (clrust::listed-p clrust::*lent-to-empty* family name)
       (clrust::listed-p clrust::*handed-on* family name)
       (and (member name '("clone" "to_owned" "max" "min") :test #'string=) t)))
@@ -5787,6 +5827,24 @@ the first of its notes."
                           :test #'uiop:string-prefix-p)
                     t)))
        '(101 t))
+
+;;; What Lisp signals may hold one of the compiler's own tables, and a trait
+;;; leads to its impls, which lead to their types and back to traits. Printed
+;;; whole, that is the compiler out of stack or of memory while it says what
+;;; went wrong.
+
+(rust:define-rust-macro snarled (x)
+  (clrust::defer (error "the block jammed on ~S" (clrust::std-trait "Clone")))
+  x)
+
+(check "what Lisp says of one of the compiler's tables is cut short, however much the table leads to"
+       (handler-case (progn (system-eval "fn rig() -> i32 { snarled!(1) }") :compiled)
+         (rust:rust-compile-error (e)
+           (let ((text (princ-to-string e)))
+             (list (type-of e)
+                   (and (search "internal compiler error: the block jammed on " text) t)
+                   (< (length text) 2000)))))
+       '(clrust::internal-compiler-error t t))
 
 ;;; A struct that is compiled again with other fields. SBCL will not give a
 ;;; structure class another shape without being told to go on, and offers
@@ -6362,6 +6420,309 @@ syn_unwritten! { struct SynCrate; impl SynCrate { fn open(self: Box<Self>) {} } 
        (handler-case (clrust::dyn-impl 'no-such-method (clrust::make-dyn-box '(:vec (:option :i32)) #() t))
          (error (e) (princ-to-string e)))
        (format nil "~S has no implementation for the Rust type `Vec<Option<i32>>`" 'no-such-method))
+
+;;; ------------------------------------------------------------------
+;;; What goes by the value comes to what the type says (docs/adr/0022)
+;;;
+;;; Compiled Rust calls the `==` that a type has. Lisp has a value and no
+;;; type, and calls RUST-EQUAL, which asks the value: and a struct answers
+;;; with the function of its type, whether the program wrote that or a derive.
+
+(defpackage :clrust-interop-byvalue (:use :cl))
+
+(rust:eval "
+#[derive(Debug, Clone, Copy)]
+enum Lamp { Lit, Glowing, Out }
+
+// Two lamps are the same when both give light, or neither does.
+impl PartialEq for Lamp {
+    fn eq(&self, other: &Lamp) -> bool { matches!(self, Lamp::Out) == matches!(other, Lamp::Out) }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Post { lamp: Lamp, height: u8 }
+
+#[derive(Debug, Clone, PartialEq)]
+enum Mark { Bare, Lamp(Lamp), Post { post: Post }, Row(Vec<Lamp>) }
+
+#[derive(Debug, Clone)]
+struct Hail(String);
+
+impl PartialEq for Hail {
+    fn eq(&self, other: &Hail) -> bool { self.0.eq_ignore_ascii_case(&other.0) }
+}
+
+fn post(lamp: Lamp, height: u8) -> Post { Post { lamp, height } }
+fn hail(text: &str) -> Hail { Hail(text.to_string()) }
+" :package :clrust-interop-byvalue)
+
+(defun byvalue (name &rest arguments)
+  (apply (intern name :clrust-interop-byvalue) arguments))
+
+(check "RUST-EQUAL of two structs is the `==` that a derive wrote for their type: field by field, as the type of each field has it"
+       (cl:list (clrust.runtime:rust-equal (byvalue "POST" :lit 3) (byvalue "POST" :glowing 3))
+                (clrust.runtime:rust-equal (byvalue "POST" :lit 3) (byvalue "POST" :out 3))
+                (clrust.runtime:rust-equal (byvalue "POST" :lit 3) (byvalue "POST" :lit 4)))
+       '(t nil nil))
+
+(check "... and of two values of an enum, variant by variant"
+       (cl:list (clrust.runtime:rust-equal (byvalue "MAKE-MARK-LAMP" :lit) (byvalue "MAKE-MARK-LAMP" :glowing))
+                (clrust.runtime:rust-equal (byvalue "MAKE-MARK-LAMP" :lit) (byvalue "MAKE-MARK-LAMP" :out))
+                (clrust.runtime:rust-equal (byvalue "MAKE-MARK-ROW" (vector :lit :out))
+                                           (byvalue "MAKE-MARK-ROW" (vector :glowing :out)))
+                (clrust.runtime:rust-equal (byvalue "MAKE-MARK-POST" :post (byvalue "POST" :lit 1))
+                                           (byvalue "MAKE-MARK-POST" :post (byvalue "POST" :glowing 1)))
+                (clrust.runtime:rust-equal (byvalue "MAKE-MARK-LAMP" :lit) :bare)
+                (clrust.runtime:rust-equal :bare (byvalue "MAKE-MARK-LAMP" :lit))
+                (clrust.runtime:rust-equal :bare :bare))
+       '(t nil t t nil nil t))
+
+(check "... wherever the library holds them"
+       (cl:list (clrust.runtime:rust-equal (vector (byvalue "POST" :lit 3)) (vector (byvalue "POST" :glowing 3)))
+                (clrust.runtime:rust-equal (rust:some (byvalue "HAIL" "ahoy")) (rust:some (byvalue "HAIL" "AHOY")))
+                (clrust.runtime:rust-equal (rust:ok (vector (byvalue "HAIL" "ahoy") 1))
+                                           (rust:ok (vector (byvalue "HAIL" "avast") 1))))
+       '(t t nil))
+
+(check "a struct is asked for the `==` of its type only of another value of that type"
+       (cl:list (clrust.runtime:rust-equal (byvalue "HAIL" "ahoy") "ahoy")
+                (clrust.runtime:rust-equal (byvalue "HAIL" "ahoy") (byvalue "POST" :lit 1))
+                (clrust.runtime:rust-equal (byvalue "POST" :lit 1) :bare))
+       '(nil nil nil))
+
+;;; The same of an order. Compiled Rust calls the `cmp` of the type; Lisp calls
+;;; RUST-COMPARE, and a struct answers with the function of its type. And a
+;;; BTreeMap that Rust made was handed the order of its keys, and keeps it.
+
+(defpackage :clrust-interop-byorder (:use :cl))
+
+(rust:eval "
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+
+// The watches of a day, numbered from the last: their order is that of the numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Watch { Morning = 3, Forenoon = 2, Dog = 1 }
+
+// The same three words, in the order they are written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Meal { Morning, Forenoon, Dog }
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Turn { watch: Watch, bells: u8 }
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Call { All, Hands(Watch), Turn { turn: Turn } }
+
+// The longest rope comes first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Rope(String);
+
+impl Ord for Rope {
+    fn cmp(&self, other: &Rope) -> Ordering { other.0.len().cmp(&self.0.len()) }
+}
+
+impl PartialOrd for Rope {
+    fn partial_cmp(&self, other: &Rope) -> Option<Ordering> { Some(self.cmp(other)) }
+}
+
+fn turn(watch: Watch, bells: u8) -> Turn { Turn { watch, bells } }
+fn rope(text: &str) -> Rope { Rope(text.to_string()) }
+fn fed(meal: Meal) -> bool { meal < Meal::Dog }
+
+fn roster() -> BTreeMap<Watch, u8> {
+    let mut roster = BTreeMap::new();
+    roster.insert(Watch::Morning, 4);
+    roster.insert(Watch::Dog, 2);
+    roster
+}
+" :package :clrust-interop-byorder)
+
+(defun byorder (name &rest arguments)
+  (apply (intern name :clrust-interop-byorder) arguments))
+
+(check "RUST-COMPARE of two structs is the `cmp` that a derive wrote for their type: field by field, a field that is an enum by the numbers its variants are given"
+       (cl:list (clrust.runtime:rust-compare (byorder "TURN" :morning 1) (byorder "TURN" :dog 9))
+                (clrust.runtime:rust-compare (byorder "TURN" :dog 1) (byorder "TURN" :forenoon 0))
+                (clrust.runtime:rust-compare (byorder "TURN" :dog 1) (byorder "TURN" :dog 4))
+                (clrust.runtime:rust-compare (byorder "TURN" :dog 1) (byorder "TURN" :dog 1))
+                (clrust.runtime:rust-less (byorder "TURN" :forenoon 7) (byorder "TURN" :morning 0)))
+       '(1 -1 -1 0 t))
+
+(check "... and of two values of an enum, variant by variant"
+       (cl:list (clrust.runtime:rust-compare (byorder "MAKE-CALL-HANDS" :dog) (byorder "MAKE-CALL-HANDS" :morning))
+                (clrust.runtime:rust-compare (byorder "MAKE-CALL-HANDS" :dog) :all)
+                (clrust.runtime:rust-compare :all (byorder "MAKE-CALL-HANDS" :dog))
+                (clrust.runtime:rust-compare (byorder "MAKE-CALL-TURN" :turn (byorder "TURN" :dog 1))
+                                             (byorder "MAKE-CALL-HANDS" :morning))
+                (clrust.runtime:rust-compare (byorder "MAKE-CALL-TURN" :turn (byorder "TURN" :morning 1))
+                                             (byorder "MAKE-CALL-TURN" :turn (byorder "TURN" :forenoon 8))))
+       '(-1 1 -1 1 1))
+
+(check "... or the `cmp` that the program wrote, wherever the library holds the values"
+       (cl:list (clrust.runtime:rust-compare (byorder "ROPE" "sheet") (byorder "ROPE" "halyard"))
+                (clrust.runtime:rust-compare (vector (byorder "ROPE" "sheet") 1) (vector (byorder "ROPE" "brace") 2))
+                (clrust.runtime:rust-compare (rust:some (byorder "ROPE" "halyard")) (rust:some (byorder "ROPE" "sheet")))
+                (clrust.runtime:rust-compare (rust:some (byorder "ROPE" "halyard")) :none)
+                (clrust.runtime:rust-less (byorder "ROPE" "halyard") (byorder "ROPE" "sheet")))
+       '(1 -1 -1 1 t))
+
+(check "a struct is asked for the order of its type only of another value of that type"
+       (cl:list (clrust.runtime:rust-compare (byorder "ROPE" "sheet") "sheet")
+                (clrust.runtime:rust-compare (byorder "ROPE" "sheet") (byorder "TURN" :dog 1)))
+       '(0 0))
+
+(check "a BTreeMap that Rust made keeps the order of its keys' type when Lisp puts a key in"
+       (let ((roster (byorder "ROSTER"))
+             (keys '()))
+         (setf (rust:sorted-get :forenoon roster) 8)
+         (rust:do-sorted (key value roster) (push (cl:list key value) keys))
+         (cl:list (nreverse keys) (rust:sorted-get :dog roster) (byorder "FED" :forenoon)))
+       '(((:dog 2) (:forenoon 8) (:morning 4)) 2 t))
+
+;;; And of a clone. Compiled Rust calls the `clone` of the type; Lisp calls
+;;; CLONE-VALUE, and a struct answers with the function of its type, which
+;;; clones each field as the type of the field has it.
+
+(defpackage :clrust-interop-byclone (:use :cl))
+
+(rust:eval "
+// A key that is copied is a blank until it is cut again.
+#[derive(Debug, PartialEq)]
+enum Key { Cut, Blank }
+
+impl Clone for Key {
+    fn clone(&self) -> Key { Key::Blank }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Ring { first: Key, rest: Vec<Key>, label: String }
+
+#[derive(Debug, Clone, PartialEq)]
+enum Hook { Empty, One(Key), Ring { ring: Ring } }
+
+fn ring(label: &str) -> Ring { Ring { first: Key::Cut, rest: vec![Key::Cut, Key::Cut], label: label.to_string() } }
+fn keys(ring: &Ring) -> Vec<Key> { let mut all = vec![ring.first.clone()]; all.extend(ring.rest.iter().cloned()); all }
+fn cut(ring: &Ring) -> usize { (ring.first == Key::Cut) as usize + ring.rest.iter().filter(|k| **k == Key::Cut).count() }
+" :package :clrust-interop-byclone)
+
+(defun byclone (name &rest arguments)
+  (apply (intern name :clrust-interop-byclone) arguments))
+
+(check "CLONE-VALUE of a struct is the `clone` that a derive wrote for its type: of each field, as the type of the field has it"
+       (let* ((ring (byclone "RING" "hall"))
+              (copy (clrust.runtime:clone-value ring)))
+         (cl:list (byclone "CUT" ring) (byclone "CUT" copy)
+                  (eq copy ring)
+                  (clrust.runtime:rust-equal (byclone "RING-LABEL" copy) "hall")
+                  (eq (byclone "RING-LABEL" copy) (byclone "RING-LABEL" ring))))
+       '(3 0 nil t nil))
+
+(check "... and of a value of an enum, the variant that it is"
+       (cl:list (clrust.runtime:clone-value (byclone "MAKE-HOOK-ONE" :cut))
+                (byclone "CUT" (byclone "HOOK-RING-RING"
+                                        (clrust.runtime:clone-value
+                                         (byclone "MAKE-HOOK-RING" :ring (byclone "RING" "gate")))))
+                (clrust.runtime:clone-value :empty))
+       (cl:list (byclone "MAKE-HOOK-ONE" :blank) 0 :empty))
+
+(check "... wherever the library holds it"
+       (cl:list (byclone "CUT" (aref (clrust.runtime:clone-value (vector (byclone "RING" "a"))) 0))
+                (byclone "CUT" (rust:some-value (clrust.runtime:clone-value (rust:some (byclone "RING" "b"))))))
+       '(0 0))
+
+;;; A hash is a function of the type as well. A table that Rust made was made
+;;; with the `==` and the `hash` of the type of its keys, and Lisp's GETHASH
+;;; goes by them.
+
+(defpackage :clrust-interop-byhash (:use :cl))
+
+(rust:eval "
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
+
+// A peg is the same peg whatever is hung on it.
+#[derive(Debug, Clone)]
+struct Peg { row: u8, hung: String }
+
+impl PartialEq for Peg {
+    fn eq(&self, other: &Peg) -> bool { self.row == other.row }
+}
+impl Eq for Peg {}
+impl Hash for Peg {
+    fn hash<H: Hasher>(&self, state: &mut H) { state.write_u8(self.row); }
+}
+
+// Two of these are one: and neither holds anything that could say so.
+#[derive(Debug, Clone, Copy)]
+enum Wall { North, Draughty, South }
+
+impl PartialEq for Wall {
+    fn eq(&self, other: &Wall) -> bool { matches!(self, Wall::South) == matches!(other, Wall::South) }
+}
+impl Eq for Wall {}
+impl Hash for Wall {
+    fn hash<H: Hasher>(&self, state: &mut H) { state.write_u8(matches!(self, Wall::South) as u8); }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Rack { peg: Peg, wall: Wall, size: u16 }
+
+fn peg(row: u8, hung: &str) -> Peg { Peg { row, hung: hung.to_string() } }
+fn rack(row: u8, hung: &str, wall: Wall) -> Rack { Rack { peg: peg(row, hung), wall, size: 4 } }
+fn hall() -> HashMap<Peg, u32> { HashMap::from([(peg(1, \"coat\"), 10), (peg(2, \"hat\"), 20)]) }
+fn walls() -> HashSet<Wall> { HashSet::from([Wall::North]) }
+fn racks() -> HashSet<Rack> { HashSet::from([rack(3, \"scarf\", Wall::North)]) }
+fn has(hall: &HashMap<Peg, u32>, peg: &Peg) -> Option<u32> { hall.get(peg).copied() }
+fn bare() -> HashMap<Wall, u8> { HashMap::new() }
+" :package :clrust-interop-byhash)
+
+(defun byhash (name &rest arguments)
+  (apply (intern name :clrust-interop-byhash) arguments))
+
+(check "GETHASH finds a key in a HashMap that Rust made by the `==` and the `hash` of the keys' type"
+       (let ((hall (byhash "HALL")))
+         (cl:list (gethash (byhash "PEG" 1 "nothing") hall)
+                  (gethash (byhash "PEG" 3 "coat") hall)
+                  (progn (setf (gethash (byhash "PEG" 2 "cap") hall) 21)
+                         (hash-table-count hall))
+                  (rust:some-value (byhash "HAS" hall (byhash "PEG" 2 "hat")))))
+       '(10 nil 2 21))
+
+(check "... where the keys are bare variants, which cannot say it themselves"
+       (let ((walls (byhash "WALLS"))
+             (bare (byhash "BARE")))
+         (setf (gethash :draughty bare) 1
+               (gethash :north bare) 2
+               (gethash :south bare) 3)
+         (cl:list (gethash :draughty walls) (gethash :south walls)
+                  (hash-table-count bare) (gethash :draughty bare)))
+       '(:north nil 2 2))
+
+(check "... and where their type's two are what derives wrote, over types that have their own"
+       (let ((racks (byhash "RACKS")))
+         (cl:list (and (gethash (byhash "RACK" 3 "glove" :draughty) racks) t)
+                  (gethash (byhash "RACK" 3 "scarf" :south) racks)
+                  (gethash (byhash "RACK" 4 "scarf" :north) racks)))
+       '(t nil nil))
+
+(check "a copy of such a table that goes by the value finds its keys as the table did"
+       (let* ((hall (byhash "HALL"))
+              (copy (clrust.runtime:clone-value hall))
+              (walls (clrust.runtime:clone-value (byhash "WALLS"))))
+         (cl:list (eq copy hall) (gethash (byhash "PEG" 1 "nothing") copy)
+                  (clrust.runtime:rust-equal copy hall)
+                  (gethash :draughty walls)
+                  (clrust.runtime:rust-equal walls (byhash "WALLS"))))
+       '(nil 10 t :north t))
+
+(check "a table that Lisp made finds a struct by the `==` and the `hash` that its type has"
+       (let ((mine (rust:make-hash-map)))
+         (setf (gethash (byhash "PEG" 5 "umbrella") mine) 50)
+         (cl:list (gethash (byhash "PEG" 5 "cane") mine)
+                  (rust:some-value (byhash "HAS" mine (byhash "PEG" 5 "stick")))
+                  (gethash (byhash "PEG" 6 "umbrella") mine)))
+       '(50 50 nil))
 
 (format t "~:[FAIL~;ok  ~] interop (~D checks~@[, ~D failed~])~%"
         (zerop *failures*) *checks* (and (plusp *failures*) *failures*))

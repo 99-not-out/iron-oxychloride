@@ -1,0 +1,34 @@
+Peg(3) ab
+<3> 5
+true Less
+peg3 x
+<3> peg3
+Peg(3) Peg(0)
+3 2
+2 1.5
+Some(1) 2
+Peg(3) <3>
+true Greater
+peg3 Peg(9) Peg(0)
+Peg(3) peg3
+3 4
+7 -4
+2 3 ABC
+2 3
+[1, 2, 3] "ab"
+2
+Some(4) 1
+[0, 1] {1: "a", 2: "b"}
+3 Some(3)
+4 3 2
+[Peg(2), Peg(1)] ["<2>", "<1>"] ["peg2", "peg1"]
+Some(Peg(2)) ["1", "2"]
+Peg(0) Some("a")
+["a", "b", "b"] 1
+[Peg(2), Peg(1)] ["<2>", "<1>"] ["peg2", "peg1"]
+[1, 2] ["1", "2"]
+Peg(0) [Peg(0), Peg(0)] Some(Peg(9))
+[Peg(2), Peg(3)]
+["a", "b"] [1, 3]
+Peg(4) peg5 6 Peg(0)
+exit: 0

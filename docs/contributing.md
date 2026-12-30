@@ -60,6 +60,9 @@ Rust source
    v
 a tree of s-expressions         (:binary :div (:path ("feet") nil) (:lit-int 6 nil))
    |  declare-items             what there is: types, traits, impls, modules
+   |  check-item-as-written     what is generic, by its bounds: what its body
+   |                            calls is decided, and what no bound promises
+   |                            is refused (typeck, generics)
    |  check-item, check-fn      for each function: types are inferred and checked
    |                            (typeck, check-expr, check-control), then moves
    |                            (moves), then borrows (lifetimes, borrows)
@@ -110,6 +113,13 @@ above as code. A few things are worth knowing before reading any one part:
 - **Generic code is compiled per use.** `check-pending` and the code
   generator make a function, a struct or an impl for each set of types that
   something asks for, and the name says which: `TALLY<I32>`.
+- **And it is checked where it is written first**, once, with each type
+  parameter standing for itself and known by its bounds alone
+  ([decision 0023](adr/0023-what-a-generic-body-calls-is-decided-by-its-bounds.md)).
+  That check is made on a copy of the body, which is thrown away: what
+  stays of it is a decision on each call that hangs on a bound, which trait
+  the call is of (`decide`), and every instance takes it (`decided-method`).
+  A check that is to behave differently there asks `*as-written*`.
 - **What is found out about a node is kept beside the tree**, in tables
   that are keyed on the node. Each use of something generic is checked on a
   copy of its tree, and the copy has to know what the reader knew of the
@@ -152,15 +162,17 @@ src/check/                      type inference and checking:
   modules                         what a path names from where it is written, who may name it, and the package of each module
   traits                          traits, impls, trait objects, conversions
   generics                        type parameters: a function, struct or impl for each set of types
-src/library/                    the standard library's methods:
-  builtins, builtins-*            files and std::io; HashMap; the other collections; ranges; Rc and RefCell; std::time; threads and std::sync; OnceLock and LazyLock; std::process
+src/library/                    the standard library:
+  std.rs                          its traits, its types and its impls, declared in Rust: read when the compiler is built
+  builtins, builtins-*            its methods: files and std::io; HashMap; the other collections; ranges; Rc and RefCell; std::time; threads and std::sync; OnceLock and LazyLock; std::process
 src/ownership/                  what is refused, and where a value is dropped:
   moves                           a value used after it was moved: what rustc refuses as E0382 and its kin
   lifetimes                       what a signature says of lifetimes: what the value handed back can hold
   borrows                         what is lent, and until when: what rustc refuses as E0502, E0597 and their kin; and what a thread may be given
   drops                           when a value is dropped, and what a closure takes
 src/backend/                    s-expressions to Lisp:
-  codegen, gen-*
+  codegen, gen-*                  the forms for expressions, items and traits
+  gen-compare, gen-clone, gen-hash  what `==`, the order, `clone` and `hash` are for a type, and what a derive of them writes
 src/tools/                      what a person or a program starts the compiler with:
   driver                          loading, and the files of modules
   macroexpand                     what a macro call writes, shown as Rust
@@ -204,7 +216,7 @@ at all of the compiler's, and the runtime loads with no compiler there.
 ## The test suite
 
 ```sh
-tests/run.sh             # 465 checks
+tests/run.sh             # 553 checks
 tests/run.sh NAME        # one Rust program, by its name
 tests/run.sh --rustc     # first write the expected output again, with rustc
 tests/run.sh --rustc NAME
@@ -298,7 +310,31 @@ be made by one of the programs. Then it compiles those that are to compile,
 and those of `tests/files/`, and goes through each tree again as the
 compiler leaves it. It checks as well what is said of a tree that is wrong,
 and that [the page of the tree](reference/syntax-tree.md) is what the
-declarations give. `examples/crew.rs` is built into a standalone executable as well,
+declarations give.
+
+`tests/impls.lisp` holds [the table of impls](reference/traits.md#one-table-of-impls)
+to rustc's. `tests/impls.expected` has what rustc says of 59,568 pairs of a
+type and a bound of the library's, 219 types by 272 bounds: for each bound
+the types that meet it, and for 502 of the pairs that do not hold, the
+number and the first line of rustc's error. `python3 tests/impls.py` writes
+that file, by giving rustc one program that asks every pair, and is run when
+a type or a bound is added to its lists. The check asks the compiler each
+pair as a program asks it, `fn need<T: ?Sized + BOUND>() {}` called with
+the type, and the two have to agree: five pairs differ and are listed in
+the check with the reason, as are two that are said in other words, and one
+that is listed and differs no longer fails it. `CLRUST_IMPLS=all` prints
+every pair that differs, and not the first forty. Then it writes, for each
+of 3,022 impls of the 56 traits that a program uses by writing something (an
+operator, a conversion, an index, a `{}`), the function that uses it, which
+has to compile: fourteen that do not are listed with the reason. It moves a
+value of each of the 135 types that are not `Copy` twice, which has to be
+E0382, but for the three kinds of `&mut` that are listed. And before all
+that it looks at what reading `src/library/std.rs` has left in the compiler,
+since an executable is the compiler with a program in it: inference
+variables, the trees of impls that nothing is made from, and room in the
+parser's tables. [Known gaps](known-gaps.md) has what the four lists hold.
+
+`examples/crew.rs` is built into a standalone executable as well,
 which has to print what it prints when it is run from its source, threads
 and all. `conformance/test_run.py` checks the first of
 [the three scorers](conformance.md): how it tells that a program prints in no

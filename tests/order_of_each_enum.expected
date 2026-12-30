@@ -1,0 +1,30 @@
+true false
+true false
+Less Greater
+Some(Less) Some(Greater)
+[Low, Low, High, High] [High, High, Low, Low]
+[High, High, Low, Low] [High, High, Low, Low]
+Ok(1) Ok(1)
+Err(0) Err(1)
+Some(High) Some(Low)
+Some(Low) Some(High)
+High Low
+Low High
+Low Low
+true
+false
+true
+false
+true false
+true
+false Greater
+Less
+{High, Low} Some(High)
+{Low: "ebb", High: "flood"} Some(High)
+Some(Low) 2
+Some(Low)
+[Low, Numbered(2), Numbered(7), High]
+true true
+Some(High)
+4
+exit: 0

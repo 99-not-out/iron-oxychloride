@@ -1,0 +1,55 @@
+1 7 7 4.5 -9223372036854775808 200 1
+97 b c 100
+5 same Knots(4)
+9 9 9
+3 -3 1
+8 8.0 Knots(8)
+0 0 0.0
+7 7 3.5 3.25
+oak elm x y ash yew fir ash
+[97, 98] [99, 100] [101, 102]
+"deck/log.txt" "hold" "keel" "mast" "oak" "spar" "deck/log.txt"
+oak! elm!
+3 4 3
+195 3 7
+[3, 2, 9] [4, 7] OAK [2, 4] [6, 8]
+log.txt log.txt b
+"keel" "deck" [111, 97, 107] oak
+[1, 2, 3] [4, 5] [6, 7] [8, 9]
+[1, 2, 3] [4, 5] [1, 2, 3] [4, 5]
+Some(9) [2, 8] 2
+[1, 2] 2 {1, 2, 3} 2 {"ash": 4, "yew": 3}
+[1, 2] [3, 4] [1, 2]
+Some(5) Some("oak") 6 elm 7 RefCell { value: 8 } 9 yew
+by text / by a string / said: by an error / by the name
+NotFound
+Ok(200) Err(TryFromIntError(PosOverflow)) Err(TryFromIntError(PosOverflow)) Err(TryFromIntError(NegOverflow))
+Ok(7) 7 Ok(7)
+Ok('a') Err(CharTryFromError(())) Ok(97) true Err(TryFromCharError(()))
+converted integer out of range for `char`
+unicode code point out of range
+Ok(true) true
+Ok(Knots(12)) Err("-3 is astern") Ok(Knots(5))
+Ok(7) Err(TryFromIntError(PosOverflow)) Err("-1 is astern")
+Ok(7) Ok(-7)
+Some(7) None None
+Ok(true) Err(ParseBoolError) Ok('x') Err(ParseCharError { kind: EmptyString }) Err(ParseCharError { kind: TooManyChars })
+provided string was not `true` or `false`
+cannot parse char from empty string
+too many characters in string
+Ok("larch") Ok("deck/log") "keel"
+Ok(false) Ok(77) Ok(2.5) Ok(Knots(12)) Knots(9)
+Some(7) None Some(true)
+Some(Knots(3)) Some('q') Some("pine")
+7
+unread: invalid digit found in string / Unread(ParseIntError { kind: InvalidDigit })
+narrow: number too large to fit in target type / Narrow(TryFromIntError(PosOverflow))
+said: unlucky / Said("unlucky")
+7
+invalid digit found in string
+number too large to fit in target type
+becalmed
+said: one
+said: unlucky
+12
+exit: 0

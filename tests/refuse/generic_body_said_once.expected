@@ -1,0 +1,6 @@
+E0599 7:30 no associated function or constant named `CEILING` found for type parameter `Self` in the current scope
+E0599 10:33 no method named `depth` found for reference `&Self` in the current scope
+E0599 33:33 no method named `level` found for type parameter `B` in the current scope
+E0599 39:30 no method named `flipped` found for struct `Pair<A, B>` in the current scope
+E0277 44:21 `T` doesn't implement `Debug`
+E0600 48:9 cannot apply unary operator `-` to type `U`

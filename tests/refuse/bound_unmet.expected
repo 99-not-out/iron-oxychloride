@@ -1,0 +1,25 @@
+E0277 124:26 the trait bound `Slab: Clone` is not satisfied
+E0277 126:25 the trait bound `Slab: Clone` is not satisfied
+E0277 129:24 the trait bound `Slab: Clone` is not satisfied
+E0277 131:30 the trait bound `Slab: Clone` is not satisfied
+E0277 132:31 `Slab` doesn't implement `Debug`
+E0277 135:26 `Slab` doesn't implement `Debug`
+E0277 135:26 the trait bound `Slab: Clone` is not satisfied
+E0277 138:16 can't compare `Slab` with `Slab`
+E0277 139:23 the trait bound `Slab: Default` is not satisfied
+E0277 142:25 the trait bound `u8: Quarried` is not satisfied
+E0277 145:15 the trait bound `{float}: Ord` is not satisfied
+E0277 146:23 the trait bound `f32: Eq` is not satisfied
+E0277 146:23 the trait bound `f32: Hash` is not satisfied
+E0277 147:22 the trait bound `f64: Eq` is not satisfied
+E0277 147:22 the trait bound `f64: Hash` is not satisfied
+E0277 148:23 the trait bound `f64: Eq` is not satisfied
+E0277 148:23 the trait bound `f64: Hash` is not satisfied
+E0277 149:23 the trait bound `String: Copy` is not satisfied
+E0277 150:24 `Vec<u8>` doesn't implement `std::fmt::Display`
+E0277 151:22 `Slab` doesn't implement `Debug`
+E0277 152:24 can't compare `Slab` with `Slab`
+E0599 156:23 the method `chalked` exists for struct `Pallet<Slab>`, but its trait bounds were not satisfied
+E0599 158:23 the method `chalked` exists for reference `&Pallet<Slab>`, but its trait bounds were not satisfied
+E0277 159:30 `Slab` doesn't implement `std::fmt::Display`
+E0599 161:22 the method `twin` exists for enum `Berth<Slab>`, but its trait bounds were not satisfied

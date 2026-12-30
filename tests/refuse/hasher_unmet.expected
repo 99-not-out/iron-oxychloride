@@ -1,0 +1,6 @@
+E0277 20:17 the trait bound `u8: Hasher` is not satisfied
+E0277 21:19 the trait bound `String: Hasher` is not satisfied
+E0277 22:14 the trait bound `Vec<u8>: Hasher` is not satisfied
+E0599 23:14 no method named `hash` found for struct `Plain` in the current scope
+E0277 24:10 the trait bound `u8: Hasher` is not satisfied
+E0277 26:34 the trait bound `String: Hasher` is not satisfied

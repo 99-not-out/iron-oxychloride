@@ -33,12 +33,14 @@ fn ports(calls: &[(&str, &str)]) -> HashSet<String> {
   (list (hash-table-count seen) (gethash "Hull" seen)))   ; => (2 "Hull")
 ```
 
-A `HashMap` is a hash table whose test is Rust's `==`. A `String` key is found
-by any string with the same characters, and a key that is a struct by a struct
-whose fields are equal. `gethash`, `remhash`, `maphash` and
-`hash-table-count` work on it. Where the keys are strings, numbers or
-characters, an `equal` hash table that Lisp has already will do in its place.
-A `HashSet` is a table that holds each element under itself.
+A `HashMap` is a hash table whose test is the `==` of the type of its keys,
+and whose hash function is that type's `hash`. A `String` key is found by any
+string with the same characters, and a key that is a struct by a struct that
+its `==` calls equal: one whose fields are equal, where the `==` is derived.
+`gethash`, `remhash`, `maphash` and `hash-table-count` work on it. Where the
+keys are strings, numbers or characters, an `equal` hash table that Lisp has
+already will do in its place. A `HashSet` is a table that holds each element
+under itself.
 
 What follows from this:
 
@@ -49,9 +51,143 @@ What follows from this:
   `(rust:make-hash-set)`, where a map is `(rust:make-hash-map)`. That is how
   the two are told apart when one is cloned or dropped, since a map may hold
   a value under itself too.
-- **`#[derive(Hash)]` hashes every field**, as a derived `==` compares every
-  field. An `impl Hash` written by hand is refused: `Hasher`, `DefaultHasher`
-  and `BuildHasher` are not there.
+- **A table keeps the `==` and the `hash` that it was made with.** At the
+  prompt, a table that was made before the `impl Hash` of its keys was
+  entered again goes on finding them by the old one, and a table made
+  afterwards by the new.
+- **A key is found by what it lends.** A map with keys `Rc<Plot>` or
+  `Box<Plot>` is asked with a `&Plot`, one with `String` keys with a `&str`,
+  one with `Vec<u8>` keys with a `&[u8]`, and one with `PathBuf` keys with a
+  `&Path`. A key type's own `impl Borrow` is
+  [not gone by](../known-gaps.md#the-standard-library).
+
+## Hashing
+
+`Hash` is a trait like the others: derived, or written by hand. What it is
+handed is a `Hasher`, and `DefaultHasher` is the one there is.
+
+```rust
+use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+
+// A call sign is the same ship in capitals or without.
+#[derive(Debug, Clone)]
+struct CallSign(String);
+
+impl PartialEq for CallSign {
+    fn eq(&self, other: &CallSign) -> bool {
+        self.0.eq_ignore_ascii_case(&other.0)
+    }
+}
+
+impl Eq for CallSign {}
+
+impl Hash for CallSign {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        for byte in self.0.bytes() {
+            state.write_u8(byte.to_ascii_lowercase());
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct Berth {
+    quay: u8,
+    held_by: CallSign,
+}
+
+fn number<T: Hash>(value: &T) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn sign(letters: &str) -> CallSign {
+    CallSign(letters.to_string())
+}
+
+fn main() {
+    println!("{}", number(&sign("GBTT")) == number(&sign("gbtt")));
+    println!("{}", number(&"GBTT"));
+    println!("{}", number(&Berth { quay: 4, held_by: sign("gbtt") }));
+
+    let mut tonnage: HashMap<CallSign, u32> = HashMap::new();
+    tonnage.insert(sign("GBTT"), 70_000);
+    *tonnage.entry(sign("gbtt")).or_insert(0) += 327;
+    println!("{:?}", tonnage);
+}
+```
+
+```
+true
+4529852499759203036
+3099457191509710340
+{CallSign("GBTT"): 70327}
+```
+
+Those two numbers are the ones that rustc prints. `DefaultHasher::new()` is
+SipHash-1-3 with a key of nothing, in Rust and here, and each type feeds it
+what it feeds it in Rust: an integer its bytes, text its bytes and one more,
+a `Vec` its length and then each element, an `Option` a number for the
+variant and then what it holds, a derived struct its fields in order, and a
+derived enum the number of the variant first, at the width that its `#[repr]`
+names. So a program can print a hash, keep one in a file, or share work out
+by one, and agree with the same program built by rustc. (Rust promises the
+numbers of no version to the next; these are rustc 1.100.1's, on a machine of
+64 bits that puts the low byte first.)
+
+A hasher has `finish`, `write`, and a `write_` for each kind of integer. It
+is handed on as a `&mut H` where `H: Hasher`, as a `&mut impl Hasher`, as a
+`&mut dyn Hasher` or in a `Box<dyn Hasher>`, and `{:?}` shows it as rustc
+does.
+
+`#[derive(Hash)]` writes a function of the type, `BERTH.HASH.HASH`, which
+calls the one that the program wrote for the field. A map with such keys is
+made with the two functions of the type:
+
+```lisp
+(defun berth.hash.hash (self state)
+  (declare (ignorable self state))
+  (hasher-write-int state (berth-quay self) 1)
+  (call-sign.hash.hash<default-hasher> (berth-held-by self) state)
+  nil)
+
+(make-hash-map 0 #'call-sign.partial-eq.eq #'call-sign.hash.hash<default-hasher>)
+```
+
+From Lisp such a table is a hash table like any other, and finds a key as
+Rust does. So does one that Lisp made, for a key that is a struct: a struct
+is asked for the `==` and the `hash` of its type. (A variant without fields
+is a keyword, and a table that Lisp made
+[finds it by the keyword alone](../known-gaps.md#from-lisp).)
+
+```rust
+fn fleet() -> HashMap<CallSign, u32> {
+    HashMap::from([(CallSign(String::from("GBTT")), 70_327)])
+}
+
+fn tons(fleet: &HashMap<CallSign, u32>, letters: &str) -> Option<u32> {
+    fleet.get(&CallSign(letters.to_string())).copied()
+}
+```
+
+```lisp
+(let ((fleet (fleet)))                                   ; a table that Rust made
+  (gethash (make-call-sign "gbtt") fleet)                ; => 70327, T
+  (setf (gethash (make-call-sign "MGDK4") fleet) 109000)
+  (tons fleet "mgdk4"))                                  ; => #S(RUST:SOME :VALUE 109000)
+
+(let ((mine (rust:make-hash-map)))                       ; one that Lisp made
+  (setf (gethash (make-call-sign "GBTT") mine) 1)
+  (tons mine "Gbtt"))                                    ; => #S(RUST:SOME :VALUE 1)
+```
+
+What is not there: a hasher of the program's own (`impl Hasher` is refused:
+`DefaultHasher` is the one hasher there is), and so `BuildHasher`,
+`RandomState`, `HashMap::with_hasher` and `hash_one`; and
+`Hash::hash_slice`. [Known gaps](../known-gaps.md#the-standard-library) has
+the types whose hash is a number of clrust's own.
 
 ---
 

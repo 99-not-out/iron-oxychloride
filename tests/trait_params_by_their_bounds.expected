@@ -1,0 +1,5 @@
+true false <d> <>
+true pi? 1
+true <d> 1 | false e? 1
+42 210
+exit: 0

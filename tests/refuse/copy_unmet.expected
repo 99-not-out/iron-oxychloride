@@ -1,0 +1,7 @@
+E0204 6:8 the trait `Copy` cannot be implemented for this type
+E0204 11:6 the trait `Copy` cannot be implemented for this type
+E0204 18:8 the trait `Copy` cannot be implemented for this type
+E0277 20:5 the trait bound `Flint: Clone` is not satisfied
+E0204 34:15 the trait `Copy` cannot be implemented for this type
+E0204 47:15 the trait `Copy` cannot be implemented for this type
+E0204 53:25 the trait `Copy` cannot be implemented for this type

@@ -1,0 +1,20 @@
+Some(Less) Some(Greater) None
+true false true false
+None Some(Greater)
+true true false
+None Some(Less)
+false true
+None Some(Greater) true
+Some(Less) false
+Some(Less) None None
+true false
+None Some(Less) None
+true false
+Some(2) None
+None None
+false true false
+Some(Stretch { from: 6, to: 9 })
+[Stretch { from: 0, to: 4 }, Stretch { from: 4, to: 6 }, Stretch { from: 6, to: 9 }]
+Some(Stretch { from: 6, to: 9 })
+Some(Stretch { from: 0, to: 4 })
+exit: 0

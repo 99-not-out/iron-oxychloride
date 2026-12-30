@@ -1,0 +1,5 @@
+24 fired
+the firing failed: Any { .. }
+Any { .. }
+2 of three failed: [Any { .. }, Any { .. }]
+exit: 0

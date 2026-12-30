@@ -1,0 +1,24 @@
+E0277 27:23 the `?` operator can only be used in a function that returns `Result` or `Option` (or another type that implements `FromResidual`)
+E0277 32:24 the `?` operator can only be used in a function that returns `Result` or `Option` (or another type that implements `FromResidual`)
+E0277 38:42 the `?` operator can only be used in a closure that returns `Result` or `Option` (or another type that implements `FromResidual`)
+E0277 43:54 the `?` operator can only be used on `Option`s, not `Result`s, in a closure that returns `Option`
+E0277 44:65 the `?` operator can only be used on `Result`s, not `Option`s, in a closure that returns `Result`
+E0277 53:33 the `?` operator can only be used in a method that returns `Result` or `Option` (or another type that implements `FromResidual`)
+E0277 58:33 the `?` operator can only be used on `Option`s, not `Result`s, in a method that returns `Option`
+E0277 63:28 the `?` operator can only be used on `Result`s, not `Option`s, in a method that returns `Result`
+E0277 72:36 the `?` operator can only be used in a trait method that returns `Result` or `Option` (or another type that implements `FromResidual`)
+E0277 77:36 the `?` operator can only be used on `Result`s, not `Option`s, in a trait method that returns `Result`
+E0277 88:23 the `?` operator can only be used on `Option`s, not `Result`s, in a function that returns `Option`
+E0277 93:24 the `?` operator can only be used on `Result`s, not `Option`s, in a function that returns `Result`
+E0277 98:39 the `?` operator can only be used on `Result`s, not `Option`s, in a function that returns `Result`
+E0277 104:13 the `?` operator can only be applied to values that implement `Try`
+E0277 105:13 the `?` operator can only be applied to values that implement `Try`
+E0277 109:31 the `?` operator can only be applied to values that implement `Try`
+E0277 109:35 the `?` operator can only be used in a function that returns `Result` or `Option` (or another type that implements `FromResidual`)
+E0277 113:21 `?` couldn't convert the error to `Spark`
+E0277 118:23 `?` couldn't convert the error to `Flint`
+E0277 123:23 `?` couldn't convert the error to `String`
+E0277 128:23 `?` couldn't convert the error to `u32`
+E0277 128:35 `?` couldn't convert the error to `u32`
+E0277 134:21 `?` couldn't convert the error: `Flint: std::error::Error` is not satisfied
+E0277 147:22 the `?` operator can only be used in a function that returns `Result` or `Option` (or another type that implements `FromResidual`)

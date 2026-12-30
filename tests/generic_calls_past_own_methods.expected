@@ -1,0 +1,8 @@
+2 Sack(3) (Sack(3), Sack(3))
+own 1003
+3 4 (Less, Sack(2))
+5 true
+(60, 120) Sack(70)
+(60, 120, Sack(70)) 6 Sack(7)
+(120, 240) Sack(70) Sack(70)
+exit: 0

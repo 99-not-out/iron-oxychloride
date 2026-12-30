@@ -1,0 +1,13 @@
+E0271 38:12 type mismatch resolving `<Mould as Cast>::Metal == String`
+E0271 39:10 type mismatch resolving `<u8 as ToOwned>::Owned == String`
+E0271 41:21 type mismatch resolving `<Mould as Cast>::Metal == String`
+E0271 42:18 type mismatch resolving `<[u8] as ToOwned>::Owned == String`
+E0271 44:15 type mismatch resolving `<Mould as Cast>::Metal == String`
+E0271 46:15 type mismatch resolving `<Mould as Cast>::Metal == String`
+E0271 47:5 type mismatch resolving `<Mould as Cast>::Metal == String`
+E0271 49:18 type mismatch resolving `<Mould as Cast>::Metal == String`
+E0271 50:27 type mismatch resolving `<Mould as Cast>::Metal == String`
+E0271 52:13 type mismatch resolving `<Mould as Cast>::Metal == u16`
+E0277 52:13 `Mould` doesn't implement `Debug`
+E0271 54:10 type mismatch resolving `<Ingot as ToOwned>::Owned == String`
+E0277 54:10 the trait bound `Ingot: ToOwned` is not satisfied

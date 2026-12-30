@@ -26,6 +26,18 @@
             ((eq (type-head ty) :box) (setf ty (prune (second ty))))
             (t (return nil))))))
 
+(defun place-layer-p (ty)
+  "Is there a `&mut` that is a place at run time (LOCATIVE-REF-P) among the
+references and boxes that TY is? What is behind such a reference is not the
+reference itself, as it is with a `&T`."
+  (let ((ty (prune ty)))
+    (loop
+      (case (type-head ty)
+        (:ref (when (locative-ref-p ty) (return t))
+         (setf ty (prune (third ty))))
+        (:box (setf ty (prune (second ty))))
+        (t (return nil))))))
+
 ;;; ------------------------------------------------------------------
 ;;; Rc<T>
 
@@ -34,22 +46,25 @@
   (let ((inner (third ty)))
     (string-case name
       ("clone" (builtin :ref nil ty (rc) `(rc-clone ,rc)))
+      ;; (two Rcs are equal when what they point to is)
       (("eq" "ne") (builtin :ref (list (list :ref nil ty)) :bool (a b)
-                     (if (string= name "eq") `(rust-equal ,a ,b) `(not (rust-equal ,a ,b)))))
+                     (let ((same (held-equal-form a ty b ty)))
+                       (if (string= name "eq") same `(not ,same)))))
       ("as_ref" (builtin :ref nil (list :ref nil inner) (rc) `(rc-cell-value ,rc)))
       ;; compared as what they point to; and an Rc, not what it points to, comes back
-      ("cmp" (and (orderable-p inner) (not (mentions-float-p inner))
+      ("cmp" (and (ordered-p inner)
                   (builtin :ref (list (list :ref nil ty)) (ordering-type) (a b)
-                    `(ordering-of (rust-compare ,a ,b)))))
+                    (held-order-form :cmp a ty b ty))))
       ("partial_cmp" (and (orderable-p inner)
                           (builtin :ref (list (list :ref nil ty)) (list :option (ordering-type)) (a b)
-                            `(partial-ordering ,a ,b))))
-      (("max" "min") (and (orderable-p inner) (not (mentions-float-p inner))
+                            (partial-cmp-form a ty b ty))))
+      (("max" "min") (and (ordered-p inner)
                           (builtin :value (list ty) ty (a b)
-                            `(let ((a ,a) (b ,b))
-                               (if ,(if (string= name "max") '(rust-less b a) '(not (rust-less b a)))
-                                   (progn ,(drop-form 'b ty) a)
-                                   (progn ,(drop-form 'a ty) b)))))))))
+                            (let ((less (held-less-form 'b ty 'a ty)))
+                              `(let ((a ,a) (b ,b))
+                                 (if ,(if (string= name "max") less `(not ,less))
+                                     (progn ,(drop-form 'b ty) a)
+                                     (progn ,(drop-form 'a ty) b))))))))))
 
 (defun weak-method (ty name)
   (let ((inner (third ty))
@@ -92,10 +107,11 @@ asked first whether what it holds has been lent out."
                      (if counted
                          `(ref-cell-replace ,cell ,value)
                          `(let ((cell ,cell)) (shiftf (ref-cell-value cell) ,value)))))
-        ("take" (builtin :ref nil inner (cell)
-                  (if counted
-                      `(ref-cell-replace ,cell ,(default))
-                      `(let ((cell ,cell)) (shiftf (ref-cell-value cell) ,(default))))))
+        ("take" (asking (builtin :ref nil inner (cell) ; (in an `impl<T: Default> Cell<T>`)
+                          (if counted
+                              `(ref-cell-replace ,cell ,(default))
+                              `(let ((cell ,cell)) (shiftf (ref-cell-value cell) ,(default)))))
+                        :impl (list inner "Default")))
         ("swap" (builtin :ref (list (list :ref nil ty)) :unit (a b)
                   (if counted
                       `(ref-cell-swap ,a ,b)
@@ -115,8 +131,11 @@ asked first whether what it holds has been lent out."
 (defun cell-method (ty name)
   (let ((inner (third ty)))
     (string-case name
-      ("get" (builtin :ref nil inner (cell)
-               (if (needs-copy-p inner) `(copy-value (ref-cell-value ,cell)) `(ref-cell-value ,cell))))
+      ("get" (asking (builtin :ref nil inner (cell) ; (in an `impl<T: Copy> Cell<T>`)
+                       (if (needs-copy-p inner)
+                           `(copy-value (ref-cell-value ,cell))
+                           `(ref-cell-value ,cell)))
+                     :impl (list inner "Copy")))
       ("set" (builtin :ref (list inner) :unit (cell value)
                (if (needs-drop-p inner) ; what was there is dropped
                    `(let ((cell ,cell) (value ,value))
@@ -154,13 +173,18 @@ asked first whether what it holds has been lent out."
                                   (lambda (rc) `(rc-downgrade ,rc))))
                  ("try_unwrap" (fn (list ty) (list :result inner ty) (lambda (rc) `(rc-try-unwrap ,rc))))
                  ("into_inner" (fn (list ty) (list :option inner) (lambda (rc) `(rc-into-inner ,rc))))
-                 ("unwrap_or_clone" (fn (list ty) inner
-                                        (lambda (rc) `(rc-unwrap-or-clone ,rc ,@(clone-how inner)))))
+                 ("unwrap_or_clone" (asking
+                                     (fn (list ty) inner
+                                         (lambda (rc) `(rc-unwrap-or-clone ,rc ,@(clone-how inner))))
+                                     :receiver (list inner "Clone")))
                  ("get_mut" (fn (list mut) (list :option (list :ref t inner))
                                 (lambda (place) `(rc-get-mut ,place ,(by-locative)))))
-                 ("make_mut" (fn (list mut) (list :ref t inner)
-                                 (lambda (place)
-                                   `(rc-make-mut ,place ,(by-locative) ,@(clone-how inner))))))))
+                 ;; (rustc asks `CloneToUninit`, which is what is Clone)
+                 ("make_mut" (asking
+                              (fn (list mut) (list :ref t inner)
+                                  (lambda (place)
+                                    `(rc-make-mut ,place ,(by-locative) ,@(clone-how inner))))
+                              :receiver (list inner "Clone"))))))
             ((equal head "Weak")
              (let* ((sync (equal module "sync"))
                     (ty (list :std (if sync 'sync-weak 'weak) inner))

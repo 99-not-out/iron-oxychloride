@@ -1,0 +1,12 @@
+E0277 22:16 cannot add `String` to `String`
+E0277 22:16 the trait bound `String: Copy` is not satisfied
+E0277 26:19 `Plank` doesn't implement `std::fmt::Display`
+E0277 27:19 `Vec<u8>` doesn't implement `std::fmt::Display`
+E0277 30:15 `Plank` doesn't implement `Debug`
+E0277 30:15 the trait bound `Plank: Clone` is not satisfied
+E0277 31:15 the trait bound `Beam: Clone` is not satisfied
+E0277 35:17 the trait bound `f64: Ord` is not satisfied
+E0277 40:17 cannot multiply `u8` by `f64`
+E0271 44:18 type mismatch resolving `<u32 as Add>::Output == u64`
+E0277 54:19 the trait bound `Plank: Stock` is not satisfied
+E0277 59:21 the trait bound `T: Clone` is not satisfied

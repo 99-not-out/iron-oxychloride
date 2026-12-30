@@ -50,7 +50,9 @@
           (:builtin-fn
            (let* ((bm (info node :bm))
                   (vars (loop repeat (length (bm-params bm)) collect (gensym "X"))))
-             `(lambda ,vars ,(apply (bm-emit bm) vars))))))))
+             `(lambda ,vars ,(apply (bm-emit bm) vars))))
+          ;; Clone::clone, handed over: the closure that calls it (PATH-AS-CLOSURE)
+          (:rewrite (gen-forward (info node :rewrite)))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Calls
@@ -66,7 +68,7 @@ harmless, converted) to be a value of the Rust type TY."
           ((or (eq (type-head ty) :vec) (queue-type-p ty)) ; a list will do, or any vector
            `(vec-from (lisp-value ,form 'sequence ,(type-string ty))))
           ((heap-type-p ty)             ; and is made a heap of, whatever order it came in
-           `(heap-from (vec-from (lisp-value ,form 'sequence ,(type-string ty)))))
+           (heap-from-form ty `(vec-from (lisp-value ,form 'sequence ,(type-string ty)))))
           ((float-type-p ty)
            `(lisp-value (let ((v ,form)) (if (realp v) (float v ,(float-zero ty)) v))
                         ',(cl-type ty) ,(type-string ty)))
@@ -320,43 +322,7 @@ as rustc has it: in an i32, 1 << 33 is 1 << 1."
              (:shr `(,(int-op ty ">>") ,a ,(shift-count b ty))))))))
 
 (defun compare-form (op lhs rhs)
-  (compare-values op (operand lhs) (operand rhs) (peel (ty-of lhs))))
-
-(defun compare-values (op a b ty)
-  "A form comparing the values of the forms A and B, both of the type TY."
-  (progn
-    (flet ((pick (&rest names) (nth (position op '(:eq :ne :lt :gt :le :ge)) names)))
-      (cond ((float-type-p (prune ty))
-             ;; (of the order of floats the Lisp compiler is told late: see FLOAT<)
-             (setf *uses-floats* t)
-             `(,(pick '= '/= 'float< 'float> 'float<= 'float>=) ,a ,b))
-            ((numeric-type-p ty)
-             `(,(pick '= '/= '< '> '<= '>=) ,a ,b))
-            ((eq ty :char)
-             `(,(pick 'char= 'char/= 'char< 'char> 'char<= 'char>=) ,a ,b))
-            ((and (member ty '(:str :string)) (member op '(:eq :ne)))
-             (if (eq op :eq) `(string= ,a ,b) `(not (string= ,a ,b))))
-            ((and (eq ty :bool) (member op '(:eq :ne)))
-             (if (eq op :eq) `(eq ,a ,b) `(not (eq ,a ,b))))
-            ((and (member op '(:eq :ne)) (adt-of ty)
-                  (every #'variant-keyword (adt-variants (adt-of ty)))
-                  (adt-variants (adt-of ty)))
-             (if (eq op :eq) `(eq ,a ,b) `(not (eq ,a ,b))))
-            ((and (adt-of ty) (eq (adt-kind (adt-of ty)) :enum) (not (member op '(:eq :ne))))
-             ;; #[derive(PartialOrd)]: variants rank in the order they were declared
-             (let ((order `(enum-compare ',(adt-sym (adt-of ty)) ,a ,b)))
-               (ecase op
-                 (:lt `(minusp ,order))
-                 (:gt `(plusp ,order))
-                 (:le `(not (plusp ,order)))
-                 (:ge `(not (minusp ,order))))))
-            (t (ecase op
-                 (:eq `(rust-equal ,a ,b))
-                 (:ne `(not (rust-equal ,a ,b)))
-                 (:lt `(minusp (rust-compare ,a ,b)))
-                 (:gt `(plusp (rust-compare ,a ,b)))
-                 (:le `(not (plusp (rust-compare ,a ,b))))
-                 (:ge `(not (minusp (rust-compare ,a ,b))))))))))
+  (compare-values op (operand lhs) (operand rhs) (peel (ty-of lhs)) (peel (ty-of rhs))))
 
 (defun operator-operand (node takes)
   "NODE, an operand of an operator that a method of the program's answers
@@ -387,10 +353,12 @@ of a call for OPERANDS-FORM."
                       (lambda (forms) (apply #'call-form method forms))))
       (comparison                       ; your `impl PartialEq`, `impl PartialOrd`
        (let ((call (call-form comparison (operand lhs) (operand rhs))))
-         (ecase op
-           (:eq call)
-           (:ne `(not ,call))
-           ((:lt :gt :le :ge) `(ordering-test ,op ,call)))))
+         (if (info node :cmp-as-it-is)
+             call                       ; (the `ne` or the `lt` that it wrote again)
+             (ecase op
+               (:eq call)
+               (:ne `(not ,call))
+               ((:lt :gt :le :ge) `(ordering-test ,op ,call))))))
       (t
        (case op
          ;; (each side is over, and what it made dropped, before the next)
@@ -402,10 +370,13 @@ of a call for OPERANDS-FORM."
               (:library `(,(info node :library-op) ,(operand lhs) ,(operand rhs)))
               (:concat `(str-concat ,(gen lhs) ,(operand rhs)))
               ((nil) (arith-form op (ty-of node) (operand lhs) (operand rhs)))
-              ;; two HashSets, or two BTreeSets: a new one, of clones
+              ;; two HashSets, or two BTreeSets: a new one, of clones, which
+              ;; is told of its elements what those two were (KEY-FUNCTIONS)
               (t `(,(collector-of (ty-of node))
                    (iter-cloned (,(info node :op) ,(operand lhs) ,(operand rhs))
-                                ,@(clone-how (third (prune (ty-of node))))))))))))))
+                                ,@(clone-how (third (prune (ty-of node)))))
+                   ,@(let ((keyed (key-functions (ty-of node))))
+                       (when keyed (cons nil keyed))))))))))))
 
 (defun negate-form (ty x)
   "`-x`, where the form X computes a number of the type TY."
@@ -535,7 +506,9 @@ TYPE, with VALUE. What it held is dropped first, if it has to be."
                 (ok-value ,r)
                 (return-from ,*fn-block*
                   ,(if conversion
-                       `(err ,(conversion-form (first conversion) `(err-value ,r) (second conversion)))
+                       ;; (what gives the conversion, now that the types are known)
+                       `(err ,(conversion-form (funcall (first conversion)) `(err-value ,r)
+                                               (second conversion)))
                        r))))))
       (:option `(let ((,r ,(gen-value operand)))
                   (if (some-p ,r) (some-value ,r) (return-from ,*fn-block* :none)))))))

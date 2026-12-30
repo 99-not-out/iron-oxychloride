@@ -30,6 +30,9 @@ it.
 | [0018](0018-the-runtime-is-a-package-and-a-system-of-its-own.md) | The runtime is a package and a system of its own, and what it exports is what compiled code may call | 2026-12-28 |
 | [0019](0019-a-lisp-name-comes-from-one-table.md) | A Lisp name comes from one table, and two Rust names never share one | 2026-12-28 |
 | [0020](0020-the-kinds-of-node-are-declared.md) | The kinds of node in the syntax tree are declared, and every tree is checked against them | 2026-12-28 |
+| [0021](0021-every-impl-is-in-one-table.md) | Every impl is in one table, the library's among them | 2026-12-28 |
+| [0022](0022-comparing-hashing-and-cloning-are-functions-of-the-type.md) | Comparing, hashing and cloning are functions of the type | 2026-12-28 |
+| [0023](0023-what-a-generic-body-calls-is-decided-by-its-bounds.md) | What a generic body calls is decided by its bounds | 2026-12-28 |
 
 ## Writing one
 

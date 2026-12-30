@@ -1,0 +1,37 @@
+[51, 1, 0]
+["xy", "x", "x"]
+Cast { of: "s", number: 1 } [1, 1]
+Some(Cast { of: "n", number: 1 })
+{Cast { of: "a", number: 1 }, Cast { of: "b", number: 1 }} {Cast { of: "h", number: 1 }}
+{Cast { of: "k", number: 1 }: Cast { of: "v", number: 1 }} [Cast { of: "x", number: 1 }, Cast { of: "y", number: 1 }] [Cast { of: "l", number: 1 }]
+[1] [1]
+[1] 1
+[1] Cell { value: Point { x: 1, y: 2 } }
+Some(52) Some(Cast { of: "w", number: 1 })
+[1, 2, 52]
+[2, 1]
+[1, 1]
+chisel 6 (0) | chisel 6 (1) | chisel 6 (2)
+Fork(Leaf(Cast { of: "leaf", number: 1 }), Fork(Bare, Leaf(Cast { of: "deep", number: 1 })))
+Leaf([1, 2]) false
+At(Point { x: 3, y: 4 }) At(Point { x: 30, y: 4 }) Left Pair(Right, At(Point { x: 3, y: 4 }))
+Pair(Cast { of: "u", number: 1 }, Cast { of: "v", number: 1 }) Pair(Point { x: 1, y: 1 }, Point { x: 2, y: 2 }) Pair(Point { x: 9, y: 1 }, Point { x: 2, y: 2 }) Unit
+2..5 3..5 2 ink inkwell
+box rc 2
+3 2 2
+4 2
+2 1 2 [0, 0]
+Some(2)
+  clone inside
+  clone one
+  clone two
+cloned
+  drop inside
+  drop one
+  drop two
+first goes
+  drop inside
+  drop one
+  drop two
+Some([(2, 2), (1, 1)])
+exit: 0

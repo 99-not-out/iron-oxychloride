@@ -502,6 +502,33 @@ then padded to the width."
         ;; that would print one is refused when it is compiled)
         (:iter (write-string "<iterator>" stream)))))
 
+(flet ((unit-in (name)
+         ;; `Name(())`: a struct that has nothing in it but a place for more
+         (lambda (kind stream indent)
+           (declare (ignore kind))
+           (write-items stream indent name ")"
+                        (list (cons nil (lambda (stream indent)
+                                          (declare (ignore indent))
+                                          (write-string "()" stream))))))))
+  (setf (get :char-try-from-error 'debug-writer) (unit-in "CharTryFromError(")
+        (get :try-from-char-error 'debug-writer) (unit-in "TryFromCharError(")))
+
+(setf (get :parse-bool-error 'debug-writer)
+      (lambda (kind stream indent)
+        (declare (ignore kind indent))
+        (write-string "ParseBoolError" stream)))
+
+(setf (get :parse-char-error 'debug-writer)
+      (lambda (kind stream indent)
+        (write-items stream indent "ParseCharError" "}"
+                     (list (cons "kind" (lambda (stream indent)
+                                          (declare (ignore indent))
+                                          (write-string (if (eq kind :empty-string)
+                                                            "EmptyString"
+                                                            "TooManyChars")
+                                                        stream))))
+                     :braces t)))
+
 (setf (get :try-from-slice-error 'debug-writer)
       (lambda (kind stream indent)
         (declare (ignore kind))
@@ -584,7 +611,8 @@ impl have one. SPEC is what the braces asked for, as in {:>8}: a plist."
 (defun register-adt (description)
   "Install the ADT described by DESCRIPTION; returns the ADT. Re-registering
 an identical description keeps the existing one (and its methods)."
-  (destructuring-bind (&key name sym kind style copy derives repr ctor fields variants params instance-of)
+  (destructuring-bind (&key name sym kind style copy derives functions repr ctor fields variants
+                         params instance-of)
       description
     (let* ((old (get sym 'adt))
            (adt
@@ -595,7 +623,8 @@ an identical description keeps the existing one (and its methods)."
                                 for i from 0
                                 collect (make-field :name fname :type ftype :accessor accessor :index i))))
                    (let ((adt (make-adt :name name :sym sym :kind kind :style style :copy-p copy
-                                        :derives derives :repr repr :ctor ctor :shape description
+                                        :derives derives :functions functions
+                                        :repr repr :ctor ctor :shape description
                                         :params params :instance-of instance-of
                                         :fields (make-fields fields))))
                      (setf (adt-variants adt)

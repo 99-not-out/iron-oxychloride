@@ -98,7 +98,10 @@ asked for more: a trait object, an iterator, another type by way of Into."
           (:deref (if (third coerce)
                       (deref-mut-form form (second coerce) (fourth coerce))
                       (values (deref-all form (second coerce) nil nil (fourth coerce)))))
-          (:into (conversion-form (second coerce) form (third coerce)))
+          ;; (the conversion, or what gives it now that the types are known)
+          (:into (let ((conversion (second coerce)))
+                   (conversion-form (if (functionp conversion) (funcall conversion) conversion)
+                                    form (third coerce))))
           ;; passed as `impl AsRef<Path>`: a String seen as a path
           (:view (funcall (cdr (assoc (third coerce) (views-of (second coerce)) :test #'equal)) form)))
         form)))

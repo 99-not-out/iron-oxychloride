@@ -32,9 +32,50 @@
 inside, the innermost block's first: each a list of USE-DECLs. See FRAMES.")
 
 (defvar *tainted* nil
-  "True once the compiler has gone on after a mistake in a name by putting
-something in its place. What it finds wrong after that may be no mistake of
-the program's: see CONSEQUENCE-P.")
+  "True once the compiler has gone on after a mistake by putting something in
+its place. What it finds wrong after that may be no mistake of the program's:
+see CONSEQUENCE-P. T after a mistake in a name, which may be the name of what
+would have given the rest its meaning; :FAULT where it is only that an
+expression has been said to have no type (UNKNOWN-AFTER-FAULT).")
+
+(defun name-at-fault-p ()
+  "Has the compiler gone on after a mistake in a name? What a trait that was
+not found would have given a type is then not known to be missing from it."
+  (eq *tainted* t))
+
+(defvar *type-faults* nil
+  "True once something has been said of the types in the body that is being
+checked, and the compiler has gone on: a trait that a type does not
+implement, an operator that it has not got. rustc asks nothing more of such a
+body: not whether its patterns leave a case out, and nothing of its moves and
+its borrows. See PATTERNS-AT-FAULT-P.")
+
+(defvar *faulted-before-defaults* nil
+  "True if something had been said of the types in the body that is being
+checked by the time the numbers that nothing gave a type to were taken to be
+an i32 or an f64. rustc takes them to be nothing at all then, and says
+nothing of what would have hung on them: `u64::from(7)` is refused, a u64
+not being made From an i32, in a body of which nothing else was said, and is
+passed over in one of which something was.")
+
+(defun type-fault-code-p (code)
+  "Is CODE the number of an error that rustc finds while it works out the
+types of a body?"
+  (member code '("E0271" "E0277" "E0282" "E0283" "E0308" "E0368" "E0369" "E0599" "E0600"
+                 "E0608" "E0616")
+          :test #'equal))
+
+(defvar *pattern-checks* '()
+  "What is to be asked of the body being checked once its types are known,
+the latest first: functions of no arguments. Most of it is asked of the
+body's patterns. See PATTERNS-AT-FAULT-P.")
+
+(defmacro once-types-hold (&body body)
+  "BODY is run when the body being checked has been gone through, if nothing
+was said of its types: what rustc asks of a body only once its types are
+right, and with what it asks of the body's moves. (PATTERNS-AT-FAULT-P runs
+it; it finds no fault with the patterns.)"
+  `(push (lambda () ,@body nil) *pattern-checks*))
 
 (define-condition quiet-failure (rust-compile-error) ()
   (:documentation "What is being compiled cannot be gone on with, for a
@@ -456,8 +497,8 @@ all of it has to name something, so the variant of an enum is gone on to."
   "Is the error E about what a name means, or who may write it? The others
 are about what the program does with what its names mean."
   (member (compile-error-code e)
-          '("E0405" "E0424" "E0425" "E0426" "E0422" "E0432" "E0433" "E0531" "E0603" "E0616" "E0624"
-            "E0451")
+          '("E0405" "E0424" "E0425" "E0426" "E0422" "E0432" "E0433" "E0531" "E0576" "E0603" "E0616"
+            "E0624" "E0451")
           :test #'equal))
 
 (defun consequence-p (e)
@@ -490,6 +531,7 @@ rustc, too, says what is wrong with each function of a program."
 (defun coded-error (loc code fmt &rest args)
   "A mistake that the compiler can go on after, to be reported with the
 others when it has gone over the whole program: see REPORT-MOVE-ERRORS."
+  (when (type-fault-code-p code) (setf *type-faults* t))
   (keep-move-errors (list (loc-error loc (apply #'format nil fmt args) :code code))))
 
 (defun report-private (segs n binding use ns)
@@ -1115,13 +1157,18 @@ written here, declares."
 
 (defun name-loc (node)
   "Where the name is that NODE ends in: the method of a method call, the
-field of a field access, the last name of a path."
+field of a field access, the last name of a path; and of a struct or an enum,
+where it is named."
   (or (and (consp node)
            (case (car node)
              ((:method-call :field) (node-loc (cddr node)))
+             ;; (the cons that holds the name, wherever it is among what the
+             ;; item says of itself: see NAMED-ITEM)
+             ((:struct :enum) (node-loc (cdr (member :name (cdr node)))))
              ((:path :struct-lit :p-path :p-tuple-struct :p-struct :t-path)
               (segment-loc (second node) (1- (length (second node)))))
-             (:call (and (consp (second node)) (eq (car (second node)) :path)
+             (:qpath (node-loc (cdddr node))) ; <Type as Trait>::name
+             (:call (and (consp (second node)) (member (car (second node)) '(:path :qpath))
                          (name-loc (second node))))))
       (node-loc node)))
 

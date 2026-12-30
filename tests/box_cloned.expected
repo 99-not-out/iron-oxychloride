@@ -1,0 +1,12 @@
+7 8
+kelp kelps
+reef reef true
+[1, 2, 3] [9, 2, 3]
+Buoy { name: "north", depth: 12 } Buoy { name: "north-east", depth: 42 } false
+Chain { link: Buoy { name: "north", depth: 12 }, marks: [1, 2, 3] } Chain { link: Buoy { name: "north", depth: 1 }, marks: [1, 2, 0] }
+7
+SendError { .. } SendError { .. }
+TrySendError::Full(..) TrySendError::Full(..)
+CharTryFromError(()) CharTryFromError(())
+TryFromCharError(()) TryFromCharError(())
+exit: 0

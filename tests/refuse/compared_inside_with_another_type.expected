@@ -1,0 +1,17 @@
+E0277 13:7 can't compare `u8` with `i64`
+E0277 17:11 can't compare `u8` with `i64`
+E0277 21:7 can't compare `u8` with `i64`
+E0277 25:7 can't compare `u8` with `i64`
+E0277 29:11 can't compare `i64` with `u8`
+E0277 33:7 can't compare `u8` with `i64`
+E0277 37:7 can't compare `Feet` with `Yards`
+E0277 41:7 can't compare `Feet` with `Yards`
+E0277 45:5 can't compare `u8` with `i64`
+E0277 49:5 can't compare `u8` with `i64`
+E0308 53:9 mismatched types
+E0308 57:10 mismatched types
+E0277 63:7 can't compare `u8` with `i64`
+E0277 67:7 can't compare `u8` with `i64`
+E0277 71:19 can't compare `Feet` with `Yards`
+E0277 75:13 can't compare `u8` with `i64`
+E0277 79:21 can't compare `Option<u8>` with `Option<i64>`

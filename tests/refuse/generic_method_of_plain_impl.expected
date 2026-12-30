@@ -1,0 +1,4 @@
+E0599 15:22 no method named `depth` found for reference `&T` in the current scope
+E0599 21:14 no method named `len` found for type parameter `T` in the current scope
+E0277 25:23 `T` doesn't implement `std::fmt::Display`
+E0599 35:12 no method named `area` found for reference `&T` in the current scope

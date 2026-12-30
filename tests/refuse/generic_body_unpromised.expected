@@ -1,0 +1,11 @@
+E0599 8:28 no method named `perimeter` found for reference `&Self` in the current scope
+E0599 16:16 no method named `area` found for type parameter `T` in the current scope
+E0599 21:7 no method named `nowhere` found for type parameter `T` in the current scope
+E0369 25:7 cannot add `T` to `T`
+E0277 29:19 `T` doesn't implement `std::fmt::Display`
+E0369 33:7 binary operation `>` cannot be applied to type `T`
+E0369 37:7 binary operation `==` cannot be applied to type `&T`
+E0599 41:8 no associated function or constant named `new` found for type parameter `T` in the current scope
+E0599 45:7 no method named `len` found for reference `&T` in the current scope
+E0600 49:5 cannot apply unary operator `-` to type `T`
+E0277 53:12 `T` doesn't implement `std::fmt::Display`
