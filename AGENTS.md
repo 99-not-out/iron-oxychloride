@@ -22,7 +22,7 @@ bin/clrust test FILE.rs           # run its #[test] functions
 bin/clrust expand FILE.rs         # print the Lisp it compiles to
 bin/clrust eval 'RUST'            # one expression or some statements
 
-tests/run.sh                      # the whole suite: 553 checks, about a minute
+tests/run.sh                      # the whole suite: 554 checks, about a minute
 tests/run.sh NAME                 # one Rust program of the suite
 tests/run.sh --rustc NAME         # write NAME's expected output again, from rustc
 sbcl --noinform --non-interactive --load tests/interop.lisp    # the Lisp-side checks alone

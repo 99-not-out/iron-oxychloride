@@ -1202,6 +1202,15 @@ has both keywords: the compiler, which knows the enum, does not ask here."
                               ((eq a :none) -1)
                               (t 1))))))
     (loc (rust-compare (loc-value a) (if (loc-p b) (loc-value b) b)))
+    ;; every Ok is before every Err, as RESULT-COMPARE has it for the
+    ;; compiler: the two are structs of two types, which the rule for a
+    ;; struct below would call equal
+    (ok (cond ((ok-p b) (rust-compare (ok-value a) (ok-value b)))
+              ((err-p b) -1)
+              (t 0)))
+    (err (cond ((err-p b) (rust-compare (err-value a) (err-value b)))
+               ((ok-p b) 1)
+               (t 0)))
     (structure-object
      ;; (a function of a program's type is written for two of that type)
      (let* ((asked (or (not (typep a 'rust-object)) (of-one-type-p a b)))

@@ -1,0 +1,21 @@
+true false true false
+false true
+Less Greater
+Some(Less) Some(Equal)
+Err(2) Ok(7)
+[Ok(0), Ok(4), Ok(12), Err(-9), Err(-1)]
+Some(Err(-1)) Some(Ok(0))
+Ok(4) Err(2)
+[Err(-1), Err(-9), Ok(12), Ok(4), Ok(0)]
+true
+false
+true true
+Some(Err(-2))
+{Ok(1), Ok(3), Err('b'), Err('q')}
+{Ok("skua"): 2, Ok("tern"): 0, Err("gull"): 1}
+Some(Err(-1)) Some(Err(-4))
+None Some(Less)
+true
+[None, Some(Ok(1)), Some(Ok(5)), Some(Err(-5))]
+true
+exit: 0
