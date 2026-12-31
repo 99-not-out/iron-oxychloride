@@ -171,12 +171,21 @@ program, or of its library if it has no program, and not of what it needs."
     (delete-package name))
   (make-package name :use '(:cl)))
 
+(defun call-in-directory (directory thunk)
+  "Call THUNK with DIRECTORY as the one that files are looked for from, and
+that a program which is started inherits; then go back."
+  (let ((before (sb-unix:posix-getcwd))
+        (*default-pathname-defaults* *default-pathname-defaults*))
+    (set-current-dir (sb-ext:native-namestring directory))
+    (unwind-protect (funcall thunk)
+      (set-current-dir before))))
+
 (defun test-package (directory &rest options &key lib test bin (stream *standard-output*)
                                               filters exact ignored include-ignored no-fail-fast
                                &allow-other-keys)
   "Compile and run the tests of the package in DIRECTORY, as `cargo test` does:
 those in its library, those in its programs, and then those of each file in
-`tests`, which is a crate that uses the library. What fails to compile has
+`tests`, which is a crate that uses the library. They run in DIRECTORY. What fails to compile has
 failed. After one of these has failed the rest are left, unless NO-FAIL-FAST
 is true. LIB, BIN and TEST say to run no more than those of the library, or of
 the one program or file that is called so. => true if nothing failed."
@@ -189,23 +198,24 @@ the one program or file that is called so. => true if nothing failed."
            (library (pkg-lib-file pkg))
            ;; (its own library is the first of them, if it has one)
            (externs (compile-dependencies pkg :library t))
+           (root (truename (pkg-directory pkg)))
            (failed nil))
       (flet ((run-target (target what externs)
                (when (and failed (not no-fail-fast)) (return-from test-package nil))
                (format *error-output* "~&     Running ~A~%"
-                       (if (string= what "tests")
-                           (format nil "~A" (enough-namestring (cdr target)
-                                                               (truename (pkg-directory pkg))))
-                           (format nil "unittests ~A" (enough-namestring
-                                                       (cdr target) (truename (pkg-directory pkg))))))
+                       (format nil "~:[unittests ~;~]~A" (string= what "tests")
+                               (enough-namestring (cdr target) root)))
                (finish-output *error-output*)
                (handler-case
                    (let* ((package (fresh-package (format nil "RUST-USER/~A-~A" (string-upcase what)
                                                           (string-upcase (car target)))))
                           (compilation (load-target pkg target package externs :test t)))
-                     (unless (run-tests :package package :names (c-tests compilation)
-                                        :filters filters :exact exact :ignored ignored
-                                        :include-ignored include-ignored :stream stream)
+                     (unless (call-in-directory
+                              root
+                              (lambda ()
+                                (run-tests :package package :names (c-tests compilation)
+                                           :filters filters :exact exact :ignored ignored
+                                           :include-ignored include-ignored :stream stream)))
                        (setf failed t)))
                  (rust-compile-error (e)
                    (format *error-output* "~A~%" e)

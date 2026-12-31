@@ -217,11 +217,13 @@ crate_runs() {
     else
       case "$what" in
         run) set -- "$here/bin/clrust" run $options . "$@" ;;
-        test) set -- "$here/bin/clrust" test . $options "$@" ;;
+        test) set -- "$here/bin/clrust" test .. $options "$@" ;;
         check) set -- "$here/bin/clrust" run . $options ;;
         tree) set -- "${SBCL:-sbcl}" --noinform --non-interactive --load "$here/tests/crates.lisp" ;;
       esac
     fi
+    # (tests are started from a directory further down, and are to run in the package's)
+    [ "$what" = test ] && dir="$dir/src"
     (cd "$dir" && CARGO_TARGET_DIR="$tmp/target" CLRUST_TREE=".$options" RUSTFLAGS="-A warnings" \
        limited "$tmp/$package.late" "$seconds" "$@") > "$tmp/$package.raw" 2> "$tmp/$package.err" < /dev/null
     status=$?

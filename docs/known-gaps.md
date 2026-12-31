@@ -572,8 +572,8 @@ programs, which is the most honest list of all.
 - **Nothing is held back in a buffer**, since a `BufWriter` is not flushed
   when it goes out of scope. It passes every write straight on, and a
   `BufReader` around a file, a Lisp stream or bytes reads nothing ahead:
-  `{:?}` shows its buffer as `0/8192`, and `buffer()` and `capacity()` are
-  not there.
+  `{:?}` shows its buffer as `0/8192`, and `buffer()`, `capacity()`, and the
+  `fill_buf` and `consume` of `BufRead` are not there.
   `BufWriter::into_inner` has nothing left to write, and gives a
   `Result<W, io::Error>`. A writer of the program's own gets the same bytes
   as under rustc, in other portions: `write!` hands it the whole text in one
