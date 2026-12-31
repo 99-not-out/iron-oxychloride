@@ -648,7 +648,10 @@ ELSE.")
 
 (defnode :if-let expression ((pat pattern) (scrutinee expression) (then expression)
                              (else (optional expression)))
-  "`if let pat = scrutinee { then } else { else }`.")
+  "`if let pat = scrutinee { then } else { else }`. A condition of several,
+`if let Some(n) = a && n > 3 && let Some(m) = b`, is written out: as an `if`
+in an `if`, and where there is an `else`, in a `:labeled-block` that ends
+with it and that the `then` leaves.")
 
 (defnode :match expression ((scrutinee expression) (arms (list arm)))
   "`match scrutinee { arms }`.")

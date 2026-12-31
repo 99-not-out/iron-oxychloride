@@ -102,8 +102,8 @@ and the last arm of `ends` to
   (`big @ 21..=39`); alternatives with `|`, anywhere in a pattern; a tuple, a
   struct with `..` for the fields that are not asked about, a variant; `&`
   and `&mut`, `ref` and `ref mut`; a slice or an array, with `..` for what
-  lies between and `rest @ ..` to name it; and `_`. An arm can ask more with
-  `if`.
+  lies between and `rest @ ..` to name it; a byte string, `b"GET"`, against a
+  row of bytes; and `_`. An arm can ask more with `if`.
 - **Whether the arms cover every case is checked as rustc checks it.** A
   `match` that leaves a case out is E0004, with the cases that rustc names,
   and a `let`, a parameter or a `for` whose pattern can fail is E0005:
@@ -131,6 +131,80 @@ and the last arm of `ends` to
   there on, [lent as the row is](borrows.md): matched through a `&mut`, it
   can be written to, and so can the elements that the pattern names beside
   it.
+
+## Conditions with a `let` among them
+
+An `if` or a `while` can ask several things, some of them patterns, joined
+with `&&`. What a pattern names can be used by the conditions after it:
+
+```rust
+struct Light {
+    name: &'static str,
+    range: Option<u32>,
+}
+
+fn sighted(light: &Light, miles: u32) -> String {
+    if let Some(range) = light.range
+        && miles <= range
+        && let [first, ..] = light.name.as_bytes()
+    {
+        format!("{} at {miles}", *first as char)
+    } else {
+        format!("no {}", light.name)
+    }
+}
+
+fn main() {
+    let lights = [
+        Light { name: "Bishop Rock", range: Some(20) },
+        Light { name: "Longships", range: Some(15) },
+        Light { name: "Runnel Stone", range: None },
+    ];
+    for light in &lights {
+        println!("{}", sighted(light, 18));
+    }
+    let mut log = vec![4, 7, 9, 2];
+    while let Some(last) = log.pop()
+        && last != 7
+    {
+        println!("{last}");
+    }
+    println!("{log:?}");
+}
+```
+
+```
+B at 18
+no Longships
+no Runnel Stone
+2
+9
+[4]
+```
+
+rustc takes these in the 2024 edition only, and clrust, which has
+[one edition](../compiler-guide.md#what-differs-from-rustc-and-cargo), always.
+They are nested in Lisp, with a block to leave where there is an `else`, for
+whichever of them it is that fails:
+
+```lisp
+(defun sighted (light miles)
+  "fn sighted(light: &Light, miles: u32) -> String"
+  (declare (type light light)
+           (type (unsigned-byte 32) miles))
+  (block |IF LET|
+    (let ((m376 (light-range light)))
+      (when (some-p m376)
+        (let ((range (some-value m376)))
+          (declare (type (unsigned-byte 32) range))
+          (when (<= miles range)
+            (let ((m380 (str-bytes (light-name light))))
+              (when (>= (length m380) 1)
+                (let ((first (aref m380 0)))
+                  (declare (type (unsigned-byte 8) first))
+                  (return-from |IF LET| (fmt "~A at ~D" (code-char first) miles)))))))))
+    (fmt "no ~A" (light-name light))))
+```
 
 What is missing is in [known gaps](../known-gaps.md#patterns).
 

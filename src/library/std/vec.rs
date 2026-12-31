@@ -14,6 +14,11 @@ pub struct Vec<T>;
 #[lisp = "iter"]
 pub struct IntoIter<T>;
 
+impl<T> IntoIter<T> {
+    #[lisp = "iter-items-left"]
+    pub fn as_slice(&self) -> &[T];
+}
+
 // What a Vec has and a slice has not. The rest of it, `first`, `iter` and
 // `sort`, is in slice.rs, where a Vec finds it.
 impl<T> Vec<T> {

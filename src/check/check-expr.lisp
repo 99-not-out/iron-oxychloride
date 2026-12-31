@@ -552,7 +552,7 @@ EXPECTED is the type that is wanted of it, if that is known."
                                                                    targs))))))
                            (by nil)     ; the impl of a trait that gives the constant
                            ;; Lorry::WHEELS may be the trait's: `impl Vehicle for Lorry`
-                           (const (or (and owner (not decided) (gethash name (adt-consts owner)))
+                           (const (or (and owner (not decided) (inherent-const owner-type name))
                                       (and owner-type
                                            (multiple-value-bind (const impl)
                                                (trait-const owner-type name decided
@@ -1293,9 +1293,11 @@ or by ROUTE a reference to that. THEIRS: it is of an impl of the program's.
 => (values callee self-type lent), as LOOKUP-METHOD gives them."
   (let ((self (prune self)))
     (cond ((eq route :mut-reference) (values sig step :mut))
-          ;; (of an impl for a reference: it is lent what the reference is to)
+          ;; (of an impl for a reference: it is lent what the reference is to;
+          ;; but one that takes `&mut self` could change the reference)
           ((or (eq route :reference)
-               (and theirs (ref-type-p self) (not (second self))))
+               (and theirs (ref-type-p self) (not (second self))
+                    (not (eq (fsig-self-kind (if (gfn-p sig) (gfn-sig sig) sig)) :mut))))
            (values sig (lent-to-reference-method self) :ref))
           (t (values sig self nil)))))
 

@@ -728,6 +728,13 @@ checker. The third is true where `?Sized` is among them (see
       (skip-for-lifetimes)
       (cond ((tok-is (cur) :lifetime) (push (take-lifetime) lifetimes))
             ((accept-punct "?") (parse-type) (setf unsized t))
+            ;; use<'a, T>: what may be held on to of these, and of no others
+            ((accept-kw "use")
+             (expect-punct "<")
+             (loop until (at-close-angle)
+                   do (if (tok-is (cur) :lifetime) (take-lifetime) (parse-type))
+                      (unless (accept-punct ",") (return)))
+             (expect-close-angle))
             (t (push (parse-type) bounds)))
       ;; (a `+` may trail: `dyn Shape +`)
       (unless (and (accept-punct "+") (bound-start-p)) (return)))
@@ -738,7 +745,7 @@ checker. The third is true where `?Sized` is among them (see
   (let ((tok (cur)))
     (or (tok-is tok :lifetime)
         (tok-is tok :punct "?") (tok-is tok :punct "(") (tok-is tok :punct "::")
-        (tok-is tok :kw "for")
+        (tok-is tok :kw "for") (tok-is tok :kw "use")
         (at-group "ty" "path")
         (path-word-p tok))))
 
@@ -787,6 +794,26 @@ checker. The third is true where `?Sized` is among them (see
                 ((accept-kw "true") (list :lit-bool t))
                 ((accept-kw "false") (list :lit-bool nil))
                 (t (rust-error tok "expected a literal pattern, found ~A" (describe-tok tok)))))))
+
+(defun byte-string-start-p ()
+  "Is a byte string next, or one that a macro matched?"
+  (or (tok-is (cur) :bytes)
+      (and (at-group "literal" "expr") (tok-is (la) :bytes))))
+
+(defun parse-byte-string-pattern ()
+  "`b\"ok\"` as a pattern is `[b'o', b'k']`, of an array as of a slice."
+  (if (tok-is (cur) :bytes)
+      (let ((tok (next)))
+        (mark tok (list :p-slice
+                        (map 'list (lambda (byte)
+                                     (mark tok (list :p-lit (mark tok (list :lit-int byte nil)))))
+                             (tok-val tok)))))
+      (in-group (parse-byte-string-pattern))))
+
+(defun left-out-p ()
+  "Read the attributes in front of a parameter or a field, if it has any.
+=> true if a #[cfg] leaves it out."
+  (and (attribute-start-p) (cfg-off-p (parse-attributes))))
 
 (defun pattern-literal-start-p ()
   (let ((tok (cur)))
@@ -851,6 +878,7 @@ macro matched as a path. A second value is true of the latter."
                  (parse-range-rest nil)
                  (progn (next) (list :p-rest))))
             ((at-punct "..=") (parse-range-rest nil))
+            ((byte-string-start-p) (parse-byte-string-pattern))
             ((pattern-literal-start-p)
              (let ((lo (parse-pattern-literal)))
                (or (parse-range-rest lo) (list :p-lit lo))))
@@ -917,7 +945,8 @@ macro matched as a path. A second value is true of the latter."
                       (let ((fields '()) (rest nil) (*said-there* t))
                         (loop until (accept-punct "}")
                               do (cond ((accept-punct "..") (setf rest t))
-                                       (t (let* ((ftok (cur))
+                                       (t (let* ((off (left-out-p))
+                                                 (ftok (cur))
                                                  (by-ref (and (accept-kw "ref") t))
                                                  (mut (and (accept-kw "mut") t))
                                                  (name-tok (cur))
@@ -934,7 +963,8 @@ macro matched as a path. A second value is true of the latter."
                                                                          (list :p-bind name (and mut (not by-ref))
                                                                                (cond ((and by-ref mut) :ref-mut) (by-ref :ref))
                                                                                nil))))))
-                                                  fields))))
+                                                  fields)
+                                            (when off (pop fields)))))
                                  (unless (at-punct "}") (expect-punct ",")))
                         (list :p-struct segs (nreverse fields) rest)))
                      ((or matched (cdr segs)) (list :p-path segs))
@@ -1852,6 +1882,7 @@ been said, and the `self` is not among the parameters."
     ;; self forms: self, mut self, &self, &mut self, &'a self; and the first
     ;; two with a type, self: &Self, mut self: Self
     (let ((save *pos*))
+      (when (attribute-start-p) (parse-attributes))
       (flet ((self () (setf *self-hygiene* (tok-ctx (next)))))
         (cond (stray)
               ((or (at-ident "self")
@@ -1871,14 +1902,15 @@ been said, and the `self` is not among the parameters."
                         ;; (the `&` has said the type)
                         (when (accept-punct ":")
                           (rust-error (cur) "type not allowed for shorthand `self` parameter")))
-                       (t (setf *pos* save
-                                *self-lifetime* nil)))))))
-      (when self-kind
-        (unless (at-punct ")") (expect-punct ","))))
+                       (t (setf *self-lifetime* nil)))))))
+      (if self-kind
+          (unless (at-punct ")") (expect-punct ","))
+          (setf *pos* save)))
     (loop until (accept-punct ")")
-          do (let ((pat (parse-pattern-1)))
+          do (let ((off (left-out-p)) (pat (parse-pattern-1)))
                (expect-punct ":")
-               (push (list pat (parse-type)) params))
+               (let ((type (parse-type)))
+                 (unless off (push (list pat type) params))))
              (unless (at-punct ")") (expect-punct ",")))
     (values (nreverse params) self-kind stray)))
 
@@ -1916,14 +1948,15 @@ type with what it is bound by."
 
 (defun unnamed-parameters (params)
   "PARAMS, the parameters of a fn as they are read, ((pattern type) ...), each
-that is an `impl Trait<..>`, or a reference to one, being a type parameter
-with no name in Rust: => (values params generics), the first with one named
-where the `impl` stood, and what the fn declares more: its name is what is
-written, as rustc has it.
+that is an `impl Trait<..>`, or a reference to one, or has one in it being a
+type parameter with no name in Rust: => (values params generics), the first
+with one named where the `impl` stood, and what the fn declares more: its name
+is what is written, as rustc has it.
 
-An `impl Trait` of a trait that is given no types is left as it is, and so
-are those that stand for something of another kind: an `impl Fn(..)`, what is
-gone through, and an `impl Into<T>`, for which the function is handed a T."
+A parameter that is an `impl Trait` of a trait that is given no types is left
+as it is, and so are those that stand for something of another kind: what is
+gone through, and an `impl Into<T>`, for which the function is handed a T. An
+`impl Fn(..)` is left wherever it stands, being the type of a function."
   (let ((generics '()))
     (labels ((name-of (syn)
                (let* ((written (type-syntax-string syn))
@@ -1931,27 +1964,37 @@ gone through, and an `impl Into<T>`, for which the function is handed a T."
                                                      :test (lambda (w name) (eql 0 (search w name))))))
                  ;; (two of them are two types)
                  (if (plusp again) (format nil "~A#~D" written (1+ again)) written)))
-             (type-parameter-p (bounds)
+             (type-parameter-p (bounds inside)
                (and (every (lambda (bound) (eq (car bound) :t-path)) bounds)
-                    (cl:some #'third bounds)
-                    (notany (lambda (bound)
+                    (or inside (cl:some #'third bounds))
+                    (or inside (notany (lambda (bound)
                               (member (car (last (second bound)))
                                       '("Into" "Iterator" "IntoIterator" "DoubleEndedIterator"
                                         "ExactSizeIterator")
                                       :test #'string=))
-                            bounds)))
-             (named (syn)
+                            bounds))))
+             (each (syns)
+               (let ((new (mapcar (lambda (syn) (named syn t)) syns)))
+                 (if (every #'eq new syns) syns new)))
+             (with (syn &rest parts)    ; SYN, if its parts are what they were
+               (if (every #'eq parts (cdr syn))
+                   syn
+                   (carry-node-notes syn (cons (car syn)
+                                               (append parts (nthcdr (1+ (length parts)) syn))))))
+             (named (syn &optional inside)
                (case (car syn)
-                 (:t-ref (let ((inner (named (third syn))))
-                           (if (eq inner (third syn))
-                               syn
-                               (carry-node-notes syn (list* :t-ref (second syn) inner (cdddr syn))))))
-                 (:t-dyn (if (and (third syn) (type-parameter-p (second syn)))
-                             (let ((name (name-of syn)))
-                               (setf generics
-                                     (append generics (list (list name (second syn) nil))))
-                               (carry-node-notes syn (list :t-path (list name) nil)))
-                             syn))
+                 (:t-ref (with syn (second syn) (named (third syn) inside)))
+                 (:t-dyn (let ((name (and (third syn) (type-parameter-p (second syn) inside)
+                                          (name-of syn)))
+                               (bounds (each (second syn))))
+                           (cond (name
+                                  (setf generics (append generics (list (list name bounds nil))))
+                                  (carry-node-notes syn (list :t-path (list name) nil)))
+                                 (t (with syn bounds)))))
+                 (:t-path (with syn (second syn) (each (third syn))))
+                 (:t-binding (with syn (second syn) (named (third syn) t)))
+                 (:t-tuple (with syn (each (second syn))))
+                 ((:t-array :t-slice) (with syn (named (second syn) t)))
                  (t syn))))
       (values (mapcar (lambda (param) (list* (first param) (named (second param)) (cddr param)))
                       params)

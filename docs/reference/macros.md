@@ -256,7 +256,9 @@ knows what each means. They can be called by the library's path as well,
 them: that is the library's own, whatever the program has defined by the
 same name. `line!`, `column!`, `file!` and `module_path!` say where the call
 is written, and in what a macro wrote that is where the macro was called.
-`stringify!` and `concat!` make their strings as rustc makes them, and
+`stringify!` and `concat!` make their strings as rustc makes them, `env!` and
+`option_env!` give what a variable of the environment is when the program is
+compiled, which for `bin/clrust FILE.rs` is when it is run, and
 `compile_error!` is an error that says what it was given. Where it stands
 among the items of a module it leaves that module's names in doubt, as it
 does for rustc: an item in its place might have been what a name means, so

@@ -6,20 +6,103 @@
 ;;; ------------------------------------------------------------------
 ;;; Aggregates
 
+;;; Several expressions often come to one type: the branches of an `if`, the
+;;; arms of a `match`, the elements of an array. Where it is known which, each
+;;; is coerced to it. Where they alone say it, the first says what it is, and
+;;; each after it is coerced to that: or if it cannot be, and those before it
+;;; can be coerced to its own type, they are. So a `&String` and a `&str` are
+;;; two `&str`s, in either order.
+
+(defstruct (meeting (:constructor %make-meeting (wanted)))
+  wanted                                ; the type, if something else says it
+  type                                  ; what those so far have come to; NIL if none has a value
+  (exprs '()))                          ; those that have a value, the last first
+
+(defun make-meeting (expected)
+  (%make-meeting (and expected (not (open-type-p expected)) expected)))
+
+(defun coerces-p (from to)
+  "Would a reference of the type FROM do where one of the type TO is wanted?"
+  (with-trial-unification
+    (null (catch 'mismatch
+            (let ((*mismatch-thrown* t))
+              (coerce-to (list :lit-bool t) from to)
+              nil)))))
+
+(defun plain-reference-p (ty)
+  "Is TY a reference, and to no trait object or function? Those are made of
+another value where they are wanted, and nothing is made of one."
+  (let ((ty (prune ty)))
+    (and (ref-type-p ty) (not (member (type-head (prune (third ty))) '(:dyn :fn :iter))))))
+
+(defun coerce-value (expr from to)
+  "EXPR, of the type FROM, has been checked, and is found to be wanted as TO.
+What that takes is noted where the value is: at the end of a block, and in
+each branch. (A block that was told of TO has seen to it.)"
+  (let ((ends (if (eq (car expr) :block)
+                  (and (third expr) (list (third expr)))
+                  (info expr :met))))
+    (cond ((and (eq (car expr) :block) (equal (resolve from) (resolve to))))
+          (ends
+           (dolist (end ends)
+             (unless (eq (prune (ty-of end)) :never) (coerce-value end (ty-of end) to)))
+           (setf (ty-of expr) to))
+          ((info expr :coerce) (type-mismatch expr to from)) ; it has been, to another
+          (t (coerce-to expr from to)))))
+
+(defun meet (meeting expr)
+  "Check EXPR, one more of those that come to one type."
+  (let* ((wanted (meeting-wanted meeting))
+         (so-far (meeting-type meeting))
+         (ty (cond (wanted (check-expr expr wanted))
+                   ;; (what a block is told to expect, it holds its value to)
+                   ((and so-far (not (plain-reference-p so-far))) (check-expr expr nil so-far))
+                   (t (check-expr expr)))))
+    (unless (eq (prune ty) :never)
+      (cond (wanted (setf (meeting-type meeting) wanted))
+            ((null so-far) (setf (meeting-type meeting) ty))
+            ((and (plain-reference-p so-far) (plain-reference-p ty)
+                  (not (coerces-p ty so-far)) (coerces-p so-far ty))
+             (dolist (before (meeting-exprs meeting))
+               (coerce-value before (ty-of before) ty))
+             (setf (meeting-type meeting) ty))
+            (t (coerce-value expr ty so-far)))
+      (push expr (meeting-exprs meeting)))
+    ty))
+
+(defun met (meeting node)
+  "The type that MEETING came to: what NODE is of, whose value is one of them."
+  (unless (meeting-wanted meeting)
+    (setf (info node :met) (meeting-exprs meeting)))
+  (or (meeting-type meeting) :never))
+
+(defun meet-elements (exprs type)
+  "The type of the elements EXPRS of an array or a Vec: TYPE, if that says it."
+  (let ((meeting (make-meeting type)))
+    (dolist (expr exprs) (meet meeting expr))
+    (or (meeting-type meeting) type)))
+
 (defun unsizes-to-p (ty wanted)
   "Does a value of the type TY fit where WANTED is wanted only by losing
 sight of its size or of what it is: a `&[T; 3]` as a `&[T]`, a `&String` as a
-`&str`, a `Box<Circle>` as a `Box<dyn Shape>`?"
+`&str`, a `Box<Circle>` as a `Box<dyn Shape>`? Or a reference by being looked
+through: a `&&str` as a `&str`, a `&Rc<T>` as a `&T`, a `&mut T` as a `&T`?"
   (let ((ty (prune ty)) (wanted (prune wanted)))
     (flet ((loses-p (from to)
              (let ((from (prune from)) (to (prune to)))
                (or (and (eq (type-head to) :slice) (member (type-head from) '(:array :vec)))
                    (and (eq (type-head to) :dyn) (consp from) (not (eq (car from) :dyn)))
-                   (and (eq (type-head to) :dyn) (keywordp from))
+                   (and (eq (type-head to) :dyn)
+                        (or (keywordp from) (and (tv-p from) (not (open-type-p from)))))
                    (and (eq to :str) (eq from :string))
                    (and (eq to :path) (eq from :path-buf))
                    (and (eq to :os-str) (eq from :os-string))))))
-      (cond ((and (ref-type-p ty) (ref-type-p wanted)) (loses-p (third ty) (third wanted)))
+      (cond ((and (ref-type-p ty) (ref-type-p wanted))
+             (or (loses-p (third ty) (third wanted))
+                 (and (plain-reference-p wanted) (not (open-type-p (third ty)))
+                      (not (open-type-p (third wanted)))
+                      (not (could-unify ty wanted))
+                      (coerces-p ty wanted))))
             ((and (eq (type-head ty) :box) (eq (type-head wanted) :box))
              (loses-p (second ty) (second wanted)))))))
 
@@ -43,9 +126,8 @@ sight of its size or of what it is: a `&[T; 3]` as a `&[T]`, a `&String` as a
     (if (member (type-head x) heads) (second x) (fresh))))
 
 (defcheck (:array elements)
-  (let ((elt (element-hint expected '(:array :slice))))
-    (dolist (e elements) (check-expr e elt))
-    (list :array elt (length elements))))
+  (list :array (meet-elements elements (element-hint expected '(:array :slice)))
+        (length elements)))
 
 (defcheck (:array-repeat element count)
   (let ((elt (element-hint expected '(:array :slice))))
@@ -231,7 +313,7 @@ whatever else is cast, which is of the type it is of."
                     ;; become of itself, were the other type asked for by name where it is.
                     ;; (Once the numbers are of the types they are left with, as here: so
                     ;; `&[1, 2] as &[u8]` is a row of i32, and is not cast.)
-                    ((and (or (ref-type-p dst) (eq (type-head dst) :box))
+                    ((and (or (ref-type-p dst) (eq (type-head dst) :box) (counted-pointer-p dst))
                           (handler-case (progn (coerce-to operand s dst) t)
                             (rust-compile-error () nil)))
                      :coercion)
@@ -366,34 +448,20 @@ that is none, because `Flint: Error` is not satisfied."
 (defcheck (:block stmts tail)
   (with-scope (check-block-contents stmts tail expected)))
 
-(defun join-types (node types expected)
-  "The common type of several branches."
-  (cond ((every (lambda (ty) (eq (prune ty) :never)) types) :never)
-        (expected expected)
-        (t (let ((result nil))
-             (dolist (ty types result)
-               (let ((ty (prune ty)))
-                 (cond ((eq ty :never))
-                       ((null result) (setf result ty))
-                       ((unify result ty))
-                       (t (rust-error node "branches have incompatible types: `~A` and `~A`"
-                                      (type-string result) (type-string ty))))))))))
-
-(defun check-branches (node then else expected)
-  (cond (else (join-types node (list (check-expr then expected) (check-expr else expected)) expected))
-        (t (check-expr then :unit) :unit)))
-
 (defcheck (:if condition then else)
   (check-expr condition :bool)
-  (check-branches node then else expected))
+  (cond (else (let ((meeting (make-meeting expected)))
+                (meet meeting then)
+                (meet meeting else)
+                (met meeting node)))
+        (t (check-expr then :unit) :unit)))
 
 (defcheck (:if-let pat scrutinee then else)
   (let ((ty (check-expr scrutinee)))
-    (cond (else
-           (join-types node
-                       (list (with-scope (check-pattern pat ty) (check-expr then expected))
-                             (check-expr else expected))
-                       expected))
+    (cond (else (let ((meeting (make-meeting expected)))
+                  (with-scope (check-pattern pat ty) (meet meeting then))
+                  (meet meeting else)
+                  (met meeting node)))
           (t (with-scope (check-pattern pat ty) (check-expr then :unit))
              :unit))))
 
@@ -1614,15 +1682,15 @@ is a body that rustc asks nothing more of, and so T.)"
              found))))
 
 (defcheck (:match scrutinee arms)
-  (let ((ty (check-expr scrutinee)) (types '()))
+  (let ((ty (check-expr scrutinee)) (meeting (make-meeting expected)))
     (loop for (pat guard body) in arms
           do (with-scope
                (check-pattern pat ty)
                (when guard (check-expr guard :bool))
-               (push (check-expr body expected) types)))
+               (meet meeting body)))
     ;; (asked once the types are known: see PATTERNS-AT-FAULT-P)
     (push (lambda () (check-match-covers node scrutinee ty arms)) *pattern-checks*)
-    (join-types node (nreverse types) expected)))
+    (met meeting node)))
 
 (defcheck (:matches scrutinee pat guard)
   (let ((ty (check-expr scrutinee)))
@@ -1753,11 +1821,16 @@ is a body that rustc asks nothing more of, and so T.)"
   :unit)
 
 (defcheck (:labeled-block label body)
-  (with-loop (node label :block (fresh))
-    (let ((ty (check-expr body expected)))
-      (if (zerop (lp-breaks lp))
-          ty
-          (progn (coerce-to node ty (lp-result lp)) (lp-result lp))))))
+  (if (string= label "if let")          ; a chain of conditions: see IF-CHAIN
+      (let ((meeting (make-meeting expected)))
+        (with-loop (node label :block meeting)
+          (meet meeting body)
+          (setf (lp-result lp) (met meeting node))))
+      (with-loop (node label :block (fresh))
+        (let ((ty (check-expr body expected)))
+          (if (zerop (lp-breaks lp))
+              ty
+              (progn (coerce-to node ty (lp-result lp)) (lp-result lp)))))))
 
 (defun find-labeled-loop (label ctx)
   "The loop or block that the label LABEL means here, which the macro
@@ -1791,7 +1864,9 @@ macro's own and one of its caller's are two labels."
     (cond (value
            (unless (lp-result lp)
              (rust-error node "can only `break` with a value inside `loop` or a labeled block"))
-           (check-expr value (lp-result lp)))
+           (if (meeting-p (lp-result lp))
+               (meet (lp-result lp) value)
+               (check-expr value (lp-result lp))))
           ((lp-result lp) (must-unify node (lp-result lp) :unit)))
     :never))
 
@@ -1837,7 +1912,7 @@ macro's own and one of its caller's are two labels."
                  (binding-must-match pat ty "closure argument")))
       (let ((*fn-ret* ret-type) (*fn-ret-at* nil) (*loops* nil))
         (when (eq (prune (check-expr body ret-type)) :never)
-          (push ret-type *never-given*))))
+          (push (cons ret-type :unit) *never-given*))))
     (list :fn param-types ret-type)))
 
 ;;; ------------------------------------------------------------------
@@ -2233,9 +2308,7 @@ its items."
          (check-expr (info node :message))))
      :unit)
     ("vec"
-     (let ((elt (element-hint expected '(:vec))))
-       (dolist (a args) (check-expr a elt))
-       (list :vec elt)))
+     (list :vec (meet-elements args (element-hint expected '(:vec)))))
     ("dbg"
      (if (= (length args) 1)
          (let ((ty (check-expr (first args) nil expected)))

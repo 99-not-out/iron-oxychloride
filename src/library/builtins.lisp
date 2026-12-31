@@ -1769,6 +1769,8 @@ the one of them that is asked about, if one is."
              (if (eq part #'first) `(* (length ,value) ,each) `(progn ,value ,each))))
           (t `(progn ,value ,(part-of type))))))
 
+(defemit "std::slice::from_ref" () (value) `(vector ,value))
+
 (defemit "std::mem::size_of" ((of "T")) () (layout-form of "size_of" #'first))
 (defemit "std::mem::align_of" ((of "T")) () (layout-form of "align_of" #'second))
 (defemit "std::mem::size_of_val" ((of "T")) (value) (layout-form of "size_of_val" #'first value))

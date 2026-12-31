@@ -668,7 +668,7 @@ arguments ARGS, which are known in full."
                  (*module* (getf (cdr item) :module))
                  (*block-uses* (getf (cdr item) :frames))
                  (*type-env* (mapcar #'cons (adt-params def) args))
-                 (*self-type* nil)
+                 (*self-type* (list* :adt (adt-sym def) args))
                  (description (let ((description
                                       (handler-bind
                                           ;; (a place in the library's text is none in the program's)
@@ -974,6 +974,31 @@ otherwise."
                                      (if (listp old) old (list old)))))
              (set-table (adt-methods adt) name (cons entry others)))))))
 
+(defun declare-inherent-const (adt name gvar)
+  "GVAR is the constant NAME of an inherent impl of ADT. A generic type may
+have one of the name for each of the types that are made of it: `impl
+Span<i32> { const STEP: .. }` beside `impl Span<char> { const STEP: .. }`."
+  (set-table (adt-consts adt) name
+             (cons gvar (remove (gvar-self-type gvar) (gethash name (adt-consts adt))
+                                :key #'gvar-self-type :test #'equal))))
+
+(defun inherent-const (ty name)
+  "The constant NAME that an inherent impl gives the type TY: a GVAR, or NIL.
+What the impl is for says something of TY where less is known: `Span::STEP`
+is of a `Span<i32>` if no other Span has a STEP."
+  (let* ((ty (prune ty))
+         (def (and (eq (type-head ty) :adt) (find-adt (second ty)))))
+    (when def
+      (dolist (gvar (gethash name (adt-consts def)))
+        ;; (what the impl's own type parameters are, `impl<T> Pair<T, i32>`,
+        ;; is for the use to say)
+        (let ((self (subst-params (gvar-self-type gvar)
+                                  (mapcar (lambda (binding) (cons (car binding) (fresh)))
+                                          (third (gvar-home gvar))))))
+          (when (could-unify self ty)
+            (unify self ty)
+            (return gvar)))))))
+
 (defun taken-by-p (entry kinds)
   "Does ENTRY, an FSIG or a GFN, take what it is called on in one of the ways
 KINDS, :VALUE, :REF and :MUT? Every function does where KINDS is NIL."
@@ -1135,14 +1160,18 @@ none. KINDS: only one that takes `self` in one of these ways."
 
 (defun own-iterator-has-p (ty name node)
   "Has the type TY, of the program's, which implements Iterator, the function
-NAME that the library declares for every iterator? What is of
+NAME that the library declares for every iterator? Not what is a `Peekable`'s
+or a `Chars`' of its own, which no trait gives. What is of
 DoubleEndedIterator or of ExactSizeIterator it has if it implements that; and
 what is asked of the iterator itself, as `rev` asks for the first, is said to be
 missing, at NODE, as rustc says it."
   (let ((also (mapcar #'std-trait '("DoubleEndedIterator" "ExactSizeIterator")))
         (declared (find-if #'gfn-p (gethash (cons "iter" name) *library-methods*))))
     (flet ((lacking-p (trait) (eq (implements ty trait) :no)))
-      (cond ((cl:some (lambda (trait) (and (gethash name (trait-methods trait)) (lacking-p trait)))
+      (cond ((notany (lambda (trait) (gethash name (trait-methods trait)))
+                     (cons (std-trait "Iterator") also))
+             nil)
+            ((cl:some (lambda (trait) (and (gethash name (trait-methods trait)) (lacking-p trait)))
                       also)
              nil)
             (t (dolist (bound (and declared (gfn-bounds declared)) t)

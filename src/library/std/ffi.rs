@@ -46,13 +46,12 @@ pub struct OsString;
 impl OsStr {
     #[lisp = "os-text"]
     pub fn new<S: ?Sized + AsRef<OsStr>>(text: &S) -> &OsStr;
-    #[lisp = "str-len"]
+    #[lisp = "os-len"]
     pub fn len(&self) -> usize;
     pub fn is_empty(&self) -> bool;
-    #[lisp = "some"]
+    #[lisp = "os-to-str"]
     pub fn to_str(&self) -> Option<&str>;
-    // (all of it is text here, so there is nothing to lose)
-    #[lisp = "make-cow-borrowed"]
+    #[lisp = "os-to-string-lossy"]
     pub fn to_string_lossy(&self) -> Cow<'_, str>;
     #[lisp = "to-string"]
     pub fn to_os_string(&self) -> OsString;
@@ -62,7 +61,7 @@ impl OsString {
     #[lisp = "new-string"]
     pub fn new() -> OsString;
     pub fn as_os_str(&self) -> &OsStr;
-    #[lisp = "ok"]
+    #[lisp = "os-into-string"]
     pub fn into_string(self) -> Result<String, OsString>;
     pub fn push<S: AsRef<OsStr>>(&mut self, more: S);
     pub fn clear(&mut self);

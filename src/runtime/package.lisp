@@ -150,6 +150,7 @@
    #:ordering-reverse #:ordering-test #:partial-ordering #:range-from-iter #:number-after #:range-iter
    #:rust-compare #:rust-equal #:rust-less #:rust-object #:str-char-indices #:string-extend
    #:swap-values #:iter-size-hint #:iter-try-fold #:iter-try-for-each #:endless #:user-iter #:vec-extend #:vec-iter #:vec-iter-mut
+   #:iter-items-left #:iter-text-left #:str-chars
    ;; --- what `==` is for a type that says so itself, and the like (docs/adr/0022): the
    ;; functions that are handed the function of the type that is held
    #:hash-tables-equal #:loc-free #:option-equal #:ref-cell-equal #:result-equal #:seq-equal
@@ -171,7 +172,8 @@
    #:fs-path-join #:fs-path-parent #:fs-path-pop #:fs-path-push #:fs-path-set-extension
    #:fs-path-set-file-name #:fs-path-starts-with #:fs-path-strip-prefix #:fs-path-text
    #:fs-path-with-extension #:fs-path-with-file-name #:iter-collect-os-string
-   #:iter-collect-path #:make-fs-path #:os-string-extend #:os-text #:own-text
+   #:iter-collect-path #:make-fs-path #:os-bytes #:os-from-bytes #:os-into-string #:os-len #:os-push #:os-string-extend #:os-text
+   #:os-to-str #:os-to-string-lossy #:own-text
    ;; --- rt-io.lisp: std::io and std::fs
    #:%make-var-error-not-unicode #:buffer-reader #:byte-reader-pos #:current-dir #:cursor-inner
    #:dir-entry-name #:dir-entry-path #:env-remove-var #:env-set-var #:env-var #:error-kind
@@ -237,7 +239,7 @@
    #:cow-add #:cow-borrowed #:cow-borrowed-p #:cow-clone #:cow-owned #:cow-owned-p #:cow-value
    #:iter-behind-cows #:make-cow-borrowed #:make-cow-owned #:runtime-record #:shown-as #:shown-as-cow #:write-cow-debug
    #:key-pointee #:make-weak-ref #:note-temp #:owning-closure #:owns-p #:rc-cell-strong #:rc-cell-value
-   #:rc-cell-weak #:rc-clone #:rc-downgrade #:rc-get-mut #:rc-into-inner #:rc-make-mut
+   #:rc-cell-weak #:rc-as-object #:rc-clone #:rc-downgrade #:rc-get-mut #:rc-into-inner #:rc-make-mut
    #:rc-try-unwrap #:rc-unwrap-or-clone #:ref-cell #:ref-cell-replace #:ref-cell-swap
    #:take-if-owning #:unwrap-or-dropping #:vec-clear-dropping #:vec-dedup-dropping
    #:vec-truncate-dropping #:weak-clone #:weak-ptr-eq #:weak-strong-count #:weak-upgrade

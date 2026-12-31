@@ -1,0 +1,6 @@
+Ok("abab") Ok("cd")
+Ok(12) Err("<number too large to fit in target type>")
+Ok("ef")
+Ok("gh")
+7
+exit: 0

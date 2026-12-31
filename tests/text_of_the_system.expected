@@ -1,0 +1,20 @@
+text "føø" [102, 195, 184, 195, 184] 5
+bytes [97, 255, 98, 195], about "a�b�" 4
+"a\xFFb\xC3"
+Err("a\xFFb\xC3")
+Ok("føø")
+true
+true
+None
+Some("nø") true
+"nø"
+Some(('n', "\xF0\x9F"))
+Some(('n', "ø1"))
+None
+2
+"�x�"
+false
+true false
+true
+true
+exit: 0

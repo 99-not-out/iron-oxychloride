@@ -29,7 +29,7 @@
   ctor                                  ; internal positional constructor
   shape                                 ; for spotting redefinitions
   (methods (make-hash-table :test 'equal))   ; name -> FSIG
-  (consts (make-hash-table :test 'equal))    ; name -> GVAR
+  (consts (make-hash-table :test 'equal))    ; name -> GVARs: one for each instantiation that has its own
   ;; `struct Pair<T>` is only ever a definition: each `Pair<i32>` is a struct
   ;; of its own, made from it. See generics.lisp.
   params                                ; a generic definition: its type parameters
@@ -94,7 +94,8 @@ descriptor TYPE has of its own: see REGISTER-IMPL."
   (len nil)
   (hint nil)                            ; where LEN is not known: see SIZE-HINT
   (peek nil)                            ; set by .peekable()
-  (fork nil))                           ; set once it was cloned: makes another (see CLONE-ITER)
+  (fork nil)                            ; set once it was cloned: makes another (see CLONE-ITER)
+  (rest nil))                           ; what is left as text, where that is at hand: see ITER-TEXT-LEFT
 
 (defmacro do-iter ((var iter-form &optional type) &body body)
   "Run BODY for each item of the Rust iterator. A NIL block surrounds the loop.
@@ -170,6 +171,18 @@ handed out, so the last of them never is."
       (make-iter (lambda () (if (< i j) (prog1 (item i) (incf i)) '%done))
                  (lambda () (if (< i j) (item (decf j)) '%done))
                  (lambda () (- j i))))))
+
+(defun str-chars (s)
+  "str::chars, which knows what is left of the text: see ITER-TEXT-LEFT."
+  (let ((i 0) (j (length s)))
+    (declare (type fixnum i j) (type string s))
+    (flet ((item (at) (if (typep s '(simple-array character (*))) (schar s at) (char s at))))
+      (declare (inline item))
+      (let ((it (make-iter (lambda () (if (< i j) (prog1 (item i) (incf i)) '%done))
+                           (lambda () (if (< i j) (item (decf j)) '%done))
+                           (lambda () (- j i)))))
+        (setf (iter-rest it) (lambda () (subseq s i j)))
+        it))))
 
 (defun vec-iter-mut (v)
   "Yields a locative for each element (for elements without identity, e.g. integers)."
@@ -376,7 +389,8 @@ iterator to make the reader of; without it, a new one."
                (tee-reader tee peeking :at at :bat bat :i i :j j :mine mine :lo lo :hi hi
                                        :held (if (member held '(%empty %done)) held (out held)))))
       (let ((reader (or into (make-iter #'from-front))))
-        (setf (iter-fork reader) #'another)
+        (setf (iter-fork reader) #'another
+              (iter-rest reader) nil)
         (cond (peeking
                ;; (as ITER-PEEKABLE has it, which makes nothing that is taken from the back)
                (setf (iter-next reader) (lambda ()
@@ -657,6 +671,18 @@ then as many are left of it as of what it adapts."
   (let ((v (make-vec)))
     (do-iter (x it) (vector-push-extend x v))
     v))
+
+(defun iter-items-left (it)
+  "What `as_slice` gives of the iterator of a row: the items that are left, as
+a row of them, whatever IT has been asked to give from either end. Nothing is
+taken from IT."
+  (if (iter-p it) (iter-collect (clone-iter it :share)) it))
+
+(defun iter-text-left (it)
+  "Chars::as_str: what is left of the text that IT gives the chars of."
+  (cond ((not (iter-p it)) it)
+        ((iter-rest it) (funcall (the function (iter-rest it))))
+        (t (iter-collect-string (clone-iter it :share)))))
 
 (defun string-extend (s items)
   "String::extend: the chars that ITEMS gives are put at the end of S, and

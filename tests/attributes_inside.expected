@@ -1,0 +1,14 @@
+[1, 3]
+["kept"] 1
+14
+32
+port 2 1 200
+5
+5
+Lamp { lit: true, height: 30 }
+7
+[2]
+(1, "three")
+[2, 4]
+4
+exit: 0

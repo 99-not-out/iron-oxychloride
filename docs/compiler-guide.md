@@ -439,7 +439,10 @@ said it was, and SBCL compiles that to machine code.
   `examples/demo.rs`, 173 lines, is compiled and run in a twentieth of a
   second, and a program of 1,800 lines in a quarter of one.
 - **One edition.** clrust reads Rust as the 2021 edition has it, and there
-  is nothing to choose.
+  is nothing to choose. It takes the 2024 edition's
+  [`if let` with more conditions](reference/patterns.md#conditions-with-a-let-among-them)
+  all the same. In a macro, `$p:pat` cannot be followed by `|`, which the
+  2018 edition allows.
 - **A panic says less**: its message, without the place.
 - **Checked on one kind of machine.** Everything here was built and tested
   with SBCL 2.6.11 and rustc 1.100.1 on macOS/ARM64.

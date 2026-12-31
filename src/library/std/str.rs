@@ -18,6 +18,11 @@ pub struct ParseBoolError;
 #[lisp = "iter"]
 pub struct Chars<'a>;
 
+impl<'a> Chars<'a> {
+    #[lisp = "iter-text-left"]
+    pub fn as_str(&self) -> &'a str;
+}
+
 implement!(Display, Debug, Clone, Copy, PartialEq, Eq for Utf8Error);
 implement!(Display, Debug, Clone, PartialEq, Eq for ParseBoolError);
 implement!(Error for Utf8Error, ParseBoolError);
@@ -92,7 +97,7 @@ impl str {
     pub fn as_bytes(&self) -> &[u8];
 
     // the parts of it, one after the other
-    #[lisp = "vec-iter"]
+    #[lisp = "str-chars"]
     pub fn chars(&self) -> Chars<'_>;
     pub fn bytes(&self) -> impl Iterator<Item = u8> + '_;
     #[lisp = "str-char-indices"]

@@ -1,0 +1,27 @@
+Mail { bags: 4, port: "Leith" } Some(12)
+Mail { bags: 4, port: "Hull" } None
+Mail { bags: 0, port: "Leith" } None
+Coal(25) Some(2)
+Coal(9) None
+Nothing None
+Rockall at 12 aground aground
+passed over fisher
+passed over 
+3
+(25, 1) (60, 0)
+Some(3)
+None
+10 8 -2
+Coal(1) Coal(2)
+2 101 RefCell { value: [7, 101] }
+ask bell
+ask horn
+drop horn
+drop bell
+not longer
+ask whistle
+ask gun
+longer 7 3
+drop gun
+drop whistle
+exit: 0

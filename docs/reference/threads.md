@@ -234,8 +234,8 @@ rustc compiles must never be refused, so these are left out:
   outlive the thread whose value it points at.
 
 And these are not there: `available_parallelism`, `Builder::spawn_scoped`,
-`AtomicPtr`, `Condvar::wait_timeout_while`, `LocalKey::try_with`,
-`Once::call_once_force`, and an `Arc<dyn Trait>`. A closure
+`AtomicPtr`, `Condvar::wait_timeout_while`, `LocalKey::try_with`
+and `Once::call_once_force`. A closure
 in a `Box`, a `Box<dyn FnOnce() -> u32 + Send>`, cannot be given to `spawn`.
 Where a
 `LazyCell` is shared between threads, the error names `LazyCell<T>`, and

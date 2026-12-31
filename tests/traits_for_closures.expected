@@ -1,0 +1,10 @@
+Ok(15) 26
+Err("no name") Ok(5)
+Ok(15) 28
+Ok(3) 6
+Err("no name") 8
+Ok(4)
+(1, 2) 3
+9 5
+ropes 7
+exit: 0

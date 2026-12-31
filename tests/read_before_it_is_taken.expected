@@ -1,0 +1,29 @@
+  copy of 1
+  drop of 1
+2
+  drop of 2
+  copy of 1
+  with 3 more
+  drop of 2
+1
+  drop of 1
+  copy of 5
+  drop of 5
+6
+  drop of 6
+  copy of 5
+  drop of 6
+5
+  drop of 5
+  asked 1
+  drop of 1
+None
+  asked 2
+  drop of 2
+Some(4)
+13
+  drop of 7
+  drop of 8
+Some(8)
+  drop of 13
+exit: 0

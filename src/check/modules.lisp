@@ -1635,9 +1635,10 @@ from it so far."
                 do (dolist (entry (if (listp entries) entries (list entries)))
                      (when (eq (car (gethash entry *privacy*)) :pub)
                        (mapc #'out (function-symbols entry)))))
-          (loop for gvar being the hash-values of (adt-consts def)
-                do (when (eq (car (gethash gvar *privacy*)) :pub)
-                     (out (gvar-sym gvar)))))))
+          (loop for gvars being the hash-values of (adt-consts def)
+                do (dolist (gvar gvars)
+                     (when (eq (car (gethash gvar *privacy*)) :pub)
+                       (out (gvar-sym gvar))))))))
     (nreverse symbols)))
 
 (defun binding-symbols (binding crate)

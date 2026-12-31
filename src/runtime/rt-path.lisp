@@ -27,6 +27,86 @@ is a str, a String, an OsStr or an OsString. Lisp may hand over a pathname."
     (string x)
     (pathname (namestring x))))
 
+;;; Text of the system's need not be Unicode: it is bytes, and mostly those of
+;;; UTF-8. It is a Lisp string here all the same, in which a byte that is part
+;;; of no character stands as the code U+DC00 + the byte, U+DC80 to U+DCFF. No
+;;; `char` of Rust's has one of those codes, so nothing else is taken for one,
+;;; and the bytes come back as they were.
+
+(declaim (inline stray-byte-p))
+(defun stray-byte-p (c)
+  (<= #xDC80 (char-code c) #xDCFF))
+
+(defun strange-text-p (text)
+  "Is TEXT, a string of the system's, not all Unicode?"
+  (and (find-if #'stray-byte-p text) t))
+
+(defun os-bytes (text)
+  "OsStr::as_bytes: the bytes that TEXT is of, a row of them."
+  (if (strange-text-p text)
+      (let ((bytes (make-vec (length text))))
+        (loop for c across text
+              do (if (stray-byte-p c)
+                     (vector-push-extend (- (char-code c) #xDC00) bytes)
+                     (loop for byte across (utf8-octets (string c))
+                           do (vector-push-extend byte bytes))))
+        (coerce bytes 'simple-vector))
+      (str-bytes text)))
+
+(defun os-from-bytes (bytes)
+  "OsString::from_vec: the text of the system's that BYTES are."
+  (let ((octets (octets-of bytes)) (text (new-string (length bytes))) (start 0))
+    (loop
+      (multiple-value-bind (rest where length) (utf8-decode octets start (length octets))
+        (when rest
+          (push-str text rest)
+          (return text))
+        (push-str text (utf8-decode octets start where))
+        ;; (what is cut short by the end is so many bytes that are no character)
+        (let ((end (if length (+ where length) (length octets))))
+          (loop for i from where below end
+                do (vector-push-extend (code-char (+ #xDC00 (aref octets i))) text))
+          (setf start end))))))
+
+(defun os-len (text)
+  "OsStr::len: how many bytes TEXT is of."
+  (if (strange-text-p text)
+      (length (os-bytes text))
+      (str-len text)))
+
+(defun os-push (text more)
+  "OsString::push. What was cut in the middle of a character may be one again."
+  (let ((met (and (plusp (length text)) (plusp (length more))
+                  (stray-byte-p (char text (1- (length text))))
+                  (stray-byte-p (char more 0)))))
+    (push-str text more)
+    (when met
+      (let ((whole (os-from-bytes (os-bytes text))))
+        (setf (fill-pointer text) 0)
+        (push-str text whole))))
+  nil)
+
+(defun os-to-str (x)
+  "OsStr::to_str and Path::to_str: Some, where X is all Unicode."
+  (let ((text (os-text x)))
+    (if (strange-text-p text) :none (some text))))
+
+(defun os-into-string (text)
+  "OsString::into_string: an Err with TEXT itself where it is no String."
+  (if (strange-text-p text) (err text) (ok text)))
+
+(defun os-to-string-lossy (x)
+  "OsStr::to_string_lossy and Path::to_string_lossy => a Cow."
+  (let ((text (os-text x)))
+    (if (strange-text-p text)
+        (string-from-utf8-lossy (os-bytes text))
+        (make-cow-borrowed text))))
+
+(defun shown-os-text (x)
+  "What is printed of X, a path that is shown as text is."
+  (let ((text (os-text x)))
+    (if (strange-text-p text) (utf8-lossy (octets-of (os-bytes text))) text)))
+
 (defun own-text (x)
   "The text of X, for keeping: never the String it was read from, which may
 yet grow."
@@ -212,7 +292,7 @@ the front of it."
 
 (defun os-string-extend (s parts)
   "OsString::extend: the text of each of what PARTS gives is put at the end."
-  (do-iter (part parts) (push-str s (os-text part)))
+  (do-iter (part parts) (os-push s (os-text part)))
   nil)
 
 (defun iter-collect-os-string (parts)
@@ -265,7 +345,10 @@ name. An empty EXTENSION takes the old one off."
 
 (defun write-quoted (text stream)
   (write-char #\" stream)
-  (loop for c across text do (write-escaped c stream #\"))
+  (loop for c across text
+        do (if (stray-byte-p c)
+               (format stream "\\x~2,'0X" (- (char-code c) #xDC00))
+               (write-escaped c stream #\")))
   (write-char #\" stream))
 
 (dolist (type '(:path :path-buf :path-display :os-str :os-string))
@@ -274,7 +357,7 @@ name. An empty EXTENSION takes the old one off."
           (declare (ignore indent))
           (write-quoted (os-text value) stream))))
 
-(setf (get :path-display 'display-text) 'os-text)
+(setf (get :path-display 'display-text) 'shown-os-text)
 
 (setf (get :strip-prefix-error 'debug-writer)
       (lambda (value stream indent)

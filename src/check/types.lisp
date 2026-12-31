@@ -35,7 +35,11 @@
 (defvar *tvs* nil "Inference variables made while checking the current body.")
 
 (defvar *never-given* '()
-  "What the closures of the current body give back that never do, `|| panic!()`.")
+  "The types that nothing in the current body has given a value to but what is
+never there: each with what it is if nothing else says so. That is `()` for
+what a closure gives back that never does, `|| panic!()`, and for what is made
+of a `panic!()`; and it is Infallible for what is made of a value of that
+type, since that is a type like any other.")
 
 (defun fresh (&optional (kind :any) sized)
   "A new inference variable. KIND is :any, :int ({integer}) or :float ({float})."
@@ -557,6 +561,15 @@ struct or enum whose type arguments were not known yet.")
                        (unify (third a) (third b))))))
           (t nil))))
 
+(defun open-type-p (ty)
+  "Is TY a type of which nothing is known?"
+  (let ((ty (prune ty)))
+    (and (tv-p ty) (eq (tv-kind ty) :any))))
+
+(defun counted-pointer-p (ty)
+  "Is TY, which is pruned, an Rc, an Arc or a Weak of one?"
+  (and (eq (type-head ty) :std) (member (second ty) '(rc arc weak sync-weak)) t))
+
 (defun could-unify (a b)
   "Would A and B unify? Nothing is bound."
   (with-trial-unification (unify a b)))
@@ -860,6 +873,11 @@ out of a place has to duplicate it to keep Rust's value semantics."
 (defstruct gvar name sym type mutable kind value   ; consts and statics
   local                                 ; one of a `thread_local!`: VALUE makes a thread's own
   home)                                 ; where it is declared: see CONSTANT-HOME
+
+(defun gvar-self-type (gvar)
+  "What `Self` is where the constant GVAR is declared, or NIL."
+  (second (gvar-home gvar)))
+
 (defstruct var
   name sym type mut
   ctx                                   ; the macro expansions that wrote its name: see LOOKUP-VAR

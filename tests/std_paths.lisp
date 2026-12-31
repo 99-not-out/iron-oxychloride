@@ -162,9 +162,6 @@ as, by as many names as it says: there is nothing to ask."
               "use std::io::ErrorKind::FilesystemLoop" "use std::io::ErrorKind::InProgress"
               "use std::io::ErrorKind::TooManyOpenFiles" "use std::io::ErrorKind::InputOutputError"
               "use std::io::ErrorKind::Uncategorized")
-   (differing "the macro `env!`, which is not made here: `core` has no module of the name, ~
-               and rustc lets a `use` name the macro"
-              "use core::env")
    (differing "a macro of the library's by its name alone, which rustc lets a `use` name: ~
                here a macro is called by its name, and no `use` renames it"
               "use env" "use format" "use panic" "use vec" "use write")

@@ -1,0 +1,9 @@
+Ok("ab%c")
+Ok(":)")
+Ok("\u{1}\u{7f}\u{1a}.")
+Ok("xyya")
+Err("9 is no digit")
+Err("no control of 33")
+Err("what is %q?")
+Err("nothing after the %")
+exit: 0

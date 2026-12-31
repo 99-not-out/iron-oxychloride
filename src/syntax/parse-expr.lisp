@@ -27,6 +27,94 @@
 (defun parse-expr-no-struct ()
   (let ((*no-struct* t)) (parse-expr)))
 
+;;; The condition of an `if` or a `while` may be several, with `let`s among
+;;; them: `if let Some(depth) = depth && depth > 3 && let Some(..) = ..`.
+;;; What is made of such a chain is what a program would write that had none,
+;;; an `if` in an `if` (IF-CHAIN, WHILE-CHAIN): no kind of node is only for it.
+
+(defvar *chain-lets* nil
+  "While a condition is read, a list that begins with :CHAIN and then has the
+`let`s found in it. They are (:chain-let pattern scrutinee), which is in no
+tree that a parser hands on.")
+
+(defun parse-chain-let ()
+  "A `let` in a condition, up to the `&&` or the `{` after it."
+  (let ((tok (next)) (pat (parse-pattern)))
+    (expect-punct "=")
+    (let ((node (mark tok (list :chain-let pat (parse-binary 5)))))
+      (push node (rest *chain-lets*))
+      node)))
+
+(defun parse-condition ()
+  "The parts of a condition, each to be asked if the one before it held: an
+expression, or a (:chain-let pattern scrutinee)."
+  (let* ((*chain-lets* (list :chain)) (condition (parse-expr-no-struct))
+         (parts '()) (placed 0))
+    (labels ((let-in-p (node)
+               (case (first node)
+                 (:chain-let t)
+                 (:binary (and (eq (second node) :and)
+                               (or (let-in-p (third node)) (let-in-p (fourth node)))))))
+             (part (node)
+               (cond ((eq (first node) :chain-let) (incf placed) (push node parts))
+                     ((let-in-p node) (part (third node)) (part (fourth node)))
+                     ;; (two expressions that stand side by side are one)
+                     ((and parts (not (eq (first (first parts)) :chain-let)))
+                      (push (mark node (list :binary :and (pop parts) node)) parts))
+                     (t (push node parts)))))
+      (part condition))
+    ;; `!let ..`, or `let .. || ..`
+    (when (< placed (length (rest *chain-lets*)))
+      (rust-error (second *chain-lets*) "expected expression, found `let` statement"))
+    (nreverse parts)))
+
+(defun if-parts (parts then)
+  "`if` the first of PARTS holds, and then the next, THEN."
+  (dolist (part (reverse parts) then)
+    (setf then (mark part
+                     (if (eq (first part) :chain-let)
+                         (list :if-let (second part) (third part) then nil)
+                         (list :if part then nil))))))
+
+(defun a-block (at stmts &optional tail)
+  (mark at (list :block stmts tail)))
+
+(defun if-chain (parts then else)
+  "What `if` PARTS THEN `else` ELSE is. Of several with an ELSE, the ELSE is
+what comes after the `if`s in a block, and THEN is what leaves that block:
+
+  'if: { if a { if let P = b { break 'if then } } else }"
+  (cond ((and (null (rest parts)) (eq (first (first parts)) :chain-let))
+         (list :if-let (second (first parts)) (third (first parts)) then else))
+        ((null (rest parts)) (list :if (first parts) then else))
+        ((null else) (if-parts parts then))
+        ;; (no label of a program's is spelt with a space, and of two chains
+        ;; one inside the other each `break` is of the nearest)
+        (t (let ((leave (mark then (list :break "if let" then))))
+             (list :labeled-block "if let"
+                   (a-block (first parts)
+                            (list (mark (first parts)
+                                        (list :expr (if-parts parts (a-block then '() leave)))))
+                            else))))))
+
+(defun while-chain (parts body)
+  "What `while` PARTS BODY is: with several,
+
+  loop { if a { if let P = b { body; continue; } } break; }"
+  (flet ((statement (at node) (mark at (list :expr (mark at node)))))
+    (cond ((and (null (rest parts)) (eq (first (first parts)) :chain-let))
+           (list :while-let (second (first parts)) (third (first parts)) body nil))
+          ((null (rest parts)) (list :while (first parts) body nil))
+          (t (list :loop
+                   (a-block body
+                            (list (mark (first parts)
+                                        (list :expr
+                                              (if-parts parts
+                                                        (a-block body (list (statement body body)
+                                                                            (statement body (list :continue nil)))))))
+                                  (statement body (list :break nil nil))))
+                   nil)))))
+
 (defun expr-end-p ()
   "True when the current token cannot begin an expression."
   (let ((tok (cur)))
@@ -155,10 +243,23 @@ place from its variable, from left to right."
              (mark tok (list :ref nil (mark tok (list :ref mut (parse-lent)))))))
           (t (parse-postfix-rest (parse-primary))))))
 
+(defun parse-element ()
+  "One of a list of expressions, an argument or an element, where attributes
+may stand in front of it. => NIL if a #[cfg] leaves it out."
+  (if (attribute-start-p)
+      (let ((attrs (parse-attributes)))
+        (cond ((cfg-off-p attrs) (setf *pos* (skim *toks* *pos* #'parse-expr)) nil)
+              (t (let ((*lint-levels* (lint-levels-with attrs))) (parse-expr)))))
+      (parse-expr)))
+
+(defmacro element-list ((close))
+  "The expressions of a list, up to the punctuation CLOSE (consumed)."
+  `(remove nil (comma-list (,close) (parse-element))))
+
 (defun parse-args ()
   "After `(`: comma-separated expressions up to `)`."
   (let ((*no-struct* nil))
-    (comma-list (")") (parse-expr))))
+    (element-list (")"))))
 
 (defun parse-postfix-rest (e)
   (loop
@@ -266,10 +367,12 @@ that a statement begins with, which rustc reads as it reads a name there."
 
 (defun parse-punct-expr (tok)
   (cond
+    ((attribute-start-p)
+     (error (token-error (tok-itself tok) "attributes on expressions are experimental" :code "E0658")))
     ((accept-punct "(")
      (let ((*no-struct* nil) (elts '()) (trailing nil) (*said-there* t))
        (loop until (accept-punct ")")
-             do (push (parse-expr) elts)
+             do (let ((elt (parse-element))) (when elt (push elt elts)))
                 (setf trailing (and (accept-punct ",") t))
                 (unless (or trailing (at-punct ")")) (expect-punct ",")))
        (cond ((and (= (length elts) 1) (not trailing))
@@ -281,13 +384,13 @@ that a statement begins with, which rustc reads as it reads a name there."
      (let ((*no-struct* nil))
        (if (accept-punct "]")
            (list :array nil)
-           (let ((first (parse-expr)))
+           (let ((first (parse-element)))
              (cond ((accept-punct ";")
                     (let ((n (parse-expr)))
                       (expect-punct "]")
                       (list :array-repeat first n)))
                    (t (unless (at-punct "]") (expect-punct ","))
-                      (list :array (cons first (comma-list ("]") (parse-expr))))))))))
+                      (list :array (remove nil (cons first (element-list ("]")))))))))))
     ((at-punct "{") (parse-block))
     ((or (at-punct "|") (at-punct "||")) (parse-closure))
     ;; ::std::mem::swap, a path from outside the crate
@@ -325,13 +428,9 @@ that a statement begins with, which rustc reads as it reads a name there."
       ((string= kw "loop") (next) (list :loop (parse-block) nil))
       ((string= kw "while")
        (next)
-       (cond ((accept-kw "let")
-              (let ((pat (parse-pattern)))
-                (expect-punct "=")
-                (let ((e (parse-expr-no-struct)))
-                  (list :while-let pat e (parse-block) nil))))
-             (t (let ((c (parse-expr-no-struct)))
-                  (list :while c (parse-block) nil)))))
+       (let ((parts (parse-condition)))
+         (while-chain parts (parse-block))))
+      ((and (string= kw "let") *chain-lets* *no-struct*) (parse-chain-let))
       ((string= kw "for")
        (next)
        (let ((pat (parse-pattern)))
@@ -364,13 +463,8 @@ that a statement begins with, which rustc reads as it reads a name there."
              (if (at-kw "if")
                  (let ((tok (cur))) (mark tok (parse-if)))
                  (parse-block)))))
-    (cond ((accept-kw "let")
-           (let ((pat (parse-pattern)))
-             (expect-punct "=")
-             (let* ((e (parse-expr-no-struct)) (then (parse-block)))
-               (list :if-let pat e then (else-part)))))
-          (t (let* ((c (parse-expr-no-struct)) (then (parse-block)))
-               (list :if c then (else-part)))))))
+    (let* ((parts (parse-condition)) (then (parse-block)))
+      (if-chain parts then (else-part)))))
 
 (defun parse-match ()
   (expect-kw "match")
@@ -397,8 +491,9 @@ that a statement begins with, which rustc reads as it reads a name there."
     (cond ((accept-punct "||"))
           (t (expect-punct "|")
              (loop until (accept-punct "|")
-                   do (let ((pat (parse-pattern-1)))
-                        (push (list pat (and (accept-punct ":") (parse-type))) params))
+                   do (let* ((off (left-out-p)) (pat (parse-pattern-1))
+                             (type (and (accept-punct ":") (parse-type))))
+                        (unless off (push (list pat type) params)))
                       (unless (at-punct "|") (expect-punct ",")))))
     (let* ((ret (and (accept-punct "->") (parse-type)))
            (body (if ret (parse-block) (parse-expr))))
@@ -498,7 +593,9 @@ true of one that has `::` in front (see ROOTED)."
 
 (defun expression-expected (tok)
   "Signal that an expression was to begin at TOK, and none does: in rustc's words."
-  (cond ((not (eq (tok-kind tok) :eof))
+  (cond ((and (eq (tok-kind tok) :kw) (string= (tok-val tok) "let"))
+         (rust-error tok "expected expression, found `let` statement"))
+        ((not (eq (tok-kind tok) :eof))
          (rust-error tok "expected expression, found ~A" (token-descr tok)))
         ;; (at the end of what there is, rustc says so just after the last of it)
         ((eq (tok-val tok) :expansion)
@@ -548,7 +645,7 @@ given as expressions: the checker knows what each makes of those.")
 expression is read?"
   (and (or (member name *checked-macros* :test #'string=)
            (member name '("concat" "cfg" "try" "vec" "matches" "stringify" "line" "column" "file"
-                          "module_path" "compile_error")
+                          "module_path" "compile_error" "env" "option_env")
                    :test #'string=))
        t))
 
@@ -565,6 +662,30 @@ and no other; and `lisp!` is nobody's but ours."
                (t (not (or heap
                            (member name '("println" "print" "eprintln" "eprint" "dbg")
                                    :test #'string=))))))))
+
+(defun parse-environment-call (name at close)
+  "What `env!` or `option_env!`, NAME, is given, up to CLOSE. => the value
+that the variable has as this is compiled: a string, or the option of one."
+  (let* ((start (cur)) (args (comma-list (close) (parse-expr)))
+         (value (and (eq (first (first args)) :lit-str) (uiop:getenv (second (first args))))))
+    (flet ((wrong (where fmt &rest args)
+             (keep-expansion-error (token-error where (apply #'format nil fmt args)))
+             (poisoned at))
+           (of-option (name &optional types)
+             (list :path (rooted (list "std" "option" "Option" name)) types)))
+      (cond ((or (null args) (cddr args) (and (cdr args) (string= name "option_env")))
+             (wrong at "~:[option_env! takes 1 argument~;`env!()` takes 1 or 2 arguments~]"
+                    (string= name "env")))
+            ((notevery (lambda (arg) (eq (first arg) :lit-str)) args)
+             (wrong start "expected string literal"))
+            ((string= name "option_env")
+             (if value
+                 (list :call (mark at (of-option "Some")) (list (mark at (list :lit-str value))))
+                 (of-option "None" (list '(:t-ref nil (:t-path ("str") nil))))))
+            (value (list :lit-str value))
+            ((second args) (wrong at "~A" (second (second args))))
+            (t (wrong at "environment variable `~A` not defined at compile time"
+                      (second (first args))))))))
 
 (defun parse-macro-call (name tok &optional from (at tok))
   "A call of the macro NAME, where an expression is read: TOK is its name,
@@ -609,6 +730,8 @@ the rest are known here or to the checker."
       ((string= name "concat")          ; what its literals say, end to end
        (list :lit-str
              (apply #'concatenate 'string (comma-list (close) (concat-piece)))))
+      ((member name '("env" "option_env") :test #'string=)
+       (parse-environment-call name at close))
       ((string= name "cfg")             ; answered here, like the attribute
        (let ((holds (cfg-holds-p (parse-cfg-condition))))
          (accept-punct ",")
@@ -622,13 +745,13 @@ the rest are known here or to the checker."
       ((string= name "vec")
        (if (accept-punct close)
            (list :macro "vec" nil)
-           (let ((first (parse-expr)))
+           (let ((first (parse-element)))
              (cond ((accept-punct ";")
                     (let ((n (parse-expr)))
                       (expect-punct close)
                       (list :vec-repeat first n)))
                    (t (accept-punct ",")
-                      (list :macro "vec" (cons first (comma-list (close) (parse-expr)))))))))
+                      (list :macro "vec" (remove nil (cons first (element-list (close))))))))))
       ((string= name "matches")
        (let ((e (parse-expr)))
          (expect-punct ",")
@@ -702,8 +825,9 @@ begins (see *STATEMENT-START*)."
     (parse-expr-ending-with-its-block)))
 
 (defun parse-statement (&optional repl)
-  "Parse one statement. Returns (values node tail-p): TAIL-P is true when NODE
-is a bare trailing expression (the value of the block, or of the REPL input)."
+  "Parse one statement. Returns (values node tail-p left-out): TAIL-P is true
+when NODE is a bare trailing expression (the value of the block, or of the
+REPL input), LEFT-OUT when a #[cfg] left the statement out."
   (let ((tok (cur)) (written nil)
         (*statement-head* (and (not *in-block*) (cur))))
     (labels ((expression (e &optional ends-itself)
@@ -747,7 +871,7 @@ is a bare trailing expression (the value of the block, or of the REPL input)."
         ((attribute-start-p)
          ;; attributes in front of a statement: all they can say is #[cfg], whether it is there
          (let ((attrs (parse-attributes)))
-           (cond ((cfg-off-p attrs) (skip-configured-out) (values nil nil))
+           (cond ((cfg-off-p attrs) (skip-configured-out) (values nil nil t))
                  ((and (at-ident "macro_rules") (tok-is (la) :punct "!")) (definition attrs))
                  ((item-start-p) (values (mark tok (list :item (parse-item attrs t))) nil))
                  ;; (and how a lint is to be taken in the statement)
@@ -787,18 +911,26 @@ is a bare trailing expression (the value of the block, or of the REPL input)."
 statements tail): TAIL is the expression that they end with, if they end with
 one and it has no `;`. A macro may write several of them: and it may define
 a macro, which the next statement is then marked with (see *DEFS-BEFORE*)."
-  (let ((stmts '()) (tail nil))
+  (let ((stmts '()) (tail nil)
+        (last nil))   ; the last statement, if all that came after it was left out
     (loop until (funcall end-p)
           do ;; (what a macro ended with was not the last thing, after all)
              (when tail
                (push (mark tail (list :expr tail)) stmts)
                (setf tail nil))
-             (multiple-value-bind (stmt tail-p) (parse-statement repl)
+             (multiple-value-bind (stmt tail-p left-out) (parse-statement repl)
+               (setf last (if left-out (or last (first stmts))))
                (cond ((and (consp stmt) (eq (car stmt) :spliced))
                       (setf stmts (revappend (second stmt) stmts)
                             tail (third stmt)))
                      (tail-p (setf tail (place-pending-defs stmt)))
                      (stmt (push (place-pending-defs stmt) stmts)))))
+    ;; `#[cfg(unix)] { 3 } #[cfg(not(unix))] { 4 }`: the first is what the
+    ;; block ends with, if it has no `;`
+    (when (and last (null tail) (eq (first last) :expr) (null (gethash last *ends*)))
+      (setf tail (second (pop stmts)))
+      (let ((defs (gethash last *defs-before*)))
+        (when defs (setf (gethash tail *defs-before*) defs))))
     (values (nreverse stmts) tail)))
 
 (defun parse-block ()

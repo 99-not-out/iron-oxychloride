@@ -135,7 +135,10 @@ types
 	Cell<String>
 	RefCell<i32>
 	Ref<'static, i32>
+	Ref<'static, [i32]>
+	Ref<'static, str>
 	RefMut<'static, i32>
+	RefMut<'static, [i32]>
 	OnceCell<i32>
 	LazyCell<i32>
 	Mutex<i32>
@@ -344,6 +347,7 @@ Display
 	Arc<i32>
 	Arc<str>
 	Ref<'static, i32>
+	Ref<'static, str>
 	RefMut<'static, i32>
 	MutexGuard<'static, i32>
 	RwLockReadGuard<'static, i32>
@@ -581,7 +585,10 @@ Debug
 	Cell<i32>
 	RefCell<i32>
 	Ref<'static, i32>
+	Ref<'static, [i32]>
+	Ref<'static, str>
 	RefMut<'static, i32>
+	RefMut<'static, [i32]>
 	OnceCell<i32>
 	LazyCell<i32>
 	Mutex<i32>
@@ -3621,6 +3628,7 @@ ToString
 	Arc<i32>
 	Arc<str>
 	Ref<'static, i32>
+	Ref<'static, str>
 	RefMut<'static, i32>
 	MutexGuard<'static, i32>
 	RwLockReadGuard<'static, i32>
@@ -3766,7 +3774,10 @@ Deref
 	Arc<Mutex<i32>>
 	Arc<Mutex<HashMap<String, i32>>>
 	Ref<'static, i32>
+	Ref<'static, [i32]>
+	Ref<'static, str>
 	RefMut<'static, i32>
+	RefMut<'static, [i32]>
 	LazyCell<i32>
 	MutexGuard<'static, i32>
 	RwLockReadGuard<'static, i32>
@@ -3798,6 +3809,7 @@ Deref<Target = str>
 	Box<str>
 	Rc<str>
 	Arc<str>
+	Ref<'static, str>
 	Cow<'static, str>
 Deref<Target = [u8]>
 	&[u8]
@@ -3854,6 +3866,7 @@ DerefMut
 	Box<dyn Display>
 	Box<dyn Any + Send>
 	RefMut<'static, i32>
+	RefMut<'static, [i32]>
 	LazyCell<i32>
 	MutexGuard<'static, i32>
 	RwLockWriteGuard<'static, i32>
@@ -3957,7 +3970,10 @@ Any
 	Cell<String>
 	RefCell<i32>
 	Ref<'static, i32>
+	Ref<'static, [i32]>
+	Ref<'static, str>
 	RefMut<'static, i32>
+	RefMut<'static, [i32]>
 	OnceCell<i32>
 	LazyCell<i32>
 	Mutex<i32>
@@ -4387,7 +4403,10 @@ said
 	Never	Cell<String>	E0277	the trait bound `Cell<String>: Never` is not satisfied
 	Never	RefCell<i32>	E0277	the trait bound `RefCell<i32>: Never` is not satisfied
 	Never	Ref<'static, i32>	E0277	the trait bound `Ref<'static, i32>: Never` is not satisfied
+	Never	Ref<'static, [i32]>	E0277	the trait bound `Ref<'static, [i32]>: Never` is not satisfied
+	Never	Ref<'static, str>	E0277	the trait bound `Ref<'static, str>: Never` is not satisfied
 	Never	RefMut<'static, i32>	E0277	the trait bound `RefMut<'static, i32>: Never` is not satisfied
+	Never	RefMut<'static, [i32]>	E0277	the trait bound `RefMut<'static, [i32]>: Never` is not satisfied
 	Never	OnceCell<i32>	E0277	the trait bound `OnceCell<i32>: Never` is not satisfied
 	Never	LazyCell<i32>	E0277	the trait bound `LazyCell<i32>: Never` is not satisfied
 	Never	Mutex<i32>	E0277	the trait bound `std::sync::Mutex<i32>: Never` is not satisfied

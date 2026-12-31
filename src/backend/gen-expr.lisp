@@ -143,22 +143,33 @@ CALL makes it from the forms of its arguments. A closure written among ARGS
 for the library to call, and which owns what it captured, is dropped when the
 call is over, for the library will not do it; unless the result is an
 iterator, which goes on calling the closure, or the function KEEPS what it is
-given, as `thread::spawn` does, for the thread to drop."
-  (let ((bindings '()) (forms '()))
-    (loop for arg in args
-          for form in arg-forms
-          for spec in params
-          do (cond ((and (eq (car arg) :closure) (info arg :owning)
-                         (consp spec) (eq (car spec) :fn)) ; (not `Box::new(|| ..)`, which keeps it)
+given, as `thread::spawn` does, for the thread to drop. What comes before such
+a closure is worked out before it is made, and takes what it owns."
+  (let* ((owning (loop for arg in args
+                       for spec in params
+                       collect (and (eq (car arg) :closure) (info arg :owning)
+                                    ;; (not `Box::new(|| ..)`, which keeps it)
+                                    (consp spec) (eq (car spec) :fn))))
+         (last (position-if #'identity owning :from-end t))
+         (bindings '()) (closures '()) (forms '()))
+    (loop for form in arg-forms
+          for closure-p in owning
+          for i from 0
+          do (cond (closure-p
                     (let ((closure (gensym "CLOSURE")))
                       (push (list closure form) bindings)
+                      (push closure closures)
                       (push closure forms)))
+                   ((and last (< i last) (consp form) (not (member (car form) '(quote function))))
+                    (let ((before (gensym "BEFORE")))
+                      (push (list before form) bindings)
+                      (push before forms)))
                    (t (push form forms))))
-    (if (or (null bindings) keeps (eq (type-head (prune (ty-of node))) :iter))
+    (if (or (null closures) keeps (eq (type-head (prune (ty-of node))) :iter))
         (funcall call arg-forms)
-        `(let ,(reverse bindings)
+        `(let* ,(reverse bindings)
            (unwind-protect ,(funcall call (reverse forms))
-             ,@(mapcar (lambda (binding) `(drop-value ,(first binding))) (reverse bindings)))))))
+             ,@(mapcar (lambda (closure) `(drop-value ,closure)) (reverse closures)))))))
 
 (defun gen-receiver (recv self-kind self-type)
   "The form passed as `self`. And, where the method is given a value that is
@@ -233,12 +244,11 @@ nobody's until the call takes it, how that value is dropped: see OPERAND-HOW."
         (operands-form
          operands
          (lambda (forms)
-           (destructuring-bind (recv-form &rest arg-forms) forms
-             (if (in-line-p callee)
-                 (with-closures-dropped node (fsig-params callee) (fsig-keeps callee)
-                                        args arg-forms
-                   (lambda (forms) (apply (fsig-emit callee) recv-form forms)))
-                 `(,(fsig-sym callee) ,recv-form ,@arg-forms))))))))
+           (if (in-line-p callee)
+               (with-closures-dropped node (cons nil (fsig-params callee)) (fsig-keeps callee)
+                                      (cons recv args) forms
+                 (lambda (forms) (apply (fsig-emit callee) forms)))
+               `(,(fsig-sym callee) ,@forms)))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Fields, indexing, references
@@ -509,7 +519,10 @@ TYPE, with VALUE. What it held is dropped first, if it has to be."
                 `(coerce ,x ',(cl-type to)))
                ((eq from :char) (fit `(char-code ,x) 0 #x10FFFF))
                ((eq from :bool) `(if ,x 1 0))
-               ((eq to :char) `(code-char ,x))
+               ;; (that X is a u8 is said again, of a sum: SBCL 2.6.11 may ask for
+               ;; the characters of all that it could be before it was checked,
+               ;; -255 among them, and fail)
+               ((eq to :char) `(code-char ,(if (consp x) `(sb-ext:truly-the (unsigned-byte 8) ,x) x)))
                (t (let ((variants (adt-variants (adt-of from))))
                     (fit `(ecase ,x ,@(mapcar (lambda (v) (list (variant-keyword v) (variant-disc v)))
                                                variants))

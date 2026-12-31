@@ -266,7 +266,10 @@ the tag MISMATCH. See COERCE-OPERAND.")
 wanted. A coercion that changes how the value is represented is noted in
 NODE's info under :COERCE, for GEN to carry out."
   (let ((a (prune actual)) (x (prune expected)))
-    (cond ((eq a :never) t)
+    (cond ((eq a :never)
+           (when (open-type-p x)
+             (push (cons x (if (place-expr-p node) :never :unit)) *never-given*))
+           t)
           ((and (ref-type-p a) (ref-type-p x))
            (let ((am (second a)) (xm (second x))
                  (ai (prune (third a))) (xi (prune (third x)))
@@ -351,8 +354,34 @@ NODE's info under :COERCE, for GEN to carry out."
           ((and (eq (type-head x) :box) (eq (type-head a) :box)
                 (member (type-head (prune (second x))) '(:dyn :iter))
                 (unsize-coercion node (prune (second a)) (prune (second x)) (cons a x))))
+          ((shared-as-object node a x)) ; Rc<T> -> Rc<dyn Trait>
           ((unify a x))
           (t (type-mismatch node x a)))))
+
+(defun shared-as-object (node actual wanted)
+  "NODE is of the type ACTUAL, an `Rc<T>`, an `Arc<T>` or a Weak of one, and
+WANTED is the same of a trait object: `Rc<dyn Trait>`. Or both have a RefCell
+or a lock between: `Rc<RefCell<dyn Trait>>`. => true if T is one, and what it
+takes is noted for GEN. A struct is its own trait object, so it takes nothing:
+the two are one cell."
+  (when (and (counted-pointer-p actual) (counted-pointer-p wanted) (eq (second actual) (second wanted)))
+    (let* ((from (prune (third actual))) (to (prune (third wanted)))
+           (cell (and (eq (type-head from) :std) (eq (type-head to) :std)
+                      (eq (second from) (second to))
+                      (member (second from) '(ref-cell mutex rw-lock)) t)))
+      (when cell (setf from (prune (third from)) to (prune (third to))))
+      (when (and (eq (type-head to) :dyn)
+                 (not (open-type-p from))
+                 (unsize-coercion node from to (cons actual wanted)))
+        (when (eq (car (info node :coerce)) :dyn)
+          (setf (info node :coerce) (list :shared-dyn from))
+          (when (or cell (member (second actual) '(weak sync-weak)))
+            (defer
+              (unless (struct-type-p from)
+                (rust-error node "`~A` as `~A` is not supported: of these, only what holds a ~
+                                  struct is a trait object here"
+                            (type-string actual) (type-string wanted))))))
+        t))))
 
 (defvar *call-site* nil
   "(node . type arguments): the expression being checked, with the types its
@@ -1195,6 +1224,10 @@ DERIVED-FORMS."
   (let* ((params (mapcar #'first (getf (cdr item) :generics)))
          (env (mapcar (lambda (name) (cons name (list :param name))) params))
          (description (let ((*type-env* (append env *type-env*))
+                            (*self-type* (list* :adt
+                                                 (adt-sym (gethash (getf (cdr item) :name)
+                                                                   (crate-types *crate*)))
+                                                 (mapcar #'cdr env)))
                             ;; (which trait's `Item` an `I::Item` is)
                             (*scope-bounds* (adt-own-bounds item env t)))
                         ;; (what a type parameter is when it is left out,
@@ -1625,15 +1658,9 @@ is in a module's to be surprised by it."
                       (note-privacy entry member)
                       (declare-inherent adt mname entry member))))
                  (:const
-                  ;; impl<T> Bag<T> { const LIMIT: usize = 3; }: one constant, whatever T is
-                  (when (adt-params adt)
-                    (unless (and impl-params
-                                 (every (lambda (arg) (eq (type-head arg) :param)) (cddr self-type)))
-                      (rust-error member "an associated constant in an impl for one particular `~A`, ~
-                                          as `impl ~A` is, is not supported yet: put it in ~
-                                          `impl<~{~A~^, ~}> ~A<~{~A~^, ~}>`, or make it an ordinary `const`"
-                                  (adt-name adt) (type-string self-type)
-                                  (adt-params adt) (adt-name adt) (adt-params adt)))
+                  ;; impl<T> Bag<T> { const LIMIT: usize = 3; }: one constant,
+                  ;; whatever T is. impl Bag<i32> { .. }: a constant of that one
+                  (when impl-params
                     (let ((named (type-parameter-mentioned
                                   (list (getf (cdr member) :type) (getf (cdr member) :value))
                                   impl-params)))
@@ -1642,16 +1669,20 @@ is in a module's to be surprised by it."
                                             as `~A` does on `~A`, is not supported yet"
                                     mname named))))
                   (let* ((*self-type* self-type)
+                         (of-any (every (lambda (arg) (eq (type-head arg) :param)) (cddr self-type)))
                          (gvar (make-gvar :name path :kind :const
                                           :sym (lisp-symbol (format nil "+~A.~A+"
-                                                                    (symbol-name (adt-sym adt))
+                                                                    (if of-any
+                                                                        (symbol-name (adt-sym adt))
+                                                                        prefix)
                                                                     (lisp-name mname))
                                                             :constant path member :package package)
                                           :type (resolve (resolve-type (getf (cdr member) :type)))
                                           :value (getf (cdr member) :value)
                                           :home (constant-home))))
                     (note-privacy gvar member)
-                    (set-table (adt-consts adt) mname gvar)))))))))
+                    (setf (info member :gvar) gvar)
+                    (declare-inherent-const adt mname gvar)))))))))
       (:extern-lisp
        (dolist (f (getf plist :fns))
          (let* ((name (getf (cdr f) :name))
@@ -1822,9 +1853,8 @@ note is the negation's: -128 is an i8, though 128 is not."
       (case (tv-kind v)
         (:int (setf (tv-ref v) :i32 (tv-defaulted v) t))
         (:float (setf (tv-ref v) :f64 (tv-defaulted v) t)))))
-  ;; (what is never given back is `()`, where nothing says what it would be)
-  (dolist (given (shiftf *never-given* '()))
-    (when (tv-p (prune given)) (unify given :unit)))
+  (loop for (given . otherwise) in (shiftf *never-given* '())
+        do (when (tv-p (prune given)) (unify given otherwise)))
   ;; what the bounds of the generic functions used here say about the types;
   ;; then the checks that were waiting for the types (which may ask for more)
   (loop

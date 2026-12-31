@@ -2261,6 +2261,14 @@ no	use alloc::os::unix::raw
 yes	use std::os::unix::thread
 no	use core::os::unix::thread
 no	use alloc::os::unix::thread
+yes	use std::os::unix::ffi::OsStrExt
+no	use core::os::unix::ffi::OsStrExt
+no	use alloc::os::unix::ffi::OsStrExt
+yes	use std::os::unix::ffi::OsStringExt
+no	use core::os::unix::ffi::OsStringExt
+no	use alloc::os::unix::ffi::OsStringExt
+yes	trait 0 std::os::unix::ffi::OsStrExt
+yes	trait 0 std::os::unix::ffi::OsStringExt
 yes	use std::os::unix::fs::DirBuilderExt
 no	use core::os::unix::fs::DirBuilderExt
 no	use alloc::os::unix::fs::DirBuilderExt
@@ -4123,7 +4131,9 @@ yes	use Option
 yes	use Ord
 no	use Ordering
 no	use OsStr
+no	use OsStrExt
 no	use OsString
+no	use OsStringExt
 no	use Other
 no	use OutOfMemory
 no	use Output

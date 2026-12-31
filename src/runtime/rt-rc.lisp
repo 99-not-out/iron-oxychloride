@@ -195,9 +195,13 @@ needs dropping), T (X knows: it is a struct, a trait object or a closure), or
   (:handle how)      a JoinHandle, to a thread that hands back a value dropped as HOW
   (:receiver how)    a Receiver, of values that are dropped as HOW
   (:held how)        an error that holds what could not be sent, or a guard
+  (:owner cell how)  what the Rc CELL holds, seen as a trait object: that Rc
 What was moved out of a place left the symbol %MOVED there, which nothing is
 done to."
-  (cond ((or (null how) (symbolp x)) nil)
+  (cond ((null how) nil)
+        ;; (what another cell holds, whatever that is: see RC-AS-OBJECT)
+        ((and (consp how) (eq (first how) :owner)) (rc-release (second how) (third how)))
+        ((symbolp x) nil)
         ((eq how t) (drop-value x))
         ((eq how :weak) (let ((cell (weak-ref-cell x)))
                           (when cell (count-add (rc-cell-weak cell) -1))))
@@ -325,6 +329,17 @@ dropped as HOW says."
   (when (zerop (count-add (rc-cell-strong cell) -1))
     (drop-as (shiftf (rc-cell-value cell) '%dropped) how))
   nil)
+
+(defun rc-as-object (cell type heap &optional how)
+  "CELL, an Rc of a value of TYPE, which is no struct, as an `Rc<dyn Trait>`:
+what it holds is then a DYN-BOX. An Rc that nobody else has is the same one
+afterwards. Another is left as it is, for those who know it by its type, and
+the new one is an owner of it."
+  (flet ((object (drop) (make-dyn-box type (rc-cell-value cell) heap drop)))
+    (cond ((and (= (rc-cell-strong cell) 1) (zerop (rc-cell-weak cell)))
+           (setf (rc-cell-value cell) (object how))
+           cell)
+          (t (make-rc (object (list :owner cell how)))))))
 
 (defmacro note-temp (form temporaries how)
   "FORM's value, which is also put on the list in the variable TEMPORARIES:

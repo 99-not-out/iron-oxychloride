@@ -1,0 +1,7 @@
+Some("to")
+None Some("to")
+2 Some("of")
+Some("of")
+Some("of") Some("Mull")
+[]
+exit: 0

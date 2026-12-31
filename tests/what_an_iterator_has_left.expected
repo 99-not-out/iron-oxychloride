@@ -1,0 +1,15 @@
+"größe" 7
+Some(' ') Some('=')
+"= 3"
+Some('3') "= "
+2 ""
+["a", "b"] ["-v", "c"]
+true Some("c")
+["-v"] 1
+[2, 3, 4] 9
+Some(2) [3, 4]
+[(2, 'b')]
+[(2, 'b')]
+bcd cd Some('b')
+cd cd
+exit: 0

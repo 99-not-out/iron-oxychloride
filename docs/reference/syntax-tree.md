@@ -156,7 +156,7 @@ any order, and one that is not written is `nil`.
   - `condition`: `expression`
   - `then`: `expression`
   - `else`: `(optional expression)`
-- **`(:if-let pat scrutinee then else)`**: `if let pat = scrutinee { then } else { else }`.
+- **`(:if-let pat scrutinee then else)`**: `if let pat = scrutinee { then } else { else }`. A condition of several, `if let Some(n) = a && n > 3 && let Some(m) = b`, is written out: as an `if` in an `if`, and where there is an `else`, in a `:labeled-block` that ends with it and that the `then` leaves.
   - `pat`: `pattern`
   - `scrutinee`: `expression`
   - `then`: `expression`

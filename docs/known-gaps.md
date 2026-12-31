@@ -60,7 +60,8 @@ programs, which is the most honest list of all.
   in a number that is cast where the length of an array is written,
   `[0u8; 300 as u8 as usize]`.
 - **Not read:** a bound on an associated type where the trait is named,
-  `impl Iterator<Item: Display>`, and a C string, `c"quay"`.
+  `impl Iterator<Item: Display>`; a C string, `c"quay"`; and an `if let` as
+  what an arm of a `match` asks, `n if let Some(m) = spare =>`.
 - **A file is tidied as it is read, and other text is not.** A byte order
   mark, `\r\n` at the ends of lines and a `#!` first line are dealt with
   where a file is read. Text that is handed over as a string, to `rust:eval`
@@ -151,27 +152,37 @@ programs, which is the most honest list of all.
   usize` (the library's are there to be called: `row.as_chunks::<64>()`),
   generic associated types, an associated constant that depends on a type
   parameter, and `dyn Trait<T>` for a trait with type parameters. Lifetime
-  parameters are parsed and ignored, and so is `for<'a>` in a bound. And an
-  `impl Trait` is not written inside another, as the items of `impl
-  IntoIterator<Item = impl Display>`. A function that takes an `I: Iterator`
+  parameters are parsed and ignored, and so is `for<'a>` in a bound, and the
+  `use<..>` of an `impl Trait`. In what a function gives back, an `impl
+  Trait` is all of it or what is in an `Option` or a `Result` there: `-> (impl
+  Display, impl Display)` and `-> impl Iterator<Item = impl Display>` are
+  `mismatched types`. A function that takes an `I: Iterator`
   and returns a struct over it, `fn pairs<I: Iterator>(from: I) -> Pairs<I>`,
   returns a `Pairs` of [the one type that iterators
   have](reference/generics.md#over-any-iterator): `let few: Pairs<Range<i32>> =
   pairs(1..4);` is `mismatched types`, and without the type it runs.
-- **Traits stop short, too.** A trait of yours can be implemented for `&T`, and
-  so can an operator of the library's, and `IntoIterator`: `impl Add for &Grid`
-  is what `&a + &b` calls, and `Grid + Grid` is then another impl's. No other
-  trait of the library's can be, and none can for `&mut T` (so `for cell in
-  &mut grid` is for the library's types alone), for a `dyn` type or for a
-  closure; nor can a method of an impl for a reference take `&mut self`. An
+- **What is wanted of a call does not reach its arguments.** `let hull:
+  RefCell<Box<dyn Hull>> = RefCell::new(Box::new(Skiff));` is `mismatched
+  types`, where rustc makes the `Box<Skiff>` a `Box<dyn Hull>` before the
+  cell is made; so it is with `Mutex::new`, `Rc::new` and a function of the
+  program's, `Berth::new(Box::new(Skiff))`. It is `Box::new(Skiff) as Box<dyn
+  Hull>` in the call, or a variable of that type before it. (`Some`, `Ok`,
+  `vec![]` and a struct's fields do hand it on.)
+- **Traits stop short, too.** A trait of yours can be implemented for `&T`,
+  for `&mut T` and [for closures](reference/traits.md#what-a-program-can-implement),
+  and an operator of the library's, and `IntoIterator`, for the two
+  references: `impl Add for &Grid` is what `&a + &b` calls, and `Grid + Grid`
+  is then another impl's. No other trait of the library's can be, and none can
+  for a `dyn` type. An
   `impl Shape for Box<T>` is called for what is known to be a `Box`,
   `boxed.area()`, and not where the box is behind a `&dyn Shape`, or handed to
   `Shape::area(&boxed)`: a `Box` is the value that it holds, and it is what `T`
   implements that is found there. So both are taken as well where only `Slate`
   is a `Shape` and no `Box<Slate>` is, which rustc refuses. (A bound is held to
-  it: `Box<Slate>` is not handed over for a `T: Shape`.) A trait object is a
-  `&dyn Trait`, a `Box<dyn Trait>` or an `impl Trait`: there is no `Rc<dyn
-  Trait>`, but for a closure, where an `Rc<dyn Fn(u8) -> u8>` is one.
+  it: `Box<Slate>` is not handed over for a `T: Shape`.) Of an
+  `Rc<RefCell<dyn Trait>>`, and of an `Arc` of a `Mutex` or an `RwLock`, what
+  is in the cell has to be a struct: a number, a tuple or an enum there is
+  refused by name. So it is with a `Weak<dyn Trait>`.
   `Iterator`, `fmt::Write` and the `Read` and `Write` of `std::io` can be
   implemented by structs only. A program's own `impl Deref` is found by a bound
   and called by its name, `hold.deref()`: a `*hold` is not that call, and
@@ -295,8 +306,8 @@ programs, which is the most honest list of all.
   name.** A macro is not an item here: a `use` of one is refused, and so is a
   path to one through a module, `util::helper!`. The paths that there are
   are `crate::name!`, for a macro that is exported, and the library's
-  `std::name!`. The standard library's `env!`, `option_env!`, `include!`,
-  `include_str!` and `include_bytes!` are refused by name,
+  `std::name!`. The standard library's `include!`, `include_str!` and
+  `include_bytes!` are refused by name,
   and those that are known are read only where an expression is: `concat!` is
   no pattern here. There are no procedural macros: `#[derive]` knows the
   library's nine traits, and a macro that needs more than `macro_rules!` can be
@@ -535,11 +546,18 @@ programs, which is the most honest list of all.
   `Result<W, io::Error>`. A writer of the program's own gets the same bytes
   as under rustc, in other portions: `write!` hands it the whole text in one
   `write_all`, where rustc's makes a call for each piece of the format.
-- **An `OsString` is text here.** So one that `env::var_os` gives, and the one
-  in a `VarError::NotUnicode`, is the text that the bytes decode to, with
-  U+FFFD where they are not UTF-8. Of `std::env` there is no `home_dir`,
-  `join_paths` or `split_paths`. And `env::current_exe()` of a program that is
-  run and was not built is SBCL.
+- **An `OsString` that is not UTF-8 is kept, but the system is not given it.**
+  `OsString::from_vec`, `as_bytes` and `env::var_os` have the bytes as they
+  are. A file cannot be opened by such a name: on macOS there is none, and on
+  Linux, where there can be, it is an `Err` here that says `Illegal byte
+  sequence`. A program is not started with one among its arguments, and
+  `set_var` does not take one. Where an argument of the program's own is not
+  UTF-8, SBCL gives it no arguments at all, so `bin/clrust` starts its prompt.
+  Where one of the variables is not, `env::vars` ends in an error, as
+  `env::vars_os` does not under rustc. And two that are not UTF-8 are put in
+  order by their characters, and not by their bytes. Of `std::env` there is no
+  `home_dir`, `join_paths` or `split_paths`. And `env::current_exe()` of a
+  program that is run and was not built is SBCL.
 - What the system's error numbers mean as `io::ErrorKind`s is checked against
   rustc on macOS, number by number. The table for Linux is written from the
   kernel's numbering, and has not been run.

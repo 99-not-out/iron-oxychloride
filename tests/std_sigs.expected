@@ -2800,6 +2800,10 @@ yes	<Option<T>>::get_or_insert_default	option	yes	fn Q<'s, T>() where T: Default
 E0277	<Option<T>>::get_or_insert_default without T: Default	option	no	fn Q<'s, T>() where T: 's { let _: fn(&'s mut Option<T>) -> &'s mut T = <Option<T>>::get_or_insert_default; }
 yes	<Option<T>>::as_slice	option	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s Option<T>) -> &'s [T] = <Option<T>>::as_slice; }
 yes	<Option<(A, B)>>::unzip	option	yes	fn Q<A, B>() { let _: fn(Option<(A, B)>) -> (Option<A>, Option<B>) = <Option<(A, B)>>::unzip; }
+yes	<Own>::from_bytes	os::unix::ffi	yes	fn Q<'e1, Own>() where Own: OsStrExt, Own: 'e1 { let _: fn(&'e1 [u8]) -> &'e1 Own = <Own>::from_bytes; }
+yes	<Own>::as_bytes	os::unix::ffi	yes	fn Q<'s, Own>() where Own: OsStrExt, Own: 's { let _: fn(&'s Own) -> &'s [u8] = <Own>::as_bytes; }
+yes	<Own>::from_vec	os::unix::ffi	yes	fn Q<Own>() where Own: OsStringExt { let _: fn(Vec<u8>) -> Own = <Own>::from_vec; }
+yes	<Own>::into_vec	os::unix::ffi	yes	fn Q<Own>() where Own: OsStringExt { let _: fn(Own) -> Vec<u8> = <Own>::into_vec; }
 yes	std::os::unix::fs::symlink	os::unix::fs	yes	fn Q<P, Q>() where P: AsRef<Path>, Q: AsRef<Path> { let _: fn(P, Q) -> io::Result<()> = std::os::unix::fs::symlink; }
 E0277	std::os::unix::fs::symlink without P: AsRef<Path>	os::unix::fs	no	fn Q<P, Q>() where Q: AsRef<Path> { let _: fn(P, Q) -> io::Result<()> = std::os::unix::fs::symlink; }
 E0277	std::os::unix::fs::symlink without Q: AsRef<Path>	os::unix::fs	no	fn Q<P, Q>() where P: AsRef<Path> { let _: fn(P, Q) -> io::Result<()> = std::os::unix::fs::symlink; }
@@ -2990,6 +2994,8 @@ E0220	<Result<T, E>>::as_deref without T: Deref	result	no	fn Q<'s, T, E>() where
 yes	<Result<T, E>>::as_deref_mut	result	yes	fn Q<'s, T, E>() where T: DerefMut, T: 's, E: 's { let _: fn(&'s mut Result<T, E>) -> Result<&'s mut T::Target, &'s mut E> = <Result<T, E>>::as_deref_mut; }
 E0220	<Result<T, E>>::as_deref_mut without T: DerefMut	result	no	fn Q<'s, T, E>() where T: 's, E: 's { let _: fn(&'s mut Result<T, E>) -> Result<&'s mut T::Target, &'s mut E> = <Result<T, E>>::as_deref_mut; }
 yes	<Result<Option<T>, E>>::transpose	result	yes	fn Q<T, E>() { let _: fn(Result<Option<T>, E>) -> Option<Result<T, E>> = <Result<Option<T>, E>>::transpose; }
+yes	<Iter<'a, T>>::as_slice	slice	yes	fn Q<'a, 's, T>() where 'a: 's, T: 'a, T: 's { let _: fn(&'s Iter<'a, T>) -> &'a [T] = <Iter<'a, T>>::as_slice; }
+yes	std::slice::from_ref	slice	yes	fn Q<'e1, T>() where T: 'e1 { let _: fn(&'e1 T) -> &'e1 [T] = std::slice::from_ref; }
 yes	<[T]>::len	slice	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s [T]) -> usize = <[T]>::len; }
 yes	<[T]>::is_empty	slice	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s [T]) -> bool = <[T]>::is_empty; }
 yes	<[T]>::first	slice	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s [T]) -> Option<&'s T> = <[T]>::first; }
@@ -3140,6 +3146,7 @@ yes	<[u8]>::trim_ascii_start	slice	yes	fn Q<'s>() { let _: fn(&'s [u8]) -> &'s [
 yes	<[u8]>::trim_ascii_end	slice	yes	fn Q<'s>() { let _: fn(&'s [u8]) -> &'s [u8] = <[u8]>::trim_ascii_end; }
 yes	<[u8]>::trim_ascii	slice	yes	fn Q<'s>() { let _: fn(&'s [u8]) -> &'s [u8] = <[u8]>::trim_ascii; }
 yes	<Own>::from_str	str	yes	fn Q<'e1, Own>() where Own: FromStr, Own: 'e1 { let _: fn(&'e1 str) -> Result<Own, <Own>::Err> = <Own>::from_str; }
+yes	<Chars<'a>>::as_str	str	yes	fn Q<'a, 's>() where 'a: 's { let _: fn(&'s Chars<'a>) -> &'a str = <Chars<'a>>::as_str; }
 yes	std::str::from_utf8	str	yes	fn Q<'e1>() { let _: fn(&'e1 [u8]) -> Result<&'e1 str, Utf8Error> = std::str::from_utf8; }
 yes	<Utf8Error>::valid_up_to	str	yes	fn Q<'s>() { let _: fn(&'s Utf8Error) -> usize = <Utf8Error>::valid_up_to; }
 yes	<Utf8Error>::error_len	str	yes	fn Q<'s>() { let _: fn(&'s Utf8Error) -> Option<usize> = <Utf8Error>::error_len; }
@@ -3647,6 +3654,7 @@ yes	<SystemTime>::checked_add	time	yes	fn Q<'s>() { let _: fn(&'s SystemTime, Du
 yes	<SystemTime>::checked_sub	time	yes	fn Q<'s>() { let _: fn(&'s SystemTime, Duration) -> Option<SystemTime> = <SystemTime>::checked_sub; }
 yes	<SystemTimeError>::duration	time	yes	fn Q<'s>() { let _: fn(&'s SystemTimeError) -> Duration = <SystemTimeError>::duration; }
 yes	std::time::UNIX_EPOCH	time	yes	fn Q() { const HELD: SystemTime = std::time::UNIX_EPOCH; }
+yes	<IntoIter<T>>::as_slice	vec	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s IntoIter<T>) -> &'s [T] = <IntoIter<T>>::as_slice; }
 yes	<Vec<T>>::new	vec	yes	fn Q<T>() { let _: fn() -> Vec<T> = <Vec<T>>::new; }
 yes	<Vec<T>>::with_capacity	vec	yes	fn Q<T>() { let _: fn(usize) -> Vec<T> = <Vec<T>>::with_capacity; }
 yes	<Vec<T>>::len	vec	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s Vec<T>) -> usize = <Vec<T>>::len; }

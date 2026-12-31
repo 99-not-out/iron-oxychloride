@@ -88,8 +88,15 @@ has given the same name to."
 do, unless the trait takes type parameters."
   (and (not (trait-std trait)) (null (trait-params trait))))
 
+(defun adt-definition (ty)
+  "The struct or enum that TY is, as it is declared, whatever types it is
+given: none is made for those (see ADT-OF), which would be too early where
+only the names of the program's types are known."
+  (let ((ty (prune ty)))
+    (and (eq (type-head ty) :adt) (find-adt (second ty)))))
+
 (defun struct-type-p (ty)
-  (let ((adt (adt-of ty))) (and adt (eq (adt-kind adt) :struct))))
+  (let ((adt (adt-definition ty))) (and adt (eq (adt-kind adt) :struct))))
 
 (defun trait-object-type (trait) (list :dyn (list (trait-sym trait)) nil))
 
@@ -470,6 +477,23 @@ one, less whatever it had taken from the old trait's defaults."
       (keep (timpl-consts impl) (timpl-consts new)))
     new))
 
+(defun in-order-of-use (members)
+  "MEMBERS, the associated types of an impl, each after those that it names:
+`type IntoIter = Box<dyn Iterator<Item = Self::Item>>` after `Item`."
+  (let ((placed '()) (begun '()))
+    (labels ((named-p (member syn)
+               (if (consp syn)
+                   (or (equal syn (list "Self" (getf (cdr member) :name)))
+                       (cl:some (lambda (part) (named-p member part)) syn))))
+             (place (member)
+               (unless (member member begun)
+                 (push member begun)
+                 (dolist (other members)
+                   (when (named-p other (getf (cdr member) :type)) (place other)))
+                 (push member placed))))
+      (mapc #'place members)
+      (nreverse placed))))
+
 (defun declare-trait-impl-shell (item)
   "Phase 3a, for `impl Trait<Args> for Type`: who implements what, and the
 associated types. Signatures come later, when every impl is known this far.
@@ -493,25 +517,24 @@ here (the item then says which template it comes from)."
         (rust-error item "cannot implement a trait for `~A`: say which types, or make it generic ~
                           with a type parameter, as in `impl<T> ~A for Wrapper<T>`"
                     (type-string self-type) (trait-name trait)))
-      (when (and (member (type-head self-type) '(:dyn :fn :iter)) (not template) (not library))
+      (when (and (member (type-head self-type) '(:dyn :iter)) (not template) (not library))
         (rust-error item "implementing a trait for `~A` is not supported" (type-string self-type)))
-      ;; `impl Add for &Grid`, `impl Named for &str`: an operator's trait or one
-      ;; of the program's own, for a reference that is not `&mut`. (What the
-      ;; library does with a value -- prints it, compares it -- it does by what
-      ;; the value is, and would never come here.) And `impl IntoIterator for
-      ;; &Grid`, which is how a `for` loop goes through a `&Grid`.
+      ;; `impl Add for &Grid`, `impl Named for &mut T`: an operator's trait or
+      ;; one of the program's own, for a reference. (What the library does with
+      ;; a value -- prints it, compares it -- it does by what the value is, and
+      ;; would never come here.) And `impl IntoIterator for &Grid`, which is how
+      ;; a `for` loop goes through a `&Grid`.
       (when (and (eq (type-head self-type) :ref) (not template) (not library)
-                 (or (second self-type)
-                     (and (trait-std trait) (not (operator-of-trait trait))
-                          (not (and (eq trait (std-trait "IntoIterator"))
-                                    (eq (type-head (prune (third self-type))) :adt))))))
-        (rust-error item "implementing ~:[a trait~;`~:*~A`~] for `~A` is not supported"
-                    (and (not (second self-type)) (trait-name trait)) (type-string self-type)))
+                 (trait-std trait) (not (operator-of-trait trait))
+                 (not (and (eq trait (std-trait "IntoIterator"))
+                           (eq (type-head (prune (third self-type))) :adt))))
+        (rust-error item "implementing `~A` for `~A` is not supported"
+                    (trait-name trait) (type-string self-type)))
       (when (and (eq trait (std-trait "Hasher")) (not library))
         (rust-error item "`impl Hasher` is not supported: `DefaultHasher` is the one hasher ~
                           there is"))
       (when (eq trait (std-trait "Drop"))
-        (let ((adt (adt-of self-type)))
+        (let ((adt (adt-definition self-type)))
           ;; (as it is written: it has no variants yet)
           (when (and adt (cl:some (lambda (variant) (eq (getf variant :style) :unit))
                                   (getf (cdr (adt-item adt)) :variants)))
@@ -541,15 +564,16 @@ here (the item then says which template it comes from)."
               ;; (what the impl says of an associated type is in its own
               ;; words, as in ENV: see IMPL-ENV)
               (*self-type* self-type))
-          (dolist (member (getf plist :items))
-            (when (eq (car member) :assoc-type)
-              (let ((name (getf (cdr member) :name)))
-                (unless (member name (trait-assoc-types trait) :test #'string=)
-                  (rust-error member "type `~A` is not a member of trait `~A`" name (trait-name trait)))
-                (unless (getf (cdr member) :type)
-                  (rust-error member "the associated type `~A` needs a definition: `type ~:*~A = ...;`" name))
-                (push (cons name (resolve (resolve-type (getf (cdr member) :type))))
-                      (timpl-assoc impl)))))
+          (dolist (member (in-order-of-use (remove :assoc-type (getf plist :items)
+                                                   :key #'car :test-not #'eq)))
+            (let ((name (getf (cdr member) :name)))
+              (unless (member name (trait-assoc-types trait) :test #'string=)
+                (rust-error member "type `~A` is not a member of trait `~A`" name (trait-name trait)))
+              (unless (getf (cdr member) :type)
+                (rust-error member "the associated type `~A` needs a definition: `type ~:*~A = ...;`" name))
+              (push (cons name (let ((*type-env* (append (assoc-env (timpl-assoc impl)) *type-env*)))
+                                 (resolve (resolve-type (getf (cdr member) :type)))))
+                    (timpl-assoc impl))))
           (let ((missing (remove-if (lambda (name) (assoc name (timpl-assoc impl) :test #'string=))
                                     (trait-assoc-types trait))))
             (when missing
@@ -768,12 +792,6 @@ only says what the method looks like: see TENTATIVE-IMPL.)"
                    (rust-error member "method `~A` has ~D type parameter~:P but its trait declaration ~
                                        has ~D type parameter~:P"
                                name (length own) (length theirs)))
-                 (when (and (ref-type-p self-type) (eq (tmethod-self-kind tm) :mut)
-                            (not (timpl-template impl)))
-                   (rust-error member "a method that takes `&mut self` in an impl for a reference, ~
-                                       `~A`, is not supported: it would change which ~A the ~
-                                       reference is to"
-                               (type-string self-type) (type-string (third self-type))))
                  (check-conformance member
                                     (if own (gfn-sig entry) entry)
                                     ;; (the impl may call them by other names)

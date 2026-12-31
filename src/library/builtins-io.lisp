@@ -15,8 +15,6 @@ of any): what a PathBuf and an OsString are made From.")
 ;;; of one becomes, where that is not a call of one of the runtime's.
 
 (defemit "std::path::Path::as_os_str" () (path) `(os-text ,path))
-(defemit "std::path::Path::to_str" () (path) `(some (os-text ,path)))
-(defemit "std::path::Path::to_string_lossy" () (path) `(make-cow-borrowed (os-text ,path)))
 (defemit "std::path::PathBuf::into_os_string" () (path) `(to-string (os-text ,path)))
 (defemit ("std::path::Path::display" "std::path::PathBuf::as_path") () (path) path)
 (defemit "std::path::Path::is_relative" () (path) `(not (fs-path-absolute-p ,path)))
@@ -33,7 +31,8 @@ of any): what a PathBuf and an OsString are made From.")
 (defemit "std::ffi::OsStr::is_empty" () (text) `(zerop (length ,text)))
 (defemit "std::ffi::OsStr::eq_ignore_ascii_case" () (a b) `(string-equal ,a (os-text ,b)))
 (defemit "std::ffi::OsString::as_os_str" () (text) text)
-(defemit "std::ffi::OsString::push" () (text more) `(push-str ,text (os-text ,more)))
+(defemit "std::ffi::OsString::push" () (text more) `(os-push ,text (os-text ,more)))
+(defemit "std::os::unix::ffi::OsStringExt::into_vec" () (text) `(vec-from (os-bytes ,text)))
 (defemit "std::ffi::OsString::clear" () (text) `(progn (setf (fill-pointer ,text) 0) nil))
 
 ;;; ------------------------------------------------------------------

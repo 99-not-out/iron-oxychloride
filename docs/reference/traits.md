@@ -331,6 +331,76 @@ A closure is made into a trait object wherever one is asked for: a
 function that the closure is. A `&mut Box<dyn Solid>` is a place that holds
 one, so that `*solid = Box::new(Cube { side: 2.0 });` puts another there.
 
+A trait of the program's can be implemented for a `&T`, for a `&mut T` and for
+closures, `impl<F: FnMut(u32) -> u32> Hand for F`, as well as for a type by its
+name. And what an `Rc`, an `Arc` or a `Weak` counts can be a trait object:
+
+```rust
+use std::cell::RefCell;
+use std::rc::Rc;
+
+trait Hand {
+    fn haul(&mut self, fathoms: u32) -> u32;
+}
+
+struct Winch {
+    out: u32,
+}
+
+impl Hand for Winch {
+    fn haul(&mut self, fathoms: u32) -> u32 {
+        self.out = self.out.saturating_sub(fathoms);
+        self.out
+    }
+}
+
+// whatever is called with a number and gives one is a hand
+impl<F: FnMut(u32) -> u32> Hand for F {
+    fn haul(&mut self, fathoms: u32) -> u32 {
+        self(fathoms)
+    }
+}
+
+fn twice(mut hand: impl Hand, fathoms: u32) -> u32 {
+    hand.haul(fathoms);
+    hand.haul(fathoms)
+}
+
+trait Lamp {
+    fn colour(&self) -> String;
+}
+
+impl Lamp for char {
+    fn colour(&self) -> String {
+        format!("{self} light")
+    }
+}
+
+fn main() {
+    let shared: Rc<RefCell<dyn Hand>> = Rc::new(RefCell::new(Winch { out: 30 }));
+    let same = Rc::clone(&shared);
+    same.borrow_mut().haul(12);
+    println!("{} {}", shared.borrow_mut().haul(3), Rc::strong_count(&shared));
+
+    let mut total = 0;
+    println!("{}", twice(|fathoms| { total += fathoms; total }, 5));
+
+    let lamps: Vec<Rc<dyn Lamp>> = vec![Rc::new('G'), Rc::new('R')];
+    println!("{} {}", lamps[0].colour(), Rc::clone(&lamps[1]).colour());
+}
+```
+
+```
+15 2
+10
+G light R light
+```
+
+An `Rc<dyn Hand>` is another owner of the same cell, so the count is one count
+however an owner sees what is in it. What is there is seen as the trait object
+that it would be in a `Box`: a struct is one as it stands, and a number or a
+`char` is put in an object that knows its type.
+
 A `fmt` of the program's is handed a `Formatter` that has what Rust's has: the
 width, the precision and the flags that were asked for, `pad` and
 `pad_integral`, and the builders that lay out a struct, a tuple, a list, a set

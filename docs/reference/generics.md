@@ -60,6 +60,7 @@ of each.
 | `impl<T: Display> Loud for T` | an impl for each type it is used for: `I32.LOUD.LOUD`, a method of `LOUD.LOUD` on a struct's class |
 | a trait's method with type parameters, `fn accept<T>(&mut self, item: T)` | functions `LINES.SINK.ACCEPT<I32>`, one for each impl and type. It is no generic function, so it cannot be called on a `dyn Sink`, which Rust does not allow either |
 | `struct Pairs<I: Iterator>`, used with `1..6` | struct `PAIRS<RANGE<I32>>`; with any iterator of the library's, by what it yields: `PAIRS<ITER<CHAR>>` |
+| `rows: &[impl Display]` | a type parameter that has no name, as in Rust: `SHOWN<I32>`. Not so the `impl Fn` and the `impl Iterator` of the next line |
 | `F: Fn(i32) -> i32`, or `I: Iterator<Item = u32>` of a function | not a type parameter at all. To Lisp every closure is a function and every iterator an iterator, so `fn twice<F: Fn(i32) -> i32>` is the one function `TWICE` |
 
 What follows from this:

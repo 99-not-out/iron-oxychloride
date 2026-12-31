@@ -526,8 +526,8 @@ tokens they were)."
        (compile-error "fn alone(one: &mut u8) -> &mut [u8; 1] { std::array::from_mut(one) }")
        "error: the standard library's `std::array::from_mut` is not supported")
 (check "and one that `core` has, by that path"
-       (compile-error "fn alone(one: &u8) -> &[u8] { core::slice::from_ref(one) }")
-       "error: the standard library's `std::slice::from_ref` is not supported")
+       (compile-error "fn alone(one: &mut u8) -> &mut [u8] { core::slice::from_mut(one) }")
+       "error: the standard library's `std::slice::from_mut` is not supported")
 (check "one that `core` has and `std` hands on, by `core`'s path"
        (compile-error "fn spelled(text: &core::ffi::CStr) -> usize { 0 }")
        "error: the standard library's `std::ffi::CStr` is not supported")
@@ -554,8 +554,8 @@ tokens they were)."
 ;; the standard library's macros: those that there are not are said to be
 ;; that, and not to be unknown, which to Rust they are not
 (check "a macro of the standard library that is not known here, said to be that"
-       (compile-error "fn berth() -> &'static str { env!(\"HOME\") }")
-       "error: the standard library's `env!` is not supported")
+       (compile-error "fn berth() -> &'static str { include_str!(\"berth.txt\") }")
+       "error: the standard library's `include_str!` is not supported")
 (check "by the library's path too"
        (compile-error "fn manifest() -> &'static str { ::core::include_str!(\"manifest.txt\") }")
        "error: the standard library's `include_str!` is not supported")
@@ -2033,7 +2033,7 @@ fn slip() { env::remove_var(\"CLRUST_INTEROP_BERTH\") }
 (check "a variable that is not there is the keyword :NOT-PRESENT"
        (berth)
        (rust:err :not-present))
-(check "one that is not text is a NotUnicode around what could be read of it, and PRINC shows what {} does"
+(check "one that is not text is a NotUnicode around the bytes of it, and PRINC shows what {} does"
        (progn (sb-alien:alien-funcall
                (sb-alien:extern-alien "setenv" (function sb-alien:int
                                                          (sb-alien:c-string :external-format :latin-1)
@@ -2046,8 +2046,8 @@ fn slip() { env::remove_var(\"CLRUST_INTEROP_BERTH\") }
                       (princ-to-string (rust:err-value found))
                       (prin1-to-string (rust:err-value found)))))
        (list t
-             (format nil "environment variable was not valid unicode: \"q~Ay\"" (code-char #xFFFD))
-             (format nil "#<NotUnicode(\"q~Ay\")>" (code-char #xFFFD))))
+             "environment variable was not valid unicode: \"q\\xFFy\""
+             "#<NotUnicode(\"q\\xFFy\")>"))
 (check "what Rust sets and removes, Lisp sees set and removed"
        (list (progn (make-fast "west quay") (sb-ext:posix-getenv "CLRUST_INTEROP_BERTH"))
              (progn (slip) (sb-ext:posix-getenv "CLRUST_INTEROP_BERTH")))
@@ -4439,17 +4439,13 @@ fn main() {~%~{    ~A~%~}}~%" lines))
 (check "a method of the impl for `&str` that takes `&self` is not a String's"
        (compile-error (with-grid "let s = String::from(\"x\");" "println!(\"{}\", s.loud());"))
        "error: no method named `loud` found for type `String`")
-(check "no trait is implemented for a `&mut` here"
-       (compile-error (with-grid "impl Tally for &mut Grid { fn tally(self) -> i32 { 1 } }"))
-       "error: implementing a trait for `&mut Grid` is not supported")
+(check "no trait is implemented for a trait object here"
+       (compile-error (with-grid "trait Drawn {}"
+                                 "impl Tally for dyn Drawn { fn tally(self: &Self) -> i32 { 1 } }"))
+       "error: implementing a trait for `dyn Drawn` is not supported")
 (check "nor one of the library's that is no operator's for a reference"
        (compile-error (with-grid "impl Default for &Grid { fn default() -> Self { panic!() } }"))
        "error: implementing `Default` for `&Grid` is not supported")
-(check "nor does a method of an impl for a reference take `&mut self`"
-       (first (compile-errors "trait Bump { fn bump(&mut self); }
-impl Bump for &str { fn bump(&mut self) { } }
-fn main() { }"))
-       "error: a method that takes `&mut self` in an impl for a reference, `&str`, is not supported: it would change which str the reference is to")
 (defun with-rack (&rest lines)
   "A program with a Rack that is shifted to the left by a `usize`, by value
 and no other way, and a `main` that is LINES."

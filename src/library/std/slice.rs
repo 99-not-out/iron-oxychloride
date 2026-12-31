@@ -30,6 +30,11 @@ pub trait SliceIndex<T: ?Sized> { type Output: ?Sized; }
 #[lisp = "iter"]
 pub struct Iter<'a, T>;
 
+impl<'a, T> Iter<'a, T> {
+    #[lisp = "iter-items-left"]
+    pub fn as_slice(&self) -> &'a [T];
+}
+
 macro_rules! parts {
     ($($range:ty),+) => {$(
         impl<T> SliceIndex<[T]> for $range { type Output = [T]; }
@@ -66,8 +71,11 @@ iterators! {
 }
 unsupported! {
     type ArrayWindows, EscapeAscii, GetDisjointMutError;
-    fn from_mut, from_raw_parts, from_raw_parts_mut, from_ref;
+    fn from_mut, from_raw_parts, from_raw_parts_mut;
 }
+
+// (a row that has the one value in it: nothing can change what a `&` is to)
+pub fn from_ref<T>(value: &T) -> &[T];
 
 // What a row of rows, or of pieces of text, is put together into: one row or
 // one text, with what is given in between, if anything is. (No program can

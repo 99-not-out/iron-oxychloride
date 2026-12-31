@@ -168,8 +168,12 @@ then \"bc\"."
 (defun hasher-write-os-str (state text)
   "What the `hash` of an OsStr or an OsString feeds the hasher STATE: how
 many bytes it is, and then the bytes, as a row of bytes would."
-  (hasher-write-int state (text-size text) 8)
-  (hasher-write-text state text)
+  (cond ((strange-text-p text)
+         (let ((bytes (os-bytes text)))
+           (hasher-write-int state (length bytes) 8)
+           (hasher-write-bytes state bytes)))
+        (t (hasher-write-int state (text-size text) 8)
+           (hasher-write-text state text)))
   nil)
 
 (defun hasher-write-duration (state nanos)

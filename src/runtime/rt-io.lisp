@@ -375,10 +375,14 @@ are the second value."
 ;;; The system's calls. sb-unix has most; the C library the rest.
 
 (defun native-path (path)
-  "The text of PATH -- a Path, a str, a Lisp pathname -- as the system takes it."
+  "The text of PATH -- a Path, a str, a Lisp pathname -- as the system takes it.
+One that is not all Unicode is no file's name here: macOS says so of each, and
+of Linux, where one can be, docs/known-gaps.md does."
   (let ((text (os-text path)))
     (when (find (code-char 0) text)
       (io-fail (library-error :invalid-input "file name contained an unexpected NUL byte")))
+    (when (strange-text-p text)
+      (io-fail (os-error #+darwin 92 #-darwin 84))) ; EILSEQ
     (coerce text 'simple-string)))
 
 (defmacro libc ((name result-type &rest argument-types) &rest arguments)
@@ -1578,7 +1582,7 @@ looked for from.)"
 
 ;;; std::env's variables. VarError says why one could not be read: it is
 ;;; :NOT-PRESENT, or a NotUnicode around what the variable held instead of
-;;; text. (An OsString is text here, so that is as much of it as text can be.)
+;;; text, an OsString.
 
 (defstruct (var-error-not-unicode (:include rust-object) (:conc-name nil)
                                   (:constructor %make-var-error-not-unicode (var-error-not-unicode-0))
@@ -1600,11 +1604,14 @@ looked for from.)"
       (getf (get 'var-error-not-unicode 'rust-impls) :display) 'var-error-display)
 
 (defun env-octets (name)
-  "The bytes that the environment has for the variable NAME, or NIL."
+  "The bytes that the environment has for the variable NAME, or NIL. (One with
+a NUL in it, or that is not all Unicode, is the name of none here.)"
+  (when (or (find (code-char 0) name) (strange-text-p name))
+    (return-from env-octets nil))
   (let ((found (sb-alien:alien-funcall
                 (sb-alien:extern-alien "getenv" (function sb-sys:system-area-pointer
                                                           (sb-alien:c-string :external-format :utf-8)))
-                name)))
+                (coerce name 'simple-string))))
     (unless (zerop (sb-sys:sap-int found))
       (let* ((size (loop for i from 0 until (zerop (sb-sys:sap-ref-8 found i)) finally (return i)))
              (octets (make-array size :element-type '(unsigned-byte 8))))
@@ -1614,18 +1621,15 @@ looked for from.)"
 (defun env-var (name)
   "std::env::var: what the variable NAME is set to, as a Result<String,
 VarError>. A name with a NUL in it is the name of no variable."
-  (let* ((name (os-text name))
-         (octets (and (not (find (code-char 0) name))
-                      (env-octets (coerce name 'simple-string)))))
+  (let ((octets (env-octets (os-text name))))
     (cond ((null octets) (err :not-present))
           ((utf8-decode octets) (ok (to-string (utf8-decode octets))))
-          (t (err (%make-var-error-not-unicode (to-string (utf8-lossy octets))))))))
+          (t (err (%make-var-error-not-unicode (os-from-bytes octets)))))))
 
 (defun env-var-os (name)
   "std::env::var_os: an Option of what the variable NAME is set to."
-  (let* ((name (os-text name))
-         (octets (and (not (find (code-char 0) name)) (env-octets (coerce name 'simple-string)))))
-    (if octets (some (to-string (utf8-lossy octets))) :none)))
+  (let ((octets (env-octets (os-text name))))
+    (if octets (some (os-from-bytes octets)) :none)))
 
 (defun env-vars ()
   "std::env::vars: the name of each variable that there is, with what it is set to."

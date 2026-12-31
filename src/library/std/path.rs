@@ -26,8 +26,9 @@ impl Path {
     #[lisp = "as-fs-path"]
     pub fn new<S: ?Sized + AsRef<OsStr>>(text: &S) -> &Path;
     pub fn as_os_str(&self) -> &OsStr;
+    #[lisp = "os-to-str"]
     pub fn to_str(&self) -> Option<&str>;
-    // (every path here is text, so there is nothing to lose)
+    #[lisp = "os-to-string-lossy"]
     pub fn to_string_lossy(&self) -> Cow<'_, str>;
     #[lisp = "fs-path-from"]
     pub fn to_path_buf(&self) -> PathBuf;

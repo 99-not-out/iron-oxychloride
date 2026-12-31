@@ -83,6 +83,14 @@ asked for more: a trait object, an iterator, another type by way of Into."
         (ecase (first coerce)
           ;; (a trait object made from a reference has been lent what it holds)
           (:dyn (dyn-form form (second coerce) (not (ref-type-p (prune (ty-of node))))))
+          ;; Rc<T> as Rc<dyn Trait>: of a struct, the same Rc
+          (:shared-dyn (let ((held (resolve (second coerce))))
+                         (if (struct-type-p held)
+                             form
+                             (let ((how (drop-descriptor held)))
+                               `(rc-as-object ,form ',(object-type-key held)
+                                              ,(and (container-type-p held) t)
+                                              ,@(when how `(',how)))))))
           ;; (a `&mut &[u8]` keeps the bytes' place itself)
           (:io (if (locative-ref-p (ty-of node)) form (io-object-form form (second coerce))))
           ;; (a `&mut` to a closure is a locative: the closure is what is in it)

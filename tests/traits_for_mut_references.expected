@@ -1,0 +1,12 @@
+Ok(11)
+Err("no room for 1")
+Sheet { rows: [4, 5, 1, 1, 7, 1], most: 6 }
+Err("no room for 1")
+Ok(30) 15
+27 27
+sheet number
+7 50
+9 52
+["first", "second"]
+[10, 20, 30]
+exit: 0

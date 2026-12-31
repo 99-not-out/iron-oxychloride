@@ -127,6 +127,17 @@ the type TO, by `TryFrom`: a Result. HOW is as FIND-TRY-CONVERSION found it."
     ;; text is read as a String, as a PathBuf, as an OsString: it is one
     (:sure `(ok ,(conversion-form (second how) form to)))))
 
+(defun object-type-key (type)
+  "TYPE as a DYN-BOX has it, for what is in it: two types that are the same
+are written the same. (What says of a closure that it is an `Fn` or an
+`FnMut` tells no types apart: see FN-TRAIT-MARK.)"
+  (let ((type (resolve type)))
+    (labels ((key (part)
+               (cond ((atom part) part)
+                     ((eq (car part) :fn) (list :fn (mapcar #'key (second part)) (key (third part))))
+                     (t (mapcar #'key part)))))
+      (key type))))
+
 (defun dyn-form (form actual &optional (owned t))
   "FORM computes a value of the type ACTUAL (or a reference to one): the
 same as a trait object. OWNED says that the trait object is given the value
@@ -134,8 +145,14 @@ to keep, as a Box<dyn Trait> is, and so is what drops it."
   (let ((actual (resolve actual)))
     (if (or (struct-type-p actual) (eq (type-head actual) :dyn))
         form                            ; a struct is its own trait object
-        (let ((how (and owned (drop-descriptor actual))))
-          `(make-dyn-box ',actual ,form ,(and (container-type-p actual) t)
+        (let ((how (and owned (drop-descriptor actual)))
+              ;; (a `&mut` that is a place, and is the value itself: what is
+              ;; in the box would be taken for the place of an i32 that was
+              ;; lent, so it is given a place of its own)
+              (form (if (locative-ref-p actual)
+                       (let ((held (gensym "HELD"))) `(let ((,held ,form)) (locative ,held)))
+                       form)))
+          `(make-dyn-box ',(object-type-key actual) ,form ,(and (container-type-p actual) t)
                          ,@(when how `(',how)))))))
 
 (defgen (:qpath ty-syn trait-syn name &optional targs)
@@ -272,7 +289,8 @@ traits told. (A `hash` has a type parameter, and is made from a template.)"
         (append (gen-fn item sig)
                 ;; a trait of yours, for a type that is not a struct
                 (when (tmethod-sym tm)
-                  `((register-dyn-impl ',(tmethod-sym tm) ',self-type ',(fsig-sym sig))))
+                  `((register-dyn-impl ',(tmethod-sym tm) ',(object-type-key self-type)
+                                       ',(fsig-sym sig))))
                 (let ((key (registry-key impl (tmethod-name tm))))
                   (when key
                     `((register-impl ',(adt-sym (adt-of self-type)) ,key ',(fsig-sym sig)))))))))

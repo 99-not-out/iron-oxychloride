@@ -1,0 +1,5 @@
+21 Both(Bracket(Number(3)), '*', Call { name: "max", given: [Number(2), Number(7)] })
+22
+['a', 'b', 'c']
+Oban Mull 2
+exit: 0
