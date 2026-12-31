@@ -1,0 +1,5 @@
+[package]
+name = "tracing"
+version = "0.1.41"
+edition = "2021"
+description = "What kafka-rust uses of the crate `tracing`, and no more"

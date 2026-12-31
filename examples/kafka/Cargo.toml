@@ -1,0 +1,14 @@
+[package]
+name = "wharf"
+version = "0.1.0"
+edition = "2021"
+description = "A Kafka client over kafka-rust, for Rust and for Lisp: see docs/kafka.md"
+
+[dependencies]
+kafka = { path = "../../build/kafka-rust", default-features = false }
+
+# what clrust does not compile of what kafka-rust needs, or not yet
+[patch.crates-io]
+crc = { path = "stand-ins/crc" }
+twox-hash = { path = "stand-ins/twox-hash" }
+tracing = { path = "stand-ins/tracing" }

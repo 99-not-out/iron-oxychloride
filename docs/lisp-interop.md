@@ -526,6 +526,7 @@ should know.
 | [A macro writes Rust as the program is read](reference/macros.md) | `rust:macroexpand-1` on a `macro_rules!` call |
 | [A test is a function](reference/tests.md) | `(rust:run-tests)`, and what it returns |
 | [Files and streams are Lisp streams](reference/files-and-streams.md) | any Lisp stream as a Rust reader or writer, and a Rust `File` as a Lisp stream |
+| [A Kafka client](kafka.md) | a Rust library that somebody else wrote, used from a Lisp program |
 | [A TCP stream is an SBCL socket](reference/network.md) | a socket that Lisp made as a `TcpStream`, and the other way round |
 | [A `HashMap` is a Lisp hash table](reference/hashmap.md) | `gethash` on a map that Rust filled |
 | [A value is dropped when its owner is done with it](reference/drop.md) | Lisp as an owner |

@@ -94,6 +94,8 @@ What follows from this:
 - **A thread that waits for the network holds up no other**, and the garbage
   collector does not wait for it.
 
+[A Kafka client](../kafka.md), somebody else's, runs on this.
+
 ## What is left out
 
 - `UdpSocket`, and sockets that are files (`std::os::unix::net`). A program that

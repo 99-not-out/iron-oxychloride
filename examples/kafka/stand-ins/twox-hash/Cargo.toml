@@ -1,0 +1,5 @@
+[package]
+name = "twox-hash"
+version = "1.6.3"
+edition = "2021"
+description = "What kafka-rust uses of the crate `twox-hash`, and no more"

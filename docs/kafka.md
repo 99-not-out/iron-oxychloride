@@ -1,0 +1,263 @@
+# A Kafka client, for Rust and for Lisp
+
+[kafka-rust](https://github.com/kafka-rust/kafka-rust) is a client for Apache
+Kafka, ten thousand lines of other people's Rust. clrust compiles it, and
+then there are two things to do with it. A Rust program can use it, as it
+would with cargo. And a Lisp program can: what clrust makes of a Rust library
+is a Lisp library, so here is a Kafka client for Common Lisp that nobody had
+to write.
+
+This page fetches it, starts a broker, and does both. The programs are in
+[`examples/kafka/`](../examples/kafka/).
+
+- [Fetching it](#fetching-it)
+- [A broker](#a-broker)
+- [From Rust](#from-rust)
+- [From Lisp](#from-lisp)
+- [What had to be changed](#what-had-to-be-changed)
+- [What it can do, and how fast](#what-it-can-do-and-how-fast)
+
+## Fetching it
+
+```sh
+examples/kafka/get.sh
+```
+
+```
+kafka-rust is in build/kafka-rust, ready for clrust
+```
+
+The script needs git, python3 and cargo. It clones kafka-rust 0.11.0 at the
+commit that this page was written with, makes [a few
+changes](#what-had-to-be-changed) to the copy, and has cargo fetch the two
+crates that are used as they are, `byteorder` and `fnv`. cargo compiles
+nothing here. None of kafka-rust is in clrust's repository. It is under the
+MIT licence or Apache's, as you choose, and so is what you build of it.
+
+## A broker
+
+This was tried with Kafka 3.8, listening without TLS. Kafka 4 will not do: it
+has dropped the old versions of the protocol, which this client speaks. With
+Docker:
+
+```sh
+docker run -d --name clrust-kafka -p 9092:9092 apache/kafka:3.8.0
+docker exec clrust-kafka /opt/kafka/bin/kafka-topics.sh \
+    --bootstrap-server localhost:9092 --create --topic tides --partitions 3
+```
+
+It takes a few seconds to start. `docker rm -f clrust-kafka` is the end of it.
+
+## From Rust
+
+`examples/kafka` is a package like any other. Its `Cargo.toml` names
+kafka-rust by its path, and puts stand-ins in the place of three crates:
+
+```toml
+[dependencies]
+kafka = { path = "../../build/kafka-rust", default-features = false }
+
+[patch.crates-io]
+crc = { path = "stand-ins/crc" }
+twox-hash = { path = "stand-ins/twox-hash" }
+tracing = { path = "stand-ins/tracing" }
+```
+
+`src/lib.rs` is a small library, `wharf`, over kafka-rust. This is how it
+sends, and how it reads:
+
+```rust
+pub fn send(producer: &mut Producer, topic: &str, key: &str, value: &str) -> Result<()> {
+    producer.send(&Record::from_key_value(topic, key, value))
+}
+
+pub fn each(consumer: &mut Consumer, mut f: impl FnMut(i32, i64, &str, &str)) -> Result<usize> {
+    let mut count = 0;
+    for set in consumer.poll()?.iter() {
+        for message in set.messages() {
+            let key = String::from_utf8_lossy(message.key);
+            let value = String::from_utf8_lossy(message.value);
+            f(set.partition(), message.offset, &key, &value);
+            count += 1;
+        }
+        consumer.consume_messageset(&set)?;
+    }
+    Ok(count)
+}
+```
+
+`src/main.rs` is a program for the command line. clrust compiles it, the
+library, kafka-rust and what that needs in two seconds, and runs it:
+
+```
+$ bin/clrust examples/kafka localhost:9092 send tides dover=6.7 leith=5.2 dover=6.9 ullapool=5.0
+sent 4
+$ bin/clrust examples/kafka localhost:9092 read tides log
+0/0: ullapool 5.0
+1/0: dover 6.7
+1/1: leith 5.2
+1/2: dover 6.9
+read 4
+$ bin/clrust examples/kafka localhost:9092 read tides log
+read 0
+```
+
+A line is the partition, the offset, the key and the value. `log` is the
+consumer group, and Kafka remembers how far that has read.
+
+`build` makes an executable of it, which starts at once and needs neither
+clrust nor Rust:
+
+```
+$ bin/clrust build --release examples/kafka -o build/wharf
+clrust: writing /home/you/clrust/build/wharf
+$ build/wharf localhost:9092 topics
+__consumer_offsets: 50
+tides: 3
+$ build/wharf localhost:9092 send tide leith=5.4
+wharf: Kafka Error (UnknownTopicOrPartition)
+```
+
+The same package builds with cargo, and that program prints the same, but for
+the order in which it takes the partitions.
+
+## From Lisp
+
+`examples/kafka/tides.lisp` is a Lisp program. It loads the library and calls
+it:
+
+```lisp
+(rust:load-crate "examples/kafka/")    ; => #<PACKAGE "RUST.WHARF">
+```
+
+Each crate is a package, and each module of it another: `RUST.WHARF` is the
+small library, `RUST.KAFKA`, `RUST.KAFKA.CONSUMER` and the rest are
+kafka-rust. To send is to call a function:
+
+```lisp
+(defun value (result)
+  "What is in the Result that a Rust function returned, or an error."
+  (if (rust:ok-p result)
+      (rust:ok-value result)
+      (error "Kafka: ~A" (rust.wharf:why (rust:err-value result)))))
+
+(defun report (broker topic levels)
+  "Sends LEVELS, a list of (port metres), each under the name of its port."
+  (let ((producer (value (rust.wharf:producer (vector broker)))))
+    (loop for (port metres) in levels
+          do (value (rust.wharf:send producer topic port (format nil "~,1F" metres))))))
+```
+
+To read is to hand over a closure. `each` wants an `impl FnMut(i32, i64,
+&str, &str)`, and a Lisp function is one:
+
+```lisp
+(flet ((note (partition offset port level)
+         (declare (ignore partition offset))
+         (let ((metres (let ((*read-default-float-format* 'double-float))
+                         (read-from-string level))))
+           (setf (gethash port highest) (max metres (gethash port highest metres))))))
+  (loop until (zerop (value (rust.wharf:each consumer #'note)))
+        ;; kafka-rust's own method, with nothing of wharf's in between
+        do (value (rust.kafka.consumer:consumer.commit-consumed consumer))))
+```
+
+The whole program sends five levels and prints the highest of each port:
+
+```sh
+sbcl --noinform --eval '(require :asdf)' --load clrust.asd --eval '(asdf:load-system :clrust)' \
+     --load examples/kafka/tides.lisp --eval '(tides:main "localhost:9092")' --quit
+```
+
+```
+dover     6.9
+leith     5.6
+ullapool  5.0
+new since then: nothing
+```
+
+### At the prompt
+
+A client that is compiled into the Lisp that you are typing at can be tried
+one call at a time:
+
+```lisp
+(defvar *producer* (rust:ok-value (rust.wharf:producer (vector "localhost:9092"))))
+(rust.wharf:send *producer* "tides" "oban" "4.0")  ; => #S(RUST:OK :VALUE NIL)
+(rust.wharf:send *producer* "tide" "oban" "4.0")
+;; => #S(RUST:ERR :VALUE #<Kafka(UnknownTopicOrPartition)>)
+
+(documentation 'rust.wharf:each 'function)
+;; => "fn each(consumer: &mut Consumer, f: fn(i32, i64, &str, &str)) -> Result<usize, Error>"
+
+(defvar *consumer*
+  (rust:ok-value (rust.wharf:consumer (vector "localhost:9092") "tides" "desk")))
+(rust.wharf:each *consumer* (lambda (partition offset key value)
+                              (print (list partition offset key value))))
+;; (0 0 "ullapool" "5.0")
+;; (0 1 "ullapool" "5.0")
+;; (0 2 "oban" "4.0")
+;; (1 0 "dover" "6.7")
+;; ... and six more of partition 1
+;; => #S(RUST:OK :VALUE 10)
+
+(rust.kafka.consumer:consumer.group *consumer*)    ; => "desk"
+(rust.kafka.consumer:consumer.last-consumed-message *consumer* "tides" 0)
+;; => #S(RUST:SOME :VALUE 2)
+```
+
+### Why there is a library in between
+
+Most of kafka-rust can be called from Lisp as it is: `consumer.group` above is
+one of its methods, and so is `commit-consumed`. Three things are better said
+in Rust, which is what `wharf` is for:
+
+- **What is generic.** `Producer::send` takes a record of any key and any
+  value. There is one Lisp function for each pair of types that some Rust
+  uses, so some Rust has to use it: `wharf::send` does, with text, and
+  `wharf::send_bytes` with bytes. See [generics](reference/generics.md).
+- **What is an iterator of the library's own.** A `for` loop of Rust's goes
+  over it, and `each` calls Lisp from there.
+- **What an error says.** `NoHostReachable` has nothing in it, so it is the
+  keyword `:NO-HOST-REACHABLE` to Lisp, and `wharf::why` has the text.
+
+A library of your own over another crate is made the same way: a `Cargo.toml`,
+a few functions with plain types, and `rust:load-crate`.
+[Lisp and Rust together](lisp-interop.md) has how each type looks from Lisp.
+
+## What had to be changed
+
+clrust runs [no build script and no procedural
+macro](reference/crates.md), and there are crates that it does not compile
+yet. `prepare.py` and the stand-ins get around that:
+
+| | |
+| --- | --- |
+| `build.rs` | goes. It asks for the version of OpenSSL, which is not used |
+| `thiserror` | `#[derive(Error)]` is on one enum. The script reads its attributes and writes out the impls that they stand for |
+| `crc`, `twox-hash`, `tracing` | small crates of our own, in `examples/kafka/stand-ins/`, with what kafka-rust uses of them: CRC-32, XXH32, and macros that say nothing. The first two have tests against published values, since a broker checks the one, and the other says which partition a key goes to |
+| a mistake | mended. `MessageSets::iter` took a partition with nothing in it for the end of the topic, and what was in the partitions after that was lost, under rustc as well. An `if let` is a `while let` now |
+
+`git -C build/kafka-rust diff` shows all of it.
+
+## What it can do, and how fast
+
+It talks in plain text only. TLS is left out, and so is compression, with
+`default-features = false`: a topic whose messages were compressed by
+somebody else is an error to read. Metadata, single messages and batches,
+groups that keep their offsets in Kafka, a broker that is not there and a
+connection that was closed for being idle were all tried, and did what they do
+under rustc. A group is kafka-rust's kind: its members do not share out the
+partitions among them, and each reads all of what it was told to.
+
+A hundred thousand messages of 100 bytes, sent to one partition in batches of
+a thousand and read again, on one machine and with `--release`:
+
+| | clrust | rustc |
+| --- | ---: | ---: |
+| to send them | 0.6 s | 0.15 s |
+| to read them | 0.36 s | 0.06 s |
+
+This is not part of the test suite, which fetches nothing and starts no
+broker. `std::net`, which all of it stands on, is:
+[the network](reference/network.md).

@@ -200,6 +200,9 @@ what `:package` says, can name the crate: `harbour::moors(..)`. Two versions
 of one crate can both be there, and the second to come has its version in
 the name of its package.
 
+[A Kafka client](../kafka.md) does this with a library of somebody else's, from
+fetching it to a Lisp program that uses it.
+
 ## What is refused
 
 - **A crate with a build script**, by name:

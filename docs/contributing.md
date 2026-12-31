@@ -199,7 +199,8 @@ src/tools/                      what a person or a program starts the compiler w
   macroexpand                     what a macro call writes, shown as Rust
   repl, cli, emacs                the prompt, the command line, SLIME's entry points
 emacs/clrust.el, emacs/init.el  the minor mode, and the demo configuration
-examples/                       demo.rs, live.rs, interop.rs, macros.lisp, solids.rs + solids.lisp, ring.rs, crew.rs, hold.rs
+examples/                       demo.rs, live.rs, interop.rs, macros.lisp, solids.rs + solids.lisp, ring.rs, crew.rs, hold.rs;
+                                kafka/, which is for docs/kafka.md
 ```
 
 and around those:
