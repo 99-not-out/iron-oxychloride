@@ -15,14 +15,14 @@ pub trait Read {
     #[provided] #[lisp = "io-read-to-string"]
     fn read_to_string(&mut self, buf: &mut String) -> Result<usize>;
     #[provided]
-    fn bytes(self) -> impl Iterator<Item = Result<u8>>;
+    fn bytes(self) -> impl Iterator<Item = Result<u8>> where Self: Sized;
     #[provided]
-    fn by_ref(&mut self) -> &mut Self;
+    fn by_ref(&mut self) -> &mut Self where Self: Sized;
     // (known by their names)
     #[provided] #[unsupported]
-    fn take(self, limit: u64);
+    fn take(self, limit: u64) where Self: Sized;
     #[provided] #[unsupported]
-    fn chain<R: Read>(self, next: R);
+    fn chain<R: Read>(self, next: R) where Self: Sized;
 }
 pub trait BufRead: Read {
     #[provided] #[lisp = "io-read-line"]
@@ -30,9 +30,9 @@ pub trait BufRead: Read {
     #[provided] #[lisp = "io-read-until"]
     fn read_until(&mut self, end: u8, buf: &mut Vec<u8>) -> Result<usize>;
     #[provided]
-    fn lines(self) -> impl Iterator<Item = Result<String>>;
+    fn lines(self) -> impl Iterator<Item = Result<String>> where Self: Sized;
     #[provided]
-    fn split(self, end: u8) -> impl Iterator<Item = Result<Vec<u8>>>;
+    fn split(self, end: u8) -> impl Iterator<Item = Result<Vec<u8>>> where Self: Sized;
     // (known by their names)
     #[provided] #[unsupported]
     fn fill_buf(&mut self) -> Result<&[u8]>;
@@ -49,7 +49,7 @@ pub trait Write {
     #[provided] #[lisp = "io-write-all"]
     fn write_all(&mut self, buf: &[u8]) -> Result<()>;
     #[provided]
-    fn by_ref(&mut self) -> &mut Self;
+    fn by_ref(&mut self) -> &mut Self where Self: Sized;
 }
 
 #[lisp = "buf-reader"]

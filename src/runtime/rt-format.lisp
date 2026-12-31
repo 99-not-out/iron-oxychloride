@@ -78,6 +78,16 @@ says the method takes `&mut self`."
           ((and mut (not (dyn-box-heap box))) (locative (dyn-box-value box)))
           (t value))))
 
+(defun dyn-beside (object mut)
+  "What to pass where a method takes another `Self`, or with MUT a `&mut Self`,
+and OBJECT is given: a trait object, of the same type as the receiver."
+  (if (dyn-box-p object) (dyn-receiver object mut) object))
+
+(defun dyn-again (box value)
+  "VALUE, which a method of what is in BOX gave for a `Self`, as the trait
+object that it is."
+  (make-dyn-box (dyn-box-type box) value (dyn-box-heap box) (dyn-box-drop box)))
+
 (defun register-dyn-impl (function type implementation)
   "Record that IMPLEMENTATION is the trait method FUNCTION for values of the
 Rust type TYPE: where a DYN-BOX of that type is sent."
@@ -140,6 +150,12 @@ and WRITTEN-TYPE gives the list.")
 ;;; runtime (equality, ordering, cloning, formatting) ask for them first,
 ;;; with IMPL-OF from rt-values.lisp:
 ;;; (get 'version 'rust-impls) => (:eq version.partial-eq.eq :cmp ...).
+
+(defun register-object-impl (type key function)
+  "REGISTER-IMPL, for a trait object of the type descriptor TYPE. What a
+program says of every object of a trait comes before what is in one."
+  (setf (getf (gethash type *object-impls*) key) function)
+  type)
 
 (defun register-impl (type-sym key function)
   "Record that the Rust type named TYPE-SYM has its own FUNCTION for KEY:
@@ -523,6 +539,20 @@ then padded to the width."
     ((:isize :usize) 64)
     (t (parse-integer (symbol-name type) :start 1))))
 
+(defun write-own-debug (custom value stream indent)
+  "Write VALUE by CUSTOM, the `fmt` of an `impl Debug` of the program's, which
+sees what was asked for. Inside something that {:#?} is laying out, each line
+that the impl goes on to is set in as far as its first."
+  (let ((spec (append (and indent '(:alternate t)) *debug-spec*)))
+    (if (and indent (plusp indent))
+        (let ((text (with-output-to-string (s)
+                      (fmt-checked (funcall custom value (make-formatter s spec))))))
+          (loop for c across text
+                do (write-char c stream)
+                   (when (char= c #\Newline)
+                     (dotimes (i indent) (write-char #\Space stream)))))
+        (fmt-checked (funcall custom value (make-formatter stream spec))))))
+
 (defun write-debug (value type stream indent)
   (when (loc-p value) (setf value (loc-value value)))
   (if (keywordp type)
@@ -574,9 +604,10 @@ then padded to the width."
          (if (ok-p value)
              (write-items stream indent "Ok(" ")" (list (debug-item (ok-value value) (second type))))
              (write-items stream indent "Err(" ")" (list (debug-item (err-value value) (third type))))))
-        (:dyn (if (any-type-p type)
-                  (write-string "Any { .. }" stream)
-                  (write-debug (dyn-value value) (dyn-type value) stream indent)))
+        (:dyn (let ((custom (type-impl type :debug)))
+                (cond (custom (write-own-debug custom value stream indent))
+                      ((any-type-p type) (write-string "Any { .. }" stream))
+                      (t (write-debug (dyn-value value) (dyn-type value) stream indent)))))
         ;; a BufReader<File>, say: see rt-io.lisp
         (:std (funcall (get (second type) 'debug-writer) value type stream indent))
         (:adt
@@ -588,18 +619,7 @@ then padded to the width."
                             (and adt (get (first (adt-instance-of adt)) 'debug-writer)))))
            (cond (writer              ; a struct of the library's that shows itself its own way
                   (funcall writer value type stream indent))
-                 (custom              ; an `impl Debug` of yours sees what was asked for
-                  (let ((spec (append (and indent '(:alternate t)) *debug-spec*)))
-                    (if (and indent (plusp indent))
-                        ;; inside something that {:#?} is laying out, each line
-                        ;; that the impl goes on to is set in as far as its first
-                        (let ((text (with-output-to-string (s)
-                                      (fmt-checked (funcall custom value (make-formatter s spec))))))
-                          (loop for c across text
-                                do (write-char c stream)
-                                   (when (char= c #\Newline)
-                                     (dotimes (i indent) (write-char #\Space stream)))))
-                        (fmt-checked (funcall custom value (make-formatter stream spec))))))
+                 (custom (write-own-debug custom value stream indent))
                  ((null adt) (format stream "~S" value))
                  ((eq (adt-kind adt) :struct)
                   (write-fields stream indent (adt-name adt) (adt-style adt) (adt-fields adt) value))
@@ -752,12 +772,13 @@ impl have one. SPEC is what the braces asked for, as in {:>8}: a plist."
                (format nil "~D" value)))
           ((member (car type) '(:ref :box))
            (display-string value (if (eq (car type) :ref) (third type) (second type)) spec))
-          ((eq (car type) :dyn) (display-string (dyn-value value) (dyn-type value) spec))
+          ((and (eq (car type) :dyn) (not (type-impl type :display)))
+           (display-string (dyn-value value) (dyn-type value) spec))
           ((and (member (car type) '(:std :adt)) (get (second type) 'shown-as))
            ;; an Rc shows as what it points to: rt-rc.lisp says which value that is
            (multiple-value-bind (inner inner-type) (funcall (get (second type) 'shown-as) value type)
              (display-string inner inner-type spec)))
-          ((and (eq (car type) :adt) (type-impl type :display))
+          ((and (member (car type) '(:adt :dyn)) (type-impl type :display))
            ;; an `impl Display` of yours: it sees the spec, and decides what to do with it
            (with-output-to-string (s)
              (fmt-checked (funcall (type-impl type :display) value (make-formatter s spec)))))
@@ -770,7 +791,7 @@ asked for."
   (when (loc-p value) (setf value (loc-value value)))
   (cond ((and (consp type) (member (car type) '(:ref :box)))
          (number-string value (if (eq (car type) :ref) (third type) (second type)) how spec))
-        ((and (consp type) (eq (car type) :dyn))
+        ((and (consp type) (eq (car type) :dyn) (not (type-impl type how)))
          (number-string (dyn-value value) (dyn-type value) how spec))
         ((and (consp type) (type-impl type how)) ; an impl of the program's own
          (with-output-to-string (s)

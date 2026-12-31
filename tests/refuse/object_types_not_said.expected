@@ -1,0 +1,10 @@
+E0107 47:21 missing generics for trait `Listener`
+E0107 48:23 missing generics for trait `Route`
+E0107 49:24 trait takes 1 generic argument but 2 generic arguments were supplied
+E0107 50:24 trait takes 0 generic arguments but 1 generic argument was supplied
+E0191 51:24 the value of the associated type `Item` in `Feed` must be specified
+E0191 52:26 the value of the associated type `Item` in `Feed` must be specified
+E0220 53:41 associated type `Weight` not found for `Feed`
+E0393 54:22 the type parameter `Other` must be explicitly specified
+E0107 55:18 missing generics for trait `Listener`
+E0107 56:29 trait takes 1 generic argument but 2 generic arguments were supplied

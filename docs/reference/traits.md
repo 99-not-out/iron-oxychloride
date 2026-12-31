@@ -451,6 +451,163 @@ Signal {
 }
 ```
 
+## Objects of a trait that is given types
+
+The type of a trait object holds what its trait is given: the type arguments
+of a `dyn Listener<Knock>`, and the associated types of a `dyn Source<Item =
+u8>`. What can be done with such an object is what a bound by the same words
+promises, so it has the methods of the traits above it as well, with their
+types filled in.
+
+```rust
+use std::fmt;
+
+#[derive(Debug)]
+enum Knock {
+    Front,
+    Back(u8),
+}
+
+trait Listener<E> {
+    fn hear(&mut self, event: &E) -> bool;
+}
+
+struct Porch {
+    heard: u32,
+}
+
+impl Listener<Knock> for Porch {
+    fn hear(&mut self, _: &Knock) -> bool {
+        self.heard += 1;
+        self.heard < 3
+    }
+}
+
+// whatever is called with an event is a listener
+impl<E, F: FnMut(&E) -> bool> Listener<E> for F {
+    fn hear(&mut self, event: &E) -> bool {
+        self(event)
+    }
+}
+
+// the type of the object has functions of its own, and impls
+impl dyn Listener<Knock> {
+    fn hear_all(&mut self, events: &[Knock]) -> usize {
+        events.iter().filter(|event| self.hear(event)).count()
+    }
+}
+
+impl fmt::Display for dyn Listener<Knock> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("someone at home")
+    }
+}
+
+fn tell(all: &mut [Box<dyn Listener<Knock>>], event: Knock) -> usize {
+    all.iter_mut()
+        .filter_map(|one| one.hear(&event).then_some(()))
+        .count()
+}
+
+fn main() {
+    let mut all: Vec<Box<dyn Listener<Knock>>> = vec![
+        Box::new(Porch { heard: 0 }),
+        Box::new(|knock: &Knock| matches!(knock, Knock::Back(times) if *times > 1)),
+    ];
+    println!(
+        "{} {}",
+        tell(&mut all, Knock::Front),
+        tell(&mut all, Knock::Back(2))
+    );
+    let times = all[0].hear_all(&[Knock::Front, Knock::Front]);
+    println!("{} heard {}", all[0], times);
+}
+```
+
+```
+1 2
+someone at home heard 0
+```
+
+Lisp chooses a method by the class of a value, and `Porch` could be a listener
+to other things too. So a trait with type parameters is a generic function for
+each set of types that an object names, `LISTENER<KNOCK>.HEAR`. A trait that
+has associated types only keeps its one, `SOURCE.PULL`. A Lisp class joins by
+a method on it, and is then a `dyn Listener<Knock>`:
+
+```lisp
+(defclass dog () ((barks :initform 0 :accessor barks)))
+(defmethod listener<knock>.hear ((self dog) event)
+  (format t "woof at ~A~%" event)
+  (< (incf (barks self)) 3))
+
+(let ((dog (make-instance 'dog)))
+  (tell (vector dog dog) :front))
+;; woof at FRONT
+;; woof at FRONT
+;; => 2
+```
+
+A struct of the program's gets its method where some Rust makes one an object,
+and it calls the function that the impl is compiled to,
+`PORCH.LISTENER<KNOCK>.HEAR`. That is the function to call from Lisp with a
+`Porch` that no Rust has made an object of.
+
+### What an object's type implements
+
+`dyn Listener<Knock>` is a type, and can have impls as another has: functions
+of its own, as `hear_all` above, and traits. They are plain functions,
+`DYN<LISTENER<KNOCK>>.HEAR-ALL` and `DYN<LISTENER<KNOCK>>.DISPLAY.FMT`. An impl
+for the object's type comes before what is in the object: `{}` prints
+`someone at home`, whatever the listener is. What the trait asks of whatever
+implements it, `trait Shape: Display`, the object has already, and an impl of
+that is rustc's E0371.
+
+### What `impl Trait` gives back
+
+A function that returns an `impl Reader<u32>` returns a value of one type that
+its callers are not told. Here it is a trait object while it runs, and has all
+that the trait has, methods that take type parameters or a `Self` among them:
+
+```rust
+trait Reader<T> {
+    fn read(&self, text: &str) -> Option<T>;
+
+    fn map<U>(self, make: impl Fn(T) -> U) -> impl Reader<U>
+    where
+        Self: Sized,
+    {
+        move |text: &str| self.read(text).map(&make)
+    }
+}
+
+impl<T, F: Fn(&str) -> Option<T>> Reader<T> for F {
+    fn read(&self, text: &str) -> Option<T> {
+        self(text)
+    }
+}
+
+fn number() -> impl Reader<u32> {
+    |text: &str| text.trim().parse().ok()
+}
+
+fn main() {
+    let price = number()
+        .map(|n| n * 120)
+        .map(|pence| format!("{}.{:02}", pence / 100, pence % 100));
+    println!("{:?} {:?}", price.read(" 7 "), price.read("seven"));
+}
+```
+
+```
+Some("8.40") None
+```
+
+So a function can be compiled again at the prompt with another type behind the
+same `impl Reader<u32>`, and its callers go on.
+[The gaps](../known-gaps.md) say what is not there: what only the hidden type
+knows, such as a constant of it.
+
 ## A Deref of the program's
 
 A type that has an `impl Deref` lends what it is made of. A `*`, a method, a

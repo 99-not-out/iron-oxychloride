@@ -41,6 +41,8 @@ it.
 | [0029](0029-a-crate-is-compiled-once-into-a-package-of-its-own.md) | A crate is compiled once, into a package of its own | 2026-12-31 |
 | [0030](0030-a-step-through-a-deref-is-a-call-that-the-compiler-writes.md) | A step through a program's `Deref` is a call that the compiler writes | 2026-12-31 |
 | [0031](0031-a-map-hashes-with-the-hasher-that-its-type-names.md) | A map hashes with the hasher that its type names | 2026-12-31 |
+| [0032](0032-a-trait-object-does-what-a-bound-promises.md) | A trait object does what a bound promises | 2026-12-31 |
+| [0033](0033-a-trait-object-type-has-impls-of-its-own.md) | A trait object type has impls and functions of its own | 2026-12-31 |
 
 ## Writing one
 

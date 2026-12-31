@@ -576,8 +576,13 @@ bound, and then as it is, :AS-DECLARED, which rustc has to refuse."
              (list (list called home "yes" text :declared)))
          (loop for bound in bounds
                for i from 0
-               ;; (that whatever has a trait has it is no bound of its functions)
-               unless (and (zerop i) (getf (cdr impl) :of-a-trait))
+               ;; (that whatever has a trait has it is no bound of its functions;
+               ;; and `where Self: Sized` says of what there are objects, which
+               ;; tests/objects_of_the_library.rs asks: what stands for `Self`
+               ;; here has a size)
+               unless (or (and (zerop i) (getf (cdr impl) :of-a-trait))
+                          (and (getf (cdr impl) :of-a-trait)
+                               (equal (bound-text bound) "Sized")))
                collect (list (format nil "~A without ~A: ~A" called
                                      (bound-subject bound) (bound-text bound))
                              home "no"

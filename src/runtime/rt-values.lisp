@@ -67,11 +67,17 @@
          (sort (loop for instance being the hash-values of made collect instance)
                #'string< :key (lambda (instance) (symbol-name (adt-sym instance)))))))
 
+(defvar *object-impls* (make-hash-table :test 'equal #+sb-thread :synchronized #+sb-thread t)
+  "A trait object's type, as a type descriptor, -> a list of what a program
+implemented for it: `impl Display for dyn Shape`. See REGISTER-OBJECT-IMPL.")
+
 (defun type-impl (type key)
-  "The implementation for KEY that the struct or enum named by the type
-descriptor TYPE has of its own: see REGISTER-IMPL."
-  (let ((adt (type-adt type)))
-    (getf (get (if adt (adt-sym adt) (second type)) 'rust-impls) key)))
+  "The implementation for KEY that the type named by the type descriptor TYPE
+has of its own, a struct, an enum or a trait object: see REGISTER-IMPL."
+  (if (eq (car type) :dyn)
+      (getf (gethash type *object-impls*) key)
+      (let ((adt (type-adt type)))
+        (getf (get (if adt (adt-sym adt) (second type)) 'rust-impls) key))))
 
 ;;; A type's own implementations of the standard traits are on the same
 ;;; symbol; REGISTER-IMPL, in rt-format.lisp, puts them there.

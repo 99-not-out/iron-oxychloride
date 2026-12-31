@@ -1,0 +1,2 @@
+E0371 12:1 the object type `(dyn Named + 'static)` automatically implements the trait `std::fmt::Display`
+E0371 18:1 the object type `(dyn Titled + 'static)` automatically implements the trait `Named`

@@ -144,10 +144,17 @@ programs, which is the most honest list of all.
   `Vec`, an array or a slice holds even for `==`, and of what a tuple holds
   for `!=`. The two differ for a type whose `ne` is not the opposite of its
   `eq`.
-- **A trait with an associated constant can be made a trait object.** rustc
-  refuses `&dyn Rated` for such a trait, ``error[E0038]: the trait `Rated`
-  is not dyn compatible``. clrust makes the object, and a method that reads
-  the constant has the one of the type that the object holds.
+- **What an `impl Trait` in a function's result hides is known only of a
+  value.** It is [a trait object](reference/traits.md#what-impl-trait-gives-back)
+  here, and what no value is asked for is refused by name: `S::made()` and
+  `S::LIMIT` where `S` turns out to be one. So is a method with type parameters
+  that the trait does not provide a body for; one that it does provide, where
+  the type behind the `impl` has written it again and the two would have to be
+  told apart; and `-> impl Source` that does not say its `Item`, where that is
+  asked for. The type itself in place of the `impl` settles each of them.
+- **A `dyn` type that cannot be is refused wherever it is written,** an alias
+  that nothing uses included, `type Any = dyn Clone;`. rustc says so where the
+  alias is used.
 - **Generics stop short of** generic associated types. Lifetime
   parameters are parsed and ignored, and so is `for<'a>` in a bound, and the
   `use<..>` of an `impl Trait`. In what a function gives back, an `impl
@@ -175,24 +182,22 @@ programs, which is the most honest list of all.
   literals, constants, arithmetic and the library: `Ebb = 1 << 4`. A `const fn`
   of the program's in one is refused, and so is another variant's number,
   `Flow = Tide::Ebb as isize + 1`.
-- **`dyn Trait<T>` and `impl Trait<T>`** are refused for a trait of the
-  program's with parameters or associated types, `Box<dyn Handler<Event>>`,
-  `dyn Source<Item = u8>` and `-> impl Parser<char>`, but for an `impl` that a
-  parameter is written with.
 - **An `Rc` of an array is no `Rc` of a slice**: `let row: Rc<[i32]> =
   Rc::new([1, 2, 3]);` is `mismatched types`. `Rc::from` makes one.
 - **Traits stop short, too.** A trait of yours can be implemented for `&T`,
   for `&mut T` and [for closures](reference/traits.md#what-a-program-can-implement),
   and an operator of the library's, and `IntoIterator`, for the two
   references: `impl Add for &Grid` is what `&a + &b` calls, and `Grid + Grid`
-  is then another impl's. No other trait of the library's can be, and none can
-  for a `dyn` type. An
+  is then another impl's. No other trait of the library's can be. `dyn Shape`
+  and `dyn Shape + Send` are [one type](reference/traits.md#what-an-objects-type-implements),
+  so that an impl for each is taken only where the two say the same. An
   `impl Shape for Box<T>` is called for what is known to be a `Box`,
-  `boxed.area()`, and not where the box is behind a `&dyn Shape`, or handed to
-  `Shape::area(&boxed)`: a `Box` is the value that it holds, and it is what `T`
-  implements that is found there. So both are taken as well where only `Slate`
-  is a `Shape` and no `Box<Slate>` is, which rustc refuses. (A bound is held to
-  it: `Box<Slate>` is not handed over for a `T: Shape`.) Of an
+  `boxed.area()`, and where the box is made a `dyn Shape`, and not where it is
+  handed to `Shape::area(&boxed)`: a `Box` is the value that it holds, and it is
+  what `T` implements that is found there. So that is taken as well, and `&boxed`
+  as a `&dyn Shape`, where only `Slate` is a `Shape` and no `Box<Slate>` is, which
+  rustc refuses. (A bound is held to it: `Box<Slate>` is not handed over for a
+  `T: Shape`.) Of an
   `Rc<RefCell<dyn Trait>>`, and of an `Arc` of a `Mutex` or an `RwLock`, what
   is in the cell has to be a struct: a number, a tuple or an enum there is
   refused by name. So it is with a `Weak<dyn Trait>`.

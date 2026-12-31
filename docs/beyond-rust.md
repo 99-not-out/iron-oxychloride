@@ -372,7 +372,8 @@ Rust's own `macro_rules!` is there as well, and is
 
 A trait becomes generic functions of the Common Lisp Object System, and each
 `impl` a method. So a Lisp class can implement a Rust trait with `defmethod`,
-and a Rust function that takes a `&dyn Solid` takes an instance of it. An
+and a Rust function that takes a `&dyn Solid` takes an instance of it; so does
+one that takes a [`&mut dyn Listener<Knock>`](reference/traits.md#objects-of-a-trait-that-is-given-types). An
 `:around` method on a Rust struct's class changes what Rust's own callers
 get. [Traits are generic functions](reference/traits.md) shows it, and
 `examples/solids.lisp` is the demonstration.

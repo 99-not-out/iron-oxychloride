@@ -1207,6 +1207,19 @@ and APPLIED are RESOLVE-PATH-TYPE's. NIL if the library has none of the name."
 (defparameter *marker-traits* '("Send" "Sync" "Sized" "Unpin")
   "Bounds that say nothing a garbage-collected, single-threaded Rust needs to know.")
 
+(defvar *impls-for-objects* '()
+  "While the items of a program are declared: (trait type markers item) for each
+impl that is for a trait object's type. See NOTE-IMPL-FOR-OBJECT.")
+
+(defparameter *gone-through-traits*
+  '("Iterator" "DoubleEndedIterator" "ExactSizeIterator" "FusedIterator" "IntoIterator")
+  "The traits of what a `for` goes through: every iterator is one type here.")
+
+(defvar *objects* nil
+  "What has been worked out of the object types of what is being compiled: a
+table from a type to a list of (bound . impls), one for each of its traits.
+Made when it is first wanted: see OBJECT-IMPLS.")
+
 (defun closure-type-among (bound bounds)
   "The type of what BOUND, an `Fn(..)`, an `FnMut(..)` or an `FnOnce(..)`
 among BOUNDS, is a bound on. Where `Copy` is another of them there is no more
@@ -1220,49 +1233,45 @@ often as you like, for calling a copy of it uses up the copy."
         ty)))
 
 (defun resolve-dyn-type (syn)
-  "dyn Shape, impl Shape + Send, impl Fn(i32) -> i32, impl Iterator<Item = T>"
+  "dyn Shape, dyn Listener<Knock>, impl Shape + Send, impl Fn(i32) -> i32,
+impl Iterator<Item = T>. The first two are written out in objects.lisp."
   (destructuring-bind (bounds impl) (cdr syn)
-    (let ((traits '()))
-      (dolist (bound bounds)
-        (unless (member (car bound) '(:t-fn :t-path))
-          (rust-error bound "expected the name of a trait here"))
-        (when (eq (car bound) :t-fn)    ; a closure type
-          (return-from resolve-dyn-type (closure-type-among bound bounds)))
-        (let* ((own nil)
-               (library nil)            ; the name of the library's trait, if it is one
-               (name (car (last (second bound))))
-               (args (third bound)))
-          (multiple-value-setq (own library) (trait-path (second bound)))
-          (when library (setf name library))
-          (cond (own
-                 (when args
-                   (rust-error bound "`~:[dyn~;impl~] ~A<..>` is not supported: a trait object ~
-                                      cannot say what a trait's type parameters are"
-                               impl name))
-                 (pushnew (trait-sym own) traits))
-                ((and library (member name *marker-traits* :test #'string=)))
-                ((and library
-                      (member name '("Iterator" "IntoIterator" "DoubleEndedIterator" "ExactSizeIterator")
-                              :test #'string=))
-                 (let ((item (find-if (lambda (a) (and (eq (car a) :t-binding) (string= (second a) "Item")))
-                                      args)))
-                   (return-from resolve-dyn-type
-                     (list :iter (if item (resolve-type (third item)) (fresh))))))
-                (t
-                 (let ((trait (or (and library
-                                       (std-trait (if (string= name "ToString") "Display" name)))
-                                  (no-such-trait bound (second bound) t (and library t))
-                                  ;; (which has been said: anything will do in its place)
-                                  (return-from resolve-dyn-type (fresh)))))
-                   (when args
-                     (rust-error bound "`~:[dyn~;impl~] ~A<..>` is not supported: a trait object ~
-                                        cannot say what a trait's type parameters are~
-                                        ~:[~;; `impl Into<T>` works as the type of a parameter~]"
-                                 impl name (string= name "Into")))
-                   (pushnew (trait-sym trait) traits))))))
-      (unless traits
-        (rust-error syn "a `~:[dyn~;impl~]` type needs at least one trait" impl))
-      (list :dyn (nreverse traits) (and impl t)))))
+    (let ((traits '())
+          (given '()))                  ; what each of them is given
+      (flet ((among (trait bound)
+               (unless (or impl (check-object-of trait bound syn))
+                 ;; (which has been said: anything will do in its place)
+                 (return-from resolve-dyn-type (fresh)))
+               ;; (`impl PartialEq<str> + PartialEq<u8>` is of the one trait twice)
+               (let ((gives (object-trait-given bound trait impl)))
+                 (unless (loop for sym in traits
+                               for other in given
+                                 thereis (and (eq sym (trait-sym trait)) (equal other gives)))
+                   (push (trait-sym trait) traits)
+                   (push gives given)))))
+        (dolist (bound bounds)
+          (unless (member (car bound) '(:t-fn :t-path))
+            (rust-error bound "expected the name of a trait here"))
+          (when (eq (car bound) :t-fn)  ; a closure type
+            (return-from resolve-dyn-type (closure-type-among bound bounds)))
+          (multiple-value-bind (own library) (trait-path (second bound))
+            ;; (LIBRARY: the name of the library's trait, if it is one)
+            (let ((name (or library (car (last (second bound))))))
+              (cond (own (among own bound))
+                    ((and library (member name *marker-traits* :test #'string=)))
+                    ((and library (member name *gone-through-traits* :test #'string=))
+                     (let ((item (find "Item" (bindings-of bound) :key #'second :test #'string=)))
+                       (return-from resolve-dyn-type
+                         (list :iter (if item (resolve-type (third item)) (fresh))))))
+                    (t
+                     (among (or (and library
+                                     (std-trait (if (string= name "ToString") "Display" name)))
+                                (no-such-trait bound (second bound) t (and library t))
+                                (return-from resolve-dyn-type (fresh)))
+                            bound))))))
+        (unless traits
+          (rust-error syn "a `~:[dyn~;impl~]` type needs at least one trait" impl))
+        (list* :dyn (nreverse traits) (and impl t) (apply #'append (nreverse given)))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Declarations: structs, enums, signatures
@@ -1932,16 +1941,20 @@ is in a module's to be surprised by it."
          (let* ((*type-env* (append impl-env *type-env*))
                 (*scope-bounds* (append impl-bounds *scope-bounds*))
                 (self-type (let ((*self-type* nil)) (resolve (resolve-type (getf plist :type)))))
-                (adt (or (and (eq (type-head self-type) :adt) (find-adt (second self-type)))
-                         (rust-error item "inherent impls are only supported on your own structs and enums, not on `~A`; ~
-                                           to give it methods, implement a trait for it"
+                (adt (or (inherent-holder self-type)
+                         (rust-error item "inherent impls are only supported on your own structs, enums and ~
+                                           trait objects, not on `~A`; to give it methods, implement a ~
+                                           trait for it"
                                      (type-string self-type))))
                 ;; impl Pair<i32> {..} names its functions after that one struct
-                (prefix (if (adt-params adt) (type-own-name self-type) (symbol-name (adt-sym adt))))
+                (prefix (if (and (eq (type-head self-type) :adt) (null (adt-params adt)))
+                            (symbol-name (adt-sym adt))
+                            (type-own-name self-type)))
                 ;; (and they are named where the type is, whatever module the impl is in)
                 (package (symbol-package (adt-sym adt))))
            (setf (info item :adt) adt
                  (info item :self-type) self-type)
+           (when (eq (type-head self-type) :dyn) (note-impl-for-object nil self-type item))
            (dolist (member (getf plist :items))
              (let* ((mname (getf (cdr member) :name))
                     (path (format nil "~A::~A" (adt-name adt) mname)))
@@ -2033,6 +2046,7 @@ functions (see FLATTEN-MODULES)."
                                                   (find :const (getf (cdr item) :items) :key #'car)))
                                            items))
           (*reinstantiate* '())
+          (*impls-for-objects* '())
           (unsized nil))
       (do-items (item items)
         (when (eq (car item) :trait)
@@ -2092,6 +2106,8 @@ functions (see FLATTEN-MODULES)."
       ;; (of a program with a type that has no size, rustc says what is wrong
       ;; with its items, and with the names in its functions, and no more)
       (when unsized (setf *tainted* t))
+      ;; (what was worked out of an object's type before all was declared)
+      (setf *objects* nil)
       items)))
 
 ;;; ------------------------------------------------------------------

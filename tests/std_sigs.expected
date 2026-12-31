@@ -905,8 +905,8 @@ yes	<Own>::write_i128	hash	yes	fn Q<'s, Own>() where Own: Hasher, Own: 's { let 
 yes	<Own>::write_isize	hash	yes	fn Q<'s, Own>() where Own: Hasher, Own: 's { let _: fn(&'s mut Own, isize) = <Own>::write_isize; }
 yes	<DefaultHasher>::new	hash	yes	fn Q() { let _: fn() -> DefaultHasher = <DefaultHasher>::new; }
 yes	<Own>::build_hasher	hash	yes	fn Q<'s, Own>() where Own: BuildHasher, Own: 's { let _: fn(&'s Own) -> <Own>::Hasher = <Own>::build_hasher; }
-yes	<Own>::hash_one	hash	yes	fn Q<'s, Own, T>() where Own: BuildHasher, T: Hash, Own: 's, T: 's { let _: fn(&'s Own, T) -> u64 = <Own>::hash_one; }
-E0277	<Own>::hash_one without T: Hash	hash	no	fn Q<'s, Own, T>() where Own: BuildHasher, Own: 's, T: 's { let _: fn(&'s Own, T) -> u64 = <Own>::hash_one; }
+yes	<Own>::hash_one	hash	yes	fn Q<'s, Own, T>() where Own: BuildHasher, T: Hash, Own: Sized, Own: 's, T: 's { let _: fn(&'s Own, T) -> u64 = <Own>::hash_one; }
+E0277	<Own>::hash_one without T: Hash	hash	no	fn Q<'s, Own, T>() where Own: BuildHasher, Own: Sized, Own: 's, T: 's { let _: fn(&'s Own, T) -> u64 = <Own>::hash_one; }
 yes	<RandomState>::new	hash	yes	fn Q() { let _: fn() -> RandomState = <RandomState>::new; }
 yes	<BuildHasherDefault<H>>::new	hash	yes	fn Q<H>() { let _: fn() -> BuildHasherDefault<H> = <BuildHasherDefault<H>>::new; }
 yes	std::hint::black_box	hint	yes	fn Q<T>() { let _: fn(T) -> T = std::hint::black_box; }
@@ -915,16 +915,16 @@ yes	<Own>::read	io	yes	fn Q<'e1, 's, Own>() where Own: Read, Own: 'e1, Own: 's {
 yes	<Own>::read_exact	io	yes	fn Q<'e1, 's, Own>() where Own: Read, Own: 'e1, Own: 's { let _: fn(&'s mut Own, &'e1 mut [u8]) -> Result<()> = <Own>::read_exact; }
 yes	<Own>::read_to_end	io	yes	fn Q<'e1, 's, Own>() where Own: Read, Own: 'e1, Own: 's { let _: fn(&'s mut Own, &'e1 mut Vec<u8>) -> Result<usize> = <Own>::read_to_end; }
 yes	<Own>::read_to_string	io	yes	fn Q<'e1, 's, Own>() where Own: Read, Own: 'e1, Own: 's { let _: fn(&'s mut Own, &'e1 mut String) -> Result<usize> = <Own>::read_to_string; }
-yes	<Own>::bytes	io	yes	fn Q<Own>(a0: Own) -> impl Iterator<Item = Result<u8>> where Own: Read { let _: fn(Own) -> _ = <Own>::bytes; <Own>::bytes(a0) }
-yes	<Own>::by_ref	io	yes	fn Q<'s, Own>() where Own: Read, Own: 's { let _: fn(&'s mut Own) -> &'s mut Own = <Own>::by_ref; }
+yes	<Own>::bytes	io	yes	fn Q<Own>(a0: Own) -> impl Iterator<Item = Result<u8>> where Own: Read, Own: Sized { let _: fn(Own) -> _ = <Own>::bytes; <Own>::bytes(a0) }
+yes	<Own>::by_ref	io	yes	fn Q<'s, Own>() where Own: Read, Own: Sized, Own: 's { let _: fn(&'s mut Own) -> &'s mut Own = <Own>::by_ref; }
 yes	<Own>::read_line	io	yes	fn Q<'e1, 's, Own>() where Own: BufRead, Own: 'e1, Own: 's { let _: fn(&'s mut Own, &'e1 mut String) -> Result<usize> = <Own>::read_line; }
 yes	<Own>::read_until	io	yes	fn Q<'e1, 's, Own>() where Own: BufRead, Own: 'e1, Own: 's { let _: fn(&'s mut Own, u8, &'e1 mut Vec<u8>) -> Result<usize> = <Own>::read_until; }
-yes	<Own>::lines	io	yes	fn Q<Own>(a0: Own) -> impl Iterator<Item = Result<String>> where Own: BufRead { let _: fn(Own) -> _ = <Own>::lines; <Own>::lines(a0) }
-yes	<Own>::split	io	yes	fn Q<Own>(a0: Own, a1: u8) -> impl Iterator<Item = Result<Vec<u8>>> where Own: BufRead { let _: fn(Own, u8) -> _ = <Own>::split; <Own>::split(a0, a1) }
+yes	<Own>::lines	io	yes	fn Q<Own>(a0: Own) -> impl Iterator<Item = Result<String>> where Own: BufRead, Own: Sized { let _: fn(Own) -> _ = <Own>::lines; <Own>::lines(a0) }
+yes	<Own>::split	io	yes	fn Q<Own>(a0: Own, a1: u8) -> impl Iterator<Item = Result<Vec<u8>>> where Own: BufRead, Own: Sized { let _: fn(Own, u8) -> _ = <Own>::split; <Own>::split(a0, a1) }
 yes	<Own>::write	io	yes	fn Q<'e1, 's, Own>() where Own: Write, Own: 'e1, Own: 's { let _: fn(&'s mut Own, &'e1 [u8]) -> Result<usize> = <Own>::write; }
 yes	<Own>::flush	io	yes	fn Q<'s, Own>() where Own: Write, Own: 's { let _: fn(&'s mut Own) -> Result<()> = <Own>::flush; }
 yes	<Own>::write_all	io	yes	fn Q<'e1, 's, Own>() where Own: Write, Own: 'e1, Own: 's { let _: fn(&'s mut Own, &'e1 [u8]) -> Result<()> = <Own>::write_all; }
-yes	<Own>::by_ref	io	yes	fn Q<'s, Own>() where Own: Write, Own: 's { let _: fn(&'s mut Own) -> &'s mut Own = <Own>::by_ref; }
+yes	<Own>::by_ref	io	yes	fn Q<'s, Own>() where Own: Write, Own: Sized, Own: 's { let _: fn(&'s mut Own) -> &'s mut Own = <Own>::by_ref; }
 yes	<Error>::new	io	yes	fn Q<I1>() where I1: Into<Box<dyn error::Error + Send + Sync>> { let _: fn(ErrorKind, I1) -> Error = <Error>::new; }
 yes	<Error>::other	io	yes	fn Q<I1>() where I1: Into<Box<dyn error::Error + Send + Sync>> { let _: fn(I1) -> Error = <Error>::other; }
 yes	<Error>::from_raw_os_error	io	yes	fn Q() { let _: fn(i32) -> Error = <Error>::from_raw_os_error; }

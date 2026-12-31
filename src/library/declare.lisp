@@ -46,7 +46,8 @@ declaration keeps are gone with it, and not carried in every image."
          (*macros-defined* '())
          (*macro-items* '())
          (*macros-ahead* '())
-         (*modules-in-doubt* '()))
+         (*modules-in-doubt* '())
+         (*objects* nil))
      ,@body))
 
 (defun read-library ()

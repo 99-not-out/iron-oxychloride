@@ -1,0 +1,4 @@
+E0277 29:41 the trait bound `Porch: Listener<u16>` is not satisfied
+E0271 34:45 type mismatch resolving `<Porch as Feed>::Item == char`
+E0277 40:36 the trait bound `Porch: Listener<String>` is not satisfied
+E0271 43:20 type mismatch resolving `<Porch as Feed>::Item == String`

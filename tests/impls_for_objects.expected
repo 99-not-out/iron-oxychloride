@@ -1,0 +1,25 @@
+<square 3 of 9> Shape { area: 9 } false 4
+<a shape of 10> Shape { area: 10 } true 5
+<a shape of 9> Shape { area: 9 } false 4
+[Shape { area: 9 }, Shape { area: 10 }, Shape { area: 9 }]
+    <a shape of 9>|Shape {
+    area: 9,
+}
+144 30
+<square 12 of 144>
+<a shape of 1> <square 2 of 4>
+2
+true false
+true
+true
+false
+true
+reported <a shape of 9>
+reported <a shape of 9> and reported <a shape of 9>
+said so and said so said so
+8 3
+A SHAPE
+boxed A SHAPE
+true 6 bells, late
+4 9 sent 9
+exit: 0

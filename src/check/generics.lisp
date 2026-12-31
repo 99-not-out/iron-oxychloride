@@ -776,10 +776,14 @@ first to use it, and in every file that has to stand on its own."
   "ADT was made from a generic definition. Clone, PartialEq, Display and
 their like are looked for at run time too, by whatever compares or prints a
 value: so the impls that templates give ADT for those are made now."
-  (let ((ty (adt-type adt)))
-    (dolist (name '("Display" "Debug" "Clone" "PartialEq" "PartialOrd" "Ord" "Hash" "Error" "Drop"
-                    "LowerHex" "UpperHex" "Binary" "Octal" "LowerExp" "UpperExp" "fmt::Write"))
-      (trait-impls-for (std-trait name) ty))))
+  (standard-impls-for (adt-type adt)))
+
+(defun standard-impls-for (ty)
+  "Make the impls that templates give the type TY of the traits that the
+runtime goes by: see ENSURE-STANDARD-IMPLS."
+  (dolist (name '("Display" "Debug" "Clone" "PartialEq" "PartialOrd" "Ord" "Hash" "Error" "Drop"
+                  "LowerHex" "UpperHex" "Binary" "Octal" "LowerExp" "UpperExp" "fmt::Write"))
+    (trait-impls-for (std-trait name) ty)))
 
 (defun view-object-p (x)
   (typecase x
@@ -1003,7 +1007,13 @@ itself, `where Self: Laden`, is said at PLACE; what it asks of anything else,
 `where Self::Item: Display`, at what the method is called on where that is
 written as the first of ARGS, the arguments of a call by a path, and at PLACE
 otherwise."
-  (let ((asks (and (fsig-p sig) (fsig-asks sig))))
+  (let ((asks (and (fsig-p sig) (fsig-asks sig)))
+        (self (and (fsig-p sig) (fsig-self-type sig) (prune (fsig-self-type sig)))))
+    ;; (one that an impl for the object's type has is a function)
+    (when (and self (eq (type-head self) :dyn) (not *as-written*)
+               (null (fsig-self-kind sig)) (null (fsig-sym sig)))
+      (let ((name (fsig-name sig)))
+        (refuse-without-a-value self (subseq name (+ 2 (search "::" name :from-end t))) place)))
     (when asks
       (let ((first (and args (fsig-self-kind sig) (expr-start (first args)))))
         (defer
@@ -1017,6 +1027,15 @@ otherwise."
                                place
                                first)
                            subject (bound-trait bound) (bound-args bound))))))))))
+
+(defun inherent-holder (ty)
+  "The ADT that has what the inherent impls of the type TY declare: of a
+struct or an enum that is what it was declared as; of a trait object, one that
+is kept for this (OBJECT-HOLDER). NIL of any other type."
+  (let ((ty (prune ty)))
+    (case (type-head ty)
+      (:adt (find-adt (second ty)))
+      (:dyn (object-holder ty)))))
 
 ;;; Inherent impls. The methods of a plain struct are FSIGs, one to a name.
 ;;; A generic struct may have several impls -- impl<T> Val<T>, impl Val<f32>
@@ -1118,7 +1137,7 @@ body that is checked as it is written nothing is made, and it has its type."
 What the impl is for says something of TY where less is known: `Span::STEP`
 is of a `Span<i32>` if no other Span has a STEP."
   (let* ((ty (prune ty))
-         (def (and (eq (type-head ty) :adt) (find-adt (second ty)))))
+         (def (inherent-holder ty)))
     (when def
       (dolist (gvar (gethash name (adt-consts def)))
         ;; (what the impl's own type parameters are, `impl<T> Pair<T, i32>`,
@@ -1152,7 +1171,7 @@ it is generic, that is its signature for this one use, at NODE. NIL where the
 impl asks what the type has not: see IN-AN-IMPL-THAT-FITS. KINDS: only one
 that takes `self` in one of these ways."
   (let* ((ty (prune ty))
-         (def (and (eq (type-head ty) :adt) (find-adt (second ty)))))
+         (def (inherent-holder ty)))
     (when def
       (dolist (entry (remove-if-not (lambda (entry)
                                       (and (taken-by-p entry kinds)
@@ -1436,7 +1455,11 @@ they are known; else one over inference variables (see TENTATIVE-IMPL)."
 type SELF when that is given. Each generic impl is there ready for use: see
 IMPL-FOR-USE."
   (let ((impls (trait-impls trait))
-        (promised (and *as-written* self (promised-impls trait self))))
+        (promised (if (and self (eq (type-head (prune self)) :dyn))
+                      ;; (what an object is, it is ahead of any impl as well)
+                      (append (and *as-written* (promised-impls trait self))
+                              (object-impls-of trait self))
+                      (and *as-written* self (promised-impls trait self)))))
     ;; (what a bound says of a type parameter is all that is known of it; of
     ;; a type that is known, `u64: From<T>`, it is one impl more)
     (if (and promised (type-has-params-p self))
@@ -1567,59 +1590,66 @@ and one of each trait that is above it."
   (let ((known (assoc bound *promises*)))
     (if known
         (cdr known)
-        (let ((cell (list bound))
-              (made '()))
+        (let ((cell (list bound)))
           (push cell *promises*)
-          (labels ((promise (trait args assoc)
-                     ;; (ASSOC may say a type that a trait above declares, as
-                     ;; in `D: DerefMut<Target = Vec<u32>>`: it is handed up)
-                     (unless (find trait made :key #'timpl-trait)
-                       (let* ((subject (bound-subject bound))
-                              (args (if (= (length args) (length (trait-params trait)))
-                                        args
-                                        (mapcar (lambda (param) (declare (ignore param)) (fresh))
-                                                (trait-params trait))))
-                              (impl (make-timpl
-                                     :trait trait :self-type subject :args args
-                                     :explicit-args (length args)
-                                     :assoc (promised-types subject trait args assoc)
-                                     :crate *crate*)))
-                         (setf made (append made (list impl))
-                               (cdr cell) made)
-                         ;; what is above it, in the trait's own words
-                         (dolist (super (trait-supers trait))
-                           (unless (marker-bound-p super)
-                             (let ((above (super-trait trait super))
-                                   (*type-env* (append (trait-env trait args)
-                                                       (assoc-env (timpl-assoc impl))))
-                                   (*self-type* subject))
-                               (with-trait-scope (trait)
-                                 (promise above
-                                          (trait-arguments above super subject)
-                                          ;; `trait Counted: Add<Output = Self>`
-                                          (append
-                                           (loop for arg in (third super)
-                                                 when (eq (car arg) :t-binding)
-                                                   collect (cons (second arg)
-                                                                 (resolve (resolve-type (third arg)))))
-                                           (remove-if (lambda (entry)
-                                                        (member (car entry) (trait-assoc-types trait)
-                                                                :test #'string=))
-                                                      assoc)))))))
-                         impl))))
-            (promise (bound-trait bound) (bound-args bound) (bound-assoc bound)))
-          ;; what each declares, now that every one of them is known
-          (dolist (impl made)
-            (let ((trait (timpl-trait impl)))
-              (maphash (lambda (name tm)
-                         (let ((entry (promised-signature impl tm)))
-                           (when entry (setf (gethash name (timpl-methods impl)) entry))))
-                       (trait-methods trait))
-              (maphash (lambda (name item)
-                         (let ((gvar (promised-constant impl name item)))
-                           (when gvar (setf (gethash name (timpl-consts impl)) gvar))))
-                       (trait-consts trait))))
-          made))))
+          (promise-impls bound cell)))))
+
+(defun promise-impls (bound cell)
+  "Work out what PROMISES-OF gives for BOUND: it is the rest of CELL, and is
+there as far as it goes while it is worked out, since what an impl says may be
+asked of the others."
+  (let ((made '())
+        (crate *crate*))                ; (and not that of a trait above)
+    (labels ((promise (trait args assoc)
+               ;; (ASSOC may say a type that a trait above declares, as
+               ;; in `D: DerefMut<Target = Vec<u32>>`: it is handed up)
+               (unless (find trait made :key #'timpl-trait)
+                 (let* ((subject (bound-subject bound))
+                        (args (if (= (length args) (length (trait-params trait)))
+                                  args
+                                  (mapcar (lambda (param) (declare (ignore param)) (fresh))
+                                          (trait-params trait))))
+                        (impl (make-timpl
+                               :trait trait :self-type subject :args args
+                               :explicit-args (length args)
+                               :assoc (promised-types subject trait args assoc)
+                               :crate crate)))
+                   (setf made (append made (list impl))
+                         (cdr cell) made)
+                   ;; what is above it, in the trait's own words
+                   (dolist (super (trait-supers trait))
+                     (unless (marker-bound-p super)
+                       (let ((above (super-trait trait super))
+                             (*type-env* (append (trait-env trait args)
+                                                 (assoc-env (timpl-assoc impl))))
+                             (*self-type* subject))
+                         (with-trait-scope (trait)
+                           (promise above
+                                    (trait-arguments above super subject)
+                                    ;; `trait Counted: Add<Output = Self>`
+                                    (append
+                                     (loop for arg in (third super)
+                                           when (eq (car arg) :t-binding)
+                                             collect (cons (second arg)
+                                                           (resolve (resolve-type (third arg)))))
+                                     (remove-if (lambda (entry)
+                                                  (member (car entry) (trait-assoc-types trait)
+                                                          :test #'string=))
+                                                assoc)))))))
+                   impl))))
+      (promise (bound-trait bound) (bound-args bound) (bound-assoc bound)))
+    ;; what each declares, now that every one of them is known
+    (dolist (impl made)
+      (let ((trait (timpl-trait impl)))
+        (maphash (lambda (name tm)
+                   (let ((entry (promised-signature impl tm)))
+                     (when entry (setf (gethash name (timpl-methods impl)) entry))))
+                 (trait-methods trait))
+        (maphash (lambda (name item)
+                   (let ((gvar (promised-constant impl name item)))
+                     (when gvar (setf (gethash name (timpl-consts impl)) gvar))))
+                 (trait-consts trait))))
+    made))
 
 (defun promised-impls (trait self)
   "The impls of TRAIT that the bounds in scope promise the type SELF: by
@@ -1780,7 +1810,7 @@ first here."
 SUBJECT: `From<u8>`, and `PartialEq` alone where its argument is what the
 trait takes when none is written."
   (let* ((path (list :t-path (list (trait-name trait)) nil))
-         (plain (ignore-errors (trait-arguments trait path subject))))
+         (plain (and (enough-arguments-p trait 0) (trait-arguments trait path subject))))
     (format nil "~A~@[<~{~A~^, ~}>~]" (trait-said-name trait)
             (and args
                  (not (and plain (= (length plain) (length args))
@@ -2396,7 +2426,9 @@ about is not known well enough to say; an error if it is not met."
                        ;; comes before them where it can be what is asked, as
                        ;; rustc has it: `u64: From<T>` says nothing of whether
                        ;; a u64 is made From a u8, and the table still does
-                       (loop for template in (or (and *as-written*
+                       (loop for template in (or (and (eq (type-head subject) :dyn)
+                                                      (object-impls-of trait subject (bound-args bound)))
+                                                 (and *as-written*
                                                       (promised-impls-for trait subject (bound-args bound)))
                                                  (candidate-impls subject trait (bound-args bound)))
                              for usable = (if (timpl-params template)
@@ -2547,12 +2579,14 @@ types, as far as they say it yet."
 
 (defun member-package (self &optional gfn)
   "The package for the name of a function of the type SELF: the one that the
-type's own name is in, for a struct or an enum. One that belongs to an impl
+type's own name is in, for a struct or an enum, and of a trait object the
+one that its trait is in. One that belongs to an impl
 of a trait (GFN says) or to no type at all is named where it is written."
   (let ((self (and self (prune self))))
-    (if (and (consp self) (eq (car self) :adt) (not (and gfn (gfn-impl gfn))))
-        (symbol-package (second self))
-        (here-package))))
+    (cond ((or (atom self) (and gfn (gfn-impl gfn))) (here-package))
+          ((eq (car self) :adt) (symbol-package (second self)))
+          ((eq (car self) :dyn) (symbol-package (first (second self))))
+          (t (here-package)))))
 
 (defun fn-instance (gfn types &key lenient where)
   "The function made from GFN for TYPES, the types of its parameters: an
@@ -2649,7 +2683,13 @@ is what asks for it."
               (remhash types (gconst-instances (gvar-template gvar)))))
     (:impl (let* ((impl (second entry))
                   (table (timpl-instances (timpl-template impl))))
-             (when table (remhash (mapcar #'cdr (timpl-bindings impl)) table))))))
+             (when table (remhash (mapcar #'cdr (timpl-bindings impl)) table))))
+    (:object (let ((made (second entry)))
+               (remhash (cons (trait-sym (object-functions-trait made)) (object-functions-args made))
+                        (crate-objects (object-functions-crate made)))))
+    (:object-type (let ((made (second entry)))
+                    (remhash (object-type-key (object-methods-type made))
+                             (object-functions-types (object-methods-functions made)))))))
 
 (defun forget-adt-instance (adt)
   (let ((made (get (first (adt-instance-of adt)) 'adt-instances)))
@@ -2812,6 +2852,7 @@ what is asked of its type parameters."
         (*params-as-promised* t)
         (*scope-bounds* (append bounds *scope-bounds*))
         (*promises* '())
+        (*objects* nil)
         (*implied* '())
         (*from-template* nil)
         (*default-self* nil)

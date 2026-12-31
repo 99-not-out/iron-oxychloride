@@ -3,13 +3,15 @@
 ;;;; Types:  :i32 :u8 ... :f64 :bool :char :str :string :unit :never
 ;;;;         (:ref mut-p T) (:box T) (:vec T) (:slice T) (:array T n)
 ;;;;         (:option T) (:result T E) (:tuple T...) (:adt lisp-symbol T...)
-;;;;         (:fn (T...) R) (:iter T) (:dyn (trait-symbol...) impl-p)
+;;;;         (:fn (T...) R) (:iter T) (:dyn (trait-symbol...) impl-p T...)
 ;;;;         :formatter :fmt-error, the keywords of *OPAQUE-TYPES*,
 ;;;;         (:std lisp-symbol T...) for each of *STD-GENERICS*, and TV
 ;;;;         structs (inference variables).
 ;;;;
 ;;;; (:dyn (shape) nil) is `dyn Shape`; with a true third element it is the
 ;;;; `impl Shape` of a parameter or result, which is represented the same way.
+;;;; What its traits are given comes after that: (:dyn (feed) nil :u8) is `dyn
+;;;; Feed<Item = u8>`. See objects.lisp.
 ;;;;
 ;;;; (:adt pair :i32) is `Pair<i32>`: the symbol names the generic struct, the
 ;;;; rest are its type arguments. The signature of a generic function or impl
@@ -118,7 +120,10 @@ the trait provides and `Self` stands for itself: NIL elsewhere.")
                   (if (integerp (third ty)) (third ty) (funcall fn (third ty)))))
     (:adt (if (cddr ty) (list* :adt (second ty) (mapcar fn (cddr ty))) ty))
     (:std (list* :std (second ty) (mapcar fn (cddr ty))))
-    ((:dyn :param) ty)
+    (:param ty)
+    (:dyn (if (cdddr ty)
+              (list* :dyn (second ty) (third ty) (mapcar fn (cdddr ty)))
+              ty))
     ;; (no type of a value: what a function of the library's takes that is
     ;; given the ends of a range. See STANDING-TYPE)
     (:range-bounds ty)
@@ -153,7 +158,8 @@ Nothing follows it in the type of a closure as it is written, or of a
     (:result (list (second ty) (third ty)))
     (:tuple (cdr ty))
     ((:adt :std) (cddr ty))
-    ((:dyn :param :range-bounds) nil)
+    ((:param :range-bounds) nil)
+    (:dyn (cdddr ty))
     (:key-range (cdr ty))
     (:fn (append (second ty) (list (third ty))))))
 
@@ -191,9 +197,12 @@ a const parameter stands for? It is a Lisp integer, a Lisp character, or
   params                                ; type parameters: ((name default-syntax) ...)
   supers                                ; supertraits, as type syntax
   (methods (make-hash-table :test 'equal))   ; name -> TMETHOD
-  assoc-types                           ; names of associated types
+  assoc-types                           ; names of associated types, in the order they are declared
   (consts (make-hash-table :test 'equal))    ; name -> the `const` item
   impls                                 ; list of TIMPL
+  (open :unknown)                       ; what an object of it has to say: see OPEN-TYPES
+  own                                   ; what `impl dyn Trait { .. }` gives an object of it: an
+                                        ; ADT, for its methods and its consts (INHERENT-HOLDER)
   std                                   ; true for a trait of the standard library
   known-as                              ; what the compiler calls one of those: see STD-TRAIT
   item)
@@ -203,9 +212,24 @@ a const parameter stands for? It is a Lisp integer, a Lisp character, or
   item                                  ; the fn item: signature and, perhaps, a default body
   self-kind
   sym                                   ; the generic function, for a method of a trait of yours
-  dyn-sig                               ; FSIG for a call through a trait object
   default                               ; (item . fsig): the default body, checked for any Self
   default-asks-self)                    ; does that do something else for each Self? See CHECK-TRAIT
+
+;;; What the objects of a trait that is given types call: see objects.lisp.
+
+(defstruct object-functions
+  trait
+  args                                  ; TRAIT<ARGS>, whose objects these are for
+  crate                                 ; that they are named in
+  names                                 ; method -> the generic function: an alist, in order
+  defaults                              ; what the trait provides, checked for any `Self`: a list of
+                                        ; (generic-function fn-item fsig asks-self)
+  (types (make-hash-table :test 'equal))) ; the types that have methods on them -> OBJECT-METHODS
+
+(defstruct object-methods
+  functions
+  type                                  ; whose methods on FUNCTIONS these are
+  work)                                 ; what there is to compile: a list of (name fn-item fsig)
 
 (defstruct timpl
   trait
@@ -497,10 +521,23 @@ it was until then."
                             (eq (prune (third ty)) :unit) (type-string (third ty))))
                (:iter (format nil "impl Iterator<Item = ~A>" (type-string (second ty))))
                (:dyn (format nil "~:[dyn~;impl~] ~{~A~^ + ~}" (third ty)
-                             (mapcar (lambda (sym)
+                             (mapcar (lambda (sym given)
                                        (let ((trait (get sym 'trait)))
-                                         (if trait (trait-said-name trait) (string-downcase sym))))
-                                     (second ty)))))))))
+                                         (if trait
+                                             (object-trait-string trait given)
+                                             (string-downcase sym))))
+                                     (second ty) (object-arguments ty)))))))))
+
+(defun object-trait-string (trait given)
+  "TRAIT as it is written in a `dyn TRAIT`, with what it is GIVEN there, which
+is as OBJECT-ARGUMENTS has it: `Handler<Event>`, `Source<Item = u8>`."
+  (destructuring-bind (args . assoc) given
+    (format nil "~A~@[<~{~A~^, ~}>~]" (trait-said-name trait)
+            (append (loop for arg in args
+                          unless (eq arg :self) collect (type-string arg))
+                    (loop for (name . ty) in assoc
+                          unless (eq ty :unsaid)
+                            collect (format nil "~A = ~A" name (type-string ty)))))))
 
 (defun trait-said-name (trait)
   "The name of TRAIT as a message has it: with its path, where rustc writes
@@ -582,7 +619,10 @@ struct or enum whose type arguments were not known yet.")
              ((:adt :std) (and (eq (second a) (second b))
                                (= (length a) (length b))
                                (every #'unify (cddr a) (cddr b))))
-             (:dyn (equal (second a) (second b)))
+             ;; (whether it was written `dyn` or `impl` tells no two apart)
+             (:dyn (and (equal (second a) (second b))
+                        (= (length a) (length b))
+                        (every #'unify (cdddr a) (cdddr b))))
              ((:param :proj) (equal a b))
              (:fn (and (= (length (second a)) (length (second b)))
                        (every #'unify (second a) (second b))
@@ -966,6 +1006,8 @@ type parameters of its impl."
   (globals (make-hash-table :test 'equal))   ; "MAX" -> GVAR
   (aliases (make-hash-table :test 'equal))   ; "Meters" -> type
   (traits (make-hash-table :test 'equal))    ; "Shape" -> TRAIT
+  (objects (make-hash-table :test 'equal))   ; a trait and what it is given -> the generic functions
+                                             ; for its objects: see src/check/objects.lisp
   (repl-vars (make-hash-table :test 'equal)) ; "x" -> VAR
   repl-moves                                 ; which of them have nothing in them: see moves.lisp
   (names (make-hash-table :test 'equal))     ; what is named -> its Lisp name, and back: see names.lisp

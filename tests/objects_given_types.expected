@@ -1,0 +1,21 @@
+front: 0
+back: 4
+front: 3
+["somebody", "cross 5", "somebody", "somebody"]
+0 ["a counter of bytes at 705"]
+true somebody
+false a counter of bytes at 210
+a counter of bytes at 310 2
+24 "7kg"
+[1, 2, 3]
+true Some(6)
+[7, 8, 9]
+Some("three") false None
+[2, 2, 3, 3]
+[1, 1, 1, 1, 2, 2, 2, 2]
+2 <Pile([97, 98])> Pile([97, 98])
+3 <Pile([9, 97, 98])> Pile([9, 97, 98])
+Some(41) Some(40)
+3 <Pile([1, 2])>
+[2, 1]
+exit: 0

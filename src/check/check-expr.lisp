@@ -553,7 +553,7 @@ EXPECTED is the type that is wanted of it, if that is known."
                    (t
                     (let* ((owner-type (path-owner-type segs (owner-arguments segs (fourth node))))
                            (owner (and (not (default-self-path-p (nth (- n 2) segs)))
-                                       (adt-of owner-type)))
+                                       (or (adt-of owner-type) (inherent-holder owner-type))))
                            ;; what a bound decided of the path where it was written, if
                            ;; this is an instance of something generic: `T::N` is the
                            ;; trait's, whatever the type has of that name (docs/adr/0023)
@@ -570,7 +570,7 @@ EXPECTED is the type that is wanted of it, if that is known."
                            (const (or (and owner (not decided) (inherent-const owner-type name))
                                       (and owner-type
                                            (multiple-value-bind (const impl)
-                                               (trait-const owner-type name decided
+                                               (trait-const owner-type name node decided
                                                             (decided-arguments node))
                                              (setf by impl)
                                              const))))
@@ -989,7 +989,9 @@ WANTED-ARGUMENTS makes of PARAMS."
                      ;; trait's, whatever the type has of that name (docs/adr/0023)
                      (decided (decided-trait node))
                      (method (and (not decided)
-                                  (or (and owner (inherent-method owner-type name node targs))
+                                  (or (and (not (default-self-path-p owner-name))
+                                           (inherent-holder owner-type)
+                                           (inherent-method owner-type name node targs))
                                       ;; what the library declares for the type
                                       (and owner-type
                                            (library-method owner-type name node targs)))))
@@ -1214,11 +1216,13 @@ that says no more its `P::Target`. NIL of any other type."
 
 (defun own-deref (ty &optional mut)
   "What a value of the type TY points at by an `impl Deref` of the program's,
-and the `deref` of that impl; with MUT, its `deref_mut`. NIL of any other type."
+or a `dyn Deref`, and the `deref` of that; with MUT, its `deref_mut`. NIL of
+any other type."
   (let ((ty (prune ty))
         (trait (std-trait (if mut "DerefMut" "Deref"))))
-    (when (and (eq (type-head ty) :adt)
-               (not (library-symbol-p (second ty)))
+    (when (and (case (type-head ty)
+                 (:adt (not (library-symbol-p (second ty))))
+                 (:dyn t))
                (may-implement-p ty trait))
       (let ((sig (values (trait-method (first *call-site*) ty (if mut "deref_mut" "deref") nil
                                        (list (if mut :mut :ref)) trait))))
@@ -1365,7 +1369,11 @@ else is looked for. The third value is true where one was passed over."
     (loop for (candidate . gfn) in (gethash name *library-trait-fns*)
           do (when (and (or (null trait) (eq candidate trait))
                         (member (fsig-self-kind (gfn-sig gfn)) kinds)
-                        (may-implement-p ty candidate args))
+                        (may-implement-p ty candidate args)
+                        ;; (an object that is given something of the trait has a
+                        ;; function for it: see HAS-FUNCTIONS-P)
+                        (not (and (eq (type-head (prune ty)) :dyn)
+                                  (object-impls-of candidate ty))))
                (if (or trait
                        (if (trait-in-scope-p candidate)
                            (not out-of-scope)
@@ -1484,7 +1492,11 @@ NO-METHOD-ERROR."
     (decide node :own)
     (when (and (member name '("into" "try_into") :test #'string=)
                (or (eq (first decision) :conversion)
-                   (not (let ((adt (adt-of inner))) (and adt (gethash name (adt-methods adt)))))))
+                   (not (or (let ((adt (adt-of inner))) (and adt (gethash name (adt-methods adt))))
+                            ;; (an `impl Into<String>` that a function returned)
+                            (and (eq (type-head inner) :dyn)
+                                 (object-impls-of (std-trait (if (string= name "into") "Into" "TryInto"))
+                                                  inner))))))
       ;; which conversion this is depends on the type wanted, not on the receiver's
       (when (parameter-type-p inner) (decide node :conversion))
       ;; (what is converted is x as it is, and where that is a slice, what
@@ -1539,9 +1551,6 @@ NO-METHOD-ERROR."
                         (multiple-value-bind (sig impl) (trait-method node self name expected kinds)
                           (when sig
                             (found sig (and impl (timpl-trait impl)) (and impl (timpl-args impl)) t))))))
-               ;; (a trait object of a trait of the library's that is carried
-               ;; out here has no impl to call)
-               (when (eq (type-head (prune self)) :dyn) (the-librarys))
                (theirs)
                (the-librarys)
                ;; what an iterator is asked, of a range or of a type of the
@@ -1619,7 +1628,7 @@ NO-METHOD-ERROR."
   "What the function NAME of the type TY is called, where TY has one of its
 own by that name that takes no `self`, and so is no method."
   (let* ((ty (prune ty))
-         (adt (and (eq (type-head ty) :adt) (find-adt (second ty)))))
+         (adt (inherent-holder ty)))
     (dolist (entry (append (and adt (inherent-candidates adt name))
                            (gethash (cons (type-kind-name ty) name) *library-methods*)))
       (let ((sig (if (gfn-p entry) (gfn-sig entry) entry)))

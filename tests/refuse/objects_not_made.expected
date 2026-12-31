@@ -1,0 +1,14 @@
+E0038 59:13 the trait `Maker` is not dyn compatible
+E0038 60:17 the trait `Shows` is not dyn compatible
+E0038 61:24 the trait `Takes` is not dyn compatible
+E0038 62:14 the trait `Whole` is not dyn compatible
+E0038 63:19 the trait `Copied` is not dyn compatible
+E0038 64:17 the trait `Same` is not dyn compatible
+E0038 65:12 the trait `Low` is not dyn compatible
+E0038 66:21 the trait `Rated` is not dyn compatible
+E0038 70:28 the trait `Twin` is not dyn compatible
+E0038 71:30 the trait `Like` is not dyn compatible
+E0038 74:23 the trait `Clone` is not dyn compatible
+E0038 74:38 the trait `Hash` is not dyn compatible
+E0038 74:63 the trait `Into` is not dyn compatible
+E0038 74:84 the trait `Default` is not dyn compatible

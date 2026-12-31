@@ -1,0 +1,26 @@
+Some(7) None
+3 4
+[2, 2, 3] [5, 5]
+true false true false
+[3, 2, 2] [5, 5] UP AND UP
+a leak, of an error occurred when formatting an argument; an error occurred when formatting an argument
+101 0o10 ff 00AB 1.5e3 1.2E1
+Some("x")    2.5| [3, 2, 2]      y|
+Ok(()) abc4
+true 20
+["a", "b", "c"]
+["d", "", "e"]
+[49, 50] three true
+"one 2\n"
+one 2
+(Some(1), 9) (Some(3), 4)
+(Some(3), Some(2)) 2
+true
+72 00110011
+9 9
+4 6 4
+c 1.5
+true true
+true
+[6] "w"
+exit: 0

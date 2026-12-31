@@ -159,14 +159,15 @@
    #:float-ordering #:known-ordering #:option-compare #:ordering-chain #:ref-cell-ordering
    #:result-compare #:seq-compare #:sorted-maps-compare
    ;; --- rt-format.lisp: {} and {:?}, and trait objects
-   #:debug-float #:display-float #:dyn-box #:dyn-impl #:dyn-receiver #:error-source #:fmt-pad
+   #:debug-float #:display-float #:dyn-box #:dyn-impl #:dyn-receiver
+   #:dyn-beside #:dyn-again #:error-source #:fmt-pad
    #:debug-begin #:debug-entries #:debug-entry #:debug-field #:debug-finish #:debug-key
    #:debug-map-entries #:debug-map-entry #:debug-value #:fmt-as #:fmt-failed #:fmt-pad-integral
    #:fmt-tried #:fmt-write #:fmt-write-char #:fmt-write-str #:format-float #:format-int #:format-text #:formatter-spec
    #:number-string #:text-for-to-string
    #:make-dyn-box #:dyn-is #:dyn-downcast #:dyn-downcast-box #:dyn-type-id #:type-id-of
    #:panic-any #:resume-unwind #:set-panic-hook #:take-panic-hook #:panic-carried #:panic-with-text
-   #:option-of #:forget-method #:register-adt #:register-dyn-impl #:register-impl
+   #:option-of #:forget-method #:register-adt #:register-dyn-impl #:register-impl #:register-object-impl
    ;; --- rt-path.lisp: std::path and std::ffi
    #:as-fs-path #:fs-path-absolute-p #:fs-path-ancestors #:fs-path-ends-with #:fs-path-extend
    #:fs-path-extension #:fs-path-file-name #:fs-path-file-stem #:fs-path-from #:fs-path-iter

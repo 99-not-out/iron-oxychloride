@@ -32,14 +32,15 @@ that TY has."
            (program-impls-of trait ty)))
 
 (defun type-function (ty key &optional (rhs ty))
-  "The function that the struct or enum TY has for KEY: :eq, which is the
-`==` of a TY and an RHS; and the others of *DERIVED-FUNCTIONS*. => (values
+  "The function that the struct or enum TY has for KEY, or the trait object:
+:eq, which is the `==` of a TY and an RHS; and the others of
+*DERIVED-FUNCTIONS*. => (values
 SYMBOL HOW), HOW being :OWN for the method of an impl that the program wrote
 and :DERIVED for what a `#[derive]` wrote (DERIVED-FORMS). NIL where TY has
 neither: then it is a type of the library's, and what the runtime does with
 a value of it, going by the value, is what the type means."
   (let ((adt (adt-of ty)))
-    (when adt
+    (when (or adt (eq (type-head ty) :dyn))
       (destructuring-bind (trait key method) (find key *derived-functions* :key #'second)
         (let ((impl (own-impl (std-trait trait) ty rhs)))
           (cond (impl
@@ -53,7 +54,7 @@ a value of it, going by the value, is what the type means."
                               (error "no `~A` was made of ~A for the hasher" method
                                      (type-string ty)))
                             (values (fsig-sym (car instance)) :own))))))
-                ((equal (resolve ty) (resolve rhs))
+                ((and adt (equal (resolve ty) (resolve rhs)))
                  (let ((derived (getf (adt-functions adt) key)))
                    (and derived (values derived :derived))))))))))
 
@@ -70,12 +71,12 @@ an enum, whose functions TYPE-FUNCTION has."
         (and (fsig-p made) (fsig-sym made))))))
 
 (defun own-function-p (ty key)
-  "Has the struct or enum TY a function of its own for KEY, whatever is on
-the other side? It has, too, where the program wrote one for a type of the
+  "Has the struct, enum or trait object TY a function of its own for KEY,
+whatever is on the other side? It has, too, where the program wrote one for a type of the
 library's with TY on the other side (FOREIGN-FUNCTION)."
   (let ((adt (adt-of ty)))
-    (and adt
-         (or (getf (adt-functions adt) key)
+    (and (or adt (eq (type-head ty) :dyn))
+         (or (and adt (getf (adt-functions adt) key))
              (let ((trait (std-trait (first (find key *derived-functions* :key #'second)))))
                (find-if (lambda (impl)
                           (or (could-unify (timpl-self-type impl) ty)
@@ -104,7 +105,8 @@ since one that is no number has no order, wherever it is held."
                   (not (or (cow-inner ty)
                            (own-function-p ty key)
                            (and order adt (eq (adt-kind adt) :enum))))))
-          ((:fn :dyn :iter :param :proj) t)
+          (:dyn (not (own-function-p ty key)))
+          ((:fn :iter :param :proj) t)
           (t (every (lambda (part) (plain-type-p part key)) (type-parts ty)))))))
 
 (defun unit-only-p (adt)
@@ -292,7 +294,7 @@ off)."
       (cond
         ((and (plain-type-p ta mode) (plain-type-p tb mode)) (by-value))
         ((and (float-type-p ta) (float-type-p tb)) `(float-ordering ,a ,b))
-        ((eq (type-head ta) :adt) (adt-order-form mode a ta b tb))
+        ((member (type-head ta) '(:adt :dyn)) (adt-order-form mode a ta b tb))
         ((and (row-element ta) (row-element tb))
          `(seq-compare ,a ,b ,@(own-orders (held-order-fn mode (row-element ta) (row-element tb)))))
         ((not (same-kind-p)) (by-value))

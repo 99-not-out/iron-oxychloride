@@ -4486,11 +4486,7 @@ fn main() {~%~{    ~A~%~}}~%" lines))
 (check "a method of the impl for `&str` that takes `&self` is not a String's"
        (compile-error (with-grid "let s = String::from(\"x\");" "println!(\"{}\", s.loud());"))
        "error: no method named `loud` found for type `String`")
-(check "no trait is implemented for a trait object here"
-       (compile-error (with-grid "trait Drawn {}"
-                                 "impl Tally for dyn Drawn { fn tally(self: &Self) -> i32 { 1 } }"))
-       "error: implementing a trait for `dyn Drawn` is not supported")
-(check "nor one of the library's that is no operator's for a reference"
+(check "no trait of the library's that is no operator's is implemented for a reference here"
        (compile-error (with-grid "impl Default for &Grid { fn default() -> Self { panic!() } }"))
        "error: implementing `Default` for `&Grid` is not supported")
 (defun with-rack (&rest lines)
@@ -6629,10 +6625,115 @@ fn bare() -> HashMap<Wall, u8> { HashMap::new() }
            (cl:list (bolts) (bolts :default-features nil) (bolts :features '("hoist")))))
        '(2 1 2))
 
+(check "a dependency's path may be one from the root, whatever directory names it"
+       (mapcar (lambda (path) (sb-ext:native-namestring (clrust::file-in "/yard/hull/" path)))
+               '("../mast/" "/loft/sail/"))
+       '("/yard/hull/../mast/" "/loft/sail/"))
+
 (check "what there is no making anything of says why"
        (handler-case (rust:load-crate (beside "crates/turned-away/script/"))
          (error (e) (princ-to-string e)))
        "`scripted` has a build script, which clrust does not run")
+
+;;; ------------------------------------------------------------------
+;;; Trait objects whose traits are given types (docs/adr/0032), and what is
+;;; implemented for an object's type (docs/adr/0033), from Lisp
+
+(defpackage :listeners (:use :cl)
+  (:import-from :clrust-interop-test #:check #:*checks* #:*failures*))
+(in-package :listeners)
+
+(rust:eval "
+pub enum Signal { Key(char), Quit }
+pub trait Listener<E> { fn hear(&mut self, event: &E) -> bool; fn name(&self) -> String { \"some listener\".to_string() } }
+pub struct Typed { pub text: String }
+impl Listener<Signal> for Typed {
+    fn hear(&mut self, event: &Signal) -> bool {
+        match event { Signal::Key(c) => { self.text.push(*c); true } Signal::Quit => false }
+    }
+}
+impl Listener<u8> for Typed { fn hear(&mut self, event: &u8) -> bool { *event > 9 } }
+pub fn typed() -> Box<dyn Listener<Signal>> { Box::new(Typed { text: String::new() }) }
+pub fn typed_too() -> Box<dyn Listener<u8>> { Box::new(Typed { text: String::new() }) }
+pub fn quit() -> Signal { Signal::Quit }
+pub fn key(c: char) -> Signal { Signal::Key(c) }
+pub fn tell(all: &mut Vec<Box<dyn Listener<Signal>>>, event: Signal) -> usize {
+    all.iter_mut().filter_map(|one| if one.hear(&event) { Some(()) } else { None }).count()
+}
+pub fn heard(one: &mut dyn Listener<Signal>, event: &Signal) -> (bool, String) { (one.hear(event), one.name()) }
+pub fn heard_byte(one: &mut dyn Listener<u8>, event: u8) -> bool { one.hear(&event) }
+impl dyn Listener<Signal> { pub fn twice(&mut self, event: &Signal) -> bool { self.hear(event) && self.hear(event) } }
+impl std::fmt::Display for dyn Listener<Signal> {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { write!(f, \"[{}]\", self.name()) }
+}
+pub fn show(one: &dyn Listener<Signal>) -> String { format!(\"{one}\") }
+pub fn twice(one: &mut dyn Listener<Signal>, event: &Signal) -> bool { one.twice(event) }
+pub trait Source { type Item; fn pull(&mut self) -> Option<Self::Item>; }
+pub fn pulled(from: &mut dyn Source<Item = i32>) -> i32 { let mut sum = 0; while let Some(n) = from.pull() { sum += n } sum }
+pub trait Step { fn step(&self, n: i32) -> i32; }
+pub fn riser() -> impl Step { struct Up; impl Step for Up { fn step(&self, n: i32) -> i32 { n + 1 } } Up }
+pub fn stepped(n: i32) -> i32 { riser().step(n) }
+" :package :listeners)
+
+(check "a trait with a type parameter is a generic function for each type that an object names"
+       (list (typep #'listener<signal>.hear 'generic-function)
+             (typep #'listener<u8>.hear 'generic-function)
+             (documentation 'listener<signal>.hear 'function))
+       '(t t "fn Listener<Signal>::hear(&mut self, event: &Signal) -> bool"))
+(check "a Rust value is told of either by its class"
+       (let ((typed (typed)))
+         (list (listener<signal>.hear typed (key #\a)) (listener<u8>.hear typed 4) (typed-text typed)))
+       '(t nil "a"))
+
+(defclass counting () ((heard :initform 0 :accessor heard-so-far)))
+(defmethod listener<signal>.hear ((self counting) event) (declare (ignore event)) (incf (heard-so-far self)) t)
+(check "a Lisp class is a `dyn Listener<Signal>` by a method on that function, with what the trait provides"
+       (let ((mine (make-instance 'counting)))
+         (list (multiple-value-list (heard mine (key #\b))) (twice mine (quit)) (heard-so-far mine) (show mine)))
+       '((#(t "some listener")) t 3 "[some listener]"))
+(check "... and is in a Vec of them with a Rust value"
+       (let ((mine (make-instance 'counting)) (all (make-array 0 :adjustable t :fill-pointer t)))
+         (vector-push-extend mine all) (vector-push-extend (typed) all)
+         (list (tell all (key #\c)) (tell all (quit)) (heard-so-far mine)))
+       '(2 1 2))
+(check "... but no `dyn Listener<u8>`, which CLOS says"
+       (handler-case (heard-byte (make-instance 'counting) 1) (error () :refused))
+       :refused)
+(defclass some-numbers () ((left :initarg :left :accessor numbers-left)))
+(defmethod source.pull ((self some-numbers))
+  (if (numbers-left self) (rust:some (pop (numbers-left self))) :none))
+(check "a trait that has an associated type only keeps its one function"
+       (pulled (make-instance 'some-numbers :left (list 1 2 3)))
+       6)
+(check "what is implemented for an object's type is a function"
+       (list (functionp #'dyn<listener<signal>>.twice)
+             (let ((mine (make-instance 'counting))) (dyn<listener<signal>>.twice mine (quit))))
+       '(t t))
+
+(check "an impl for a `dyn` that is `Send` too, and one for that which is not, are for one type"
+       (handler-case
+           (rust:eval "trait Bell { fn ring(&self) -> u8; }
+impl dyn Bell { fn twice(&self) -> u8 { self.ring() } }
+impl dyn Bell + Send { fn twice(&self) -> u8 { self.ring() + 1 } }" :package :listeners)
+         (error (e) (let ((text (princ-to-string e))) (subseq text 0 (position #\Newline text)))))
+       "error: `dyn Bell` and `dyn Bell + Send` are one type here, and there is a function of one name for each: they have to be the same")
+(check "a function gives back another type behind the same `impl`, compiled again, and its callers go on"
+       (list (stepped 5)
+             (progn (rust:eval "pub fn riser() -> impl Step { struct Up(i32); impl Step for Up { fn step(&self, n: i32) -> i32 { n + self.0 } } Up(100) }"
+                               :package :listeners)
+                    (stepped 5)))
+       '(6 105))
+(check "a trait that is written again at the prompt has its objects made again"
+       (progn (rust:eval "
+pub trait Source { type Item; fn pull(&mut self) -> Option<Self::Item>; fn left(&self) -> usize { 7 } }
+pub struct Down(i32);
+impl Source for Down { type Item = i32; fn pull(&mut self) -> Option<i32> { self.0 -= 1; if self.0 < 0 { None } else { Some(self.0) } } }
+pub fn left() -> (usize, i32) { let mut it: Box<dyn Source<Item = i32>> = Box::new(Down(4)); let left = it.left(); let mut sum = 0; while let Some(n) = it.pull() { sum += n } (left, sum) }"
+                         :package :listeners)
+              (funcall 'left))
+       #(7 6))
+
+(in-package :clrust-interop-test)
 
 (format t "~:[FAIL~;ok  ~] interop (~D checks~@[, ~D failed~])~%"
         (zerop *failures*) *checks* (and (plusp *failures*) *failures*))

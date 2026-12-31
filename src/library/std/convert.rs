@@ -5,9 +5,9 @@ use crate::char::{CharTryFromError, TryFromCharError};
 use crate::num::TryFromIntError;
 
 pub trait From<T> { #[conversion] fn from(value: T) -> Self; }
-pub trait Into<T> { #[conversion] fn into(self) -> T; }
+pub trait Into<T>: Sized { #[conversion] fn into(self) -> T; }
 pub trait TryFrom<T> { type Error; #[conversion] fn try_from(value: T) -> Result<Self, Self::Error>; }
-pub trait TryInto<T> { type Error; #[conversion] fn try_into(self) -> Result<T, Self::Error>; }
+pub trait TryInto<T>: Sized { type Error; #[conversion] fn try_into(self) -> Result<T, Self::Error>; }
 pub trait AsRef<T: ?Sized> { fn as_ref(&self) -> &T; }
 pub trait AsMut<T: ?Sized> { fn as_mut(&mut self) -> &mut T; }
 

@@ -180,26 +180,39 @@ could not replace: another kind of function, or one with another arity?"
          (or (not (typep function 'generic-function))
              (/= (length (sb-mop:generic-function-lambda-list function)) arity)))))
 
-(defun gen-trait-function (trait tm)
-  "The generic function for the trait method TM. Its one method of its own
-takes a DYN-BOX: a trait object that is not a struct."
-  (let* ((sym (tmethod-sym tm))
-         (self (local-symbol "self"))
-         (vars (loop for (pat nil) in (getf (cdr (tmethod-item tm)) :params)
+(defun gen-trait-function (trait tm &optional (sym (tmethod-sym tm)) args)
+  "The generic function SYM for the trait method TM, of TRAIT<ARGS> where the
+trait has type parameters. Its one method of its own
+takes a DYN-BOX: a trait object that is not a struct. What else it is given
+that is a `Self` is in such a box as well, and what it gives that is one is put
+in one: that is so of an `impl Trait`, and there is no `dyn Trait` with such a
+method."
+  (let* ((self (local-symbol "self"))
+         (params (getf (cdr (tmethod-item tm)) :params))
+         (vars (loop for (pat nil) in params
                      for i from 0
                      collect (if (eq (car pat) :p-bind)
                                  (local-symbol (second pat))
                                  (make-symbol (format nil "ARG~D" i)))))
-         (doc (trait-signature-string trait tm)))
+         (call `(funcall (dyn-impl ',sym ,self)
+                         (dyn-receiver ,self ,(eq (tmethod-self-kind tm) :mut))
+                         ,@(loop for var in vars
+                                 for (nil syn) in params
+                                 for lent = (eq (car syn) :t-ref)
+                                 collect (if (simple-path-p (if lent (third syn) syn) "Self")
+                                             `(dyn-beside ,var ,(and lent (second syn) t))
+                                             var))))
+         (doc (trait-signature-string trait tm args)))
     (append
      (when (stale-function-p sym (1+ (length vars)))
        `((fmakunbound ',sym)))
      `((defgeneric ,sym (,self ,@vars)
          (:documentation ,doc)
          (:method ((,self dyn-box) ,@vars)
-           (funcall (dyn-impl ',sym ,self)
-                    (dyn-receiver ,self ,(eq (tmethod-self-kind tm) :mut))
-                    ,@vars)))))))
+           ,(if (let ((ret (getf (cdr (tmethod-item tm)) :ret)))
+                  (and ret (simple-path-p ret "Self")))
+                `(dyn-again ,self ,call)
+                call)))))))
 
 (defun trait-methods-in-order (trait)
   (loop for member in (getf (cdr (trait-item trait)) :items)
@@ -240,21 +253,67 @@ receivers of the class SPECIALIZER."
                  ,@(float-safe forms)))))))
 
 (defun gen-default-method (tm)
-  "=> the method for any receiver that the default of TM is. None where that
-asks of `Self` what nothing says of a trait, `size_of::<Self>()`: then it is
-there for each impl and for no Lisp class."
+  "=> the method for any receiver that the default of TM is."
   (destructuring-bind (item . sig) (tmethod-default tm)
-    (handler-case (gen-method item sig t)
-      (rust-compile-error (e)
-        (unless (tmethod-default-asks-self tm) (error e))
-        nil))))
+    (gen-method-for-any item sig (tmethod-default-asks-self tm))))
+
+(defun gen-method-for-any (item sig asks-self)
+  "=> the method for any receiver that the fn ITEM is, which a trait provides.
+None where that asks of `Self` what nothing says of a trait,
+`size_of::<Self>()`: then it is there for each impl and for no Lisp class."
+  (handler-case (gen-method item sig t)
+    (rust-compile-error (e)
+      (unless asks-self (error e))
+      nil)))
+
+;;; The generic functions of a trait that is given types: LISTENER<KNOCK>.HEAR.
+;;; See src/check/objects.lisp. Each of these gives a list of (name . forms).
+
+(defun gen-object-functions (functions)
+  (let ((trait (object-functions-trait functions)))
+    (loop for (name . sym) in (object-functions-names functions)
+          collect (cons sym (gen-trait-function trait (gethash name (trait-methods trait)) sym
+                                              (object-functions-args functions))))))
+
+(defun gen-object-defaults (functions)
+  "What the trait of FUNCTIONS provides, for a Lisp class that joins them."
+  (loop for (sym item sig asks-self) in (object-functions-defaults functions)
+        for forms = (let ((*type-env* (fsig-env sig)) (*self-type* (fsig-self-type sig)))
+                      (gen-method-for-any item sig asks-self))
+        when forms collect (cons sym forms)))
+
+(defun gen-object-type (made)
+  "The methods that MADE is of. Those of a struct are methods of the generic
+functions; of any other type, functions that a DYN-BOX leads to. Where such a
+type has a function of its own to call, it is led to that."
+  (let* ((type (object-methods-type made))
+         (functions (object-methods-functions made))
+         (adt (and (struct-type-p type) (adt-of type)))
+         (key (object-type-key type)))
+    (loop for (name item sig) in (object-methods-work made)
+          for sym = (cdr (assoc name (object-functions-names functions) :test #'string=))
+          for *type-env* = (fsig-env sig)
+          for *self-type* = type
+          collect (if adt
+                      (cons sym (gen-method item sig (adt-sym adt)))
+                      (let ((own (forwarded-to item)))
+                        (cons (or own (fsig-sym sig))
+                              (append (unless own (gen-fn item sig))
+                                      `((register-dyn-impl ',sym ',key
+                                                           ',(or own (fsig-sym sig)))))))))))
+
+(defun forwarded-to (item)
+  "The function that ITEM calls, which FORWARDING-ITEM made: NIL where what it
+calls is a form in line."
+  (let ((sig (info (third (getf (cdr item) :body)) :fsig)))
+    (and sig (null (fsig-emit sig)) (fsig-sym sig))))
 
 (defun registry-key (impl method)
   "If the runtime's own equality, ordering, cloning or formatting should call
 METHOD of IMPL: the key to register it under."
   (let ((trait (timpl-trait impl)) (self (timpl-self-type impl)))
     (and (trait-std trait)
-         (adt-of self)
+         (or (adt-of self) (eq (type-head self) :dyn))
          (flet ((is (name) (eq trait (std-trait name)))
                 (same-rhs () (equal (first (timpl-args impl)) self)))
            (cond ((and (is "PartialEq") (string= method "eq") (same-rhs)) :eq)
@@ -283,11 +342,19 @@ program wrote for a struct or an enum, made for any hasher there is: the form
 that tells the runtime of it, as REGISTRY-KEY has the functions of the other
 traits told. (A `hash` has a type parameter, and is made from a template.)"
   (let* ((impl (gfn-impl gfn))
-         (adt (and impl (adt-of (timpl-self-type impl)))))
-    (when (and adt
+         (self (and impl (timpl-self-type impl))))
+    (when (and impl
+               (or (adt-of self) (eq (type-head self) :dyn))
                (eq (timpl-trait impl) (std-trait "Hash"))
                (equal types (any-hasher)))
-      `(register-impl ',(adt-sym adt) :hash ',(fsig-sym sig)))))
+      (registration self :hash (fsig-sym sig)))))
+
+(defun registration (self key function)
+  "The form that tells the runtime that FUNCTION is what the type SELF has for
+KEY: a struct, an enum, or a trait object."
+  (if (eq (type-head self) :dyn)
+      `(register-object-impl ',(object-type-key self) ,key ',function)
+      `(register-impl ',(adt-sym (adt-of self)) ,key ',function)))
 
 (defun gen-impl-fn (impl item sig tm)
   "=> the forms for one function of a trait implementation"
@@ -295,13 +362,14 @@ traits told. (A `hash` has a type parameter, and is made from a template.)"
     (if (and (tmethod-sym tm) (eq (fsig-sym sig) (tmethod-sym tm)))
         (gen-method item sig (adt-sym (adt-of self-type)))
         (append (gen-fn item sig)
-                ;; a trait of yours, for a type that is not a struct
-                (when (tmethod-sym tm)
+                ;; a trait of yours, for a type that is not a struct. (A `dyn
+                ;; Shape` is no more made an object of another trait than any
+                ;; type without a size is.)
+                (when (and (tmethod-sym tm) (not (eq (type-head self-type) :dyn)))
                   `((register-dyn-impl ',(tmethod-sym tm) ',(object-type-key self-type)
                                        ',(fsig-sym sig))))
                 (let ((key (registry-key impl (tmethod-name tm))))
-                  (when key
-                    `((register-impl ',(adt-sym (adt-of self-type)) ,key ',(fsig-sym sig)))))))))
+                  (and key (list (registration self-type key (fsig-sym sig)))))))))
 
 (defun gen-inherited-default (impl sig)
   "IMPL takes the trait's default for the method SIG, and its type is a

@@ -155,9 +155,12 @@ that is not out yet meets only what names one of the same three numbers."
     (sb-ext:parse-native-namestring name nil *default-pathname-defaults* :as-directory t)))
 
 (defun file-in (directory name)
-  "The file that NAME, which may go down through directories, is under DIRECTORY."
+  "The file that NAME, which may go down through directories, is under
+DIRECTORY; or that it is by itself, where it begins at the root."
   (sb-ext:parse-native-namestring
-   (concatenate 'string (sb-ext:native-namestring (directory-of directory)) name)))
+   (if (uiop:string-prefix-p "/" name)
+       name
+       (concatenate 'string (sb-ext:native-namestring (directory-of directory)) name))))
 
 (defun file-in-p (directory name)
   "FILE-IN, if there is such a file."

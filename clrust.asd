@@ -64,6 +64,7 @@
                (:file "check/typeck")
                (:file "check/traits")
                (:file "check/generics")
+               (:file "check/objects")
                (:file "check/check-expr")
                (:file "check/check-control")
                (:file "ownership/moves")

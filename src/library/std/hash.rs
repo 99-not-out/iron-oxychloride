@@ -60,7 +60,7 @@ pub trait BuildHasher {
     type Hasher: Hasher;
     fn build_hasher(&self) -> Self::Hasher;
     #[provided]
-    fn hash_one<T: Hash>(&self, x: T) -> u64;
+    fn hash_one<T: Hash>(&self, x: T) -> u64 where Self: Sized;
 }
 
 // the one that builds a `DefaultHasher`,

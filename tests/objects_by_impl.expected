@@ -1,0 +1,15 @@
+(3, 4) true
+(4, 3)
+(4, 14) true
+(14, 4)
+7 18
+Pair(Tank { level: 6 }, Tank { level: 5 })
+16 6
+3 98
+7cm cm
+8/0.5 0.5
+10
+101 103
+[4, 2]
+true false true
+exit: 0

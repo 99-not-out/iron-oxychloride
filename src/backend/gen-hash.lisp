@@ -77,7 +77,7 @@ the two they are, as an enum does. The form gives nothing."
                     ,@(and (not (eq (car ty) :std)) (numbers-size (row-element ty)))))
         (t
          (case (car ty)
-           (:adt (adt-hash-form x ty state))
+           ((:adt :dyn) (adt-hash-form x ty state))
            (:tuple
             (let* ((tuple (if (symbolp x) x (gensym "TUPLE")))
                    (parts (loop for i from 0
@@ -181,7 +181,8 @@ itself and to nothing else, which is all that those say."
                       (unit-only-p adt)
                       (not (own-impl (std-trait "PartialEq") ty))
                       (not (own-impl (std-trait "Hash") ty))))))
-          ((member (car ty) '(:fn :dyn :iter :param :proj)) t)
+          ((eq (car ty) :dyn) (not (or (own-function-p ty :eq) (own-function-p ty :hash))))
+          ((member (car ty) '(:fn :iter :param :proj)) t)
           (t (every #'keyed-plainly-p (type-parts ty))))))
 
 (defun key-hashing (key &optional always)

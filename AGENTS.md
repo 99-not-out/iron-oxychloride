@@ -9,7 +9,7 @@ which this page condenses.
 clrust compiles Rust to Common Lisp. Each Rust `fn` becomes an ordinary Lisp
 function, which SBCL compiles to machine code. The compiler is written in
 Common Lisp, runs on SBCL only, and has no dependencies. `src/` is about
-65,000 lines, 6,800 of them the standard library's declarations, in Rust.
+66,000 lines, 6,800 of them the standard library's declarations, in Rust.
 
 rustc is the judge of everything. A Rust program in the tests is run by
 rustc and by clrust, and the two have to agree.
@@ -23,7 +23,7 @@ bin/clrust expand FILE.rs         # print the Lisp it compiles to
 bin/clrust eval 'RUST'            # one expression or some statements
 bin/clrust test DIR               # a package of cargo's, given as a file is; run, build and expand too
 
-tests/run.sh                      # the whole suite: 732 checks, a minute and a half
+tests/run.sh                      # the whole suite: 743 checks, a minute and a half
 tests/run.sh NAME                 # one Rust program of the suite, or the packages of tests/crates/NAME
 tests/run.sh --rustc NAME         # write NAME's expected output again, from rustc
 sbcl --noinform --non-interactive --load tests/interop.lisp    # the Lisp-side checks alone
@@ -43,7 +43,7 @@ After a build, `grep -a -c WARNING build/image.log` must print 0.
 | | |
 | --- | --- |
 | `src/syntax/`: `nodes`, `lexer`, `parser`, `parse-expr`, `macros`, `cfg` | Rust source to a tree of s-expressions; `nodes` declares every kind of node that the tree has; `macro_rules!` and `#[cfg]` are dealt with here |
-| `src/check/`: `types`, `names`, `typeck`, `check-*`, `traits`, `generics`, `modules` | type inference and checking; `names` is what each thing of Rust is called in Lisp |
+| `src/check/`: `types`, `names`, `typeck`, `check-*`, `traits`, `generics`, `objects`, `modules` | type inference and checking; `names` is what each thing of Rust is called in Lisp |
 | `src/ownership/`: `moves`, `lifetimes`, `borrows`, `drops` | ownership: what is refused, and where a value is dropped |
 | `src/backend/`: `codegen`, `gen-*` | the tree to Lisp forms |
 | `src/library/`: `std.rs`, `std/`, `functions`, `builtins*.lisp`, `type-names`, `declare` | the standard library: its modules, types, traits, impls and functions, declared in Rust and read when the compiler is built; and what a call of a function becomes, where its declaration does not say so |
