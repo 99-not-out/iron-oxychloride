@@ -1,0 +1,3 @@
+E0158 6:9 constant parameters cannot be referenced in patterns
+E0158 12:21 constant parameters cannot be referenced in patterns
+E0158 16:9 constant parameters cannot be referenced in patterns

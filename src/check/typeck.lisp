@@ -503,49 +503,121 @@ one that the last of those expansions did not write."
   "The `const` items whose values are being worked out as array lengths, the
 innermost first.")
 
+(defvar *inherent-impls* '()
+  "While the items of a program are declared: the impls among them of a type
+alone, and of no trait, that have a constant.")
+
 (defun const-item-at (segs)
   "The `const` item that the path SEGS names where it is written, if it names
 one: whether or not it has been declared yet."
   (multiple-value-bind (binding rest) (walk-path segs (here) :value :frames (frames))
     (and binding (null rest) (eq (binding-kind binding) :const) (binding-item binding))))
 
+;;; Const parameters (docs/adr/0028).
+;;;
+;;; `const N: usize` is an entry among the type parameters, and what it stands
+;;; for an entry among the types: (:param "N") where a body is checked as it is
+;;; written, and else the value itself (CONST-VALUE-P). *TYPE-ENV* says what N
+;;; stands for, as of a type parameter, and beside it what its values are of,
+;;; under the name that CONST-KEY makes, which no type can have.
+
+(defun const-key (name) (concatenate 'string "const " name))
+
+(defun const-key-p (name) (eql (mismatch "const " name) 6))
+
+(defun const-parameter-type (syn)
+  "The type of the values of a const parameter, which SYN is, as written."
+  (let ((ty (resolve (resolve-type syn))))
+    (unless (or (int-type-p ty) (member ty '(:bool :char)))
+      (error (loc-error (node-loc syn)
+                        (format nil "`~A` is forbidden as the type of a const generic parameter"
+                                (type-string ty)))))
+    ty))
+
+(defun const-entries (params &optional (syntax #'third))
+  "What *TYPE-ENV* has beside of those of PARAMS that are const parameters:
+what their values are of. SYNTAX finds that in a parameter as it was read."
+  (loop for param in params
+        for syn = (funcall syntax param)
+        when syn collect (cons (const-key (first param)) (const-parameter-type syn))))
+
+(defun const-parameter (name)
+  "If NAME is a const parameter's, where this is: (values meaning type), what
+it stands for, and the type of that if it is known."
+  (let ((entry (and (stringp name) (assoc name *type-env* :test #'string=))))
+    (when entry
+      (let ((type (assoc (const-key name) *type-env* :test #'string=)))
+        (when (or type (const-value-p (cdr entry)))
+          (values (cdr entry) (cdr type)))))))
+
+(defun const-parameter-named (expr)
+  "The same of EXPR, if it is the name of one and nothing more."
+  (and (eq (car expr) :path) (null (cdr (second expr))) (null (third expr))
+       (const-parameter (first (second expr)))))
+
+(defun stands-for-parameter-p (ty)
+  "Is TY what a type parameter stands for, where this is?"
+  (find-if (lambda (entry) (and (equal (cdr entry) ty) (not (const-key-p (car entry)))))
+           *type-env*))
+
+(defun value-mismatch (place wanted given)
+  (error (loc-error (or (node-loc place) (expr-start place)) "mismatched types" :code "E0308"
+                    :label (format nil "expected `~A`, found ~A" (type-string wanted) given))))
+
+(defun number-as-value (n type)
+  "What the number N that CONSTANT-NUMBER made of a constant of TYPE is among the types."
+  (case type
+    (:bool (if (eql n 1) :true :false))
+    (:char (code-char n))
+    (t n)))
+
+(defun const-value (expr type)
+  "What EXPR, which is written where a value stands among the types, comes
+to: how long an array is, or what a const parameter is given. TYPE is the type
+that is wanted of it; NIL if it is not known yet for what it is given, and then
+nothing is said of its type."
+  ;; (braces around it say nothing more)
+  (loop while (and (eq (car expr) :block) (null (second expr)) (third expr))
+        do (setf expr (third expr)))
+  (when (equal expr '(:path ("_") nil))
+    (return-from const-value (fresh)))
+  (multiple-value-bind (meaning of) (const-parameter-named expr)
+    (cond
+      (meaning
+       (when (and type of (not (eq type of)))
+         (error (loc-error (node-loc expr)
+                           (format nil "the constant `~A` is not of type `~A`" (first (second expr))
+                                   (type-string type)))))
+       meaning)
+      ((and (eq (car expr) :lit-int) (null (third expr)) (member type '(:bool :char)))
+       (value-mismatch expr type "integer"))
+      ((and type (eq (car expr) :lit-float)) (value-mismatch expr type "floating-point number"))
+      ((and type (eq (car expr) :lit-str)) (value-mismatch expr type "`&str`"))
+      ((and (eq (car expr) :path) (null (cdr (second expr))) (null (third expr))
+            (lookup-var (first (second expr)) (node-hygiene expr)))
+       (error (loc-error (node-loc expr) "attempt to use a non-constant value in a constant"
+                         :code "E0435")))
+      ((and (eq (car expr) :unary) (eq (second expr) :neg) (int-type-p type)
+            (not (int-signed-p type)))
+       (error (loc-error (node-loc expr)
+                         (format nil "cannot apply unary operator `-` to type `~A`" (type-string type))
+                         :code "E0600")))
+      (t
+       (multiple-value-bind (n of) (catch 'constant-unknown (constant-number expr type))
+         (cond ((null n)
+                (if (eq type :usize)
+                    (rust-error expr "array lengths must be integer constants")
+                    (rust-error expr "this cannot be worked out here: what a const parameter is given ~
+                                      is a literal, a constant, or what arithmetic or the library makes of those")))
+               ((and type of (not (eq type of)))
+                (value-mismatch expr type (format nil "`~A`" (type-string of))))
+               ((and (int-type-p (or type of)) (not (<= (int-min (or type of)) n (int-max (or type of)))))
+                (rust-error expr "literal out of range for `~A`" (type-string (or type of))))
+               (t (number-as-value n (or type of)))))))))
+
 (defun const-usize (expr)
-  "Evaluate a constant expression used as an array length."
-  (flet ((fail () (rust-error expr "array lengths must be integer constants")))
-    (case (car expr)
-      (:lit-int (second expr))
-      (:path
-       (let* ((segs (second expr))
-              ;; the `N` of `[T; N]` in an impl of the library's (see
-              ;; *LIBRARY-TEXT*): a parameter, or what it is this time
-              (open (and (eq *crate* *std-crate*) (null (cdr segs))
-                         (assoc (first segs) *type-env* :test #'string=)))
-              (item (and *crate* (not open) (not (folded-p (first segs))) (const-item-at segs)))
-              (g (and (null item) (not open) (null (cdr segs)) (find-global (first segs)))))
-         (cond (open (cdr open))
-               (item
-                ;; a constant of the program's, which may be declared further on: its
-                ;; value, as it is written where the constant is
-                (when (member item *lengths-being-worked-out*)
-                  (rust-error expr "cycle detected when evaluating the constant `~A`"
-                              (shown-name (getf (cdr item) :name))))
-                (let ((*lengths-being-worked-out* (cons item *lengths-being-worked-out*)))
-                  (with-item-scope (item)
-                    (const-usize (getf (cdr item) :value)))))
-               ((and g (gvar-value g)) (const-usize (gvar-value g)))
-               ;; u64::BITS, and the like
-               (t (multiple-value-bind (type value) (library-constant segs)
-                    (if (and type (integerp value)) value (fail)))))))
-      (:binary (let ((a (const-usize (third expr))) (b (const-usize (fourth expr))))
-                 (case (second expr)
-                   (:add (+ a b)) (:sub (- a b)) (:mul (* a b))
-                   (:div (if (zerop b) (fail) (truncate a b)))
-                   (:rem (if (zerop b) (fail) (rem a b)))
-                   (:shl (ash a b)) (:shr (ash a (- b)))
-                   (:bit-and (logand a b)) (:bit-or (logior a b)) (:bit-xor (logxor a b))
-                   (t (fail)))))
-      (:cast (const-usize (second expr)))
-      (t (fail)))))
+  "How long an array is, whose length is written EXPR."
+  (const-value expr :usize))
 
 (defstruct generic-alias
   "type Name<T, U> = ...: what the alias stands for depends on its arguments."
@@ -615,26 +687,33 @@ NIL if there is no such alias."
              (destructuring-bind (&optional text file offset *module* *block-uses*)
                  (generic-alias-context alias)
                (declare (ignore text file offset))
-               (loop for (param default) in params
+               (let ((*type-env* nil)) (setf env (const-entries params)))
+               (loop for (param default const) in params
                      for i from 0
                      do (push (cons param
                                     (cond ((nth i args))
                                           (default (let ((*type-env* env) (*self-type* nil))
-                                                     (resolve-type default)))
+                                                     (argument-for default
+                                                                   (and const (const-parameter-type const)))))
                                           (t (fresh))))
                               env))
                (let ((*type-env* env) (*self-type* nil))
                  (resolve-type (generic-alias-syntax alias)))))))))
 
+(defun library-alias (segs)
+  (gethash (format nil "~{~A~^::~}" (rest segs)) (crate-aliases *std-crate*)))
+
 (defun library-alias-type (segs args arity)
   "The type that the path SEGS stands for, given the type arguments ARGS, where
 the library declares it as another name of a type, as `io::Result<T>` is. ARITY
 is told how many arguments it takes. NIL of any other path. What the crate's
-table has of such a name is (PARAMS TYPE DROPS): the names of its parameters,
-the type with them in it, and whether values in it are dropped."
-  (let ((alias (gethash (format nil "~{~A~^::~}" (rest segs)) (crate-aliases *std-crate*))))
+table has of such a name is (PARAMS TYPE DROPS CONSTS): the names of its
+parameters, the type with them in it, whether values in it are dropped, and
+CONST-TYPES of the parameters."
+  (let ((alias (library-alias segs)))
     (when alias
-      (destructuring-bind (params type drops) alias
+      (destructuring-bind (params type drops consts) alias
+        (declare (ignore consts))
         (funcall arity (length params))
         (when drops
           (setf (crate-drops *crate*) t)) ; see drops.lisp
@@ -648,16 +727,20 @@ the type with them in it, and whether values in it are dropped."
     (if (generic-alias-p alias)
         (let* ((params (generic-alias-params alias))
                ;; the parameters stand for themselves
-               (*type-env* (mapcar (lambda (param) (cons (first param) (first param))) params))
+               (*type-env* (append (mapcar (lambda (param) (cons (first param) (first param))) params)
+                                   (const-entries params)))
                (*self-type* nil)
                (*aliases-being-expanded* (list alias)))
           (flet ((written (syntax)
                    (handler-case (type-string (resolve-type syntax))
                      (rust-compile-error () "..."))))
             (format nil "type ~A<~{~A~^, ~}> = ~A" name
-                    (loop for (param default) in params
+                    (loop for (name default const) in params
+                          for param = (if const
+                                          (format nil "const ~A: ~A" name (type-syntax-string const))
+                                          name)
                           collect (if default
-                                      (format nil "~A = ~A" param (written default))
+                                      (format nil "~A = ~A" param (type-syntax-string default))
                                       param))
                     (written (generic-alias-syntax alias)))))
         (format nil "type ~A = ~A" name (type-string alias)))))
@@ -705,13 +788,15 @@ the one numbered FROM on, given the arguments ARGS for the ones before: a list
 as long as its parameters, with NIL where there is no default."
   (destructuring-bind (&optional item crate) (get (adt-sym adt) 'generic-definition)
     (let ((env '()) (types '()))
-      (loop for (name nil default) in (and item (getf (cdr item) :generics))
+      (loop for (name nil default const) in (and item (getf (cdr item) :generics))
             for i from 0
             do (let ((ty (cond ((< i from) (nth i args))
                                (default (let ((*crate* crate) (*type-env* env) (*self-type* nil)
                                               (*module* (getf (cdr item) :module))
                                               (*block-uses* (getf (cdr item) :frames)))
-                                          (resolve (resolve-type default)))))))
+                                          (resolve (argument-for
+                                                    default
+                                                    (and const (const-parameter-type const)))))))))
                  (push ty types)
                  (when ty (push (cons name ty) env))))
       (nreverse types))))
@@ -733,17 +818,94 @@ of the type RET."
     (rust-error syn "`~A<..>` is made with a function, and `~A` is not one that it can call"
                 name (type-string ty))))
 
+(defmacro compiles-p (&body body)
+  "Run BODY, which type-checks something that is allowed not to. True if it
+did; otherwise nothing it settled stays settled, and nothing is reported."
+  `(let ((*trail* (list nil)) (*warnings* nil) (done nil) (found (list nil)))
+     (unwind-protect
+          (setf done (handler-case (let ((*move-errors* found)) ,@body t)
+                       (rust-compile-error () nil)))
+       (unless done
+         (dolist (v (car *trail*)) (setf (tv-ref v) nil))))
+     ;; what checks, and uses a value it has moved, is wrong all the same
+     (when done (keep-move-errors (car found)))
+     done))
+
+(defun value-named-by (syn)
+  "If SYN, an argument that was read as a type, is a path that names a const
+parameter or a constant: that path, as an expression."
+  (when (and (eq (car syn) :t-path) (null (third syn)))
+    (let ((segs (second syn)))
+      (when (if (and (null (cdr segs)) (assoc (first segs) *type-env* :test #'string=))
+                (const-parameter (first segs))
+                (and *crate* (not (folded-p (first segs))) (const-item-at segs)
+                     ;; (a name may be both, and `fmt::Error` is: it is the type then)
+                     (null (walk-path segs (here) :type :frames (frames)))))
+        (mark syn (list :path segs nil))))))
+
 (defun resolve-type-argument (syn)
-  "One of the types that a function was given by name, as in `parse::<u8>()`:
-or how long an array is, as in `first_chunk::<4>()`, by a constant."
-  (cond ((eq (car syn) :t-const) (const-usize (second syn)))
-        ((and (eq (car syn) :t-path) (null (third syn))
-              (not (assoc (first (second syn)) *type-env* :test #'string=))
-              *crate* (const-item-at (second syn))
-              ;; (a name may be both, and `fmt::Error` is: it is the type then)
-              (null (walk-path (second syn) (here) :type :frames (frames))))
-         (const-usize (list :path (second syn) nil)))
-        (t (resolve-type syn))))
+  "One of the types that something was given by name, as in `parse::<u8>()`,
+or a value, as in `first_chunk::<4>()`: where it is not known yet for what
+parameter it is. See ARGUMENT-FOR."
+  (let ((value (if (eq (car syn) :t-const) (second syn) (value-named-by syn)))
+        (made nil))
+    (cond ((null value) (resolve-type syn))
+          ;; (what is wrong with it is said when it is known what it is for)
+          ((compiles-p (setf made (const-value value nil))) made)
+          (t (fresh)))))
+
+(defun argument-for (syn type)
+  "What SYN, one of the arguments that a path is given, stands for: a type,
+for a type parameter. TYPE is not NIL for a const parameter, and is the type
+of its values: then it is a value."
+  (flet ((wrong (given wanted)
+           (coded-error (node-loc syn) "E0747" "~A provided when a ~A was expected" given wanted)
+           (setf *tainted* t)
+           (fresh)))
+    (cond ((eq (car syn) :t-infer) (fresh))
+          (type
+           (let ((value (if (eq (car syn) :t-const) (second syn) (value-named-by syn))))
+             (cond (value (const-value value type))
+                   (t (resolve-type syn) ; (which says so, if it is nothing at all)
+                      (wrong "type" "constant")))))
+          ((or (eq (car syn) :t-const) (value-named-by syn)) (wrong "constant" "type"))
+          (t (resolve-type syn)))))
+
+(defun arguments-for (syns types)
+  "ARGUMENT-FOR each of SYNS. TYPES has for each parameter what the values of
+a const parameter are of, and NIL for a type parameter; it is NIL if there is
+none of the first kind. (There may be more of SYNS than that: how many there
+are is looked at later.)"
+  (loop with some = types
+        for syn in syns
+        for more = types then (rest more)
+        collect (if (and some (null more))
+                    (resolve-type-argument syn)
+                    (argument-for syn (first more)))))
+
+(defun const-types (params syntax)
+  "What ARGUMENTS-FOR asks of PARAMS, parameters as they were read: NIL if all
+of them are type parameters. SYNTAX finds in one what the values are of."
+  (and (cl:some syntax params)
+       (loop for param in params
+             for syn = (funcall syntax param)
+             collect (and syn (const-parameter-type syn)))))
+
+(defun adt-const-types (sym)
+  "CONST-TYPES of the parameters of the struct or enum SYM."
+  (let* ((item (get sym 'rust-item))
+         (generics (getf (cdr item) :generics)))
+    (and (cl:some #'fourth generics)
+         (with-item-scope (item) (const-types generics #'fourth)))))
+
+(defun give-arguments (node ty syns)
+  "TY is the type of a struct or an enum, for which nothing has said yet what
+it is made of, and NODE names it with SYNS: `Wrapper::<i32>(5)`. => TY."
+  (when (and syns (eq (type-head ty) :adt))
+    (loop for given in (arguments-for syns (adt-const-types (second ty)))
+          for arg in (cddr ty)
+          do (must-unify node arg given)))
+  ty)
 
 (defun resolve-type (syn)
   (ecase (car syn)
@@ -793,6 +955,20 @@ what names it."
            nil)
           (t (unresolved-name where segs :trait)))))
 
+(defun own-const-types (key)
+  "CONST-TYPES of the parameters of the type, the alias or the trait of the
+program's that KEY, the first name of a folded path, is of."
+  (let ((adt (own-type key)) (alias (alias-at key)))
+    (cond ((generic-alias-p alias)
+           (and (cl:some #'third (generic-alias-params alias))
+                (destructuring-bind (&optional text file offset *module* *block-uses*)
+                    (generic-alias-context alias)
+                  (declare (ignore text file offset))
+                  (const-types (generic-alias-params alias) #'third))))
+          (adt (adt-const-types (adt-sym adt)))
+          (t (let ((trait (own-trait key)))
+               (and trait (trait-const-types trait)))))))
+
 (defun resolve-path-type (syn)
   "The type that the path SYN names: `Tree`, `orchard::Tree`, `Vec<Tree>`,
 `io::Result<()>`, `T::Item`."
@@ -809,7 +985,10 @@ what names it."
            ;; what was written: `Result` with no `use` is the prelude's, and
            ;; `HashMap` with none is nothing.
            (library (library-path-p segs))
-           (args (mapcar #'resolve-type (third syn))))
+           (args (arguments-for (third syn)
+                                (and (third syn)
+                                     (cond (own (own-const-types (first segs)))
+                                           (library (fourth (library-alias segs))))))))
       (labels ((arg (i) (or (nth i args) (fresh)))
                (arity (n)
                  (when (> (length args) n)
@@ -840,6 +1019,10 @@ what names it."
             (or (and (equal head "Self")   ; Self::Output
                      (or (cdr (assoc (format nil "Self::~A" name) *type-env* :test #'string=))
                          (and *self-type* (projection *self-type* name nil syn))))
+                (and (null (cdr segs)) (const-parameter name)
+                     (error (loc-error (node-loc syn) (format nil "cannot find type `~A` in this scope" name)
+                                       :code "E0573"
+                                       :label "this is a const parameter, and no type")))
                 (and (null (cdr segs)) (cdr (assoc name *type-env* :test #'string=)))
                 ;; T::Item, for a type parameter T
                 (and head (null (cddr segs))
@@ -1112,7 +1295,10 @@ which are what the parameters mean in *TYPE-ENV*."
          (phantom (and (eq *crate* *std-crate*) (string= name "PhantomData")))
          ;; (the standard library's PhantomData<T> is Copy whatever T is)
          (copy (and (derives-p item "Copy")
-                    (or phantom (every #'copy-type-p (rest instance-of)))))
+                    (or phantom
+                        (null instance-of)
+                        (every #'copy-type-p (type-arguments (find-adt (first instance-of))
+                                                             (rest instance-of))))))
          ;; ... and prints as `PhantomData<f32>`
          (shown (if (and instance-of phantom)
                     (type-string (cons :adt instance-of))
@@ -1222,19 +1408,22 @@ DERIVED-FORMS."
 
 (defun install-adt (item)
   (let* ((params (mapcar #'first (getf (cdr item) :generics)))
-         (env (mapcar (lambda (name) (cons name (list :param name))) params))
+         (own (mapcar (lambda (name) (list :param name)) params))
+         (env (append (mapcar #'cons params own)
+                      (const-entries (getf (cdr item) :generics) #'fourth)))
          (description (let ((*type-env* (append env *type-env*))
                             (*self-type* (list* :adt
                                                  (adt-sym (gethash (getf (cdr item) :name)
                                                                    (crate-types *crate*)))
-                                                 (mapcar #'cdr env)))
+                                                 own))
                             ;; (which trait's `Item` an `I::Item` is)
                             (*scope-bounds* (adt-own-bounds item env t)))
                         ;; (what a type parameter is when it is left out,
                         ;; `struct Shelf<T = Crate>`, names something where it
                         ;; is written, used or not)
-                        (loop for (nil nil default) in (getf (cdr item) :generics)
-                              when default do (resolve-type default))
+                        (loop for (nil nil default const) in (getf (cdr item) :generics)
+                              when default
+                                do (argument-for default (and const (const-parameter-type const))))
                         (adt-description item)))
          (sym (getf description :sym))
          (known (get sym 'adt))
@@ -1659,27 +1848,30 @@ is in a module's to be surprised by it."
                       (declare-inherent adt mname entry member))))
                  (:const
                   ;; impl<T> Bag<T> { const LIMIT: usize = 3; }: one constant,
-                  ;; whatever T is. impl Bag<i32> { .. }: a constant of that one
-                  (when impl-params
-                    (let ((named (type-parameter-mentioned
-                                  (list (getf (cdr member) :type) (getf (cdr member) :value))
-                                  impl-params)))
-                      (when named
-                        (rust-error member "an associated constant that depends on a type parameter, ~
-                                            as `~A` does on `~A`, is not supported yet"
-                                    mname named))))
+                  ;; whatever T is. impl Bag<i32> { .. }: a constant of that one.
+                  ;; impl<const N: usize> Ring<N> { const MASK: usize = N - 1; }:
+                  ;; one for each N, which is made when it is used
                   (let* ((*self-type* self-type)
                          (of-any (every (lambda (arg) (eq (type-head arg) :param)) (cddr self-type)))
+                         (template (and impl-params
+                                        (type-parameter-mentioned
+                                         (list (getf (cdr member) :type) (getf (cdr member) :value))
+                                         (cons "Self" impl-params))
+                                        (make-gconst :name mname :item member :params impl-params
+                                                     :bounds impl-bounds :crate *crate*
+                                                     :source (source-context) :adt adt)))
                          (gvar (make-gvar :name path :kind :const
-                                          :sym (lisp-symbol (format nil "+~A.~A+"
-                                                                    (if of-any
-                                                                        (symbol-name (adt-sym adt))
-                                                                        prefix)
-                                                                    (lisp-name mname))
-                                                            :constant path member :package package)
+                                          :sym (and (not template)
+                                                    (lisp-symbol (format nil "+~A.~A+"
+                                                                         (if of-any
+                                                                             (symbol-name (adt-sym adt))
+                                                                             prefix)
+                                                                         (lisp-name mname))
+                                                                 :constant path member :package package))
                                           :type (resolve (resolve-type (getf (cdr member) :type)))
                                           :value (getf (cdr member) :value)
-                                          :home (constant-home))))
+                                          :home (constant-home)
+                                          :template template)))
                     (note-privacy gvar member)
                     (setf (info member :gvar) gvar)
                     (declare-inherent-const adt mname gvar)))))))))
@@ -1712,6 +1904,11 @@ full item list: those of its modules too, and those that are inside its
 functions (see FLATTEN-MODULES)."
   (multiple-value-bind (items uses) (flatten-modules items)
     (let ((*declaring* t)
+          (*inherent-impls* (remove-if-not (lambda (item)
+                                             (and (eq (car item) :impl)
+                                                  (null (getf (cdr item) :trait))
+                                                  (find :const (getf (cdr item) :items) :key #'car)))
+                                           items))
           (*reinstantiate* '())
           (unsized nil))
       (do-items (item items)
@@ -2102,6 +2299,9 @@ is in it is asked for."
         (check-pattern-1 pat ty mode))
       (check-pattern-1 pat ty mode)))
 
+(defun say-parameter-in-pattern (node)
+  (coded-error (node-loc node) "E0158" "constant parameters cannot be referenced in patterns"))
+
 (defun check-pattern-1 (pat ty mode)
   (setf (ty-of pat) ty (info pat :mode) mode)
   (ecase (car pat)
@@ -2109,6 +2309,7 @@ is in it is asked for."
     (:p-rest (rust-error pat "`..` is only allowed inside tuple, slice and struct patterns"))
     (:p-bind
      (destructuring-bind (name mut by-ref sub) (cdr pat)
+       (when (const-parameter name) (say-parameter-in-pattern pat))
        (cond
          ;; a bare identifier that names a unit variant, unit struct or const
          ((and (not mut) (not by-ref) (not sub) (not (lookup-var name (node-hygiene pat)))
@@ -2137,8 +2338,10 @@ is in it is asked for."
              (check-expr lit inner)))))
     (:p-range
      (let ((inner (peel-for-pattern ty mode)))
-       (when (second pat) (check-expr (second pat) inner))
-       (when (third pat) (check-expr (third pat) inner))))
+       (dolist (end (list (second pat) (third pat)))
+         (when end
+           (when (const-parameter-named end) (say-parameter-in-pattern end))
+           (check-expr end inner)))))
     (:p-ref
      (let ((inner (fresh)))
        (must-unify pat ty (list :ref (second pat) inner))

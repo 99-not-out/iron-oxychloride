@@ -212,7 +212,52 @@ rust>
   0: (RUST-USER::TALLY<BOOL> #(T NIL T) T)
   0: TALLY<BOOL> returned 3
 3 : usize
-rust> rust> ; struct Pin  =>  RUST-USER::PIN
+rust> rust> ; struct Reel<T, const TURNS: usize>  =>  a Lisp struct for each struct made from it, such as REEL<I32*4>
+rust> ; const Reel::LAST: usize  =>  a constant for each set of types it is used with
+; fn Reel::of(x: T) -> Reel<T, TURNS>  =>  a Lisp function for each set of types it is used with
+; fn Reel::end(&self) -> T  =>  a Lisp function for each set of types it is used with
+rust> ; struct Reel<char, 3>  =>  RUST-USER::REEL<CHAR*3>
+; fn Reel<char, 3>::of(x: char) -> Reel<char, 3>  =>  #'RUST-USER::REEL<CHAR*3>.OF
+rust> Reel { line: ['r', 'r', 'r'] } : Reel<char, 3>
+rust> ; fn Reel<char, 3>::end(&self) -> char  =>  #'RUST-USER::REEL<CHAR*3>.END
+; const Reel<char, 3>::LAST: usize  =>  RUST-USER::+REEL<CHAR*3>.LAST+
+'r' : char
+rust> Reel<u8, 2>
+rust> ; struct Reel<u8, 16>  =>  RUST-USER::REEL<U8*16>
+; const Reel<u8, 16>::LAST: usize  =>  RUST-USER::+REEL<U8*16>.LAST+
+15 : usize
+rust> ; const Reel::LAST: usize  =>  a constant for each set of types it is used with
+; const Reel<char, 3>::LAST: usize  =>  RUST-USER::+REEL<CHAR*3>.LAST+
+; const Reel<u8, 16>::LAST: usize  =>  RUST-USER::+REEL<U8*16>.LAST+
+rust> (8, 'r') : (usize, char)
+rust> ; fn hauled<const N: usize>(of: [u32; N]) -> u32  =>  a Lisp function for each set of types it is used with
+rust> ; fn hauled::<3>(of: [u32; 3]) -> u32  =>  #'RUST-USER::HAULED<3>
+9 : u32
+rust> ; fn hauled::<2>(of: [u32; 2]) -> u32  =>  #'RUST-USER::HAULED<2>
+11 : u32
+rust> ; fn hauled<const N: usize>(of: [u32; N]) -> u32  =>  a Lisp function for each set of types it is used with
+; fn hauled::<3>(of: [u32; 3]) -> u32  =>  #'RUST-USER::HAULED<3>
+; fn hauled::<2>(of: [u32; 2]) -> u32  =>  #'RUST-USER::HAULED<2>
+rust> 18 : u32
+rust> error[E0747]: type provided when a constant was expected
+  --> 1:10
+   |
+ 1 | hauled::<u8>([1])
+   |          ^
+rust> (declaim (ftype (function (simple-vector) (unsigned-byte 32)) hauled<2>))
+(defun hauled<2> (of)
+  "fn hauled::<2>(of: [u32; 2]) -> u32"
+  (declare (type simple-vector of))
+  (u32* (iter-sum (vec-iter of) 0 32 nil) (ldb (byte 32 0) 2)))
+(declaim (ftype (function (simple-vector) (unsigned-byte 32)) hauled<3>))
+(defun hauled<3> (of)
+  "fn hauled::<3>(of: [u32; 3]) -> u32"
+  (declare (type simple-vector of))
+  (u32* (iter-sum (vec-iter of) 0 32 nil) (ldb (byte 32 0) 3)))
+rust> (defparameter +reel<char*3>.last+ (usize/ 3 2) "const Reel<char, 3>::LAST: usize")
+rust> ; struct Valve<const OPEN: bool>  =>  a Lisp struct for each struct made from it, such as VALVE<TRUE>
+rust> ; struct Cleat<const KIND: char, T>  =>  a Lisp struct for each struct made from it, such as CLEAT<'a'*I32>
+rust> ; struct Pin  =>  RUST-USER::PIN
 rust> rust> warning: `Pin` was redefined with a different shape; values made from the old definition are now obsolete, and its methods must be compiled again
   --> 1:18
 ; struct Pin  =>  RUST-USER::PIN
@@ -477,12 +522,22 @@ rust> struct Both<T>  =>  BOTH<&STR>, BOTH<CHAR>, BOTH<I32>, BOTH<U8>
         fn Both<i32>::show(&self) -> String  =>  #'BOTH<I32>.SHOW
     fn Both::swap(self) -> Both<T>
         fn Both<&str>::swap(self) -> Both<&str>  =>  #'BOTH<&STR>.SWAP
+struct Cleat<const KIND: char, T>
 enum Color  =>  COLOR
 struct Flare  =>  FLARE
 struct Pin  =>  PIN
 struct Point  =>  POINT
     fn Point::norm1(&self) -> i32  =>  #'POINT.NORM1
+struct Reel<T, const TURNS: usize>  =>  REEL<CHAR*3>, REEL<U8*16>
+    const Reel::LAST: usize
+        const Reel<char, 3>::LAST: usize  =>  +REEL<CHAR*3>.LAST+
+        const Reel<u8, 16>::LAST: usize  =>  +REEL<U8*16>.LAST+
+    fn Reel::end(&self) -> T
+        fn Reel<char, 3>::end(&self) -> char  =>  #'REEL<CHAR*3>.END
+    fn Reel::of(x: T) -> Reel<T, TURNS>
+        fn Reel<char, 3>::of(x: char) -> Reel<char, 3>  =>  #'REEL<CHAR*3>.OF
 struct Rock  =>  ROCK
+struct Valve<const OPEN: bool>
 struct ferry::Deck  =>  FERRY:DECK
     fn Deck::full() -> Deck  =>  #'FERRY:DECK.FULL
     fn Deck::hands(&self) -> u8  =>  #'FERRY::DECK.HANDS
@@ -526,6 +581,9 @@ fn ferry::most<T: PartialOrd>(a: T, b: T) -> T
     fn ferry::most::<i32>(a: i32, b: i32) -> i32  =>  #'FERRY:MOST<I32>
 fn ferry::toll() -> u32  =>  #'FERRY::TOLL
 fn halve(s: &str) -> Result<i32, Box<dyn Error>>  =>  #'HALVE
+fn hauled<const N: usize>(of: [u32; N]) -> u32
+    fn hauled::<2>(of: [u32; 2]) -> u32  =>  #'HAULED<2>
+    fn hauled::<3>(of: [u32; 3]) -> u32  =>  #'HAULED<3>
 fn no_room()  =>  #'NO-ROOM
 fn nothing_is_free()  =>  #'NOTHING-IS-FREE
 fn sounding() -> &str  =>  #'SOUNDING
@@ -561,6 +619,7 @@ let p: Point
 let page: Ref<'_, Vec<i32>>  (moved)
 let peeked: &Ref<'_, Vec<i32>>
 let pin: Pin
+let reel: Reel<char, 3>
 let s: String
 let seen: Vec<String>
 let shout: fn()  (moved)

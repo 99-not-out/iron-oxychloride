@@ -296,6 +296,13 @@ that its owner stands for, where that is `Self` or an alias: `Word::MAX` is
         (builtin-path segs (type-named owner-name))
         segs)))
 
+(defun owner-arguments (segs syns)
+  "What SYNS stand for, which SEGS, a folded path, gives the type or the trait
+that its last name is of: `Vec::<u8>::new`, `Ring::<u8, 4>::new`."
+  (and syns
+       (arguments-for syns (and (cdr segs) (not (library-path-p segs))
+                                (own-const-types (nth (- (length segs) 2) segs))))))
+
 (defun path-owner-type (segs type-targs)
   "The type that SEGS, the path of a function, says it belongs to: the Vec of
 `Vec::new`. `io::Error::new` is the standard library's, whatever else the
@@ -443,10 +450,7 @@ EXPECTED is the type that is wanted of it, if that is known."
                (if (eq (car node) :path) (second node) (written-path segs)))
              (turbofish (ty)
                ;; Wrapper::<i32>(5), Shape::<f64>::Dot
-               (loop for syn in (or (fourth node) (third node))
-                     for arg in (cddr ty)
-                     do (must-unify node arg (resolve-type syn)))
-               ty)
+               (give-arguments node ty (or (fourth node) (third node))))
              (variant-value (variant ty)
                (ecase (variant-style variant)
                  (:unit (found :variant :variant variant) (turbofish ty))
@@ -483,6 +487,14 @@ EXPECTED is the type that is wanted of it, if that is known."
                     (:some (list :fn (list a) (list :option a)))
                     (:ok (list :fn (list a) (list :result a b)))
                     (:err (list :fn (list b) (list :result a b))))))))
+        ((and (= n 1) (const-parameter name))
+         ;; the `N` of `const N: usize`: a constant of its type, whose value is
+         ;; known in what is made for each value
+         (multiple-value-bind (meaning type) (const-parameter name)
+           (if (const-value-p meaning)
+               (found :literal :value (case meaning (:true t) (:false nil) (t meaning)))
+               (found :const-parameter))
+           type))
         ((= n 1)
          ;; One name: something of the crate's own, by its key. (What the
          ;; library has is named by the path that it is declared at, below,
@@ -536,7 +548,7 @@ EXPECTED is the type that is wanted of it, if that is known."
                         (found :fn :fsig sig)
                         (fn-value-type sig))))
                    (t
-                    (let* ((owner-type (path-owner-type segs (mapcar #'resolve-type (fourth node))))
+                    (let* ((owner-type (path-owner-type segs (owner-arguments segs (fourth node))))
                            (owner (and (not (default-self-path-p (nth (- n 2) segs)))
                                        (adt-of owner-type)))
                            ;; what a bound decided of the path where it was written, if
@@ -601,7 +613,7 @@ EXPECTED is the type that is wanted of it, if that is known."
                                                     (and (null owner-type) (trait-before-last segs)))
                                          :args (or (decided-arguments node)
                                                    (and (null owner-type)
-                                                        (mapcar #'resolve-type (fourth node)))))))
+                                                        (owner-arguments segs (fourth node)))))))
                                (when (and sig (or owner-type (trait-before-last segs)))
                                  ;; (what is gone through can be of many types, and
                                  ;; which it is the call says: `.map(String::from_iter)`)
@@ -756,13 +768,15 @@ stands. True if so."
          (coerce-operand arg (check-expr arg nil param) param))
         (t (check-expr arg param))))
 
-(defun coerce-args (args params &optional conversions)
+(defun coerce-args (args params &optional conversions wanted)
   "ARGS were checked already, with nothing expected of them (to see which of
-several functions they fit). Hold each to its parameter type. CONVERSIONS is
-CHECK-ARGS's: an argument that is to be gone through is fitted as one."
+several functions they fit). Hold each to its parameter type. CONVERSIONS and
+WANTED are CHECK-ARGS's: an argument that is to be gone through is fitted as
+one."
   (loop for arg in args
         for param in params
         for how = (pop conversions)
+        for into = (pop wanted)
         do (cond ((eq how :iter) (fit-iter-argument arg (ty-of arg) param))
                  ((eq how :error-payload) (check-error-payload arg))
                  ((and (consp how) (eq (first how) :then))
@@ -771,6 +785,8 @@ CHECK-ARGS's: an argument that is to be gone through is fitted as one."
                  ((consp how) (fit-closure-argument arg (ty-of arg) param (second how)))
                  ((or (equal param '(:range-bounds)) (eq (type-head param) :key-range))
                   (check-arg arg param))
+                 (into (coerce-to arg (ty-of arg) into)
+                       (must-unify arg param into))
                  (t (coerce-to arg (ty-of arg) param)))))
 
 (defun check-iter-argument (arg param)
@@ -803,19 +819,60 @@ from the same impl.)"
              (setf (info arg :coerce) (list :lent-fn)))))
     (if (unknown-type-p ty) (defer (note)) (note))))
 
-(defun check-args (node args params what &optional conversions)
+(defun unsized-at-the-end-p (ty)
+  "Is TY a type with no size, or something that holds one: `dyn Hull`,
+`RefCell<dyn Hull>`? What points at one has a size, an `Rc<dyn Hull>`."
+  (let ((ty (prune ty)))
+    (or (unsized-type-p ty)
+        (and (consp ty)
+             (or (eq (car ty) :adt)
+                 (and (eq (car ty) :std) (member (second ty) *cells*)))
+             (cddr ty)
+             (unsized-at-the-end-p (car (last ty)))))))
+
+(defun wanted-arguments (params returns expected)
+  "What the arguments of a call are to be, where EXPECTED is wanted of the
+call and its signature takes PARAMS and gives RETURNS: PARAMS, with what
+EXPECTED says of the types in RETURNS. Of `RefCell::new(value: T)`, where a
+`RefCell<Box<dyn Hull>>` is wanted, that is a `Box<dyn Hull>`. Nothing is
+settled by it: NIL, where EXPECTED says nothing, or is not what the call gives,
+which is for the caller to say.
+
+A parameter that would be of a type with no size is left as it is. `Box::new`
+is not handed a `dyn Hull`, nor `Rc::new` a `RefCell<dyn Hull>`: it is the box,
+or the Rc, that becomes one of those."
+  (let ((expected (and expected (prune expected))))
+    (when (and expected (not (tv-p expected)) returns (type-vars-in returns)
+               (not (unsized-at-the-end-p expected)))
+      (with-trial-unification
+        (when (unify returns expected)
+          (loop for param in params
+                for wanted = (and (not (equal param '(:range-bounds)))
+                                  (not (eq (type-head param) :key-range))
+                                  (resolve param))
+                collect (if (or (null wanted) (unsized-at-the-end-p wanted)) param wanted)))))))
+
+(defun check-wanted (arg param wanted)
+  "Check ARG, which is of the type PARAM and is to become WANTED: see
+WANTED-ARGUMENTS."
+  (check-arg arg wanted)
+  (must-unify arg param wanted))
+
+(defun check-args (node args params what &optional conversions wanted)
   "Check the arguments ARGS of the call NODE against the parameter types
 PARAMS. CONVERSIONS says which parameters were declared `impl Into<T>`, which
 `impl IntoIterator`, and which take what a closure can be; and of what is to be
-converted, what there is to do when it has been checked."
+converted, what there is to do when it has been checked. WANTED is what
+WANTED-ARGUMENTS makes of PARAMS."
   (unless (= (length args) (length params))
     (rust-error node "~A takes ~D argument~:P but ~D ~:*~[were~;was~:;were~] supplied"
                 what (length params) (length args)))
   (if (info node :args-checked)
-      (coerce-args args params conversions)
+      (coerce-args args params conversions wanted)
       (loop for arg in args
             for param in params
             for how = (pop conversions)
+            for into = (pop wanted)
             do (case (if (consp how) (first how) how)
                  (:closure (check-closure-argument arg param (second how)))
                  (:then (must-unify arg param (check-expr arg))
@@ -823,7 +880,7 @@ converted, what there is to do when it has been checked."
                  (:into (check-into-argument arg param))
                  (:iter (check-iter-argument arg param))
                  (:error-payload (check-error-payload arg))
-                 (t (check-arg arg param))))))
+                 (t (if into (check-wanted arg param into) (check-arg arg param)))))))
 
 (defun check-indirect-call (node callee args)
   "Calling a closure or function value."
@@ -850,7 +907,7 @@ converted, what there is to do when it has been checked."
          (n (length segs))
          (name (car (last segs)))
          (targs (mapcar #'resolve-type-argument (third callee)))
-         (type-targs (mapcar #'resolve-type (fourth callee)))
+         (type-targs (owner-arguments segs (fourth callee)))
          (builtin (builtin-variant segs))
          (x (and expected (prune expected)))
          (*call-site* (cons node targs)))
@@ -886,7 +943,8 @@ converted, what there is to do when it has been checked."
                 ;; a generic function: its signature for the types of this call
                 (sig (if (gfn-p f) (use-gfn f node :targs targs) f)))
            (check-args node args (fsig-params sig) (format nil "function `~A`" (car (last written)))
-                       (fsig-conv sig))
+                       (fsig-conv sig)
+                       (wanted-arguments (fsig-params sig) (fsig-ret sig) x))
            (settle-use sig)
            (called :fn :fsig sig)
            (fsig-ret sig)))
@@ -894,9 +952,7 @@ converted, what there is to do when it has been checked."
          (multiple-value-bind (adt variant adt-type) (resolve-adt-path segs node)
            ;; Wrapper::<i32>(5), Shape::<f64>::Circle(1.0)
            (when adt
-             (loop for given in (or type-targs targs)
-                   for arg in (cddr adt-type)
-                   do (must-unify node arg given))
+             (give-arguments node adt-type (or (fourth callee) (third callee)))
              (when (and x (eq (type-head x) :adt)) ; what is wanted says what the fields are
                (unify adt-type x)))
            (cond
@@ -966,7 +1022,8 @@ converted, what there is to do when it has been checked."
                    (expect-closure args (fsig-all-params method) (fsig-ret method) x)
                    (check-args node args (fsig-all-params method)
                                (format nil "function `~A`" (fsig-name method))
-                               (fsig-all-conv method))
+                               (fsig-all-conv method)
+                               (wanted-arguments (fsig-all-params method) (fsig-ret method) x))
                    (settle-use method)
                    (called :fn :fsig method)
                    (fsig-ret method))
@@ -1826,7 +1883,8 @@ borrowed to be changed itself, whatever was to be done with the element."
           (require-index-mut-through recv :borrow (expr-start recv)))
         (settle-by-receiver callee)
         (check-args node args (fsig-params callee) (format nil "method `~A`" name)
-                    (fsig-conv callee))
+                    (fsig-conv callee)
+                    (wanted-arguments (fsig-params callee) (fsig-ret callee) expected))
         (settle-use callee)
         (when (fsig-emit callee) (settle-by-wanted callee expected))
         (require-provided callee (name-loc node))

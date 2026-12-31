@@ -60,6 +60,7 @@ of each.
 | `impl<T: Display> Loud for T` | an impl for each type it is used for: `I32.LOUD.LOUD`, a method of `LOUD.LOUD` on a struct's class |
 | a trait's method with type parameters, `fn accept<T>(&mut self, item: T)` | functions `LINES.SINK.ACCEPT<I32>`, one for each impl and type. It is no generic function, so it cannot be called on a `dyn Sink`, which Rust does not allow either |
 | `struct Pairs<I: Iterator>`, used with `1..6` | struct `PAIRS<RANGE<I32>>`; with any iterator of the library's, by what it yields: `PAIRS<ITER<CHAR>>` |
+| `struct Coil<T, const TURNS: usize>`, used with `char` and `3` | struct `COIL<CHAR*3>`; a `Hatch<true>` is `HATCH<TRUE>`: [values among the types](#values-among-the-types) |
 | `rows: &[impl Display]` | a type parameter that has no name, as in Rust: `SHOWN<I32>`. Not so the `impl Fn` and the `impl Iterator` of the next line |
 | `F: Fn(i32) -> i32`, or `I: Iterator<Item = u32>` of a function | not a type parameter at all. To Lisp every closure is a function and every iterator an iterator, so `fn twice<F: Fn(i32) -> i32>` is the one function `TWICE` |
 
@@ -97,6 +98,119 @@ What follows from this:
                `String: Into<f64>`
                which is required by `Ring<String>: Average`
   ```
+
+## Values among the types
+
+A const parameter, `const TURNS: usize`, stands for a value, and is a type
+parameter in all else: what is made is made for each value it is used with.
+
+```rust
+#[derive(Debug, Clone, PartialEq)]
+struct Coil<T, const TURNS: usize> {
+    line: [T; TURNS],
+    at: usize,
+}
+
+impl<T: Copy, const TURNS: usize> Coil<T, TURNS> {
+    const LAST: usize = TURNS - 1;
+
+    fn of(x: T) -> Self {
+        Coil { line: [x; TURNS], at: 0 }
+    }
+
+    fn lay(&mut self, x: T) {
+        self.line[self.at] = x;
+        self.at = if self.at == Self::LAST { 0 } else { self.at + 1 };
+    }
+}
+
+struct Hatch<const OPEN: bool>;
+
+impl Hatch<false> {
+    fn lift(self) -> Hatch<true> {
+        Hatch
+    }
+}
+
+impl<const OPEN: bool> Hatch<OPEN> {
+    fn is_open(&self) -> bool {
+        OPEN
+    }
+}
+
+fn weight<const N: usize>(each: [u32; N]) -> u32 {
+    each.iter().sum::<u32>() + N as u32
+}
+
+fn main() {
+    let mut coil = Coil::<_, 3>::of('.');
+    for c in "rope".chars() {
+        coil.lay(c);
+    }
+    println!("{:?}", coil);
+    println!("{} {}", Coil::<u8, 16>::LAST, Hatch::<false>.lift().is_open());
+    println!("{} {}", weight([5, 6]), weight::<{ 2 + 1 }>([1, 1, 1]));
+}
+```
+
+```
+Coil { line: ['e', 'o', 'p'], at: 1 }
+15 true
+13 6
+```
+
+To Lisp these are the structs `COIL<CHAR*3>`, `HATCH<FALSE>` and
+`HATCH<TRUE>`, the functions `WEIGHT<2>` and `WEIGHT<3>`, and the constants
+`+COIL<CHAR*3>.LAST+` and `+COIL<U8*16>.LAST+`: a constant of a generic impl
+is one for each set of types that it is asked of. A `Hatch<true>` has no
+`lift`. In what is made, the parameter is the value itself, so `Coil::of` for
+three turns of `char` is
+
+```lisp
+(defun coil<char*3>.of (x)
+  "fn Coil<char, 3>::of(x: char) -> Coil<char, 3>"
+  (declare (type character x))
+  (%make-coil<char*3> (array-repeat x 3) 0))
+```
+
+Lisp asks for one more as it does for a type: `(rust:eval "weight::<9>")`.
+
+The value is an integer, a `bool` or a `char`, as in Rust. It is found from
+the arguments where they say it, may have a default, `struct Rack<const N:
+usize = 4>`, and may be left open with `_`. Written out it is a literal, a
+constant, or an expression in braces of what can be
+[worked out while the types are read](../known-gaps.md#generics-and-traits).
+Two sizes that ought to be one are found when the program is compiled:
+
+```rust
+struct Grid<const W: usize, const H: usize>([[i32; W]; H]);
+
+impl<const W: usize, const H: usize> Grid<W, H> {
+    fn beside<const X: usize>(&self, other: &Grid<X, H>) -> usize {
+        W + other.0[0].len()
+    }
+}
+
+fn main() {
+    let wide = Grid([[0; 4]; 2]);
+    let tall = Grid([[0; 2]; 3]);
+    println!("{}", wide.beside(&wide));
+    println!("{}", wide.beside(&tall));
+}
+```
+
+```
+error: mismatched types: expected `&Grid<2, 2>`, found `&Grid<2, 3>`
+  --> grid.rs:13:32
+    |
+ 13 |     println!("{}", wide.beside(&tall));
+    |                                ^
+```
+
+As in Rust, a length may be `N` and may not be `N + 1`: `generic parameters
+may not be used in const operations`.
+[Why it is built this way](../adr/0028-a-const-parameter-is-a-type-parameter-that-stands-for-a-value.md)
+is written down.
 
 ## Over any iterator
 

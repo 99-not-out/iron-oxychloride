@@ -2,3 +2,4 @@
 2026-12-27	80a93cf	217	310	First measurement
 2026-12-27	80a93cf+	305	310	The other collections, ranges that are values, what a block declares, impls for references, and the library's smaller corners
 2026-12-31	512c80d+	306	310	More of the standard library, and a length in angle brackets: `as_chunks::<64>()`
+2026-12-31	3e75eb3+	307	310	const generics; lengths made with calls of the library

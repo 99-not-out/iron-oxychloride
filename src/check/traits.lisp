@@ -268,6 +268,21 @@ function for each set of types it is used with, as for any generic function."
 
 (defun trait-param-names (trait) (mapcar #'first (trait-params trait)))
 
+(defun trait-const-types (trait)
+  "CONST-TYPES of the parameters of TRAIT."
+  (and (cl:some #'third (trait-params trait))
+       (with-trait-scope (trait)
+         (let ((*type-env* nil)) (const-types (trait-params trait) #'third)))))
+
+(defun trait-const-entries (trait)
+  "CONST-ENTRIES of the parameters of TRAIT."
+  (and (cl:some #'third (trait-params trait))
+       (with-trait-scope (trait) (let ((*type-env* nil)) (const-entries (trait-params trait))))))
+
+(defun trait-env (trait args)
+  "What the names of TRAIT's parameters mean, where they are ARGS."
+  (append (mapcar #'cons (trait-param-names trait) args) (trait-const-entries trait)))
+
 (defun trait-arguments (trait syn self-type)
   "The type arguments of TRAIT in `impl Trait<A> for Self`, defaults filled
 in. Returns (values arguments how-many-were-written). In a default, `Self` is
@@ -277,17 +292,18 @@ is where that is written: in `where u64: From<Self>` it is not the u64."
          (params (trait-params trait))
          (written-self (or *self-type* self-type))
          (*self-type* self-type)
-         (env '()) (args '()))
+         (env (trait-const-entries trait)) (args '()))
     (when (> (length given) (length params))
       (rust-error syn "trait `~A` takes ~D type argument~:P, but ~D ~:*~[were~;was~:;were~] given"
                   (trait-name trait) (length params) (length given)))
     (loop for (name default) in params
           for i from 0
+          for const = (cdr (assoc (const-key name) env :test #'string=))
           do (let ((ty (cond ((nth i given)
                               (let ((*self-type* written-self))
-                                (resolve (resolve-type (nth i given)))))
+                                (resolve (argument-for (nth i given) const))))
                              (default
-                              (let ((*type-env* env)) (resolve (resolve-type default))))
+                              (let ((*type-env* env)) (resolve (argument-for default const))))
                              (t (rust-error syn "missing the type argument `~A` of trait `~A`"
                                             name (trait-name trait))))))
                (push ty args)
@@ -308,7 +324,7 @@ where the names of the trait's parameters mean nothing: the `T` of
 of `From<T>`."
   (let* ((trait (timpl-trait impl))
          (self-type (timpl-self-type impl))
-         (theirs (mapcar #'cons (trait-param-names trait) (timpl-args impl)))
+         (theirs (trait-env trait (timpl-args impl)))
          (rest (append (assoc-env (timpl-assoc impl))
                        (timpl-env impl))) ; impl<T> ...: what T is
          (supers '()))
@@ -317,7 +333,7 @@ of `From<T>`."
         (let* ((super-trait (super-trait trait super))
                ;; (`trait IndexMut<Idx>: Index<Idx>`: the trait's own words)
                (given (let ((*type-env* (append theirs rest)) (*self-type* self-type))
-                        (mapcar (lambda (arg) (resolve (resolve-type arg)))
+                        (mapcar (lambda (arg) (resolve (resolve-type-argument arg)))
                                 (remove :t-binding (third super) :key #'car))))
                (super-impl (find-if (lambda (candidate)
                                       (and (could-unify (timpl-self-type candidate) self-type)
@@ -610,12 +626,17 @@ that crate's package. The library's are what they are called."
           ((eq package (crate-package *crate*)) (format nil "CRATE.~A" (symbol-name sym)))
           (t (format nil "~A.~A" (package-name package) (symbol-name sym))))))
 
+(defun spell-value (value)
+  "VALUE, which a const parameter stands for, as part of a Lisp name: 16, TRUE, 'x'."
+  (if (characterp value) (format nil "'~A'" value) (format nil "~A" value)))
+
 (defun spell-type (ty full)
   "The type TY as part of a Lisp name: I32, VEC<I32>, TUPLE<I32*BOOL>, &STR,
 RC<BATCH>, each part of it by the name that it has (see TYPE-KEY-NAME). With
 FULL, nothing is left out that tells it from another type, in any part."
   (let ((ty (prune ty)))
     (cond ((eq ty :unit) "UNIT")
+          ((const-value-p ty) (spell-value ty))
           ((keywordp ty) (symbol-name ty))
           ((tv-p ty) "_")
           (t (labels ((part (ty) (if full (spell-type ty t) (type-key-name ty)))
@@ -665,7 +686,7 @@ of another is written in full instead; one of the library, for which that is
 no other name, as STD.OPTION<U8>; and with a number after it, should even
 that be the name of another type."
   (let ((short (spell-type ty nil)))
-    (if (and *crate* (concrete-type-p ty))
+    (if (and *crate* (concrete-type-p ty) (not (const-value-p ty)))
         (let ((ty (type-as-named ty)))
           ;; (the crate's one table of names keeps which type has which: see
           ;; NAME-IN-CRATE, in names.lisp)
@@ -1066,8 +1087,10 @@ asks the same trait of each type parameter. Those of an earlier definition
 of the type go."
   (let* ((sym (adt-sym adt))
          (params (adt-params adt))
-         (env (mapcar (lambda (name) (cons name (list :param name))) params))
-         (self-type (list* :adt sym (mapcar #'cdr env)))
+         (own (mapcar (lambda (name) (list :param name)) params))
+         (env (append (mapcar #'cons params own)
+                      (const-entries (getf (cdr item) :generics) #'fourth)))
+         (self-type (list* :adt sym own))
          (phantom (and (eq *crate* *std-crate*) (string= (adt-name adt) "PhantomData"))))
     (dolist (old (derived-impls-of sym))
       (let* ((trait (timpl-trait old))
@@ -1087,8 +1110,8 @@ of the type go."
                       ;; (the library's PhantomData<T> is all of these whatever T is)
                       :bounds (and (not phantom)
                                    (append (adt-own-bounds item env)
-                                           (mapcar (lambda (entry) (trait-bound (cdr entry) trait))
-                                                   env))))))
+                                           (mapcar (lambda (type) (trait-bound type trait))
+                                                   (type-arguments adt own)))))))
           (install-impl impl))))))
 
 ;;; ------------------------------------------------------------------
@@ -1642,10 +1665,14 @@ is where ARGS says nothing."
 the type arguments ARGS: what a bound said, `X: Convert<String>`, or a path,
 `Convert::<String>::convert`. A type may implement one trait several times
 over, and then that is what says which impl is meant. All of them, where ARGS
-says nothing or none of them is that."
-  (or (and args (remove-if-not (lambda (candidate) (impl-with-p (car candidate) args))
-                               candidates))
-      candidates))
+says nothing or none of them is that. Where one is left, and is an impl for
+whatever the trait is given, `impl<T: Default> Make<T> for Mint`, then it is
+the one for ARGS from here on."
+  (let ((those (and args (remove-if-not (lambda (candidate) (impl-with-p (car candidate) args))
+                                        candidates))))
+    (when (and those (null (cdr those)))
+      (mapc #'unify (timpl-args (car (first those))) args))
+    (or those candidates)))
 
 (defun trait-const (ty name &optional trait args)
   "The associated constant NAME that a trait implementation gives the type
@@ -1658,7 +1685,10 @@ value is the impl that gives it."
                  (when (and (could-unify (timpl-self-type impl) ty)
                             (impl-with-p impl args))
                    (let ((gvar (gethash name (timpl-consts impl))))
-                     (when gvar (return-from trait-const (values gvar impl))))))))))
+                     (when gvar
+                       ;; (an impl for whatever the trait is given is the one for ARGS)
+                       (when args (mapc #'unify (timpl-args impl) args))
+                       (return-from trait-const (values gvar impl))))))))))
     (when args (look args))
     (look nil)))
 
@@ -1724,7 +1754,8 @@ arguments do not, as in `let s: String = celsius.convert();`."
     ((and (null (cdr candidates)) (not optional))
      (let ((sig (cdr (first candidates))))
        (check-args node args (funcall params sig) what
-                   (if (eq params #'fsig-all-params) (fsig-all-conv sig) (fsig-conv sig))))
+                   (if (eq params #'fsig-all-params) (fsig-all-conv sig) (fsig-conv sig))
+                   (wanted-arguments (funcall params sig) (fsig-ret sig) expected)))
      (first candidates))
     (t
      (let* ((types (mapcar #'check-expr args))
@@ -1807,7 +1838,7 @@ even where the type has a method of its own by that name."
   "Call THUNK where the names a trait leaves open stand for themselves:
 `Self`, its type parameters, its associated types."
   (let ((*self-type* "Self")
-        (*type-env* (append (mapcar (lambda (name) (cons name name)) (trait-param-names trait))
+        (*type-env* (append (trait-env trait (trait-param-names trait))
                             (mapcar (lambda (name)
                                       (let ((path (format nil "Self::~A" name))) (cons path path)))
                                     (trait-assoc-types trait)))))
@@ -2000,7 +2031,7 @@ gives, and in an impl for a type parameter, as in `impl<T: From<u8>> Zeroed for 
   (and name
        (if (string= name "Self")
            (or (default-self-path-p name)
-               (and *self-type* (rassoc (resolve *self-type*) *type-env* :test #'equal) t))
+               (and *self-type* (stands-for-parameter-p (resolve *self-type*)) t))
            (and (assoc name *type-env* :test #'string=) t))))
 
 (defun error-object-p (ty)
@@ -2387,7 +2418,7 @@ TO's own type, if that is its kind, and else a whole number that a float is made
 => the conversion; NIL where nothing here is checked for a parameter that stands for TO."
   (let ((to (resolve to))
         (kind (tv-kind (prune from))))
-    (and (rassoc to *type-env* :test #'equal)
+    (and (stands-for-parameter-p to)
          (cond ((or (and (eq kind :int) (int-type-p to))
                     (and (eq kind :float) (float-type-p to)))
                 (unify from to)
@@ -3471,19 +3502,23 @@ type has several of the trait. TARGS: those that it gives the function."
              (unify (timpl-self-type (car chosen)) x)
              (call (cdr chosen) (expr-start node)))))))))
 
+(defun written-trait-arguments (trait trait-syn self)
+  "What TRAIT-SYN, in `<T as Trait<..>>::name`, gives TRAIT, where the type is SELF."
+  (let ((*self-type* self))
+    (mapcar #'resolve (arguments-for (remove :t-binding (third trait-syn) :key #'car)
+                                     (and trait (trait-const-types trait))))))
+
 (defun qualified-candidates (ty-syn trait-syn name)
   "For <Type as Trait>::name: the (impl . fsig) pairs it may mean, the type,
 and the trait."
   (let* ((self (resolve (resolve-type ty-syn)))
          (trait (and trait-syn (trait-named trait-syn)))
-         (given (and trait-syn
-                     (let ((*self-type* self))
-                       (mapcar (lambda (arg) (resolve (resolve-type arg)))
-                               (remove :t-binding (third trait-syn) :key #'car)))))
-         (candidates (remove-if-not (lambda (candidate)
-                                      (every #'could-unify given (timpl-args (car candidate))))
-                                    (trait-function-candidates self name trait))))
-    (values candidates self trait given)))
+         (given (and trait-syn (written-trait-arguments trait trait-syn self)))
+         (candidates (trait-function-candidates self name trait)))
+    (values (and candidates
+                 (find-if (lambda (candidate) (impl-with-p (car candidate) given)) candidates)
+                 (candidates-with candidates given))
+            self trait given)))
 
 (defun primitive-name (ty)
   "The word of the language that names the type TY, where one does: `f64`, `u8`, `char`."
@@ -3582,9 +3617,7 @@ and `<&str>` are not."
             (let ((sig (if (string= name "from")
                            (from-function node self (node-loc ty-syn))
                            (try-from-function node self (node-loc ty-syn))))
-                  (given (let ((*self-type* self))
-                           (mapcar (lambda (arg) (resolve (resolve-type arg)))
-                                   (remove :t-binding (third trait-syn) :key #'car)))))
+                  (given (written-trait-arguments trait trait-syn self)))
               (when given (unify (first (fsig-params sig)) (first given)))
               (check-args node args (fsig-params sig)
                           (format nil "function `~A`" (fsig-name sig))
@@ -3594,9 +3627,7 @@ and `<&str>` are not."
           ;; and whatever else the type is asked for by name
           (as-a-path)
           (when trait
-            (let ((given (let ((*self-type* self))
-                           (mapcar (lambda (arg) (resolve (resolve-type arg)))
-                                   (remove :t-binding (third trait-syn) :key #'car)))))
+            (let ((given (written-trait-arguments trait trait-syn self)))
               (cond
                 ;; a name that the program's trait has not got
                 ((and (not (trait-std trait)) (not (gethash name (trait-methods trait))))
@@ -3706,19 +3737,6 @@ and `<&str>` are not."
 
 ;;; ------------------------------------------------------------------
 ;;; Checking
-
-(defmacro compiles-p (&body body)
-  "Run BODY, which type-checks something that is allowed not to. True if it
-did; otherwise nothing it settled stays settled, and nothing is reported."
-  `(let ((*trail* (list nil)) (*warnings* nil) (done nil) (found (list nil)))
-     (unwind-protect
-          (setf done (handler-case (let ((*move-errors* found)) ,@body t)
-                       (rust-compile-error () nil)))
-       (unless done
-         (dolist (v (car *trail*)) (setf (tv-ref v) nil))))
-     ;; what checks, and uses a value it has moved, is wrong all the same
-     (when done (keep-move-errors (car found)))
-     done))
 
 (defun check-work (work)
   (dolist (entry work)

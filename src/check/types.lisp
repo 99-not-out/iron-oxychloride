@@ -168,6 +168,12 @@ Nothing follows it in the type of a closure as it is written, or of a
           ((atom ty) nil)
           (t (loop for part in (type-parts ty) append (type-vars-in part))))))
 
+(defun const-value-p (x)
+  "Is X, which stands among the types that something is given, a value: what
+a const parameter stands for? It is a Lisp integer, a Lisp character, or
+:TRUE or :FALSE, and none of those is a type (docs/adr/0028)."
+  (or (integerp x) (characterp x) (eq x :true) (eq x :false)))
+
 (defun concrete-type-p (ty)
   "Is TY known in full: no inference variable left in it, and no type parameter?"
   (let ((ty (prune ty)))
@@ -405,9 +411,9 @@ it was until then."
           ((eq ty :fmt-error) "fmt::Error")
           ((keywordp ty) (string-downcase (symbol-name ty)))
           ((stringp ty) ty)             ; a name standing for itself: see TRAIT-SIGNATURE-STRING
-          ;; (the length of an array, which an impl of the library's left open
-          ;; and which turned out to be this)
+          ;; (what a const parameter stands for: `Ring<u8, 16>`, `Mark<'x'>`)
           ((integerp ty) (format nil "~D" ty))
+          ((characterp ty) (format nil "'~A'" (char-escape-debug ty)))
           (t (ecase (car ty)
                (:ref (format nil "&~:[~;mut ~]~A" (second ty) (type-string (third ty))))
                (:box (format nil "Box<~A>" (type-string (second ty))))
@@ -872,7 +878,25 @@ out of a place has to duplicate it to keep Rust's value semantics."
 
 (defstruct gvar name sym type mutable kind value   ; consts and statics
   local                                 ; one of a `thread_local!`: VALUE makes a thread's own
-  home)                                 ; where it is declared: see CONSTANT-HOME
+  home                                  ; where it is declared: see CONSTANT-HOME
+  template)                             ; of one that depends on the type parameters of its
+                                        ; impl, over which TYPE is then: a GCONST
+
+(defstruct gconst
+  "What it takes to make a constant for each set of types from `const MASK:
+usize = N - 1;`, in an impl that has an N. See CONST-INSTANCE."
+  name item params bounds crate source
+  adt                                   ; the struct or enum whose impl it is in
+  (instances (make-hash-table :test 'equal))) ; types -> GVAR
+
+(defun constants-of (gvar)
+  "GVAR alone; or the constants made from it so far, where it depends on the
+type parameters of its impl."
+  (if (gvar-template gvar)
+      (sort (loop for made being the hash-values of (gconst-instances (gvar-template gvar))
+                  collect made)
+            #'string< :key #'gvar-name)
+      (list gvar)))
 
 (defun gvar-self-type (gvar)
   "What `Self` is where the constant GVAR is declared, or NIL."

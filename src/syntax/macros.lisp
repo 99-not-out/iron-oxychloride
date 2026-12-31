@@ -318,7 +318,7 @@ that it has read (see above)."
            ;; after the `>` that closes them
            (let ((depth 0) (j i))
              (loop while (< j to)
-                   do (cond ((punct j to "<") (incf depth))
+                   do (cond ((punct j to "<" "<-") (incf depth))
                             ((punct j to "<<") (incf depth 2))
                             ((punct j to ">") (decf depth))
                             ((punct j to ">>") (decf depth 2)))
@@ -337,7 +337,7 @@ that it has read (see above)."
            ;; not among what a closure takes
            (let ((i from) (operand nil))
              (loop while (< i to)
-                   do (cond ((and (punct i to "::") (punct (1+ i) to "<" "<<"))
+                   do (cond ((and (punct i to "::") (punct (1+ i) to "<" "<<" "<-"))
                              (setf i (angle-end (1+ i) to) operand t))
                             ((and (member (kind i) '(:punct :ident :kw))
                                   (member (text i) vals :test #'string=))
@@ -464,7 +464,7 @@ that it has read (see above)."
            ;; path, with what a macro of that name is given, or the fields of
            ;; a struct of it
            (loop
-             (cond ((and (punct j to "::") (punct (1+ j) to "<" "<<"))
+             (cond ((and (punct j to "::") (punct (1+ j) to "<" "<<" "<-"))
                     (setf j (angle-end (1+ j) to)))
                    ((and (punct j to "::") (word (1+ j) to)) (incf j 2))
                    ((and (punct j to "!") (punct (1+ j) to "(" "[" "{"))
@@ -496,7 +496,7 @@ that it has read (see above)."
                  ((punct j to "(" "[") (past j to))
                  ((and (punct j to ".") (< (1+ j) to))
                   (let ((k (+ j 2)))
-                    (when (and (punct k to "::") (punct (1+ k) to "<" "<<"))
+                    (when (and (punct k to "::") (punct (1+ k) to "<" "<<" "<-"))
                       (setf k (angle-end (1+ k) to)))
                     (if (punct k to "(") (past k to) k)))))
          (prefix-end (i to)
@@ -635,7 +635,7 @@ that it has read (see above)."
                                    (say ".")
                                    (say (text (1+ j)))
                                    (let ((k (+ j 2)))
-                                     (when (and (punct k next "::") (punct (1+ k) next "<" "<<"))
+                                     (when (and (punct k next "::") (punct (1+ k) next "<" "<<" "<-"))
                                        (say "::")
                                        (let ((end (angle-end (1+ k) next)))
                                          (plain (1+ k) end)
@@ -764,7 +764,7 @@ that it has read (see above)."
                  (plain k end)
                  (setf k end)))
              (loop while (< k q)
-                   do (cond ((and (punct k q "::") (punct (1+ k) q "<" "<<"))
+                   do (cond ((and (punct k q "::") (punct (1+ k) q "<" "<<" "<-"))
                              (say "::")
                              (let ((end (angle-end (1+ k) q)))
                                (plain (1+ k) end)
@@ -1908,8 +1908,8 @@ only to find where that ends: => the place. Nothing else comes of it (see
         (*generic-lifetimes* nil) (*where-lifetimes* nil) (*type-outlives* nil)
         (*self-lifetime* nil) (*self-hygiene* nil))
     (unwind-protect (progn (funcall reader) *pos*)
-      (loop for (tok . val) in *angle-journal*
-            do (setf (tok-val tok) val)))))
+      (loop for (tok val col pos) in *angle-journal*
+            do (setf (tok-val tok) val (tok-col tok) col (tok-pos tok) pos)))))
 
 (defun skim-literal ()
   (cond ((and (at-group "literal" "expr") (literal-group-p *toks* *pos*))

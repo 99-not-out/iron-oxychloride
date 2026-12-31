@@ -1638,7 +1638,7 @@ from it so far."
           (loop for gvars being the hash-values of (adt-consts def)
                 do (dolist (gvar gvars)
                      (when (eq (car (gethash gvar *privacy*)) :pub)
-                       (out (gvar-sym gvar))))))))
+                       (mapc #'out (mapcar #'gvar-sym (constants-of gvar)))))))))
     (nreverse symbols)))
 
 (defun binding-symbols (binding crate)

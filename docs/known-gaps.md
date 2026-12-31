@@ -148,10 +148,8 @@ programs, which is the most honest list of all.
   refuses `&dyn Rated` for such a trait, ``error[E0038]: the trait `Rated`
   is not dyn compatible``. clrust makes the object, and a method that reads
   the constant has the one of the type that the object holds.
-- **Generics stop short of** const generics in a program's own items, `const N:
-  usize` (the library's are there to be called: `row.as_chunks::<64>()`),
-  generic associated types, an associated constant that depends on a type
-  parameter, and `dyn Trait<T>` for a trait with type parameters. Lifetime
+- **Generics stop short of** generic associated types, and of `dyn Trait<T>`
+  for a trait with parameters, `dyn Chunk<2>` among them. Lifetime
   parameters are parsed and ignored, and so is `for<'a>` in a bound, and the
   `use<..>` of an `impl Trait`. In what a function gives back, an `impl
   Trait` is all of it or what is in an `Option` or a `Result` there: `-> (impl
@@ -161,13 +159,21 @@ programs, which is the most honest list of all.
   returns a `Pairs` of [the one type that iterators
   have](reference/generics.md#over-any-iterator): `let few: Pairs<Range<i32>> =
   pairs(1..4);` is `mismatched types`, and without the type it runs.
-- **What is wanted of a call does not reach its arguments.** `let hull:
-  RefCell<Box<dyn Hull>> = RefCell::new(Box::new(Skiff));` is `mismatched
-  types`, where rustc makes the `Box<Skiff>` a `Box<dyn Hull>` before the
-  cell is made; so it is with `Mutex::new`, `Rc::new` and a function of the
-  program's, `Berth::new(Box::new(Skiff))`. It is `Box::new(Skiff) as Box<dyn
-  Hull>` in the call, or a variable of that type before it. (`Some`, `Ok`,
-  `vec![]` and a struct's fields do hand it on.)
+- **A length, and what a const parameter is given, are worked out only so
+  far**: literals, constants, arithmetic, comparisons, `if`, how long a
+  constant array or text is, and most functions of the library's that go
+  from numbers to a number, `2_u64.pow(63)`, `size_of::<u32>()`. A `const fn`
+  of the program's in one, `[0u8; slots()]`, is refused, `array lengths must
+  be integer constants`; and so are the library's that are written in Rust
+  here (`div_ceil`, `next_multiple_of`, `next_power_of_two`), what goes by way
+  of an `Option` or an array (`checked_sub(3).unwrap()`, `from_be_bytes`), an
+  element of a constant array, `[0u8; SIZES[1]]`, and a `match`. In the value
+  of a constant that no type depends on all of them may stand. A block
+  `const { .. }` is not read at all. The other way about, `[0u8;
+  1_usize.max(3)]` is taken, where `max` is not `const` in Rust, and so is
+  `[u8; Self::SIZE]` in an impl with parameters.
+- **An `Rc` of an array is no `Rc` of a slice**: `let row: Rc<[i32]> =
+  Rc::new([1, 2, 3]);` is `mismatched types`. `Rc::from` makes one.
 - **Traits stop short, too.** A trait of yours can be implemented for `&T`,
   for `&mut T` and [for closures](reference/traits.md#what-a-program-can-implement),
   and an operator of the library's, and `IntoIterator`, for the two

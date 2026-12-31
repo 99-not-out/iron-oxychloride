@@ -515,7 +515,8 @@ LIBRARY-ALIAS-TYPE."
                      (*self-type* nil))
                  (resolve (resolve-type (getf (cdr item) :type))))))
     (setf (gethash (getf (cdr item) :name) (crate-aliases *std-crate*))
-          (list params type (dropped-type-in-p type)))))
+          (list params type (dropped-type-in-p type)
+                (const-types (getf (cdr item) :params) #'third)))))
 
 (defun declare-library-constant (item path self-type)
   "ITEM is a constant that the library declares at PATH, of the type

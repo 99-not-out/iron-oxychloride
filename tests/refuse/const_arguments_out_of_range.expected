@@ -1,0 +1,3 @@
+E0080 11:14 attempt to compute `200_u8 + 100_u8`, which would overflow
+E0080 15:11 attempt to compute `2_usize - 3_usize`, which would overflow
+E0080 19:26 attempt to divide `12_usize` by zero

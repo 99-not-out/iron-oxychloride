@@ -454,14 +454,17 @@ path names.")
 and leaves no attribute.")
 
 (defshape generic "a type parameter"
-  (tuple string (list type) (optional type))
+  (tuple string (list type) (optional type) (optional type))
   "A type parameter of a function, a struct, an enum or an impl, `T: Clone =
-u8`: its name, its bounds, and the type that it is when none is given.")
+u8`: its name, its bounds, and the type that it is when none is given. A const
+parameter, `const N: usize = 4`, has no bounds, and the type of its values
+after that.")
 
 (defshape alias-parameter "a type parameter"
-  (tuple string (optional type))
+  (tuple string (optional type) (optional type))
   "A type parameter of a type alias or of a trait, `Rhs = Self`: its name,
-and the type that it is when none is given.")
+and the type that it is when none is given. A const parameter, `const N:
+usize`, has the type of its values after that.")
 
 (defshape where-clause "a clause of a `where`"
   (tuple type (list type))
@@ -768,8 +771,9 @@ u32>`.")
   "`!`.")
 
 (defnode :t-const type ((value expression))
-  "The `3` of `first_chunk::<3>()`, among the types that a path is given: how
-long an array is.")
+  "The `3` of `first_chunk::<3>()`, and the `{ SLOTS * 2 }` of `Ring<u8, {
+SLOTS * 2 }>`: a value among the types that a path is given. One that is only
+a name is a `:t-path`, as a type is.")
 
 (defnode :t-infer type ()
   "`_`, a type that is left to be found.")

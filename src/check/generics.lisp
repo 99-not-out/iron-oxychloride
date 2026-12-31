@@ -232,6 +232,7 @@ have to implement, a list of BOUND."
          (flet ((bounds-on (name)
                   (loop for (subject syns) in clauses
                         when (simple-path-p subject name) append syns)))
+           (setf env (const-entries generics #'fourth))
            (loop for (name) in generics
                  do (cond ((standing-bound-p item name (bounds-on name)) (push name standing))
                           (t (push name params)
@@ -260,6 +261,15 @@ have to implement, a list of BOUND."
                               (when bound (setf bounds (append bounds (list bound)))))))))))
          (values env (append (nreverse params) (nreverse extras)) bounds))))))
 
+(defun value-syntax-string (expr)
+  "The same of EXPR, which stands for a value among types."
+  (case (car expr)
+    (:path (format nil "~{~A~^::~}" (second expr)))
+    (:lit-int (format nil "~D" (second expr)))
+    (:lit-char (type-string (second expr)))
+    (:lit-bool (if (second expr) "true" "false"))
+    (t "_")))
+
 (defun type-syntax-string (syn)
   "The type SYN, which is syntax, as it was written, near enough: lifetimes
 are gone by now, and so is which of `Fn`, `FnMut` and `FnOnce` a closure's
@@ -271,7 +281,9 @@ type said."
       (:t-ref (format nil "&~:[~;mut ~]~A" (second syn) (type-syntax-string (third syn))))
       (:t-tuple (format nil "(~{~A~^, ~}~:[~;,~])" (each (second syn)) (= (length (second syn)) 1)))
       (:t-slice (format nil "[~A]" (type-syntax-string (second syn))))
-      (:t-array (format nil "[~A; _]" (type-syntax-string (second syn))))
+      (:t-array (format nil "[~A; ~A]" (type-syntax-string (second syn))
+                        (value-syntax-string (third syn))))
+      (:t-const (value-syntax-string (second syn)))
       (:t-dyn (format nil "~:[dyn~;impl~] ~{~A~^ + ~}" (third syn) (each (second syn))))
       (:t-qpath (format nil "<~A~@[ as ~A~]>::~A" (type-syntax-string (second syn))
                         (and (third syn) (type-syntax-string (third syn))) (fourth syn)))
@@ -286,10 +298,18 @@ type said."
                              (getf (cdr item) :generics))))
     (if generics
         (format nil "<~{~A~^, ~}>"
-                (loop for (name bounds) in generics
-                      collect (format nil "~A~@[: ~{~A~^ + ~}~]" name
-                                      (mapcar #'type-syntax-string bounds))))
+                (loop for (name bounds nil const) in generics
+                      collect (if const
+                                  (format nil "const ~A: ~A" name (type-syntax-string const))
+                                  (format nil "~A~@[: ~{~A~^ + ~}~]" name
+                                          (mapcar #'type-syntax-string bounds)))))
         "")))
+
+(defun params-shown (adt)
+  "The parameters of the generic definition ADT, each as it is shown: `T`,
+`const N: usize`."
+  (loop for (name nil nil const) in (getf (cdr (get (adt-sym adt) 'rust-item)) :generics)
+        collect (if const (format nil "const ~A: ~A" name (type-syntax-string const)) name)))
 
 (defun gfn-string (gfn)
   "The signature of a generic function, for people to read."
@@ -555,6 +575,14 @@ type has fresh type arguments, and ADT and VARIANT are a view for them."
   (and (string= (adt-name def) "PhantomData")
        (eq (second (get (adt-sym def) 'generic-definition)) *std-crate*)))
 
+(defun type-arguments (def args)
+  "Those of ARGS, what is given to the parameters of the generic definition
+DEF, that are for type parameters."
+  (let ((consts (adt-const-types (adt-sym def))))
+    (if consts
+        (loop for arg in args for const in consts unless const collect arg)
+        args)))
+
 (defun copy-made-p (def args &optional (surely t))
   "Is what is made from the generic definition DEF for the type arguments
 ARGS Copy? With SURELY, is it for certain, as far as ARGS are known. Without,
@@ -568,7 +596,8 @@ something that has to be Copy never is (see NEVER-COPY-P)."
            (or
             ;; by `derive`, which asks it of every type argument
             (and (or (null impls) (member "Copy" (adt-derives def) :test #'string=))
-                 (or (phantom-data-p def) (every #'copy-p args)))
+                 (or (phantom-data-p def)
+                     (every #'copy-p (type-arguments def args))))
             ;; by an `impl` that is written out, which asks what its bounds do
             (let ((unknown (type-vars-in ty)))
               (cl:some
@@ -667,7 +696,8 @@ arguments ARGS, which are known in full."
           (let* ((*crate* crate)
                  (*module* (getf (cdr item) :module))
                  (*block-uses* (getf (cdr item) :frames))
-                 (*type-env* (mapcar #'cons (adt-params def) args))
+                 (*type-env* (append (mapcar #'cons (adt-params def) args)
+                                     (const-entries (getf (cdr item) :generics) #'fourth)))
                  (*self-type* (list* :adt (adt-sym def) args))
                  (description (let ((description
                                       (handler-bind
@@ -817,6 +847,14 @@ Shape>`, whose methods are those of the object that is in it."
               (cons name (fresh :any (not (or (eq unsized t) (member name unsized :test #'string=))))))
             (timpl-params impl))))
 
+(defun written-arguments (node)
+  "The types and values that NODE, a use of a function, gives it, as written."
+  (case (car node)
+    (:path (third node))
+    (:qpath (fifth node))
+    (:method-call (fourth node))
+    (:call (written-arguments (second node)))))
+
 (defun use-gfn (gfn node &key targs self (chosen t))
   "The signature of the generic function GFN for one use of it, at NODE: an
 FSIG over inference variables that stand for its type parameters. TARGS are
@@ -835,9 +873,17 @@ is only one of the functions NODE may mean: noting it about a node chooses it."
                       (gfn-name gfn) (length declared) (length targs)))
         (loop for given in targs
               for name in declared
-              do (let ((binding (assoc name bindings :test #'string=)))
+              for i from 0
+              do (let ((binding (assoc name bindings :test #'string=))
+                       (syn (nth i (written-arguments node)))
+                       (const (cdr (assoc (const-key name) (gfn-env gfn) :test #'string=))))
                    ;; one that stands for a closure is not there to be given
-                   (when binding (must-unify node (cdr binding) given))))))
+                   (when binding
+                     (must-unify node (cdr binding)
+                                 ;; (now that it is known what it is for)
+                                 (if (and syn (or const (const-value-p given) (value-named-by syn)))
+                                     (argument-for syn const)
+                                     given)))))))
     (let* ((*awaited* '())
            (sig (subst-sig (gfn-sig gfn) bindings))
            (bounds (mapcar (lambda (bound) (subst-bound bound bindings)) (gfn-bounds gfn)))
@@ -978,9 +1024,68 @@ otherwise."
   "GVAR is the constant NAME of an inherent impl of ADT. A generic type may
 have one of the name for each of the types that are made of it: `impl
 Span<i32> { const STEP: .. }` beside `impl Span<char> { const STEP: .. }`."
-  (set-table (adt-consts adt) name
-             (cons gvar (remove (gvar-self-type gvar) (gethash name (adt-consts adt))
-                                :key #'gvar-self-type :test #'equal))))
+  (let ((old (find (gvar-self-type gvar) (gethash name (adt-consts adt))
+                   :key #'gvar-self-type :test #'equal)))
+    (set-table (adt-consts adt) name (cons gvar (remove old (gethash name (adt-consts adt)))))
+    ;; (what was made from an earlier definition is made again: see REPLACE-TEMPLATE)
+    (when (and old (gvar-template old) (gvar-template gvar)
+               (equal (gconst-params (gvar-template old)) (gconst-params (gvar-template gvar))))
+      (loop for types being the hash-keys of (gconst-instances (gvar-template old))
+            do (compiles-p (const-instance gvar types :lenient t))))))
+
+(defun const-instance (gvar types &key lenient)
+  "The constant made from GVAR, one of an impl that depends on the impl's type
+parameters, for TYPES: `Ring::<8>::MASK`. Made now if it is the first time,
+and then still to be compiled."
+  (let* ((template (gvar-template gvar))
+         (made (gethash types (gconst-instances template))))
+    (flet ((pending (made)
+             (push (list :const made gvar types lenient) *pending*)
+             made))
+      (cond
+        ((null made)
+         (let* ((*crate* (gconst-crate template))
+                (*scope-bounds* nil)
+                (bindings (mapcar #'cons (gconst-params template) types))
+                (*type-env* (instance-env (third (gvar-home gvar)) bindings))
+                (*self-type* (resolve (subst-params (gvar-self-type gvar) bindings)))
+                (adt (gconst-adt template))
+                (name (gconst-name template))
+                (member (gconst-item template))
+                (path (format nil "~A::~A" (type-string *self-type*) name)))
+           (check-instantiation-depth types (gvar-name gvar))
+           (with-source-context ((gconst-source template))
+             (let ((made (make-gvar :name path :kind :const
+                                    :sym (lisp-symbol (format nil "+~A.~A+" (type-own-name *self-type*)
+                                                              (lisp-name name))
+                                                      :constant path member
+                                                      :package (symbol-package (adt-sym adt)))
+                                    :type (resolve (resolve-type (getf (cdr member) :type)))
+                                    :value (copy-ast (getf (cdr member) :value))
+                                    :home (constant-home))))
+               (set-table (gconst-instances template) types made)
+               (schedule-p made)
+               (pending made)))))
+        ((schedule-p made) (pending made))
+        (t made)))))
+
+(defun const-for-use (gvar bindings)
+  "GVAR, a constant of an impl, where the impl's type parameters are what
+BINDINGS say: of one that depends on them, the constant made for those. In a
+body that is checked as it is written nothing is made, and it has its type."
+  (if (null (gvar-template gvar))
+      gvar
+      (let ((types (mapcar (lambda (name) (resolve (cdr (assoc name bindings :test #'string=))))
+                           (gconst-params (gvar-template gvar)))))
+        (cond (*as-written*
+               (let ((view (copy-gvar gvar)))
+                 (setf (gvar-type view) (subst-params (gvar-type gvar) bindings))
+                 view))
+              ((every #'concrete-type-p types) (const-instance gvar types))
+              (t (rust-error nil "type annotations needed: nothing here says what `~A` is of, which is ~
+                                  a constant for each set of types: say it, as in `~A::<..>::~A`"
+                             (gvar-name gvar) (adt-name (gconst-adt (gvar-template gvar)))
+                             (gconst-name (gvar-template gvar))))))))
 
 (defun inherent-const (ty name)
   "The constant NAME that an inherent impl gives the type TY: a GVAR, or NIL.
@@ -992,12 +1097,12 @@ is of a `Span<i32>` if no other Span has a STEP."
       (dolist (gvar (gethash name (adt-consts def)))
         ;; (what the impl's own type parameters are, `impl<T> Pair<T, i32>`,
         ;; is for the use to say)
-        (let ((self (subst-params (gvar-self-type gvar)
-                                  (mapcar (lambda (binding) (cons (car binding) (fresh)))
-                                          (third (gvar-home gvar))))))
+        (let* ((bindings (mapcar (lambda (binding) (cons (car binding) (fresh)))
+                                 (third (gvar-home gvar))))
+               (self (subst-params (gvar-self-type gvar) bindings)))
           (when (could-unify self ty)
             (unify self ty)
-            (return gvar)))))))
+            (return (const-for-use gvar bindings))))))))
 
 (defun taken-by-p (entry kinds)
   "Does ENTRY, an FSIG or a GFN, take what it is called on in one of the ways
@@ -1447,7 +1552,7 @@ and one of each trait that is above it."
                          (dolist (super (trait-supers trait))
                            (unless (marker-bound-p super)
                              (let ((above (super-trait trait super))
-                                   (*type-env* (append (mapcar #'cons (trait-param-names trait) args)
+                                   (*type-env* (append (trait-env trait args)
                                                        (assoc-env (timpl-assoc impl))))
                                    (*self-type* subject))
                                (with-trait-scope (trait)
@@ -1525,7 +1630,7 @@ since a promise is kept for the bound that made it (PROMISES-OF)."
                   (let ((*self-type* subject)
                         (*type-env*
                           (append (and (= (length args) (length (trait-params trait)))
-                                       (mapcar #'cons (trait-param-names trait) args))
+                                       (trait-env trait args))
                                   ;; (`Self::Other`, in the same words)
                                   (mapcar (lambda (other)
                                             (cons (format nil "Self::~A" other)
@@ -2488,6 +2593,9 @@ is what asks for it."
     (:fn (destructuring-bind (item sig gfn types &rest more) (rest entry)
            (declare (ignore item sig more))
            (remhash types (gfn-instances gfn))))
+    (:const (destructuring-bind (made gvar types &rest more) (rest entry)
+              (declare (ignore made more))
+              (remhash types (gconst-instances (gvar-template gvar)))))
     (:impl (let* ((impl (second entry))
                   (table (timpl-instances (timpl-template impl))))
              (when table (remhash (mapcar #'cdr (timpl-bindings impl)) table))))))
@@ -2588,6 +2696,16 @@ Lisp function for the types it was used with, which is made if need be."
              (when (gfn-emit template)
                (unless (use-failed use) (require-said template types (use-node use)))
                (require-settled use))
+             (when (and unknown (>= unknown (- (length (gfn-params template)) (gfn-own template)))
+                        (assoc (const-key (nth unknown (gfn-params template))) (gfn-env template)
+                               :test #'string=))
+               (let ((node (use-node use)))
+                 (error (loc-error (name-loc (if (eq (car node) :call) (second node) node))
+                                   "type annotations needed" :code "E0284"
+                                   :label (format nil "cannot infer the value of the const parameter `~A` ~
+                                                       declared on the function `~A`"
+                                                  (nth unknown (gfn-params template))
+                                                  (getf (cdr (gfn-item template)) :name))))))
              (when unknown
                (if (and self (eq (type-head self) :adt)
                         (< unknown (- (length (gfn-params template)) (gfn-own template))))
@@ -2711,6 +2829,16 @@ template, was declared from: `impl<T: Area> Area for Fenced<T>`."
                                        (signature-as-written
                                         copy (impl-path impl (getf (cdr member) :name))
                                         (timpl-self-type impl))))))))))
+
+(defun check-template-const (gvar member)
+  "Check the value of MEMBER, which GVAR is: a constant of an impl of a type
+alone that depends on the impl's type parameters."
+  (let ((*self-type* (gvar-self-type gvar)))
+    (call-as-written (gconst-bounds (gvar-template gvar))
+                     (lambda ()
+                       (let ((*type-env* (third (gvar-home gvar))))
+                         (check-value-as-written (copy-ast (getf (cdr member) :value))
+                                                 (gvar-type gvar) (gvar-self-type gvar)))))))
 
 (defun check-template-impl-const (impl member)
   "Check the value of MEMBER, a constant of the impl block that IMPL, a

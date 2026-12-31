@@ -148,7 +148,11 @@ that no bound promises is refused here, used or not."
                (let ((sig (info member :sig))
                      (*item-in-hand* member))
                  (when (gfn-p sig)
-                   (refusing-as-written member (lambda () (check-template-fn member sig)))))))))
+                   (refusing-as-written member (lambda () (check-template-fn member sig))))))
+             (when (eq (car member) :const)
+               (let ((gvar (info member :gvar)))
+                 (when (gvar-template gvar)
+                   (refusing-as-written member (lambda () (check-template-const gvar member)))))))))
       (:trait
        (let ((trait (info item :trait)))
          (when (and trait (not (trait-std trait)))
@@ -180,8 +184,11 @@ kept, and the rest of it is gone on with: see CONTAINING-ERRORS."
                (ecase (car member)
                  (:fn (let ((sig (info member :sig)))
                         (when (fsig-p sig) (containing-errors (check-fn member sig)))))
-                 (:const (containing-errors
-                           (check-global (info member :gvar) (info item :self-type)))))))))
+                 ;; (one that depends on a type parameter is checked for each
+                 ;; set of types, as a generic function is)
+                 (:const (unless (gvar-template (info member :gvar))
+                           (containing-errors
+                             (check-global (info member :gvar) (info item :self-type))))))))))
       (:trait (containing-errors (check-trait item)))
       (:const (containing-errors
                 (check-global (gethash (getf plist :name) (crate-globals *crate*)))))
@@ -207,6 +214,7 @@ kept, and the rest of it is gone on with: see CONTAINING-ERRORS."
 (defun instance-name (entry)
   (ecase (first entry)
     (:fn (fsig-name (third entry)))
+    (:const (gvar-name (second entry)))
     (:impl (let ((impl (second entry)))
              (format nil "impl ~A for ~A" (impl-trait-string impl)
                      (type-string (timpl-self-type impl)))))))
@@ -214,6 +222,7 @@ kept, and the rest of it is gone on with: see CONTAINING-ERRORS."
 (defun instance-lenient-p (entry)
   (ecase (first entry)
     (:fn (sixth entry))
+    (:const (fifth entry))
     (:impl (third entry))))
 
 (defmacro with-instance-context ((entry) &body body)
@@ -222,13 +231,16 @@ kept, and the rest of it is gone on with: see CONTAINING-ERRORS."
     `(let* ((,e ,entry)
             (*crate* (ecase (first ,e)
                        (:fn (gfn-crate (fourth ,e)))
+                       (:const (gconst-crate (gvar-template (third ,e))))
                        (:impl (timpl-crate (second ,e)))))
             (*type-env* nil) (*self-type* nil) (*scope-bounds* nil)
             (*item-in-hand* (ecase (first ,e)
                               (:fn (second ,e))
+                              (:const (gconst-item (gvar-template (third ,e))))
                               (:impl (timpl-item (second ,e))))))
        (with-source-context ((ecase (first ,e)
                                (:fn (gfn-source (fourth ,e)))
+                               (:const (gconst-source (gvar-template (third ,e))))
                                (:impl (timpl-source (timpl-template (second ,e))))))
          ,@body))))
 
@@ -265,6 +277,8 @@ NIL if it is an old instance that the template, redefined, no longer allows."
                                          :test #'string=)
                                  (list* (resolve (timpl-self-type impl)) (timpl-trait impl) impl))))
                      (check-fn (second entry) (third entry))))
+              (:const (let ((*type-env* (third (gvar-home (second entry)))))
+                        (check-global (second entry) (gvar-self-type (second entry)))))
               (:impl (check-work (timpl-work (second entry)))))))
         ;; a value used after it was moved: an error like any other for an
         ;; old instance, and otherwise one more to report at the end
@@ -362,9 +376,17 @@ the entries of *PENDING* to compile with them."
                   (when *emit-registration*
                     (setf types (append types (list (adt-registration adt)))))
                   (note "~(~A~) ~A<~{~A~^, ~}>  =>  a Lisp ~:[type~;struct~] for each ~
-                         ~:*~:[enum~;struct~] made from it, such as ~A<I32>"
-                        (adt-kind adt) (getf plist :name) (adt-params adt)
-                        (eq (adt-kind adt) :struct) (adt-sym adt)))
+                         ~:*~:[enum~;struct~] made from it, such as ~A<~{~A~^*~}>"
+                        (adt-kind adt) (getf plist :name)
+                        (params-shown adt)
+                        (eq (adt-kind adt) :struct) (adt-sym adt)
+                        (loop with consts = (adt-const-types (adt-sym adt))
+                              repeat (length (adt-params adt))
+                              collect (case (pop consts)
+                                        ((nil) "I32")
+                                        (:bool "TRUE")
+                                        (:char "'a'")
+                                        (t "4")))))
                  (t
                   (setf types (append types
                                       (group (adt-sym adt)
@@ -392,7 +414,11 @@ the entries of *PENDING* to compile with them."
                                   (note "~A  =>  a Lisp function for each set of types it is used with"
                                         (gfn-string sig))
                                   (fn member sig))))
-                       (:const (global (info member :gvar))))))))
+                       (:const (let ((gvar (info member :gvar)))
+                                 (if (gvar-template gvar)
+                                     (note "const ~A: ~A  =>  a constant for each set of types it is used with"
+                                           (gvar-name gvar) (type-string (gvar-type gvar)))
+                                     (global gvar)))))))))
             (:trait
              (let* ((trait (info item :trait))
                     (generics (loop for tm in (trait-methods-in-order trait)
@@ -430,6 +456,10 @@ the entries of *PENDING* to compile with them."
                          (told (hash-registration sig gfn types)))
                      ;; (with what tells the runtime of it, if anything does)
                      (fn item sig (and told (list told))))))
+            (:const (let* ((gvar (second entry))
+                           (*type-env* (third (gvar-home gvar)))
+                           (*self-type* (gvar-self-type gvar)))
+                      (global gvar)))
             (:impl (work (timpl-work (second entry))))))))
     ;; A global whose initializer calls Rust functions has to wait for them;
     ;; so does anything that reads such a global.

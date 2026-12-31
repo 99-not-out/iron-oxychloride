@@ -898,6 +898,37 @@ fn heavy() -> f64 { Tagged::new(\"kg\", 2.5).grams() + tagged().grams() }
        (let ((made (tagged)))
          (list (type-of made) (tagged<i32>-value made) (princ-to-string made)))
        '(tagged<i32> 7 "#<Tagged { tag: \"n\", value: 7 }>"))
+(rust:eval "
+#[derive(Debug, Clone, PartialEq)]
+struct Coil<T, const TURNS: usize> { at: [T; TURNS] }
+impl<T: Copy, const TURNS: usize> Coil<T, TURNS> {
+    const LAST: usize = TURNS - 1;
+    fn of(x: T) -> Self { Coil { at: [x; TURNS] } }
+    fn outer(&self) -> T { self.at[Self::LAST] }
+}
+struct Hatch<const OPEN: bool>;
+fn coil() -> Coil<u8, 4> { Coil::of(7) }
+fn outer() -> u8 { coil().outer() }
+fn hatch() -> Hatch<true> { Hatch }
+fn weight<const N: usize>(of: [u32; N]) -> u32 { of.iter().sum::<u32>() + N as u32 }
+fn weights() -> (u32, u32) { (weight([1, 2, 3]), weight([4])) }
+" :package :clrust-interop-test)
+(check "a value that a const parameter stands for is part of the name, as a type is"
+       (let ((made (coil)))
+         (list (type-of made) (coil<u8*4>-at made) (outer) (type-of (hatch))))
+       '(coil<u8*4> #(7 7 7 7) 7 hatch<true>))
+(check "a function for each value it is used with"
+       (list (weights) (weight<3> (vector 1 1 1)) (weight<1> (vector 5)) (fboundp 'weight<2>))
+       '(#(9 5) 6 6 nil))
+(check "and for another when Rust asks for it"
+       (list (rust:eval "weight::<2>([1, 1])" :package :clrust-interop-test)
+             (documentation 'weight<2> 'function))
+       '(4 "fn weight::<2>(of: [u32; 2]) -> u32"))
+(check "a constant that depends on it is a constant for each"
+       (list +coil<u8*4>.last+
+             (rust:eval "Coil::<char, 9>::LAST" :package :clrust-interop-test)
+             (symbol-value (find-symbol "+COIL<CHAR*9>.LAST+" :clrust-interop-test)))
+       '(3 8 8))
 (check "a method is there for the types Rust has used it with; naming it is using it"
        (list (fboundp 'tagged<i32>.pair)
              (functionp (rust:eval "Tagged::<i32>::pair" :package :clrust-interop-test))

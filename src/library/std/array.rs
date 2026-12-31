@@ -14,7 +14,11 @@ implement!(Error for TryFromSliceError);
 pub fn from_fn<T, const N: usize, F: FnMut(usize) -> T>(make: F) -> [T; N];
 pub fn from_ref<T>(one: &T) -> &[T; 1];
 
-unsupported! { type IntoIter; fn from_mut, repeat; }
+// what `into_iter` makes of an array: every iterator is of one type here, and
+// how many are left in it is no part of that
+pub type IntoIter<T, const N: usize> = crate::vec::IntoIter<T>;
+
+unsupported! { fn from_mut, repeat; }
 
 impl<T, const N: usize> [T; N] {
     pub fn as_slice(&self) -> &[T];

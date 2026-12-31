@@ -140,7 +140,7 @@ what rustc does with the same source:
   These are the programs of the book
   [Rust by Example](https://doc.rust-lang.org/rust-by-example/): same output,
   same exit status, same panic message.
-- <!-- algorithms -->TheAlgorithms/Rust: the tests of 306 of 310 files run identically (99%)<!-- /algorithms -->.
+- <!-- algorithms -->TheAlgorithms/Rust: the tests of 307 of 310 files run identically (99%)<!-- /algorithms -->.
   [TheAlgorithms/Rust](https://github.com/TheAlgorithms/Rust) is a collection
   of algorithms by many hands, none of it written with clrust in mind.
 - <!-- crates -->Crates: the unit tests of 3 of 3 crates run identically (231 of 231 tests)<!-- /crates -->.

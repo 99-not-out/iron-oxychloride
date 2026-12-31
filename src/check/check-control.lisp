@@ -163,9 +163,7 @@ through: a `&&str` as a `&str`, a `&Rc<T>` as a `&T`, a `&mut T` as a `&T`?"
           (rust-error node "cannot find struct or variant `~{~A~^::~}` in this scope" segs)
           (unresolved-name node segs :struct)))
     ;; Pair::<i32> { .. }; or what is wanted here says what a generic struct's fields are
-    (loop for syn in targs
-          for arg in (cddr ty)
-          do (must-unify node arg (resolve-type syn)))
+    (give-arguments node ty targs)
     (let ((x (and expected (prune expected))))
       (when (eq (type-head x) :adt) (unify ty x)))
     (let ((defs (if variant (variant-fields variant) (adt-fields adt)))
@@ -1071,6 +1069,70 @@ TY that is no reference."
   "What a constant is declared with is nothing that is followed here."
   (throw 'constant-unknown nil))
 
+(defun constant-overflows (expr words type)
+  "What the constant EXPR comes to is more than its TYPE holds. WORDS say
+what was done: the operation, and what it was done with."
+  (let ((name (type-string (or type :i32))))
+    (error (loc-error
+            (or (node-loc (if (eq (car expr) :binary) (third expr) expr)) (expr-start expr))
+            (destructuring-bind (op x &optional y) words
+              (let ((sign (cdr (assoc op '((:add . "+") (:sub . "-") (:mul . "*"))))))
+                (cond (sign (format nil "attempt to compute `~D_~A ~A ~D_~A`, which would overflow"
+                                    x name sign y name))
+                      ((eq op :div) (if y
+                                        "attempt to divide with overflow"
+                                        (format nil "attempt to divide `~D_~A` by zero" x name)))
+                      ((eq op :rem)
+                       (format nil "attempt to calculate the remainder of `~D_~A` with a divisor of zero"
+                               x name))
+                      (t "attempt to negate with overflow"))))
+            :code "E0080"))))
+
+(defun constant-being-declared (expr)
+  "If the path EXPR names a constant of the program's that may be declared
+further on, whose value is wanted before anything is known of it, as in `struct
+Header { bytes: [u8; Self::SIZE] }`: a function that works it out, as
+CONSTANT-NUMBER does."
+  (let ((segs (second expr)))
+    (flet ((worked-out (item member self env)
+             (lambda ()
+               (when (member member *lengths-being-worked-out*)
+                 (rust-error expr "cycle detected when evaluating the constant `~A`"
+                             (shown-name (getf (cdr member) :name))))
+               (let ((*lengths-being-worked-out* (cons member *lengths-being-worked-out*)))
+                 (with-item-scope (item)
+                   (let* ((*self-type* self)
+                          (*type-env* env)
+                          (type (resolve (resolve-type (getf (cdr member) :type)))))
+                     (constant-number (getf (cdr member) :value) type)))))))
+      (let ((item (and (not (folded-p (first segs)))
+                       (not (assoc (first segs) *type-env* :test #'string=))
+                       (const-item-at segs))))
+        (cond
+          (item (worked-out item item nil nil))
+          ((cdr segs)
+           ;; one of an impl: of the first that is for the type that is named
+           (let* ((folded (fold-value-path segs))
+                  (owner (and *inherent-impls* (not (library-path-p folded))
+                              (path-owner-type folded (owner-arguments folded (fourth expr))))))
+             (when (eq (type-head (prune owner)) :adt)
+               (dolist (impl *inherent-impls*)
+                 (let ((member (find-if (lambda (member)
+                                          (and (eq (car member) :const)
+                                               (string= (getf (cdr member) :name) (car (last segs)))))
+                                        (getf (cdr impl) :items))))
+                   (when member
+                     (with-item-scope (impl)
+                       (multiple-value-bind (env params)
+                           (let ((*type-env* nil) (*self-type* nil)) (generic-scope impl))
+                         (let* ((bindings (fresh-bindings params))
+                                (self (let ((*type-env* env) (*self-type* nil))
+                                        (subst-params (resolve-type (getf (cdr impl) :type))
+                                                      bindings))))
+                           (when (unify self owner)
+                             (return (worked-out impl member (resolve self)
+                                                 (instance-env env bindings))))))))))))))))))
+
 (defun constant-named (expr)
   "What the path EXPR names, where a constant is declared: found as the
 checker of expressions finds it, and noted on a copy of EXPR. => (values
@@ -1090,6 +1152,83 @@ copy type). An error, if it names nothing."
         (- cut (ash 1 bits))
         cut)))
 
+(defun number-as-literal (n type)
+  "What CONSTANT-NUMBER said of an expression, as an expression again."
+  (case type
+    (:bool (list :lit-bool (eql n 1)))
+    (:char (list :lit-char (code-char n)))
+    (t (if (minusp n)
+           (list :unary :neg (list :lit-int (- n) type))
+           (list :lit-int n type)))))
+
+(defun the-librarys-form-p (form)
+  "Does FORM, what an expression became in Lisp, name nothing but what the
+library and Lisp have?"
+  (cond ((consp form) (and (the-librarys-form-p (car form)) (the-librarys-form-p (cdr form))))
+        ((or (not (symbolp form)) (null (symbol-package form))) t)
+        (t (and (member (symbol-package form)
+                        ;; (the compiler's own: what a template calls its variables)
+                        (load-time-value (mapcar #'find-package
+                                                 '("COMMON-LISP" "KEYWORD" "CLRUST.RUNTIME"
+                                                   "CLRUST.COMPILER" "SB-EXT" "SB-KERNEL" "SB-INT"))))
+                t))))
+
+(defun constant-call (expr expected)
+  "=> (values n type), as CONSTANT-NUMBER: what EXPR comes to, a call of a
+function of the library's on numbers that are known, `2_u64.pow(63)`,
+`size_of::<u32>()`. It is compiled as any call is, and run. A call of a
+function of the program's is not known: there is no such function yet."
+  (flet ((known (arg)
+           (multiple-value-bind (n type) (constant-number arg nil) (number-as-literal n type))))
+    (let* ((node (ecase (car expr)
+                   (:call (list :call (copy-ast (second expr)) (mapcar #'known (third expr))))
+                   (:method-call (destructuring-bind (recv name targs args) (cdr expr)
+                                   (list :method-call (known recv) name targs
+                                         (mapcar #'known args))))))
+           (self *self-type*)
+           (made (list nil))
+           (value made)
+           (type nil))
+      (compiles-p
+        (with-inference
+          (setf *self-type* self)
+          (setf type (check-expr node expected))
+          (finish-inference)
+          (setf type (resolve type))
+          (let ((form (gen node)))
+            (when (the-librarys-form-p form)
+              (setf value (handler-case (call-with-lisp-compiler
+                                         (lambda () (funcall (compile nil `(lambda () ,form)))))
+                            (error () made)))))))
+      (cond ((eq value made) (constant-unknown))
+            ((and (integerp value) (int-type-p type)) (values value type))
+            ((and (characterp value) (eq type :char)) (values (char-code value) type))
+            ((eq type :bool) (values (if value 1 0) type))
+            (t (constant-unknown))))))
+
+(defun constant-length (expr)
+  "How long the row or the text is that EXPR is, in the declaration of a
+constant: `SAILS.len()`. NIL, if EXPR is nothing that says so."
+  (case (car expr)
+    (:array (length (second expr)))
+    (:array-repeat (constant-number (third expr) :usize))
+    (:lit-str (str-len (second expr)))
+    (:lit-bytes (length (second expr)))
+    (:ref (constant-length (third expr)))
+    (:path
+     (let ((item (and (null (third expr))
+                      (not (lookup-var (first (second expr)) (node-hygiene expr)))
+                      (const-item-at (second expr)))))
+       (if item
+           (and (not (member item *lengths-being-worked-out*))
+                (let ((*lengths-being-worked-out* (cons item *lengths-being-worked-out*)))
+                  (with-item-scope (item) (constant-length (getf (cdr item) :value)))))
+           (unless *declaring*
+             (multiple-value-bind (node type) (constant-named expr)
+               (declare (ignore node))
+               (loop while (ref-type-p type) do (setf type (prune (third type))))
+               (and (eq (type-head type) :array) (integerp (third type)) (third type)))))))))
+
 (defun constant-number (expr expected)
   "=> (values n type): the integer that the expression EXPR comes to, in the
 declaration of a constant, or the code of the character, or 1 and 0 for true
@@ -1097,12 +1236,14 @@ and false; and its type, if EXPR says or EXPECTED does, which is the type
 that what is around EXPR wants of it. An expression that is not followed
 here is not known (see CONSTANT-UNKNOWN): and so is one that overflows,
 which rustc refuses."
-  (flet ((checked (n type)
+  (flet ((checked (n type &optional words)
            ;; (an integer that nothing gives a type to is an i32)
            (let ((type (or type :i32)))
-             (if (and (int-type-p type) (<= (int-min type) n (int-max type)))
-                 n
-                 (constant-unknown)))))
+             (cond ((not (int-type-p type)) (constant-unknown))
+                   ((<= (int-min type) n (int-max type)) n)
+                   (words (constant-overflows expr words type))
+                   (t (constant-unknown)))))
+         (truth (true) (values (if true 1 0) :bool)))
     (case (car expr)
       (:lit-int (let ((type (or (third expr) expected)))
                   (if (or (null type) (int-type-p type))
@@ -1118,13 +1259,26 @@ which rustc refuses."
            (:neg (cond ((member type '(:char :bool)) (constant-unknown))
                        ;; (-128 is an i8, though 128 is not)
                        ((eq (car (third expr)) :lit-int) (values (- n) type))
-                       (t (values (checked (- n) type) type))))
+                       (t (values (checked (- n) type (list "negate" n)) type))))
            (:not (cond ((eq type :bool) (values (- 1 n) type))
                        ((eq type :char) (constant-unknown))
                        (t (values (wrapped-integer (lognot n) (or type :i32)) type))))
            (t (constant-unknown)))))
       (:binary
        (destructuring-bind (op a b) (cdr expr)
+         (when (member op '(:and :or))
+           ;; (the second is not looked at where the first settles it)
+           (multiple-value-bind (n type) (constant-number a :bool)
+             (unless (eq type :bool) (constant-unknown))
+             (return-from constant-number
+               (if (eql n (if (eq op :and) 0 1)) (truth (eql n 1)) (constant-number b :bool)))))
+         (when (member op '(:eq :ne :lt :gt :le :ge))
+           (multiple-value-bind (x type-a) (constant-number a nil)
+             (multiple-value-bind (y type-b) (constant-number b type-a)
+               (unless (or (null type-a) (null type-b) (eq type-a type-b)) (constant-unknown))
+               (return-from constant-number
+                 (truth (ecase op (:eq (= x y)) (:ne (/= x y)) (:lt (< x y))
+                          (:gt (> x y)) (:le (<= x y)) (:ge (>= x y))))))))
          (if (member op '(:shl :shr))
              ;; (what is shifted by may be of any type: what is shifted says the type)
              (multiple-value-bind (n type) (constant-number a expected)
@@ -1139,19 +1293,23 @@ which rustc refuses."
              (multiple-value-bind (x type-a) (constant-number a expected)
                (multiple-value-bind (y type-b) (constant-number b (or type-a expected))
                  (let ((type (or type-a type-b)))
-                   (when (member type '(:char :bool)) (constant-unknown))
-                   (values (checked (case op
-                                      (:add (+ x y))
-                                      (:sub (- x y))
-                                      (:mul (* x y))
-                                      (:div (if (zerop y) (constant-unknown) (truncate x y)))
-                                      (:rem (if (zerop y) (constant-unknown) (rem x y)))
-                                      (:bit-and (logand x y))
-                                      (:bit-or (logior x y))
-                                      (:bit-xor (logxor x y))
-                                      (t (constant-unknown)))
-                                    type)
-                           type)))))))
+                   (when (or (eq type :char)
+                             (and (eq type :bool) (not (member op '(:bit-and :bit-or :bit-xor))))
+                             (and type-a type-b (not (eq type-a type-b))))
+                     (constant-unknown))
+                   (when (and (member op '(:div :rem)) (eql y 0))
+                     (constant-overflows expr (list op x) type))
+                   (let ((n (case op
+                              (:add (+ x y))
+                              (:sub (- x y))
+                              (:mul (* x y))
+                              (:div (truncate x y))
+                              (:rem (rem x y))
+                              (:bit-and (logand x y))
+                              (:bit-or (logior x y))
+                              (:bit-xor (logxor x y))
+                              (t (constant-unknown)))))
+                     (values (if (eq type :bool) n (checked n type (list op x y))) type))))))))
       (:cast
        (multiple-value-bind (n from) (constant-number (second expr) nil)
          (let ((to (resolve (resolve-type (third expr)))))
@@ -1162,11 +1320,26 @@ which rustc refuses."
       (:block (if (and (null (second expr)) (third expr))
                   (constant-number (third expr) expected)
                   (constant-unknown)))
+      (:if (destructuring-bind (test then else) (cdr expr)
+             (unless else (constant-unknown))
+             (constant-number (if (eql (constant-number test :bool) 1) then else) expected)))
+      (:call (constant-call expr expected))
+      (:method-call
+       (let ((length (and (string= (third expr) "len") (null (fifth expr))
+                          (constant-length (second expr)))))
+         (if length (values length :usize) (constant-call expr expected))))
       ((:path :qpath)
+       (let ((item (and *declaring* *crate* (eq (car expr) :path) (null (third expr))
+                        (constant-being-declared expr))))
+         (when item (return-from constant-number (funcall item))))
        (multiple-value-bind (node type) (constant-named expr)
          (case (info node :kind)
+           ;; `N + 1`, where N is a parameter
+           (:const-parameter
+            (rust-error expr "generic parameters may not be used in const operations"))
            (:literal (let ((value (info node :value)))
-                       (cond ((and (integerp value) (int-type-p type)) (values value type))
+                       (cond ((eq type :bool) (truth value))
+                             ((and (integerp value) (int-type-p type)) (values value type))
                              ((characterp value) (values (char-code value) :char))
                              (t (constant-unknown)))))
            (:global (let* ((gvar (info node :gvar))

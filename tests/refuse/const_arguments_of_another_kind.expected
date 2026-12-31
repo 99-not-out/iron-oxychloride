@@ -1,0 +1,14 @@
+E0747 28:13 type provided when a constant was expected
+E0747 32:20 constant provided when a type was expected
+E0747 37:20 constant provided when a type was expected
+E0747 42:21 type provided when a constant was expected
+E0747 46:24 type provided when a constant was expected
+E0747 50:20 constant provided when a type was expected
+E0747 55:21 type provided when a constant was expected
+E0747 59:23 type provided when a constant was expected
+E0308 63:12 mismatched types
+E0308 67:24 mismatched types
+E0308 71:13 mismatched types
+E0308 75:15 mismatched types
+E0308 79:19 mismatched types
+E0573 84:13 cannot find type `N` in this scope

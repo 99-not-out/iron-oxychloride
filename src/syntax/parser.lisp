@@ -373,12 +373,16 @@ method is called on, if a macro wrote it: see *HYGIENE*.")
                   "metavariable"        ; (which is all that rustc says of what a macro matched)
                   (token-descr tok))))
 
+(defun note-angle (tok)
+  "TOK is about to be split, where what is read is only skimmed."
+  (push (list tok (tok-val tok) (tok-col tok) (tok-pos tok)) *angle-journal*))
+
 (defun expect-close-angle ()
   "Consume one `>`, splitting `>>`, `>=` and `>>=` when generics close back to back."
   (let ((tok (cur)))
     ;; (what is only skimmed is read again: it is put back as it was)
     (when (and *skim* (not (at-punct ">")))
-      (push (cons tok (tok-val tok)) *angle-journal*))
+      (note-angle tok))
     (cond ((at-punct ">") (next))
           ((at-punct ">>") (setf (tok-val tok) ">"))
           ((at-punct ">=") (setf (tok-val tok) "="))
@@ -392,8 +396,9 @@ first of `>>`, `>=` or `>>=`?"
 
 (defun open-angle-p (tok)
   "Is the token TOK a `<` that may open the types a path is given: `<`, or
-the `<<` that two of them are when they open back to back?"
-  (or (tok-is tok :punct "<") (tok-is tok :punct "<<")))
+the `<<` that two of them are when they open back to back, or the `<-` of
+`shifted::<-3>()`?"
+  (or (tok-is tok :punct "<") (tok-is tok :punct "<<") (tok-is tok :punct "<-")))
 
 (defun at-open-angle () (open-angle-p (cur)))
 
@@ -403,10 +408,12 @@ splits `>>`, where generics open back to back, `Vec<<T as Shape>::Side>`.
 => true if one did."
   (let ((tok (cur)))
     (cond ((at-punct "<") (next))
-          ((at-punct "<<")
-           (when *skim*
-             (push (cons tok (tok-val tok)) *angle-journal*))
-           (setf (tok-val tok) "<")
+          ((or (at-punct "<<") (at-punct "<-"))
+           (when *skim* (note-angle tok))
+           (setf (tok-val tok) (subseq (tok-val tok) 1))
+           ;; (what is left of it is one further on)
+           (when (tok-col tok) (incf (tok-col tok)))
+           (when (tok-pos tok) (incf (tok-pos tok)))
            tok))))
 
 (defun parse-generic-args (&optional bindings)
@@ -425,16 +432,7 @@ There may be no types at all, and a comma may follow the last."
                     (let ((name (expect-ident)))
                       (next)
                       (push (list :t-binding name (parse-type)) types)))
-                   ;; (the length of an array: nothing else takes a constant here)
-                   ((and (member (tok-kind (cur)) '(:int))
-                         (tok-is (la) :punct) (find (char (tok-val (la)) 0) ">,"))
-                    (let* ((at (next)) (digits (tok-val at)))
-                      (push (mark at (list :t-const (mark at (list :lit-int (car digits) (cdr digits)))))
-                            types)))
-                   ((at-punct "{")
-                    (let ((at (next)))
-                      (push (mark at (list :t-const (parse-expr))) types)
-                      (expect-punct "}")))
+                   ((const-argument-ahead-p) (push (parse-const-argument) types))
                    ((generic-arg-ahead-p) (push (parse-type) types))
                    ;; (a second comma, or what ends something else: in rustc's words)
                    (t (rust-error (cur) "expected one of `>`, a const expression, lifetime, or type, found ~A"
@@ -443,10 +441,29 @@ There may be no types at all, and a comma may follow the last."
     (expect-close-angle)
     (values (nreverse types) (nreverse lifetimes))))
 
+(defun const-argument-ahead-p ()
+  "Does a value begin here, where a path is given its arguments: a literal,
+of whatever kind, or an expression in braces? (A
+name alone, `Ring<u8, SLOTS>`, is read as the type that it looks like: what
+it names is asked when it is known what it stands for. See ARGUMENT-FOR.)"
+  (let ((tok (cur)))
+    (or (member (tok-kind tok) '(:int :float :str :bytes :char))
+        (at-punct "{")
+        (and (at-punct "-") (or (tok-is (la) :int) (tok-is (la) :float)))
+        (at-kw "true") (at-kw "false")
+        (at-group "literal" "expr" "block"))))
+
+(defun parse-const-argument ()
+  "One of those: (:t-const EXPRESSION)."
+  (let ((tok (cur)))
+    (mark tok (list :t-const (if (accept-punct "{")
+                                 (prog1 (parse-expr) (expect-punct "}"))
+                                 (parse-unary))))))
+
 (defun generic-arg-ahead-p ()
   "May one of the things that a path is given begin here: a type, or what
 Rust has besides types and lifetimes, a constant, which is a literal or
-stands in braces? (There are no such constants here: PARSE-TYPE says so.)"
+stands in braces?"
   (let ((tok (cur)))
     (or (may-begin-p "ty" tok)
         (member (tok-kind tok) '(:int :float :str :bytes :char))
@@ -1256,12 +1273,13 @@ of: so brackets are matched, and nothing else about it is looked at."
 
 (defvar *library-text* nil
   "True while the library's own declarations are read (src/library/std.rs).
-There alone `const N: usize` may stand among the parameters of an impl, for
-the length of an array: `impl<T: Clone, const N: usize> Clone for [T; N]`.")
+There alone a function may be without a body, and a constant without a value:
+what they are is said in Lisp.")
 
 (defun parse-generics ()
-  "<'a, T, U: Display + Clone>  =>  ((name bounds default) ...), the type
-parameters with what each is bound by. Lifetimes say nothing here."
+  "<'a, T, U: Display + Clone, const N: usize>  =>  ((name bounds default nil) ...),
+the type parameters with what each is bound by; and (name nil default type) for
+a const parameter, with the type of its values. Lifetimes say nothing here."
   (setf *generic-lifetimes* nil
         *type-outlives* nil
         *maybe-unsized* nil)
@@ -1277,15 +1295,8 @@ parameters with what each is bound by. Lifetimes say nothing here."
                             (unless (accept-punct "+") (return))))
                  (setf *generic-lifetimes* (append *generic-lifetimes* (list entry)))))
               ((at-kw "const")
-               (unless *library-text*
-                 (rust-error (cur) "const generics are not supported yet: only type parameters are"))
-               ;; the length of an array, in an impl of the library's: a
-               ;; parameter like another, which is written where a length is
-               (next)
-               (let ((name (expect-ident)))
-                 (expect-punct ":")
-                 (parse-type)
-                 (push (list name nil nil) params)))
+               (multiple-value-bind (name default type) (parse-const-parameter)
+                 (push (list name nil default type) params)))
               (t (let ((name (expect-ident)))
                    (multiple-value-bind (bounds lifetimes unsized)
                        (and (accept-punct ":")
@@ -1295,23 +1306,38 @@ parameters with what each is bound by. Lifetimes say nothing here."
                      (when lifetimes
                        (setf *type-outlives*
                              (append *type-outlives* (list (cons name (mapcar #'car lifetimes))))))
-                     (push (list name bounds (and (accept-punct "=") (parse-type)))
+                     (push (list name bounds (and (accept-punct "=") (parse-type)) nil)
                            params)))))
         (unless (accept-punct ",") (return)))
       (expect-close-angle)
       (nreverse params))))
 
+(defun parse-const-parameter ()
+  "`const N: usize`, or `const N: usize = 4`, among the parameters of
+something: => (values name default type), the default as an argument is read,
+and the type that its values are of."
+  (expect-kw "const")
+  (let ((name (expect-ident)))
+    (expect-punct ":")
+    (let ((type (parse-type)))
+      (values name
+              (and (accept-punct "=")
+                   (if (const-argument-ahead-p) (parse-const-argument) (parse-type)))
+              type))))
+
 (defun parse-alias-params ()
-  "The parameters of `type Pair<'a, T, U = T> = ...`, each as (name default).
+  "The parameters of `type Pair<'a, T, U = T> = ...`, each as (name default nil),
+and (name default type) for a `const N: usize`.
 \(An alias is only another way to write a type, so parameters here need none
 of what generic functions and structs would.)"
   (let ((params '()))
     (when (accept-punct "<")
       (loop
         (cond ((tok-is (cur) :lifetime) (next))
+              ((at-kw "const") (push (multiple-value-list (parse-const-parameter)) params))
               ((at-ident)
                (let ((name (expect-ident)))
-                 (push (list name (and (accept-punct "=") (parse-type))) params)))
+                 (push (list name (and (accept-punct "=") (parse-type)) nil) params)))
               (t (return)))
         (unless (accept-punct ",") (return)))
       (expect-close-angle))
@@ -1988,7 +2014,7 @@ gone through, and an `impl Into<T>`, for which the function is handed a T. An
                                           (name-of syn)))
                                (bounds (each (second syn))))
                            (cond (name
-                                  (setf generics (append generics (list (list name bounds nil))))
+                                  (setf generics (append generics (list (list name bounds nil nil))))
                                   (carry-node-notes syn (list :t-path (list name) nil)))
                                  (t (with syn bounds)))))
                  (:t-path (with syn (second syn) (each (third syn))))
@@ -2228,19 +2254,20 @@ may write some of them, and may have matched some as items."
     (nreverse items)))
 
 (defun parse-trait-params ()
-  "<T, Rhs = Self>  =>  ((name default-type) ...). The second value is what
-is asked of them there, `<K: Hash + Eq, V>`, as the clauses of a `where` that
+  "<T, Rhs = Self>  =>  ((name default nil) ...), and (name default type) for a
+`const N: usize`. The second value is what is asked of them there, `<K: Hash + Eq, V>`, as the clauses of a `where` that
 says the same: `where K: Hash + Eq`."
   (when (accept-punct "<")
     (let ((params '()) (asked '()))
       (loop
         (cond ((tok-is (cur) :lifetime) (next))
+              ((at-kw "const") (push (multiple-value-list (parse-const-parameter)) params))
               (t (let* ((tok (cur))
                         (name (expect-ident))
                         (bounds (and (accept-punct ":") (values (parse-bounds)))))
                    (when bounds
                      (push (list (mark tok (list :t-path (list name) nil)) bounds) asked))
-                   (push (list name (and (accept-punct "=") (parse-type))) params))))
+                   (push (list name (and (accept-punct "=") (parse-type)) nil) params))))
         (unless (accept-punct ",") (return)))
       (expect-close-angle)
       (values (nreverse params) (nreverse asked)))))

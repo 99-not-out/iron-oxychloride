@@ -276,7 +276,7 @@ math/factors	pass
 math/fast_fourier_transform	pass	
 math/fast_power	pass	
 math/faster_perfect_numbers	skip	rustc does not compile it on its own
-math/field	fail	error: const generics are not supported yet: only type parameters are
+math/field	pass	
 math/frizzy_number	pass	
 math/gaussian_elimination	pass	
 math/gaussian_error_linear_unit	pass	

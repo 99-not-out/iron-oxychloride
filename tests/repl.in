@@ -107,6 +107,25 @@ Both { left: "x", right: "y" }.grams()
 :trace tally::<bool>
 tally(&[true, false, true], true)
 :untrace
+#[derive(Debug)] struct Reel<T, const TURNS: usize> { line: [T; TURNS] }
+impl<T: Copy, const TURNS: usize> Reel<T, TURNS> { const LAST: usize = TURNS - 1; fn of(x: T) -> Self { Reel { line: [x; TURNS] } } fn end(&self) -> T { self.line[Self::LAST] } }
+let reel = Reel::<_, 3>::of('r');
+reel
+reel.end()
+:type Reel::<u8, 2>::of(1)
+Reel::<u8, 16>::LAST
+impl<T: Copy, const TURNS: usize> Reel<T, TURNS> { const LAST: usize = TURNS / 2; }
+(Reel::<u8, 16>::LAST, reel.end())
+fn hauled<const N: usize>(of: [u32; N]) -> u32 { of.iter().sum::<u32>() + N as u32 }
+hauled([1, 2, 3])
+hauled::<{ 1 + 1 }>([4, 5])
+fn hauled<const N: usize>(of: [u32; N]) -> u32 { of.iter().sum::<u32>() * N as u32 }
+hauled([1, 2, 3])
+hauled::<u8>([1])
+:expand hauled
+:expand Reel::LAST
+struct Valve<const OPEN: bool>;
+struct Cleat<const KIND: char, T> { of: T }
 #[derive(Debug)] struct Pin { at: u8 }
 let pin = Pin { at: 1 };
 #[derive(Debug)] struct Pin { at: u8, depth: u8 }

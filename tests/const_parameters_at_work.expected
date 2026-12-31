@@ -1,0 +1,21 @@
+Ok(()) Ok(()) Ok(()) Err(NoRoom('d'))
+Some('c') "ab" 7
+Shelf { jars: [Some('a'), Some('b'), Some('x')], filled: 3 }
+2 of 12 3 of 12 10 of 12
+1 of 1000003 1 of 1000003
+2 of 7 Wheel(2)
+shut
+open shut
+[1, 0]
+[0, 0]
+[0, 7]
+four is not 3 long
+Some(2) None
+8 4
+2 of 7 4 of 5
+[0, 1, 4, 9, 16] [0, 1]
+["", "x", "xx"]
+Some([104, 101, 108]) None
+-4 [2147483643, 2147483644]
+["a", "b"] [1, 2, 3]
+exit: 0

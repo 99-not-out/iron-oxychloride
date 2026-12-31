@@ -255,7 +255,7 @@ any order, and one that is not written is `nil`.
   - `trait`: `(optional type)`
   - `name`: `string`
 - **`(:t-never)`**: `!`.
-- **`(:t-const value)`**: The `3` of `first_chunk::<3>()`, among the types that a path is given: how long an array is.
+- **`(:t-const value)`**: The `3` of `first_chunk::<3>()`, and the `{ SLOTS * 2 }` of `Ring<u8, { SLOTS * 2 }>`: a value among the types that a path is given. One that is only a name is a `:t-path`, as a type is.
   - `value`: `expression`
 - **`(:t-infer)`**: `_`, a type that is left to be found.
 
@@ -384,8 +384,8 @@ What a field holds that is no node, and has parts of its own.
 - **`program`**: `(list (or item statement expression))`. What `rust:parse` returns: the items, then the statements that are in no item, then the expression that the text ends with, if it ends with one.
 - **`visibility`**: `(or (member nil :pub) (headed :in (list string)) (satisfies module-p "a module"))`. Who may name an item or a field: NIL for nobody outside its module, `:pub` for `pub`, and `(:in . path)` for `pub(crate)`, `pub(super)` and `pub(in path)`, with the path as it was written. Once the compiler has placed a struct, such a path on one of its fields is the module that the path names.
 - **`attribute`**: `(list string)`. An attribute, `#[derive(Debug, Clone)]`, as the words inside it: `("derive" "Debug" "Clone")`. A `#[cfg(...)]` is answered as it is read and leaves no attribute.
-- **`generic`**: `(tuple string (list type) (optional type))`. A type parameter of a function, a struct, an enum or an impl, `T: Clone = u8`: its name, its bounds, and the type that it is when none is given.
-- **`alias-parameter`**: `(tuple string (optional type))`. A type parameter of a type alias or of a trait, `Rhs = Self`: its name, and the type that it is when none is given.
+- **`generic`**: `(tuple string (list type) (optional type) (optional type))`. A type parameter of a function, a struct, an enum or an impl, `T: Clone = u8`: its name, its bounds, and the type that it is when none is given. A const parameter, `const N: usize = 4`, has no bounds, and the type of its values after that.
+- **`alias-parameter`**: `(tuple string (optional type) (optional type))`. A type parameter of a type alias or of a trait, `Rhs = Self`: its name, and the type that it is when none is given. A const parameter, `const N: usize`, has the type of its values after that.
 - **`where-clause`**: `(tuple type (list type))`. `Option<T>: Debug` after `where`: the type, and its bounds.
 - **`parameter`**: `(tuple pattern type)`. A parameter of a function, `(a, b): (u8, u8)`: its pattern, and its type. `self` is not among the parameters: `:fn` has a field for it.
 - **`closure-parameter`**: `(tuple pattern (optional type))`. A parameter of a closure, `n` or `n: u8`: its pattern, and its type if it is given one.
