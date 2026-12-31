@@ -73,6 +73,10 @@ impl<T> BTreeSet<T> {
     pub fn retain<F: FnMut(&T) -> bool>(&mut self, keep: F)
     where
         T: Ord;
+    pub fn extract_if<F: FnMut(&T) -> bool, R: RangeBounds<T>>(&mut self, range: R, passes: F)
+        -> ExtractIf<'_, T, R, F>
+    where
+        T: Ord;
 
     // two sets
     #[lisp = "hash-set-union"]
@@ -118,7 +122,13 @@ macro_rules! of_ordered_sets {
 }
 of_ordered_sets!(BitOr, BitAnd, BitXor, Sub);
 
-iterators!(Iter, IntoIter);
-unsupported! {
-    type Difference, ExtractIf, Intersection, Range, SymmetricDifference, Union;
+iterators! {
+    Iter<'a, T> of &'a T;
+    IntoIter<T> of T;
+    Range<'a, T> of &'a T;
+    Difference<'a, T> of &'a T;
+    Intersection<'a, T> of &'a T;
+    SymmetricDifference<'a, T> of &'a T;
+    Union<'a, T> of &'a T;
+    ExtractIf<'a, T, R, F> of T;
 }

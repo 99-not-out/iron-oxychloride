@@ -1,0 +1,16 @@
+quiet: false
+> one
+> two
+4
+0 ""
+0
+8
+None
+Some("to this")
+[("CLRUST_IS_SET", "to this")]
+true
+true
+true
+false
+true Err("2 is no outcome")
+exit: 3

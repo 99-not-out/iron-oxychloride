@@ -1,0 +1,30 @@
+Ok(()) "hello, ada!\n"
+Err(Error) "hello, ada!\n"
+Ok(()) 4
+hello, you!
+     a|    bc|--
+    hello, inside!
+    Some(1)
+       row| 1 2
+       row| 3
+    2 rows
+        x
+        y
+        z
+   row| 4
+   row|
+2 rows
+Ok(()) "3"
+Err(Error)
+Err(Error) Picky(4)
+Error an error occurred when formatting an argument
+true
+Some(true)
+true
+nowhere None ' ' None false false false / left Some(4) ' ' None false false false / middle Some(9) '*' Some(2) true false false / right Some(7) ' ' None false false true
+[12] [+11] [-0t100] [     2] [-2    ] [0t000022]
+<1-  two> <plain>
+"two" two
+001
+1two
+exit: 0

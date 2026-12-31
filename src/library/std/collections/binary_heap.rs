@@ -1,6 +1,8 @@
 // std::collections::binary_heap
 
+use crate::collections::TryReserveError;
 use crate::fmt::Debug;
+use crate::ops::{Deref, DerefMut};
 
 #[lisp = "binary-heap"]
 pub struct BinaryHeap<T>;
@@ -12,7 +14,19 @@ impl<T: Ord> BinaryHeap<T> {
     pub fn append(&mut self, other: &mut BinaryHeap<T>);
     pub fn retain<F: FnMut(&T) -> bool>(&mut self, keep: F);
     pub fn into_sorted_vec(self) -> Vec<T>;
+    pub fn peek_mut(&mut self) -> Option<PeekMut<'_, T>>;
 }
+
+// The greatest, lent to be changed: it goes where it belongs then.
+#[lisp = "peek-mut"]
+pub struct PeekMut<'a, T>;
+impl<'a, T: Ord> PeekMut<'a, T> {
+    #[lisp = "peek-mut-pop"]
+    pub fn pop(this: PeekMut<'a, T>) -> T;
+}
+impl<T: Ord + Debug> Debug for PeekMut<T> {}
+impl<T: Ord> Deref for PeekMut<T> { type Target = T; }
+impl<T: Ord> DerefMut for PeekMut<T> {}
 
 // and what only looks does not.
 impl<T> BinaryHeap<T> {
@@ -38,6 +52,10 @@ impl<T> BinaryHeap<T> {
     pub fn reserve(&mut self, more: usize);
     #[lisp = "vec-reserve"]
     pub fn reserve_exact(&mut self, more: usize);
+    #[lisp = "vec-try-reserve"]
+    pub fn try_reserve(&mut self, more: usize) -> Result<(), TryReserveError>;
+    #[lisp = "vec-try-reserve"]
+    pub fn try_reserve_exact(&mut self, more: usize) -> Result<(), TryReserveError>;
     pub fn shrink_to(&mut self, least: usize);
     pub fn shrink_to_fit(&mut self);
 }
@@ -49,5 +67,8 @@ impl<T: Ord> From<Vec<T>> for BinaryHeap<T> {}
 impl<T: Ord, const N: usize> From<[T; N]> for BinaryHeap<T> {}
 grown_in_order!(BinaryHeap);
 
-iterators!(Iter, IntoIter);
-unsupported! { type Drain, PeekMut; }
+iterators! {
+    Iter<'a, T> of &'a T;
+    IntoIter<T> of T;
+    Drain<'a, T> of T;
+}

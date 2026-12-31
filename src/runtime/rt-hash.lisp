@@ -579,11 +579,12 @@ locative to where the map keeps it."
 (defun stored-key (map key)
   "The key of MAP that is equal to KEY: the map's own, which a program can
 tell from KEY when its `==` does not look at everything."
-  (if (hash-table-p map)
-      (let ((test (hash-table-test map)))
-        (loop for mine being the hash-keys of map
-              when (funcall test mine key) return mine))
-      (sorted-stored-key map key)))
+  (cond ((or (stringp key) (symbolp key) (numberp key) (characterp key)) key) ; (none can tell)
+        ((hash-table-p map)
+         (let ((test (hash-table-test map)))
+           (loop for mine being the hash-keys of map
+                 when (funcall test mine key) return mine)))
+        (t (sorted-stored-key map key))))
 
 (defun hash-map-get-key-value (map key)
   (let ((key (key-value key)))
@@ -658,10 +659,66 @@ HOW, which says how the map is dropped, what is not kept is dropped."
         (table-remove key map))))
   nil)
 
+(defun table-extract-if (table bounds passes &optional by-locative)
+  "extract_if of a map or a set: what PASSES says yes to, taken out of TABLE
+as it is asked for. BOUNDS, if any, are of the keys that are gone through."
+  (declare (type function passes))
+  (let ((keys (if bounds
+                  (multiple-value-bind (from below) (sorted-bounds table bounds)
+                    (loop for at from from below below collect (svref (sorted-map-keys table) at)))
+                  (coerce (table-keys table) 'list)))
+        (set (table-set-p table)))
+    (make-iter
+     (lambda ()
+       (loop
+         (when (null keys) (return '%done))
+         (let ((key (pop keys)))
+           (when (cond (set (funcall passes key))
+                       (by-locative (funcall passes key (locative (table-get key table))))
+                       (t (funcall passes key (values (table-get key table)))))
+             (let ((value (table-get key table)))
+               (table-remove key table)
+               (return (if set key (vector key value)))))))))))
+
+(defun table-capacity (table)
+  "HashMap::capacity, and HashSet's: there is always room for more here."
+  (max (hash-table-count table) (hash-table-size table)))
+
+(defun table-get-disjoint (map keys by-locative)
+  "HashMap::get_disjoint_mut: an Option of the `&mut` to what each of KEYS has."
+  (let ((keys (map 'simple-vector #'key-value keys)))
+    (loop for (key . others) on (coerce keys 'list)
+          do (when (and (nth-value 1 (table-get key map))
+                        (find-if (lambda (other) (rust-equal key other)) others))
+               (panic "duplicate keys found")))
+    (map 'simple-vector
+         (lambda (key) (if by-locative (hash-map-get-mut map key) (hash-map-get map key)))
+         keys)))
+
 ;;; map.entry(key): the place in the map where KEY is, or would be
 
 (defstruct (map-entry (:constructor make-map-entry (map key)) (:copier nil))
   map key)
+
+;;; An `Entry` is an enum of Rust's, and what its variants hold are types of
+;;; their own there: here an `Entry::Occupied(e)` is a MAP-ENTRY that is found
+;;; to have something in the map, and the `e` in it is that same MAP-ENTRY
+;;; (`#[records = "entry"]`, in src/library/std/collections/hash_map.rs).
+
+(defun entry-occupied-p (entry)
+  (nth-value 1 (table-get (map-entry-key entry) (map-entry-map entry))))
+(defun entry-vacant-p (entry) (not (entry-occupied-p entry)))
+
+(deftype entry-record () 'map-entry)
+(deftype entry-occupied () '(and map-entry (satisfies entry-occupied-p)))
+(deftype entry-vacant () '(and map-entry (satisfies entry-vacant-p)))
+(dolist (variant '(entry-occupied entry-vacant))
+  (setf (get variant 'runtime-record) t))
+
+(declaim (inline entry-value make-entry-occupied make-entry-vacant))
+(defun entry-value (entry) entry)
+(defun make-entry-occupied (entry) entry)
+(defun make-entry-vacant (entry) entry)
 
 (defun entry-key (entry)
   "Entry::key: the key that the map has, where it has one that is equal to the
@@ -699,6 +756,64 @@ it is dropped, as HOW says."
       (when found
         (funcall change (if by-locative (locative (table-get key map)) value)))))
   entry)
+
+(defun entry-value-there (entry by-locative)
+  "OccupiedEntry::get, get_mut and into_mut. BY-LOCATIVE: the `&mut` is a locative."
+  (let ((map (map-entry-map entry)) (key (map-entry-key entry)))
+    (if by-locative (locative (table-get key map)) (values (table-get key map)))))
+
+(defun entry-fill (entry value by-locative)
+  "VacantEntry::insert => the `&mut` to VALUE, which is in the map now."
+  (setf (table-get (map-entry-key entry) (map-entry-map entry)) value)
+  (if by-locative (entry-value-there entry t) value))
+
+(defun entry-insert-entry (entry value how)
+  "Entry::insert_entry: VALUE is there now, whatever was: which is dropped, as HOW says."
+  (multiple-value-bind (old found) (table-get (map-entry-key entry) (map-entry-map entry))
+    (setf (table-get (map-entry-key entry) (map-entry-map entry)) value)
+    (when (and how found) (drop-as old how)))
+  entry)
+
+(defun entry-replace (entry value)
+  "OccupiedEntry::insert => what was there."
+  (shiftf (table-get (map-entry-key entry) (map-entry-map entry)) value))
+
+(defun entry-remove-entry (entry)
+  "OccupiedEntry::remove_entry => (key, value), which the map has no more."
+  (let ((map (map-entry-map entry)) (key (map-entry-key entry)))
+    (prog1 (vector (stored-key map key) (table-get key map))
+      (table-remove key map))))
+
+(defun entry-remove (entry)
+  "OccupiedEntry::remove => the value, which the map has no more."
+  (svref (entry-remove-entry entry) 1))
+
+;;; {:?} of an entry says what it holds as well
+(defun write-entry-held (entry types stream indent)
+  "`OccupiedEntry { key: .., value: .. }`, or `VacantEntry(..)`. TYPES are those of a key and of
+a value. (What a HashMap has says that there is more that it does not show.)"
+  (let ((map (map-entry-map entry)) (key (debug-item (entry-key entry) (first types))))
+    (if (entry-occupied-p entry)
+        (write-items stream indent "OccupiedEntry" "}"
+                     (list (cons "key" (cdr key))
+                           (debug-item (values (table-get (map-entry-key entry) map)) (second types) "value"))
+                     :braces t :more (hash-table-p map))
+        (write-items stream indent "VacantEntry(" ")" (list key)))))
+
+(defun write-entry-debug (entry type stream indent)
+  (write-items stream indent "Entry(" ")"
+               (list (cons nil (lambda (stream indent)
+                                 (write-entry-held entry (cddr type) stream indent))))))
+
+(dolist (kind '(occupied-entry vacant-entry ordered-occupied-entry ordered-vacant-entry))
+  (setf (get kind 'debug-writer)
+        (lambda (entry type stream indent)
+          (write-entry-held entry (cddr type) stream indent))))
+
+(defun sorted-end-occupied (map last)
+  "BTreeMap::first_entry and last_entry."
+  (let ((end (sorted-end-entry map last)))
+    (if (eq end :none) :none (some (make-map-entry map (svref (some-value end) 0))))))
 
 ;;; ------------------------------------------------------------------
 ;;; HashSet<T> and BTreeSet<T>

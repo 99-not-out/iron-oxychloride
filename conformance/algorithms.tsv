@@ -53,7 +53,7 @@ ciphers/rail_fence	pass
 ciphers/rot13	pass	
 ciphers/rsa_cipher	pass	
 ciphers/salsa	pass	
-ciphers/tea	fail	error: cannot find type `Wrapping` in this scope
+ciphers/tea	fail	error: the standard library's `std::num::Wrapping` is not supported
 ciphers/theoretical_rot13	pass	
 ciphers/transposition	pass	
 ciphers/trifid	pass	
@@ -103,7 +103,7 @@ data_structures/graph	pass
 data_structures/hash_table	pass	
 data_structures/heap	pass	
 data_structures/lazy_segment_tree	skip	rustc does not compile it on its own
-data_structures/linked_list	fail	error: cannot find type `NonNull` in this scope
+data_structures/linked_list	fail	error: the standard library's `std::ptr` is not supported
 data_structures/mod	skip	rustc does not compile it on its own
 data_structures/probabilistic/bloom_filter	skip	rustc does not compile it on its own
 data_structures/probabilistic/count_min_sketch	skip	rustc does not compile it on its own
@@ -218,7 +218,7 @@ greedy/stable_matching	pass
 hashing/blake2b	pass	
 hashing/fletcher	pass	
 hashing/hashing_traits	skip	has no tests
-hashing/md5	fail	error: expected type, found `64`
+hashing/md5	pass	
 hashing/mod	skip	rustc does not compile it on its own
 hashing/sha1	pass	
 hashing/sha2	skip	rustc does not compile it on its own

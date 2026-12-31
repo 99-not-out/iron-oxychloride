@@ -109,6 +109,36 @@
   (setf (get 'vec-deque 'debug-writer) #'row
         (get 'linked-list 'debug-writer) #'row))
 
+;;; Parts of a Vec that are taken out of it
+
+(defun vec-splice (v bounds instead)
+  "Vec::splice: what the iterator INSTEAD gives goes where the range BOUNDS
+of V was; an iterator over what was there."
+  (multiple-value-bind (start end) (slice-range bounds (length v))
+    (let ((removed (subseq v start end)) (after (subseq v end)))
+      (setf (fill-pointer v) start)
+      (do-iter (item instead) (vector-push-extend item v))
+      (loop for item across after do (vector-push-extend item v))
+      (vec-iter removed))))
+
+(defun vec-extract-if (v bounds passes by-locative)
+  "extract_if: each element of the range BOUNDS of V that PASSES says yes to
+of the `&mut` to it, taken out of V as it is asked for."
+  (declare (type function passes) (type (and vector (not simple-array)) v))
+  (multiple-value-bind (at end) (slice-range bounds (length v))
+    (declare (type fixnum at end))
+    (make-iter
+     (lambda ()
+       (loop
+         (when (>= at end) (return '%done))
+         (cond ((funcall passes (if by-locative (let ((at at)) (locative (aref v at))) (aref v at)))
+                (let ((item (aref v at)))
+                  (replace v v :start1 at :start2 (1+ at))
+                  (decf (fill-pointer v))
+                  (decf end)
+                  (return item)))
+               (t (incf at))))))))
+
 ;;; ------------------------------------------------------------------
 ;;; BinaryHeap<T>
 ;;;
@@ -507,14 +537,21 @@ places alone. A NIL block surrounds it. M is as it was when this began."
 (defun sorted-bounds (m bounds)
   "The places in M's rows that BOUNDS takes in: from one, and below another.
 BOUNDS is what the compiler makes of `a..b`, for keys: whether there is a
-lower bound, the bound, the same of the upper one, and whether that is `..=`."
+lower bound, :AFTER for one that is not in the range itself; the bound; the
+same of the upper one, and whether that is `..=`."
   (destructuring-bind (lower-p lower upper-p upper inclusive) bounds
-    (when (and lower-p upper-p
-               (plusp (the fixnum (sorted-order (sorted-map-compare m) lower upper))))
-      (panic (format nil "range start is greater than range end in ~:[BTreeMap~;BTreeSet~]"
-                     (sorted-set-p m))))
+    (when (and lower-p upper-p)
+      (let ((order (sorted-order (sorted-map-compare m) lower upper)))
+        (declare (type fixnum order))
+        (cond ((plusp order)
+               (panic (format nil "range start is greater than range end in ~:[BTreeMap~;BTreeSet~]"
+                              (sorted-set-p m))))
+              ((and (zerop order) (eq lower-p :after) (not inclusive))
+               (panic (format nil "range start and end are equal and excluded in ~:[BTreeMap~;BTreeSet~]"
+                              (sorted-set-p m)))))))
     (let ((from (if lower-p
-                    (values (sorted-position m lower))
+                    (multiple-value-bind (at found) (sorted-position m lower)
+                      (if (and found (eq lower-p :after)) (1+ at) at))
                     (sorted-map-start m)))
           (below (if upper-p
                      (multiple-value-bind (at found) (sorted-position m upper)

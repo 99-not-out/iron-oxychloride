@@ -47,7 +47,9 @@ away: its value is what FIRST gave."
           ((member ty '(:string :os-string)) '(new-string))
           ((eq ty :path-buf) '(make-fs-path ""))
           ((eq ty :unit) nil)
-          ((eq ty :duration) 0)
+          ((member ty '(:duration :exit-code)) 0)
+          ((eq ty :sink) :sink)
+          ((eq ty :empty) '(make-nothing-to-read))
           ((eq ty :default-hasher) '(make-default-hasher))
           ((atomic-inner ty) `(make-atomic ,(default-form (atomic-inner ty))))
           ((atom ty) nil)
@@ -62,7 +64,10 @@ away: its value is what FIRST gave."
                (:ref (let ((of (prune (third ty))))
                        (cond ((member of '(:str :os-str)) "")
                              ((eq (type-head of) :slice) '(vector)))))
-               (:adt (adt-default-form ty)) ; `impl Default`, or #[derive(Default)]
+               ((:adt)
+                (if (cow-inner ty)
+                    `(make-cow-owned ,(default-form (cow-owns ty)))
+                    (adt-default-form ty))) ; `impl Default`, or #[derive(Default)]
                (:std (case (second ty)
                        (hash-map (hash-table-form 'make-hash-map ty))
                        (hash-set (hash-table-form 'make-hash-set ty))
@@ -103,10 +108,13 @@ away: its value is what FIRST gave."
   `(parse-int ,text ,(int-bits int) ,(int-signed-p int) ,radix))
 
 ;; `+`, `-` and `*`, each with what is to be done where the number does not fit
-(loop for (name op) in '(("add" +) ("sub" -) ("mul" *))
+;; (and the first two with a number of the other sign's type)
+(loop for (family name op) in '(("integer" "add" +) ("integer" "sub" -) ("integer" "mul" *)
+                                ("unsigned" "add_signed" +) ("unsigned" "sub_signed" -)
+                                ("signed" "add_unsigned" +) ("signed" "sub_unsigned" -))
       do (let ((op op))
            (flet ((define (how function)
-                    (set-emitter (format nil "{integer}::~A_~A" how name)
+                    (set-emitter (format nil "{~A}::~A_~A" family how name)
                                  (lambda (call a b)
                                    (let ((int (settled-type call "Self")))
                                      (funcall function `(,op ,a ,b) (int-bits int) (int-signed-p int))))
@@ -119,6 +127,12 @@ away: its value is what FIRST gave."
                                      `(let* ((exact ,exact)
                                              (wrapped (wrap-int exact ,bits ,signed)))
                                         (vector wrapped (/= exact wrapped))))))))
+
+(defemit "{unsigned}::checked_signed_diff" ((int "Self")) (a b)
+  `(checked (- ,a ,b) ,(int-bits int) t))
+(defemit "{unsigned}::carrying_mul_add" ((int "Self")) (a b carry more)
+  `(let ((exact (+ (* ,a ,b) ,carry ,more)))
+     (vector (ldb (byte ,(int-bits int) 0) exact) (ash exact ,(- (int-bits int))))))
 
 (defemit "{integer}::wrapping_neg" ((int "Self")) (a)
   `(wrap-int (- ,a) ,(int-bits int) ,(int-signed-p int)))
@@ -286,7 +300,17 @@ of FLOAT-POWI set out one after another, which is what the Lisp compiler makes b
     (setf (gethash (format nil "std::~A::~A" float name) *emitters*)
           (make-emitter (emitter-function (gethash (format nil "~A::~A" float name) *emitters*)) '()))))
 (loop for (name value) in `(("PI" ,pi) ("TAU" ,(* 2 pi)) ("E" ,(exp 1d0)) ("SQRT_2" ,(sqrt 2d0))
-                            ("LN_2" ,(log 2d0)) ("LN_10" ,(log 10d0)))
+                            ("LN_2" ,(log 2d0)) ("LN_10" ,(log 10d0))
+                            ("FRAC_PI_2" ,(/ pi 2)) ("FRAC_PI_4" ,(/ pi 4)) ("FRAC_PI_8" ,(/ pi 8))
+                            ("FRAC_1_PI" ,(/ pi)) ("FRAC_2_PI" ,(/ 2 pi))
+                            ("FRAC_2_SQRT_PI" ,(/ 2 (sqrt pi))) ("FRAC_1_SQRT_2" ,(sqrt 0.5d0))
+                            ("LOG2_E" ,(/ (log 2d0)))
+                            ;; (worked out from floats these would be out in their last bit)
+                            ("FRAC_PI_3" 10471975511965977462/10000000000000000000)
+                            ("FRAC_PI_6" 5235987755982988731/10000000000000000000)
+                            ("LOG10_E" 4342944819032518277/10000000000000000000)
+                            ("LOG2_10" 33219280948873623479/10000000000000000000)
+                            ("LOG10_2" 3010299956639811952/10000000000000000000))
       do (let ((value value))
            (loop for (float prototype) in '(("f32" 1f0) ("f64" 1d0))
                  do (let ((prototype prototype))
@@ -408,6 +432,7 @@ of FLOAT-POWI set out one after another, which is what the Lisp compiler makes b
          (some (code-char x)))))
 
 (defemit ("char::MAX" "std::char::MAX") () () (code-char #x10FFFF))
+(defemit ("char::REPLACEMENT_CHARACTER" "std::char::REPLACEMENT_CHARACTER") () () (code-char #xFFFD))
 
 ;; one char can become several: 'ß'.to_uppercase() is "SS"
 (defemit "char::to_uppercase" () (c)
@@ -422,6 +447,13 @@ of FLOAT-POWI set out one after another, which is what the Lisp compiler makes b
 ;; the char as it is written in a program: each gives its chars, and can be printed
 (defemit "char::escape_default" () (c)
   `(both-ends (coerce (char-escape-default ,c) 'list)))
+
+(defemit "char::escape_debug" () (c)
+  `(both-ends (coerce (char-escape-debug ,c) 'list)))
+
+(defemit "char::len_utf16" () (c) `(if (< (char-code ,c) #x10000) 1 2))
+(defemit "char::encode_utf8" () (c room) `(char-encode ,c ,room nil))
+(defemit "char::encode_utf16" () (c room) `(char-encode ,c ,room t))
 
 (defemit "char::escape_unicode" () (c)
   `(both-ends (coerce (char-escape-unicode ,c) 'list)))
@@ -445,7 +477,22 @@ of FLOAT-POWI set out one after another, which is what the Lisp compiler makes b
 (defemit "str::lines" () (s) `(both-ends (str-lines ,s)))
 (defemit "str::split_whitespace" () (s) `(both-ends (str-split-whitespace ,s)))
 (defemit "str::split" () (s p) `(both-ends (str-split ,s ,p)))
-(defemit "str::rsplit" () (s p) `(both-ends (reverse (str-split ,s ,p))))
+(defemit "str::rsplit" () (s p) `(both-ends (str-rsplit ,s ,p)))
+(defemit "str::rsplitn" () (s n p) `(let ((s ,s) (n ,n)) (list-iter (str-rsplit s ,p n))))
+(defemit "str::split_terminator" () (s p) `(both-ends (str-split-terminator ,s ,p)))
+(defemit "str::rsplit_terminator" () (s p) `(both-ends (str-split-terminator ,s ,p t)))
+(defemit "str::split_inclusive" () (s p) `(both-ends (str-split-inclusive ,s ,p)))
+(defemit "str::split_ascii_whitespace" () (s) `(both-ends (str-split-ascii-whitespace ,s)))
+(defemit "str::rmatches" () (s p) `(both-ends (str-matches ,s ,p t)))
+(defemit "str::match_indices" () (s p) `(both-ends (str-match-indices ,s ,p)))
+(defemit "str::rmatch_indices" () (s p) `(both-ends (str-match-indices ,s ,p t)))
+(defemit "str::get" ((by "I")) (s part) (part-by-range-form s part by t))
+(defemit "str::get_mut" ((by "I")) (s part) (part-by-range-form s part by :in-place))
+(defemit "str::is_char_boundary" () (s at) `(and (char-boundary ,s ,at) t))
+(defemit "str::encode_utf16" () (s) `(vec-iter (str-utf16 ,s)))
+(defemit "str::trim_ascii" () (s) `(str-trim-ascii ,s t t))
+(defemit "str::trim_ascii_start" () (s) `(str-trim-ascii ,s t nil))
+(defemit "str::trim_ascii_end" () (s) `(str-trim-ascii ,s nil t))
 (defemit "str::splitn" () (s n p) `(list-iter (str-splitn ,s ,n ,p)))
 (defemit "str::matches" () (s p) `(both-ends (str-matches ,s ,p)))
 (defemit "str::trim_matches" () (s p) `(str-trim-matches ,s ,p t t))
@@ -458,6 +505,12 @@ of FLOAT-POWI set out one after another, which is what the Lisp compiler makes b
 (defemit "str::escape_default" () (s)
   `(both-ends (loop for c across ,s
                     append (coerce (char-escape-default c) 'list))))
+(defemit "str::escape_debug" () (s)
+  `(both-ends (loop for c across ,s
+                    append (coerce (char-escape-debug c) 'list))))
+(defemit "str::escape_unicode" () (s)
+  `(both-ends (loop for c across ,s
+                    append (coerce (char-escape-unicode c) 'list))))
 (defemit "str::eq_ignore_ascii_case" () (a b)
   `(string= (map 'string #'char-ascii-upcase ,a)
             (map 'string #'char-ascii-upcase ,b)))
@@ -468,10 +521,13 @@ of FLOAT-POWI set out one after another, which is what the Lisp compiler makes b
 (defemit "str::make_ascii_lowercase" () (s)
   `(let ((s ,s)) (map-into s #'char-ascii-downcase s) nil))
 
-(defemit "std::string::String::as_str" () (s) s)
+(defemit ("std::string::String::as_str" "std::string::String::as_mut_str"
+          "std::string::String::into_boxed_str" "std::string::String::leak")
+         () (s)
+  s)
+(defemit "std::string::String::from_utf16_lossy" () (units) `(string-from-utf16 ,units t))
 (defemit "std::string::String::into_bytes" () (s) `(vec-from (str-bytes ,s)))
 (defemit "std::string::String::push" () (s c) `(progn (vector-push-extend ,c ,s) nil))
-(defemit "std::string::String::write_char" () (s c) `(progn (vector-push-extend ,c ,s) (ok nil)))
 (defemit "std::string::String::pop" () (s)
   `(let ((s ,s)) (if (zerop (length s)) :none (some (vector-pop s)))))
 (defemit "std::string::String::clear" () (s) `(progn (setf (fill-pointer ,s) 0) nil))
@@ -491,7 +547,30 @@ of FLOAT-POWI set out one after another, which is what the Lisp compiler makes b
 
 (defemit ("std::vec::Vec::len" "slice::len") () (v) `(length ,v))
 (defemit ("std::vec::Vec::is_empty" "slice::is_empty") () (v) `(zerop (length ,v)))
-(defemit ("std::vec::Vec::as_slice" "array::as_slice") () (v) v)
+(defemit ("std::vec::Vec::as_slice" "array::as_slice" "std::vec::Vec::as_mut_slice"
+          "array::as_mut_slice" "std::vec::Vec::leak")
+    () (v)
+  v)
+;; (what an element is lent as is the element itself)
+(defemit "array::each_ref" () (a) `(copy-seq ,a))
+(defemit "array::each_mut" ((elt "T")) (a)
+  (if (container-type-p elt)
+      `(copy-seq ,a)
+      `(let ((a ,a))
+         (map-into (make-array (length a)) (let ((at -1)) (lambda () (let ((at (incf at))) (locative (svref a at)))))))))
+
+;;; Pieces of a row that are arrays
+(defemit "slice::as_array" ((n "N")) (row) `(slice-whole ,row ,n))
+(defemit "slice::first_chunk" ((n "N")) (row) `(slice-first-chunk ,row ,n))
+(defemit "slice::last_chunk" ((n "N")) (row) `(slice-last-chunk ,row ,n))
+(defemit "slice::split_first_chunk" ((n "N")) (row) `(slice-first-chunk ,row ,n t))
+(defemit "slice::split_last_chunk" ((n "N")) (row) `(slice-last-chunk ,row ,n t))
+(defemit "slice::as_chunks" ((n "N")) (row) `(slice-as-chunks ,row ,n))
+(defemit "slice::as_rchunks" ((n "N")) (row) `(slice-as-chunks ,row ,n t))
+(defemit "slice::array_windows" ((n "N")) (row) `(slice-array-windows ,row ,n))
+
+(defemit "std::vec::Vec::extract_if" ((elt "T")) (v bounds passes)
+  `(vec-extract-if ,v ,bounds ,passes ,(not (container-type-p elt))))
 
 (defemit "std::vec::Vec::clear" ((elt "T")) (v)
   (dropping-call elt 'vec-clear 'vec-clear-dropping v))
@@ -510,6 +589,13 @@ of FLOAT-POWI set out one after another, which is what the Lisp compiler makes b
           (how `(vec-dedup-dropping ,v ,how))
           (t `(vec-dedup ,v)))))
 
+(defemit "std::vec::Vec::dedup_by" ((elt "T")) (v same)
+  `(vec-dedup-by ,v ,same ,(and (needs-drop-p elt) `',(drop-descriptor elt))
+                 ,(not (container-type-p elt))))
+(defemit "std::vec::Vec::retain_mut" ((elt "T")) (v keep)
+  `(vec-retain-mut ,v ,keep ,(and (needs-drop-p elt) `',(drop-descriptor elt))
+                   ,(not (container-type-p elt))))
+
 (defemit "std::vec::Vec::retain" ((elt "T")) (v f)
   `(let ((v ,v))
      (assign-into v (remove-if-not
@@ -521,6 +607,10 @@ of FLOAT-POWI set out one after another, which is what the Lisp compiler makes b
 (defemit "std::vec::Vec::extend_from_slice" ((elt "T")) (v items)
   `(vec-extend ,v ,(clone-form items (list :vec elt))))
 
+(defemit "std::vec::Vec::extend_from_within" ((elt "T")) (v part)
+  `(let* ((v ,v) (part (slice-of v ,part)))
+     (vec-extend v ,(clone-form 'part (list :vec elt)))))
+
 (defemit "std::vec::Vec::resize" ((elt "T")) (v n value)
   (let ((drop (drop-descriptor elt)) (clone (clone-how elt)))
     `(vec-resize ,v ,n ,value ,@(cond (clone `(',drop ,@clone))
@@ -531,6 +621,10 @@ of FLOAT-POWI set out one after another, which is what the Lisp compiler makes b
 (defemit "std::vec::Vec::shrink_to" () (v n) `(progn ,v ,n nil))
 
 ;; (an array gives its elements away one at a time: what is made is another array)
+(defemit "std::array::from_fn" ((n "N")) (make)
+  `(let ((make ,make) (row (make-array ,n)))
+     (dotimes (i ,n row) (setf (svref row i) (funcall (the function make) i)))))
+(defemit "std::array::from_ref" () (one) `(vector ,one))
 (defemit "array::map" () (a f) `(map 'simple-vector ,f ,a))
 
 (defemit "slice::first_mut" ((elt "T")) (v)
@@ -541,14 +635,38 @@ of FLOAT-POWI set out one after another, which is what the Lisp compiler makes b
       `(vec-last ,v)
       `(let ((v ,v)) (vec-get-mut v (1- (length v))))))
 
-(defemit "slice::get_mut" ((elt "T")) (v i)
-  (if (container-type-p elt) `(vec-get ,v ,i) `(vec-get-mut ,v ,i)))
+(defemit "slice::get" ((by "I")) (v i)
+  (if (int-type-p by) `(vec-get ,v ,i) (part-by-range-form v i by)))
+(defemit "slice::get_mut" ((elt "T") (by "I")) (v i)
+  (cond ((not (int-type-p by)) (part-by-range-form v i by))
+        ((container-type-p elt) `(vec-get ,v ,i))
+        (t `(vec-get-mut ,v ,i))))
 
 (defemit "slice::iter_mut" ((elt "T")) (v)
   (if (container-type-p elt) `(vec-iter ,v) `(vec-iter-mut ,v)))
 
 (defemit ("slice::chunks_exact" "slice::chunks_exact_mut") () (v n) `(vec-chunks ,v ,n t))
-(defemit "slice::rchunks" () (v n) `(vec-chunks ,v ,n nil t))
+(defemit ("slice::rchunks" "slice::rchunks_mut") () (v n) `(vec-chunks ,v ,n nil t))
+(defemit ("slice::rchunks_exact" "slice::rchunks_exact_mut") () (v n) `(vec-chunks ,v ,n t t))
+
+;; (a slice that may be changed is cut up as any other is: a part of it is a
+;; view of the same elements)
+(defemit ("slice::split" "slice::split_mut") () (v f) `(slice-split ,v ,f))
+(defemit ("slice::split_inclusive" "slice::split_inclusive_mut") () (v f)
+  `(slice-split ,v ,f :keep t))
+(defemit ("slice::rsplit" "slice::rsplit_mut") () (v f) `(slice-split ,v ,f :from-end t))
+(defemit ("slice::splitn" "slice::splitn_mut") () (v n f)
+  `(let ((v ,v) (n ,n)) (slice-split v ,f :limit n)))
+(defemit ("slice::rsplitn" "slice::rsplitn_mut") () (v n f)
+  `(let ((v ,v) (n ,n)) (slice-split v ,f :limit n :from-end t)))
+(defemit "slice::split_first_mut" ((elt "T")) (v)
+  `(vec-split-first-mut ,v ,(not (container-type-p elt))))
+(defemit "slice::split_last_mut" ((elt "T")) (v)
+  `(vec-split-last-mut ,v ,(not (container-type-p elt))))
+(defemit "slice::strip_prefix" ((elt "T")) (v part)
+  `(slice-strip ,v ,part nil ,@(own-tests (held-equal-fn elt elt))))
+(defemit "slice::strip_suffix" ((elt "T")) (v part)
+  `(slice-strip ,v ,part t ,@(own-tests (held-equal-fn elt elt))))
 
 (defemit "slice::contains" ((elt "T")) (v x)
   (bool `(find ,x ,v :test ,(held-equal-fn elt elt))))
@@ -585,13 +703,14 @@ something that is lent as text? Else it is a row."
   (let ((elt (prune elt)))
     (or (member elt '(:str :string))
         (let ((held (or (and (member (type-head elt) '(:ref :box)) (car (last elt)))
-                        (rc-inner elt))))
+                        (rc-inner elt)
+                        (cow-inner elt))))
           (and held (eq (prune held) :str))))))
 
 (defun texts-form (form elt)
-  "The form of a row of text, where FORM is of a row of what lends it, of the
-type ELT: itself, but where each is behind a count of who has it."
-  (if (rc-inner elt)
+  "The form of a row of text or of rows, where FORM is of a row of what lends it, of the
+type ELT: itself, but where each is in an Rc or a Cow."
+  (if (or (rc-inner (prune elt)) (cow-inner (prune elt)))
       `(map 'simple-vector (lambda (held) ,(target-form 'held elt)) ,form)
       form))
 
@@ -605,13 +724,13 @@ own, which is text or a row itself by what its `impl Borrow` lends."
 
 (defemit "slice::concat" ((elt "T")) (v)
   (refuse-own-items elt)
-  (if (text-is-between-p elt) `(vec-join ,(texts-form v elt) "") `(vec-concat ,v)))
+  (if (text-is-between-p elt) `(vec-join ,(texts-form v elt) "") `(vec-concat ,(texts-form v elt))))
 
 (defemit "slice::join" ((elt "T") (between "Between")) (v with)
   (refuse-own-items elt)
   (cond ((text-is-between-p elt) `(vec-join ,(texts-form v elt) ,with))
-        ((eq (type-head (prune (third between))) :slice) `(rows-join ,v ,with))
-        (t `(rows-join ,v (vector ,with)))))
+        ((eq (type-head (prune (third between))) :slice) `(rows-join ,(texts-form v elt) ,with))
+        (t `(rows-join ,(texts-form v elt) (vector ,with)))))
 
 ;;; ------------------------------------------------------------------
 ;;; Option<T> and Result<T, E>
@@ -640,6 +759,9 @@ runs, as a String is the str, and a Box what is in it."
   (if (deref-target ty)
       form
       (values (deref-all form ty nil nil 1))))
+
+(defemit "std::vec::IntoIter::peek_mut" ((item "I::Item")) (it)
+  `(iter-peek-mut ,it ,(container-type-p item)))
 
 (defemit "std::option::Option::as_deref" ((inner "T")) (o)
   ;; Option<String> -> Option<&str>, Option<Box<T>> -> Option<&T>
@@ -960,6 +1082,27 @@ PRODUCT."
 (defemit "std::iter::Iterator::product" ((made "P") (item "Self::Item")) (it)
   (summed-form it made item t))
 
+(defun stopping-how (type)
+  "How a value of the type TYPE says whether to go on: three functions, one
+that is true of what is gone on with, one that gives what that holds, and one
+that makes it. TYPE is an Option, which stops at a None, a Result, at an Err, or
+a ControlFlow, at a Break: what the library's trait `Try` is implemented for."
+  (ecase (type-head (prune type))
+    (:option '(#'some-p #'some-value #'some))
+    (:result '(#'ok-p #'ok-value #'ok))
+    (:adt (let ((going (find "Continue" (adt-variants (adt-of type))
+                             :key #'variant-name :test #'string=)))
+            `((lambda (said) (typep said ',(variant-sym going)))
+              #',(field-accessor (first (variant-fields going)))
+              #',(variant-ctor going))))))
+
+(defemit "std::iter::Iterator::try_fold" ((made "R")) (it start each)
+  `(iter-try-fold ,it ,start ,each ,@(stopping-how made)))
+(defemit "std::iter::DoubleEndedIterator::try_rfold" ((made "R")) (it start each)
+  `(iter-try-fold (iter-rev ,it) ,start ,each ,@(stopping-how made)))
+(defemit "std::iter::Iterator::try_for_each" ((made "R")) (it each)
+  `(iter-try-for-each ,it ,each ,@(stopping-how made)))
+
 (defun collecting-impl (wanted item &optional choose)
   "The program's own `impl FromIterator<ITEM> for WANTED`, if it has one. With
 CHOOSE, that is the one to be used: the types are held to what it says, and
@@ -979,7 +1122,16 @@ the answer is its `from_iter`, an FSIG."
 \(values type how), HOW being a function from the form of the iterator to the
 form that collects it. NIL if such items do not collect into that."
   (let ((wanted (prune wanted)) (item (prune item)))
-    (cond ((or (eq wanted :string)    ; of chars, or of pieces of text, borrowed or not
+    (cond ;; (text, a path: of pieces that are each in a Cow)
+          ((and (cow-inner item)
+                (or (member wanted '(:string :path-buf :os-string)) (equal wanted '(:box :str))))
+           (multiple-value-bind (made how) (collection-of wanted (cow-inner item))
+             (and made (values made (lambda (it) (funcall how `(iter-behind-cows ,it)))))))
+          ;; into a Cow: one that owns what is made
+          ((cow-inner wanted)
+           (multiple-value-bind (made how) (collection-of (cow-owns wanted) item)
+             (and made (values wanted (lambda (it) `(make-cow-owned ,(funcall how it)))))))
+          ((or (eq wanted :string)    ; of chars, or of pieces of text, borrowed or not
                (equal wanted '(:box :str))) ; (a `Box<str>` is the String that it is held as)
            (let ((bare (prune (peel item))))
              (and (or (member bare '(:char :str :string))
@@ -1164,20 +1316,26 @@ any. What a Box holds of a str or of a row is a String or a Vec."
       `(assign-into ,place ,(cloned-form from type))
       `(progn (setf (loc-value ,place) ,(cloned-form from type)) nil)))
 
-(defemit "std::borrow::ToOwned::to_owned" ((type "Self")) (x)
+(defun owned-form (x type)
+  "The form of what owns a thing like the one that X, a form of a `&` to a
+TYPE, refers to: `x.to_owned()`."
   (let ((owned (held-as-owned type)))
     (cond ((eq owned :string) `(to-string ,x))
-          (owned `(to-vec ,x ,@(clone-how (second type))))
+          (owned `(to-vec ,x ,@(clone-how (second (prune type)))))
           ((eq type :path) `(fs-path-from ,x))
           ((eq type :os-str) `(to-string ,x))
           (t (cloned-form x type)))))
+
+(defemit "std::borrow::ToOwned::to_owned" ((type "Self")) (x) (owned-form x type))
 
 (defemit "std::string::ToString::to_string" ((type "Self")) (x)
   (multiple-value-bind (x type) (deref-all x type)
     (if (member type '(:str :string))
         `(to-string ,x)
         (multiple-value-bind (directive argument) (format-directive x type nil)
-          `(fmt ,directive ,argument)))))
+          (if (shown-by-a-call-p argument)
+              `(text-for-to-string (catch 'fmt-failed (fmt ,directive ,argument)))
+              `(fmt ,directive ,argument))))))
 
 (defun comparison-form (op a ta b tb)
   "The comparison OP of the values of the forms A and B, of the types TA and
@@ -1278,6 +1436,58 @@ form of the plist that says what stands after the colon."
 (defspec "width" (spec) `(option-of (getf ,spec :width)))
 (defspec "precision" (spec) `(option-of (getf ,spec :precision)))
 (defspec "fill" (spec) `(or (getf ,spec :fill) #\Space))
+(defspec "sign_minus" (spec) `(progn ,spec nil)) ; (`{:-}` is read, and asks for nothing)
+(defspec "sign_aware_zero_pad" (spec) (bool `(getf ,spec :zero)))
+(defemit "std::fmt::side_asked_for" () (formatter)
+  `(ecase (getf (formatter-spec ,formatter) :align)
+     (:left #\<) (:right #\>) (:center #\^) ((nil) #\-)))
+
+(defemit "std::fmt::Error" () () :fmt-error)
+
+;;; What the traits that braces ask for give: of a type of the program's with
+;;; an impl of its own that is what is called, and of any other the runtime
+;;; does it, as it does for the braces.
+
+(macrolet ((shown-by (&rest traits)
+             `(progn
+                ,@(loop for (name how) in traits
+                        collect `(defemit ,(format nil "std::fmt::~A::fmt" name) ((type "Self"))
+                                     (x formatter)
+                                   (list 'fmt-as x (quoted-type type) ,how formatter))))))
+  (shown-by ("Display" :display) ("Debug" :debug) ("LowerHex" :hex) ("UpperHex" :upper-hex)
+            ("Binary" :binary) ("Octal" :octal) ("LowerExp" :exp) ("UpperExp" :upper-exp)))
+
+(macrolet ((builders (&rest kinds)
+             `(progn
+                ,@(loop for (kind type) in kinds
+                        for path = (format nil "std::fmt::Formatter::debug_~(~A~)" kind)
+                        collect (if (member kind '(:struct :tuple))
+                                    `(defemit ,path () (formatter name)
+                                       (list 'debug-begin formatter ,kind name))
+                                    `(defemit ,path () (formatter)
+                                       (list 'debug-begin formatter ,kind)))
+                        collect `(defemit ,(format nil "std::fmt::~A::finish_non_exhaustive" type) ()
+                                     (builder)
+                                   (list 'debug-finish builder t))))))
+  (builders (:struct "DebugStruct") (:tuple "DebugTuple") (:list "DebugList") (:set "DebugSet")
+            (:map "DebugMap")))
+
+;; (each part is handed over as a `&dyn Debug`, which knows its own type)
+
+(defemit "std::fmt::DebugStruct::field" () (builder name value)
+  `(debug-field ,builder ,name ,value '(:dyn nil nil)))
+(defemit "std::fmt::DebugTuple::field" () (builder value)
+  `(debug-entry ,builder ,value '(:dyn nil nil)))
+(defemit ("std::fmt::DebugList::entry" "std::fmt::DebugSet::entry") () (builder value)
+  `(debug-entry ,builder ,value '(:dyn nil nil)))
+(defemit ("std::fmt::DebugList::entries" "std::fmt::DebugSet::entries") ((type "D")) (builder items)
+  `(debug-entries ,builder ,items ,(quoted-type type)))
+(defemit "std::fmt::DebugMap::key" () (builder key) `(debug-key ,builder ,key '(:dyn nil nil)))
+(defemit "std::fmt::DebugMap::value" () (builder value) `(debug-value ,builder ,value '(:dyn nil nil)))
+(defemit "std::fmt::DebugMap::entry" () (builder key value)
+  `(debug-map-entry ,builder ,key '(:dyn nil nil) ,value '(:dyn nil nil)))
+(defemit "std::fmt::DebugMap::entries" ((key "K") (value "V")) (builder items)
+  `(debug-map-entries ,builder ,items ,(quoted-type key) ,(quoted-type value)))
 
 (defun behind-form (form type)
   "FORM computes a value of the type TYPE. => (values form type) of what is
@@ -1341,6 +1551,7 @@ as that; whatever else is a view of a thing is the thing."
         ((rc-inner type) `(rc-cell-value ,x))
         ((guard-inner type) `(guard-value ,x))
         ((lazy-inner type) `(lazy-value ,x))
+        ((cow-inner type) `(cow-value ,x))
         (t x)))
 (defemit "std::ops::DerefMut::deref_mut" ((type "Self")) (x)
   (cond ((guard-inner type)
@@ -1355,6 +1566,8 @@ as that; whatever else is a view of a thing is the thing."
 (defun operator-form (op left right a b)
   "`a OP b`, for A and B, forms of values of the types LEFT and RIGHT, where
 the library has the operator between the two."
+  (when (cow-inner (prune left))
+    (return-from operator-form `(cow-add ,a ,b)))
   (multiple-value-bind (a l) (deref-all a left)
     (multiple-value-bind (b r) (deref-all b right)
       (multiple-value-bind (key what) (library-operator op l r)
@@ -1419,6 +1632,9 @@ are taken, `impl Extend<&T> for Vec<T>`. NIL of any other type."
 
 (defemit "std::iter::Extend::extend" ((type "Self") (item "A")) (x items)
   (let* ((item (prune item))
+         (items (if (and (cow-inner item) (member type '(:string :path-buf :os-string)))
+                    `(iter-behind-cows ,items)
+                    items))
          (kept (item-kept type))
          ;; (the runtime goes through a Vec by itself, and faster)
          (items (if (and (consp items) (eq (first items) 'as-iter)) (second items) items))
@@ -1571,6 +1787,42 @@ does not need dropping first, in it, and gives what was there."
 (defemit "std::mem::drop" ((given "T")) (x)
   (if (needs-drop-p given) (drop-form x given) `(progn ,x nil)))
 
+(defemit "std::mem::forget" () (x) `(progn ,x nil))
+
+(defun owns-something-p (ty)
+  "`mem::needs_drop::<TY>()`: is there anything to be done in Rust when a
+value of the type TY is dropped? (Here there may be nothing to do for it:
+NEEDS-DROP-P.)"
+  (let ((ty (prune ty)))
+    (cond ((copy-type-p ty) nil)
+          ((keywordp ty) (not (or (assoc ty *atomic-types*) (member ty '(:str :never)))))
+          (t (case (type-head ty)
+               (:ref nil)
+               ((:tuple :array :slice :option :result) (cl:some #'owns-something-p (remove-if #'integerp (cdr ty))))
+               (:std (or (not (member (second ty) '(cell ref-cell once-cell)))
+                         (owns-something-p (third ty))))
+               (:adt (or (drop-impl-p ty)
+                         (let ((adt (adt-of ty)))
+                           (if (eq (adt-kind adt) :struct)
+                               (cl:some (lambda (f) (owns-something-p (field-type f))) (adt-fields adt))
+                               (cl:some (lambda (v) (cl:some (lambda (f) (owns-something-p (field-type f)))
+                                                             (variant-fields v)))
+                                        (adt-variants adt))))))
+               (t t))))))
+
+(defemit "std::mem::needs_drop" ((of "T")) () (and (owns-something-p of) t))
+
+(defemit "std::mem::discriminant" ((of "T")) (value)
+  (let ((ty (prune of)))
+    (case (type-head ty)
+      (:option `(if (eq ,value :none) 0 1))
+      (:result `(if (ok-p ,value) 0 1))
+      (:adt (let ((adt (adt-of ty)))
+              (if (eq (adt-kind adt) :enum)
+                  `(let ((x ,value)) ,(variant-number-form adt 'x))
+                  `(progn ,value 0))))
+      (t `(progn ,value 0)))))
+
 (defemit "std::hint::spin_loop" () () '(sb-ext:spin-loop-hint))
 
 ;;; std::iter: what goes through a value, or what a closure makes
@@ -1589,3 +1841,23 @@ does not need dropping first, in it, and gives what was there."
 (defun type-name-keyword (name)
   (let ((k (find name (append *int-types* '(:f32 :f64 :bool :char)) :test #'string-equal)))
     (and k (string= name (string-downcase k)) k)))
+
+;;; ------------------------------------------------------------------
+;;; std::any and std::panic: declared in src/library/std/any.rs and panic.rs
+
+(defun type-behind (ty)
+  "The form of TY as the runtime knows the type of what a `dyn Any` stands for
+\(DYN-IS): a struct by the class that its values are of."
+  (let ((ty (resolve ty)))
+    `',(if (struct-type-p ty) (list :adt (adt-sym (adt-of ty))) ty)))
+
+(defun any-object-p (ty) (eq (type-head (prune ty)) :dyn))
+
+(defemit "std::any::TypeId::of" ((ty "T")) () `(type-id-of ,(type-behind ty)))
+(defemit "std::any::Any::type_id" ((ty "Self")) (x)
+  (if (any-object-p ty) `(dyn-type-id ,x) `(progn ,x (type-id-of ,(type-behind ty)))))
+(defemit "dyn::is" ((ty "T")) (x) (bool `(dyn-is ,x ,(type-behind ty))))
+(defemit "dyn::downcast_ref" ((ty "T")) (x) `(dyn-downcast ,x ,(type-behind ty) nil))
+(defemit "dyn::downcast_mut" ((ty "T")) (x) `(dyn-downcast ,x ,(type-behind ty) t))
+(defemit "std::boxed::Box::downcast" ((ty "T")) (x) `(dyn-downcast-box ,x ,(type-behind ty)))
+(defemit "std::panic::panic_any" ((ty "M")) (x) `(panic-any ,(dyn-form x ty)))

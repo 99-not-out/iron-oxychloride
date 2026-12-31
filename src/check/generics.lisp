@@ -115,12 +115,24 @@ IntoIterator`, is a type like any other."
              (or (eq (car bound) :t-fn)
                  (range-bound-p bound)
                  (and (iterator-bound-p bound)
+                      (or (eq (car item) :fn) (eq *crate* *std-crate*))
                       (or (not (eq (car item) :fn))
                           (string/= (library-trait-name (second bound)) "IntoIterator")
                           (find-if (lambda (param)
                                      (type-parameter-mentioned (second param) (list name)))
                                    (getf (cdr item) :params))))))
            bounds))
+
+(defun plain-bounds (clauses names)
+  "The bounds of CLAUSES, as GENERIC-SCOPE has them, that are on the type
+parameters NAMES alone and can be told from what those mean."
+  (loop for (subject syns) in clauses
+        for name = (find-if (lambda (name) (simple-path-p subject name)) names)
+        when name
+          append (loop for syn in syns
+                       for bound = (handler-case (bound-from-syntax (list :param name) syn)
+                                     (rust-compile-error () nil))
+                       when bound collect bound)))
 
 (defun range-bound-p (syn)
   "Is SYN, a bound in the library's own text, `RangeBounds<T>`? What is given
@@ -160,9 +172,6 @@ for a bound that says nothing here."
        (multiple-value-setq (own name) (trait-path segs))
        (setf trait (or own (and name (std-trait name))))
        (cond ((and (not own) (member name *marker-traits* :test #'equal)) nil)
-             ;; (which way an iterator can be gone through, and whether it knows how
-             ;; long it is, is not part of its type here: docs/reference/generics.md)
-             ((and (not trait) (member name *iterator-bounds* :test #'equal)) nil)
              (trait
               (make-bound :subject subject :trait trait
                           :args (trait-arguments trait syn subject)
@@ -229,7 +238,10 @@ have to implement, a list of BOUND."
                              (push (cons name (list :param name)) env))))
            (dolist (name (reverse standing))
              (multiple-value-bind (ty extra)
-                 (let ((*type-env* (append env *type-env*)))
+                 (let* ((*type-env* (append env *type-env*))
+                        ;; (what the others are asked says what an `I::Item` is,
+                        ;; in `P: FnMut(&I::Item) -> bool`)
+                        (*scope-bounds* (append (plain-bounds clauses params) *scope-bounds*)))
                    (standing-type name (bounds-on name)))
                (push (cons name ty) env)
                (when extra (push extra extras))))
@@ -344,8 +356,12 @@ inferred, an inference variable, with a bound that will say what it is."
            ;; (a type with a parameter in it may have an impl that is for
            ;; whatever the parameter is, and that says: a `Box<Link<T>>` is a
            ;; `Deref` to a `Link<T>`)
-           (or (and (not (member (type-head subject) '(:param :proj)))
-                    (associated-type subject name trait args))
+           (or (if (member (type-head subject) '(:param :proj))
+                   (said-by-bound subject trait name args)
+                   (associated-type subject name trait args))
+               ;; (what anything turns into is an iterator, whatever it is)
+               (and (eq trait (std-trait "IntoIterator")) (string= name "IntoIter")
+                    (list :iter (projection subject "Item" trait)))
                (list* :proj subject (trait-sym trait) name (and args (list args)))))
           ((and (not (tv-p subject)) (associated-type subject name trait args)))
           (t (let ((awaited (fresh)))
@@ -653,7 +669,14 @@ arguments ARGS, which are known in full."
                  (*block-uses* (getf (cdr item) :frames))
                  (*type-env* (mapcar #'cons (adt-params def) args))
                  (*self-type* nil)
-                 (description (let ((description (adt-description item (cons (adt-sym def) args))))
+                 (description (let ((description
+                                      (handler-bind
+                                          ;; (a place in the library's text is none in the program's)
+                                          ((rust-compile-error
+                                             (lambda (e)
+                                               (when (and (eq crate *std-crate*) (compile-error-line e))
+                                                 (rust-error nil "~A" (compile-error-message e))))))
+                                        (adt-description item (cons (adt-sym def) args)))))
                                 ;; (in what is written down of it too: that is all
                                 ;; that a Lisp which loads the compiled file has)
                                 (setf (getf description :copy) (copy-made-p def args))
@@ -682,12 +705,24 @@ arguments ARGS, which are known in full."
       (adt-instance def (mapcar #'resolve args))
       (make-view def args)))
 
+(defun want-library-type (adt)
+  "ADT is a type that the library declares in full and that takes no type
+arguments, `FpCategory`, and something is compiled that has to do with it. As
+one made for some type arguments is, it is defined with the program that is the
+first to use it, and in every file that has to stand on its own."
+  (when (and (boundp '*node-info*) (not *declaring*) (not (member adt *new-adts*))
+             (if *scheduled*
+                 (schedule-p adt)
+                 (not (sb-ext:valid-type-specifier-p (adt-sym adt)))))
+    (push adt *new-adts*)))
+
 (defun ensure-standard-impls (adt)
   "ADT was made from a generic definition. Clone, PartialEq, Display and
 their like are looked for at run time too, by whatever compares or prints a
 value: so the impls that templates give ADT for those are made now."
   (let ((ty (adt-type adt)))
-    (dolist (name '("Display" "Debug" "Clone" "PartialEq" "PartialOrd" "Ord" "Hash" "Error" "Drop"))
+    (dolist (name '("Display" "Debug" "Clone" "PartialEq" "PartialOrd" "Ord" "Hash" "Error" "Drop"
+                    "LowerHex" "UpperHex" "Binary" "Octal" "LowerExp" "UpperExp" "fmt::Write"))
       (trait-impls-for (std-trait name) ty))))
 
 (defun view-object-p (x)
@@ -1098,13 +1133,32 @@ none. KINDS: only one that takes `self` in one of these ways."
             (used-from-library entry)
             (return sig)))))))
 
+(defun own-iterator-has-p (ty name node)
+  "Has the type TY, of the program's, which implements Iterator, the function
+NAME that the library declares for every iterator? What is of
+DoubleEndedIterator or of ExactSizeIterator it has if it implements that; and
+what is asked of the iterator itself, as `rev` asks for the first, is said to be
+missing, at NODE, as rustc says it."
+  (let ((also (mapcar #'std-trait '("DoubleEndedIterator" "ExactSizeIterator")))
+        (declared (find-if #'gfn-p (gethash (cons "iter" name) *library-methods*))))
+    (flet ((lacking-p (trait) (eq (implements ty trait) :no)))
+      (cond ((cl:some (lambda (trait) (and (gethash name (trait-methods trait)) (lacking-p trait)))
+                      also)
+             nil)
+            (t (dolist (bound (and declared (gfn-bounds declared)) t)
+                 (when (and (eq (type-head (bound-subject bound)) :iter)
+                            (member (bound-trait bound) also)
+                            (lacking-p (bound-trait bound)))
+                   (say-unmet (name-loc node) ty (bound-trait bound) '()))))))))
+
 (defun iterator-method (ty name node &optional targs kinds)
   "The function NAME that every iterator has, for TY, a type that is an
 iterator as well as what else it is: a range, or a type of the program's that
 implements Iterator. It is the function that the library declares for the one
 type that an iterator is here, and what it is called on is made that."
   (multiple-value-bind (kind item) (range-kind ty)
-    (let* ((impl (and (not kind) (iterator-impl ty)))
+    (let* ((impl (and (not kind) (iterator-impl ty) (own-iterator-has-p ty name node)
+                      (iterator-impl ty)))
            (item (cond (kind (and (stepped-type-p item) item))
                        (impl (iterator-item-type impl))))
            (sig (and item (library-method (list :iter item) name node targs kinds))))
@@ -1317,9 +1371,23 @@ promises SUBJECT: of TRAIT<ARGS>, where ARGS is given. NIL if none does."
 (defun promised-item (ty)
   "The type of the items that a value of the type TY is gone through for,
 where a bound in scope says that it can be: `&'a C: IntoIterator<Item = &'a
-u32>`. NIL where none does, and outside a body that is checked as written."
+u32>`, or that it is an iterator. NIL where none does, and outside a body that
+is checked as written."
   (and *as-written* *scope-bounds*
-       (promised-type ty (std-trait "IntoIterator") "Item")))
+       (or (promised-type ty (std-trait "IntoIterator") "Item")
+           (promised-type ty (std-trait "Iterator") "Item"))))
+
+(defun said-by-bound (subject trait name args)
+  "What a bound in scope says that the associated type NAME of SUBJECT, a type
+parameter or something of one, is: the char of `I: Iterator<Item = char>`. NIL
+where none says."
+  (dolist (bound *scope-bounds*)
+    (when (and (eq (bound-trait bound) trait)
+               (bound-assoc bound)
+               (or (null args) (equal (bound-args bound) args))
+               (equal (bound-subject bound) subject))
+      (let ((said (assoc name (bound-assoc bound) :test #'string=)))
+        (when said (return (cdr said)))))))
 
 (defun promises-of (bound)
   "The impls that BOUND, `T: Trait`, promises its subject: one of the trait,
@@ -2072,7 +2140,7 @@ exists for it: a struct, an enum, a reference."
               (if (and adt (eq (adt-kind adt) :enum)) "enum" "struct")))
       (:dyn "trait object")
       (:fn "fn pointer")
-      (:std (if (member (second ty) '(map-entry ordered-entry)) "enum" "struct"))
+      (:std "struct")
       (t (cond ((eq ty :unit) "unit type")
                ((or (keywordp ty) (null ty))
                 (if (member ty '(:string :path-buf :os-string)) "struct" "type"))
@@ -2237,6 +2305,27 @@ SAY-UNMET. NOTES are said after it."
                                     ((:method :impl) nil)
                                     (t at))))))
     (settle-bounds-of use nil)))
+
+(defun settle-iterators (&optional (among nil among-p))
+  "Where a type parameter is only known to be an iterator of what is known,
+the `I` of a `struct Runs<I: Iterator> { ahead: Peekable<I> }` that was handed
+a `.peekable()`: every iterator is one type here, and that is what it is. With
+AMONG, of those inference variables only: a method is about to be looked for
+on what is made of them."
+  (when (listp *uses*)
+    (let ((iterator (std-trait "Iterator")))
+      (dolist (use *uses*)
+        (dolist (bound (use-bounds use))
+          (let ((subject (prune (bound-subject bound)))
+                (item (assoc "Item" (bound-assoc bound) :test #'string=)))
+            (when (and item (eq (bound-trait bound) iterator)
+                       (tv-p subject) (eq (tv-kind subject) :any)
+                       (or (not among-p)
+                           (and (member subject among)
+                                ;; (a number will do, of whatever type)
+                                (let ((item (prune (cdr item))))
+                                  (not (and (tv-p item) (eq (tv-kind item) :any)))))))
+              (unify subject (list :iter (cdr item))))))))))
 
 (defun settle-bounds ()
   "What the bounds of everything generic in use in this body say about its
@@ -2431,15 +2520,20 @@ variable that is of such a type, where the `let` gives it none."
   "GFN, a function of the library's that has no body, is used at NODE with its
 type parameters as TYPES, and nothing more will be found out of them. One that
 neither its parameters nor its result have in them can only be said, as in
-`size_of::<u8>()`: where it was not, that is E0282."
+`size_of::<u8>()`: where it was not, that is E0282. So it is of one that is
+how long an array is, as in `row.first_chunk::<4>()`: the call is made of it."
   (loop with said = (cons (fsig-ret (gfn-sig gfn)) (fsig-all-params (gfn-sig gfn)))
         for name in (gfn-params gfn)
         for type in types
         do (when (and (tv-p type)
-                      (not (labels ((within-p (ty)
-                                      (or (equal ty (list :param name))
-                                          (and (consp ty) (cl:some #'within-p ty)))))
-                             (within-p said))))
+                      (labels ((within-p (ty)
+                                 (or (equal ty (list :param name))
+                                     (and (consp ty) (cl:some #'within-p ty))))
+                               (length-p (ty)
+                                 (and (consp ty)
+                                      (or (and (eq (car ty) :array) (equal (third ty) (list :param name)))
+                                          (cl:some #'length-p ty)))))
+                        (or (not (within-p said)) (length-p said))))
              (error (loc-error (name-loc node) "type annotations needed"
                                :code "E0282"
                                :label (format nil "cannot infer type of the type parameter `~A` ~

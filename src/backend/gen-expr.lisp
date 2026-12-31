@@ -379,7 +379,10 @@ of a call for OPERANDS-FORM."
          (:and `(and ,(with-temps (gen lhs)) ,(with-temps (gen rhs))))
          (:or `(or ,(with-temps (gen lhs)) ,(with-temps (gen rhs))))
          ((:eq :ne :lt :gt :le :ge) (compare-form op lhs rhs))
-         (t (case (if (info node :library-op) :library (info node :op))
+         (t (case (cond ((info node :library-op) :library)
+                        ((info node :cow) :cow)
+                        (t (info node :op)))
+              (:cow `(cow-add ,(gen-value lhs) ,(gen-value rhs)))
               ;; a Duration or an Instant: see TIME-OPERATOR
               (:library `(,(info node :library-op) ,(operand lhs) ,(operand rhs)))
               (:concat `(str-concat ,(gen lhs) ,(operand rhs)))
@@ -465,6 +468,10 @@ TYPE, with VALUE. What it held is dropped first, if it has to be."
     (cond (method                       ; your `impl AddAssign`
            (call-form method (values (gen-receiver lhs :mut (fsig-self-type method)))
                       (first (operator-operand rhs (first (fsig-params method))))))
+          ((info node :cow)             ; `cow += "text"`
+           (multiple-value-bind (bindings place) (gen-place lhs t)
+             (with-bindings bindings
+               `(,(if (symbolp place) 'setq 'setf) ,place (cow-add ,place ,(gen-value rhs))))))
           ((or (eq (info node :op) :concat) (info node :library-op))
            ;; `+=` that the library gives a meaning to: the place, then what is added
            (multiple-value-bind (bindings place) (gen-place lhs t)
@@ -561,8 +568,10 @@ it was made from, if it is one that is worked out when the program runs."
   (repeated-form 'vec-repeat element (gen count) count))
 
 (defgen (:range lo hi inclusive)
-  (cond ((info node :adt)               ; a `Range<T>` of its own: see builtins-ranges.lisp
-         `(,(adt-ctor (info node :adt)) ,(gen-value lo) ,(gen-value hi) ,@(when inclusive '(nil))))
+  (cond ((info node :adt)               ; a value of its own: see builtins-ranges.lisp
+         ;; (a RangeInclusive has a flag besides)
+         `(,(adt-ctor (info node :adt)) ,@(and lo (list (gen-value lo))) ,@(and hi (list (gen-value hi)))
+           ,@(when (and lo inclusive) '(nil))))
         ((eq (info node :bounds) :keys) ; keys for BTreeMap::range: see SORTED-BOUNDS
          `(list ,(and lo t) ,(and lo (gen-value lo)) ,(and hi t) ,(and hi (gen-value hi))
                 ,(and inclusive t)))
@@ -572,7 +581,7 @@ it was made from, if it is one that is worked out when the program runs."
              `(cons ,(and lo (gen lo)) ,(and hi (gen hi)))))
         ((eq (prune (second (prune (ty-of node)))) :char)
          `(char-range-iter ,(gen lo) ,(and hi (gen hi)) ,inclusive))
-        ((null hi) `(range-from-iter ,(gen lo)))
+        ((null hi) `(range-from-iter ,(gen lo) ,@(number-limits (second (prune (ty-of node))))))
         (inclusive `(range-iter ,(gen lo) (1+ ,(gen hi))))
         (t `(range-iter ,(gen lo) ,(gen hi)))))
 
@@ -692,7 +701,7 @@ catch-all. Otherwise :NO."
                                                 (first k)
                                                 k)
                                            ,@(clause-forms body))))
-                  (subject (deref-all m (ty-of scrutinee))))
+                  (subject (behind-references-form m (ty-of scrutinee))))
               (cond ((eq (car (last keys)) t) `(case ,subject ,@clauses))
                     (exhaustive `(ecase ,subject ,@clauses))
                     (t `(case ,subject ,@clauses (t (match-failed))))))
@@ -817,11 +826,16 @@ that establishes a NIL block."
                   (ecase (info node :iter)
                     (:range
                      (destructuring-bind (lo hi inclusive) (cdr iter)
-                       `(loop for ,var from ,(gen lo)
-                              ,@(cond ((null hi) nil)
-                                      (inclusive `(to ,(gen hi)))
-                                      (t `(below ,(gen hi))))
-                              do ,@forms)))
+                       (if (null hi)
+                           ;; (the number after is worked out before the turn)
+                           (destructuring-bind (high low) (number-limits (second (prune (ty-of iter))))
+                             `(loop with coming of-type (integer * ,high) = ,(gen lo)
+                                    for ,var ,@(when type `(of-type ,type)) = coming
+                                    do (setf coming (number-after ,var ,high ,low))
+                                       ,@forms))
+                           `(loop for ,var from ,(gen lo)
+                                  ,(if inclusive 'to 'below) ,(gen hi)
+                                  do ,@forms))))
                     (:vec (if (needs-drop-p (ty-of pat))
                               ;; `for x in v`: each turn takes one out of the Vec,
                               ;; and what a `break` leaves there is dropped with it
@@ -912,7 +926,10 @@ so is the receiving end of a channel."
          ;; (for one of the library's collections: the type, less any Box)
          (kind (and (eq how :hash-iter) (prune (second coerce)))))
     (flet ((plain ()
-             (let ((items (deref-all (gen-value iter) whole)))
+             ;; (what is behind a `&mut` has been made an iterator already)
+             (let ((items (if (eq how :lent-items)
+                              (gen-value iter)
+                              (deref-all (gen-value iter) whole))))
                ;; `for x in row.iter_mut()`, where each `x` is a place
                (if (and through (consp items) (eq (car items) 'vec-iter-mut)
                         (consp (cdr items)) (null (cddr items)))

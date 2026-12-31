@@ -53,7 +53,36 @@ the queue borrowed all through the body.
   `drop(page)`. One that a line only made on its way, or as its value, is
   dropped with the line; and so is the one that `let peek = &ledger.borrow();`
   refers to, for a line is all the block there is.
-- **Not there:** `Ref::map`, `Ref::clone`, `RefMut::map` and `replace_with`.
+- **A guard can be narrowed to a part**, with `Ref::map` and `RefMut::map`,
+  `filter_map` and `map_split`. The new guard holds the borrow that the old
+  one held, so the cell is borrowed for as long as the part is looked at:
+
+```rust
+use std::cell::{Ref, RefCell, RefMut};
+
+struct Log { watch: String, depths: Vec<u32> }
+
+fn depths(log: &RefCell<Log>) -> Ref<'_, [u32]> {
+    Ref::map(log.borrow(), |log| &log.depths[..])
+}
+
+fn main() {
+    let log = RefCell::new(Log { watch: "first".to_string(), depths: vec![9, 12] });
+    {
+        let read = depths(&log);
+        println!("{:?} {}", read, log.try_borrow_mut().is_err());
+    }
+    let mut last = RefMut::map(log.borrow_mut(), |log| log.depths.last_mut().unwrap());
+    *last += 30;
+    drop(last);
+    println!("{} {:?}", log.borrow().watch, depths(&log));
+}
+```
+
+```
+[9, 12] true
+first [9, 42]
+```
 
 ---
 

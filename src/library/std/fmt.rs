@@ -5,18 +5,38 @@ use crate::hash::Hash;
 use crate::result;
 
 #[diagnostic::on_unimplemented(message = "`{Self}` doesn't implement `std::fmt::Display`")]
-pub trait Display { #[unsupported] fn fmt(&self, f: &mut Formatter) -> Result; }
+pub trait Display { fn fmt(&self, f: &mut Formatter<'_>) -> Result; }
 #[diagnostic::on_unimplemented(message = "`{Self}` doesn't implement `Debug`")]
-pub trait Debug { #[unsupported] fn fmt(&self, f: &mut Formatter) -> Result; }
-// What `write!` writes to that is text. (The compiler knows it by itself:
-// nothing asks the table about it.)
-#[lisp]
-pub trait Write {}
+pub trait Debug { fn fmt(&self, f: &mut Formatter<'_>) -> Result; }
+// `{:x}`, `{:X}`, `{:b}`, `{:o}`, `{:e}` and `{:E}`
+pub trait LowerHex { fn fmt(&self, f: &mut Formatter<'_>) -> Result; }
+pub trait UpperHex { fn fmt(&self, f: &mut Formatter<'_>) -> Result; }
+pub trait Binary { fn fmt(&self, f: &mut Formatter<'_>) -> Result; }
+pub trait Octal { fn fmt(&self, f: &mut Formatter<'_>) -> Result; }
+pub trait LowerExp { fn fmt(&self, f: &mut Formatter<'_>) -> Result; }
+pub trait UpperExp { fn fmt(&self, f: &mut Formatter<'_>) -> Result; }
+// What `write!` writes to that is text. (The compiler knows it by this name:
+// std::io has a `Write` too.)
+#[known_as = "fmt::Write"]
+pub trait Write {
+    #[lisp = "fmt-write-str"]
+    fn write_str(&mut self, text: &str) -> Result;
+    #[provided] #[lisp = "fmt-write-char"]
+    fn write_char(&mut self, c: char) -> Result;
+    #[provided] #[lisp = "fmt-write-str"]
+    fn write_fmt(&mut self, args: Arguments<'_>) -> Result;
+}
 
 #[lisp = "formatter"]
 pub struct Formatter<'a>;
 #[lisp = "fmt-error"]
 pub struct Error;
+pub const Error: Error;
+// what `format_args!` gives: here it is the text by then
+#[lisp = "fmt-arguments"]
+pub struct Arguments<'a>;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Alignment { Left, Right, Center }
 
 impl<'a> Formatter<'a> {
     #[lisp = "fmt-write-str"]
@@ -29,7 +49,74 @@ impl<'a> Formatter<'a> {
     pub fn width(&self) -> Option<usize>;
     pub fn precision(&self) -> Option<usize>;
     pub fn fill(&self) -> char;
+    pub fn align(&self) -> Option<Alignment> {
+        match side_asked_for(self) {
+            '<' => Some(Alignment::Left),
+            '>' => Some(Alignment::Right),
+            '^' => Some(Alignment::Center),
+            _ => None,
+        }
+    }
+    pub fn sign_minus(&self) -> bool;
+    pub fn sign_aware_zero_pad(&self) -> bool;
+    #[lisp = "fmt-pad-integral"]
+    pub fn pad_integral(&mut self, is_nonnegative: bool, prefix: &str, digits: &str) -> Result;
+    #[lisp = "fmt-write-str"]
+    pub fn write_fmt(&mut self, args: Arguments<'_>) -> Result;
+    // a `{:?}` that is put together by hand
+    pub fn debug_struct<'b>(&'b mut self, name: &str) -> DebugStruct<'b, 'a>;
+    pub fn debug_tuple<'b>(&'b mut self, name: &str) -> DebugTuple<'b, 'a>;
+    pub fn debug_list<'b>(&'b mut self) -> DebugList<'b, 'a>;
+    pub fn debug_set<'b>(&'b mut self) -> DebugSet<'b, 'a>;
+    pub fn debug_map<'b>(&'b mut self) -> DebugMap<'b, 'a>;
 }
+#[lisp = "debug-struct"]
+pub struct DebugStruct<'a, 'b>;
+#[lisp = "debug-tuple"]
+pub struct DebugTuple<'a, 'b>;
+#[lisp = "debug-list"]
+pub struct DebugList<'a, 'b>;
+#[lisp = "debug-set"]
+pub struct DebugSet<'a, 'b>;
+#[lisp = "debug-map"]
+pub struct DebugMap<'a, 'b>;
+impl<'a, 'b: 'a> DebugStruct<'a, 'b> {
+    pub fn field(&mut self, name: &str, value: &dyn Debug) -> &mut Self;
+    #[lisp = "debug-finish"]
+    pub fn finish(&mut self) -> Result;
+    pub fn finish_non_exhaustive(&mut self) -> Result;
+}
+impl<'a, 'b: 'a> DebugTuple<'a, 'b> {
+    pub fn field(&mut self, value: &dyn Debug) -> &mut Self;
+    #[lisp = "debug-finish"]
+    pub fn finish(&mut self) -> Result;
+    pub fn finish_non_exhaustive(&mut self) -> Result;
+}
+impl<'a, 'b: 'a> DebugList<'a, 'b> {
+    pub fn entry(&mut self, entry: &dyn Debug) -> &mut Self;
+    pub fn entries<D: Debug, I: IntoIterator<Item = D>>(&mut self, entries: I) -> &mut Self;
+    #[lisp = "debug-finish"]
+    pub fn finish(&mut self) -> Result;
+    pub fn finish_non_exhaustive(&mut self) -> Result;
+}
+impl<'a, 'b: 'a> DebugSet<'a, 'b> {
+    pub fn entry(&mut self, entry: &dyn Debug) -> &mut Self;
+    pub fn entries<D: Debug, I: IntoIterator<Item = D>>(&mut self, entries: I) -> &mut Self;
+    #[lisp = "debug-finish"]
+    pub fn finish(&mut self) -> Result;
+    pub fn finish_non_exhaustive(&mut self) -> Result;
+}
+impl<'a, 'b: 'a> DebugMap<'a, 'b> {
+    pub fn key(&mut self, key: &dyn Debug) -> &mut Self;
+    pub fn value(&mut self, value: &dyn Debug) -> &mut Self;
+    pub fn entry(&mut self, key: &dyn Debug, value: &dyn Debug) -> &mut Self;
+    pub fn entries<K: Debug, V: Debug, I: IntoIterator<Item = (K, V)>>(&mut self, entries: I)
+        -> &mut Self;
+    #[lisp = "debug-finish"]
+    pub fn finish(&mut self) -> Result;
+    pub fn finish_non_exhaustive(&mut self) -> Result;
+}
+fn side_asked_for(f: &Formatter<'_>) -> char;
 pub type Result = result::Result<(), Error>;
 
 implement!(Display, Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash for Error);
@@ -53,10 +140,34 @@ impl<T: Debug, const N: usize> Debug for [T; N] {}
 tuples!(Debug);
 functions!(Debug);
 
-unsupported! {
-    trait Binary, LowerExp, LowerHex, Octal, Pointer, UpperExp, UpperHex;
-    type Alignment, Arguments, DebugList, DebugMap, DebugSet, DebugStruct, DebugTuple, FromFn,
-         NumBuffer;
-    fn from_fn, write;
+// ---- numbers in other bases, and by their powers of ten
+
+implement!(LowerHex, UpperHex, Binary, Octal, LowerExp, UpperExp
+           for i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize);
+implement!(LowerExp, UpperExp for f32, f64);
+macro_rules! through_references {
+    ($($trait:ident),*) => {
+        $(impl<T: ?Sized + $trait> $trait for &T {}
+          impl<T: ?Sized + $trait> $trait for &mut T {})*
+    };
 }
-#[alloc] #[unsupported] pub fn format();
+through_references!(LowerHex, UpperHex, Binary, Octal, LowerExp, UpperExp);
+
+// ---- what is written to
+
+#[alloc] impl Write for String {}
+impl Write for Formatter<'_> {}
+impl<W: ?Sized + Write> Write for &mut W {}
+
+implement!(Display, Debug, Clone, Copy for Arguments<'_>);
+
+#[alloc] #[lisp = "to-string"]
+pub fn format(args: Arguments<'_>) -> String;
+#[lisp = "fmt-write-str"]
+pub fn write(output: &mut dyn Write, args: Arguments<'_>) -> Result;
+
+unsupported! {
+    trait Pointer;
+    type FromFn, NumBuffer;
+    fn from_fn;
+}

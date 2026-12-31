@@ -66,6 +66,15 @@ its context asked for."
         (through-form form)
         form)))
 
+(defun lent-items-form (form ty)
+  "FORM is a `&mut` of the type TY, a row, an Option or a Result, that is gone
+through: each thing in it as a `&mut`, which one that is changed in place is
+itself."
+  (let ((heap (container-type-p (second ty))))
+    (cond ((member (type-head ty) '(:option :result)) `(lent-one-iter ,form ,heap))
+          (heap `(vec-iter ,form))
+          (t `(vec-iter-mut ,form)))))
+
 (defun convert-form (node form)
   "FORM computes NODE's own value. Where NODE stands, the checker may have
 asked for more: a trait object, an iterator, another type by way of Into."
@@ -84,7 +93,9 @@ asked for more: a trait object, an iterator, another type by way of Into."
           ;; a `Range<T>` that is a value of its own: see builtins-ranges.lisp
           (:range-iter (range-iter-form (values (deref-all form (ty-of node))) (second coerce)))
           (:range-bounds (range-bounds-form (values (deref-all form (ty-of node))) (second coerce)))
+          (:key-bounds (key-bounds-form (values (deref-all form (ty-of node))) (second coerce)))
           (:as-iter `(as-iter ,form))
+          (:lent-items (lent-items-form form (second coerce)))
           (:hash-iter (hash-iter-form form (second coerce)))
           (:deref (if (third coerce)
                       (deref-mut-form form (second coerce) (fourth coerce))
@@ -168,8 +179,21 @@ as far as it goes."
                  ((and (lazy-inner ty) (not to-lazy))
                   (setf form `(lazy-value ,form)
                         ty (prune (lazy-inner ty))))
+                 ((cow-inner ty)
+                  (setf form `(cow-value ,form)
+                        ty (prune (cow-inner ty))))
                  (t (return)))
            (when (and layers (zerop (decf layers))) (return)))))
+    (values form ty)))
+
+(defun behind-references-form (form ty)
+  "FORM computes a value of the type TY: => a form for what is behind the
+references that it begins with, and the type of that, which is what a pattern
+takes apart (BEHIND-REFERENCES)."
+  (let ((ty (prune ty)))
+    (loop while (eq (type-head ty) :ref)
+          do (when (locative-ref-p ty) (setf form (through-form form)))
+             (setf ty (prune (third ty))))
     (values form ty)))
 
 (defun seen-as (form type view)
@@ -215,7 +239,14 @@ it is a heap object."
 
 (defun operand (node)
   "NODE's value with any references looked through (for arithmetic and comparison)."
-  (values (deref-all (gen node) (ty-of node))))
+  (let ((coerce (info node :coerce)))
+    (if (and (consp coerce) (eq (first coerce) :deref) (not (third coerce)))
+        ;; (`text += &rc`: some of what is to be looked through has been, to
+        ;; make the `&str` that is wanted of the `&Rc<str>`)
+        (destructuring-bind (from mut layers) (rest coerce)
+          (declare (ignore mut))
+          (values (deref-all (gen node) (nth-value 1 (deref-all nil from nil nil layers)))))
+        (values (deref-all (gen node) (ty-of node))))))
 
 (defvar *row-places* '()
   "An entry for each `for` whose body is being written and whose variable is
@@ -332,6 +363,7 @@ too, and what it is given afterwards does not move the place."
                           ((rc-inner inner-type) `(rc-cell-value ,(frozen (gen inner))))
                           ((guard-inner inner-type) `(guard-value ,(frozen (gen inner))))
                           ((lazy-inner inner-type) `(lazy-value ,(frozen (gen inner))))
+                          ((cow-inner inner-type) `(cow-value ,(frozen (gen inner))))
                           ((and (eq (type-head inner-type) :box) (place-expr-p inner)) (place inner))
                           ;; (what a Box that was just made holds is nowhere yet:
                           ;; a place that is to be kept is made for it)
@@ -444,7 +476,7 @@ forms, and an alist of (var . value-form)."
            ;; a pattern that asks what is there refers to the place
            (when (and owner (not (member (car pat) '(:p-wild :p-rest :p-bind :p-tuple :p-struct))))
              (note-path owner))
-           (multiple-value-bind (obj inner) (deref-all form (ty-of pat))
+           (multiple-value-bind (obj inner) (behind-references-form form (ty-of pat))
              (ecase (car pat)
                ((:p-wild :p-rest) nil)
                (:p-bind

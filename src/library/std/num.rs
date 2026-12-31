@@ -17,9 +17,28 @@ implement!(Display, Debug, Clone, Copy, PartialEq, Eq for TryFromIntError);
 implement!(Error for ParseIntError, ParseFloatError, TryFromIntError);
 
 unsupported! {
-    type FpCategory, IntErrorKind, NonZero, NonZeroI128, NonZeroI16, NonZeroI32, NonZeroI64,
+    type IntErrorKind, NonZero, NonZeroI128, NonZeroI16, NonZeroI32, NonZeroI64,
          NonZeroI8, NonZeroIsize, NonZeroU128, NonZeroU16, NonZeroU32, NonZeroU64, NonZeroU8,
          NonZeroUsize, Saturating, Wrapping;
+}
+
+// Does the quotient that was looked for not fit, where it is not by 0?
+fn too_much<T>(quotient: Option<T>, by_nought: bool) -> bool {
+    quotient.is_none() && !by_nought
+}
+
+fn fits<T>(answer: Option<T>, doing: &str) -> T {
+    match answer {
+        Some(number) => number,
+        None => panic!("attempt to {doing} with overflow"),
+    }
+}
+
+// The functions that panic for a None of the function named next to them.
+macro_rules! strict {
+    ($int:ident; $($name:ident $checked:ident $doing:literal,)*) => { $(
+        pub fn $name(self, other: $int) -> $int { fits(self.$checked(other), $doing) }
+    )* };
 }
 
 // What every integer has: with the unsigned type that is as wide, and how
@@ -94,6 +113,134 @@ macro_rules! integer {
             pub fn div_euclid(self, divisor: $int) -> $int;
             pub fn abs_diff(self, other: $int) -> $unsigned;
             pub fn midpoint(self, other: $int) -> $int;
+
+            // What the library says of a number in Rust (docs/adr/0026).
+
+            // Quotients and remainders. One by 0 there is none of; and where
+            // the least of a signed type is divided by -1, the quotient does
+            // not fit: what is left of it is the number itself.
+            pub fn wrapping_div(self, other: $int) -> $int {
+                if too_much(self.checked_div(other), other == 0) { self } else { self / other }
+            }
+            pub fn wrapping_div_euclid(self, other: $int) -> $int {
+                if too_much(self.checked_div(other), other == 0) { self } else { self.div_euclid(other) }
+            }
+            pub fn wrapping_rem(self, other: $int) -> $int {
+                if too_much(self.checked_div(other), other == 0) { 0 } else { self % other }
+            }
+            pub fn wrapping_rem_euclid(self, other: $int) -> $int {
+                if too_much(self.checked_div(other), other == 0) { 0 } else { self.rem_euclid(other) }
+            }
+            pub fn overflowing_div(self, other: $int) -> ($int, bool) {
+                (self.wrapping_div(other), too_much(self.checked_div(other), other == 0))
+            }
+            pub fn overflowing_div_euclid(self, other: $int) -> ($int, bool) {
+                (self.wrapping_div_euclid(other), too_much(self.checked_div(other), other == 0))
+            }
+            pub fn overflowing_rem(self, other: $int) -> ($int, bool) {
+                (self.wrapping_rem(other), too_much(self.checked_div(other), other == 0))
+            }
+            pub fn overflowing_rem_euclid(self, other: $int) -> ($int, bool) {
+                (self.wrapping_rem_euclid(other), too_much(self.checked_div(other), other == 0))
+            }
+            pub fn checked_div_euclid(self, other: $int) -> Option<$int> {
+                if self.checked_div(other).is_some() { Some(self.div_euclid(other)) } else { None }
+            }
+            pub fn checked_rem_euclid(self, other: $int) -> Option<$int> {
+                if self.checked_div(other).is_some() { Some(self.rem_euclid(other)) } else { None }
+            }
+            pub fn saturating_div(self, other: $int) -> $int {
+                if too_much(self.checked_div(other), other == 0) { $int::MAX } else { self / other }
+            }
+
+            pub fn overflowing_neg(self) -> ($int, bool) {
+                (self.wrapping_neg(), self.checked_neg().is_none())
+            }
+            pub fn overflowing_pow(self, exponent: u32) -> ($int, bool) {
+                (self.wrapping_pow(exponent), self.checked_pow(exponent).is_none())
+            }
+
+            // Shifts, by as many places as the number has, or more.
+            pub fn checked_shl(self, places: u32) -> Option<$int> {
+                if places < $int::BITS { Some(self << places) } else { None }
+            }
+            pub fn checked_shr(self, places: u32) -> Option<$int> {
+                if places < $int::BITS { Some(self >> places) } else { None }
+            }
+            pub fn overflowing_shl(self, places: u32) -> ($int, bool) {
+                (self.wrapping_shl(places), places >= $int::BITS)
+            }
+            pub fn overflowing_shr(self, places: u32) -> ($int, bool) {
+                (self.wrapping_shr(places), places >= $int::BITS)
+            }
+            pub fn unbounded_shl(self, places: u32) -> $int {
+                if places < $int::BITS { self << places } else { 0 }
+            }
+            pub fn unbounded_shr(self, places: u32) -> $int {
+                if places < $int::BITS { self >> places } else { self >> ($int::BITS - 1) >> 1 }
+            }
+
+            pub fn checked_ilog2(self) -> Option<u32> {
+                if self > 0 { Some(self.ilog2()) } else { None }
+            }
+            pub fn checked_ilog10(self) -> Option<u32> {
+                if self > 0 { Some(self.ilog10()) } else { None }
+            }
+            pub fn checked_ilog(self, base: $int) -> Option<u32> {
+                if self <= 0 || base <= 1 {
+                    return None;
+                }
+                let mut left = self;
+                let mut log = 0;
+                while left >= base {
+                    left /= base;
+                    log += 1;
+                }
+                Some(log)
+            }
+            pub fn ilog(self, base: $int) -> u32 {
+                assert!(base >= 2, "base of integer logarithm must be at least 2");
+                match self.checked_ilog(base) {
+                    Some(log) => log,
+                    None => panic!("argument of integer logarithm must be positive"),
+                }
+            }
+
+            // where the first and the last 1 of its bits are
+            pub fn highest_one(self) -> Option<u32> {
+                if self == 0 { None } else { Some($int::BITS - 1 - self.leading_zeros()) }
+            }
+            pub fn lowest_one(self) -> Option<u32> {
+                if self == 0 { None } else { Some(self.trailing_zeros()) }
+            }
+
+            // To and from the order of bytes that is asked for: the machine
+            // has the lowest first.
+            pub fn to_be(self) -> $int { self.swap_bytes() }
+            pub fn to_le(self) -> $int { self }
+            pub fn from_be(other: $int) -> $int { other.swap_bytes() }
+            pub fn from_le(other: $int) -> $int { other }
+
+            // (what MIN and MAX were once)
+            pub fn min_value() -> $int { $int::MIN }
+            pub fn max_value() -> $int { $int::MAX }
+
+            // What panics where it does not fit, in a release build too.
+            strict! {
+                $int;
+                strict_add checked_add "add", strict_sub checked_sub "subtract",
+                strict_mul checked_mul "multiply",
+            }
+            pub fn strict_pow(self, exponent: u32) -> $int {
+                fits(self.checked_pow(exponent), "exponentiate")
+            }
+            pub fn strict_neg(self) -> $int { fits(self.checked_neg(), "negate") }
+            pub fn strict_shl(self, places: u32) -> $int { fits(self.checked_shl(places), "shift left") }
+            pub fn strict_shr(self, places: u32) -> $int { fits(self.checked_shr(places), "shift right") }
+            pub fn strict_div(self, other: $int) -> $int { self / other }
+            pub fn strict_rem(self, other: $int) -> $int { self % other }
+            pub fn strict_div_euclid(self, other: $int) -> $int { self.div_euclid(other) }
+            pub fn strict_rem_euclid(self, other: $int) -> $int { self.rem_euclid(other) }
         }
     )* };
 }
@@ -114,6 +261,32 @@ macro_rules! signed {
             pub fn wrapping_abs(self) -> $int;
             pub fn checked_abs(self) -> Option<$int>;
             pub fn unsigned_abs(self) -> $unsigned;
+            pub fn overflowing_abs(self) -> ($int, bool) { (self.wrapping_abs(), self.checked_abs().is_none()) }
+            pub fn strict_abs(self) -> $int { fits(self.checked_abs(), "negate") }
+            // (only the least of the type has nothing to be without its sign)
+            pub fn saturating_abs(self) -> $int { self.checked_abs().unwrap_or($int::MAX) }
+            pub fn saturating_neg(self) -> $int { self.checked_neg().unwrap_or($int::MAX) }
+            pub fn checked_isqrt(self) -> Option<$int> {
+                if self < 0 { None } else { Some(self.isqrt()) }
+            }
+
+            // with one of the type that has no sign
+            pub fn wrapping_add_unsigned(self, other: $unsigned) -> $int;
+            pub fn wrapping_sub_unsigned(self, other: $unsigned) -> $int;
+            pub fn checked_add_unsigned(self, other: $unsigned) -> Option<$int>;
+            pub fn checked_sub_unsigned(self, other: $unsigned) -> Option<$int>;
+            pub fn saturating_add_unsigned(self, other: $unsigned) -> $int;
+            pub fn saturating_sub_unsigned(self, other: $unsigned) -> $int;
+            pub fn overflowing_add_unsigned(self, other: $unsigned) -> ($int, bool);
+            pub fn overflowing_sub_unsigned(self, other: $unsigned) -> ($int, bool);
+            pub fn strict_add_unsigned(self, other: $unsigned) -> $int {
+                fits(self.checked_add_unsigned(other), "add")
+            }
+            pub fn strict_sub_unsigned(self, other: $unsigned) -> $int {
+                fits(self.checked_sub_unsigned(other), "subtract")
+            }
+            // the same bits, of that type
+            pub fn cast_unsigned(self) -> $unsigned { self as $unsigned }
         }
     )* };
 }
@@ -121,7 +294,7 @@ macro_rules! signed {
 signed!(i8 u8, i16 u16, i32 u32, i64 u64, i128 u128, isize usize,);
 
 macro_rules! unsigned {
-    ($($int:ident)*) => { $(
+    ($($int:ident $signed:ident,)*) => { $(
         impl $int {
             pub fn is_power_of_two(self) -> bool;
             pub fn is_multiple_of(self, other: $int) -> bool;
@@ -139,11 +312,68 @@ macro_rules! unsigned {
                 }
                 ones + 1
             }
+            pub fn checked_next_power_of_two(self) -> Option<$int> {
+                if self.is_power_of_two() { Some(self) } else { (1 as $int).checked_shl(self.bit_width()) }
+            }
+
+            pub fn div_ceil(self, other: $int) -> $int {
+                let whole = self / other;
+                if self % other > 0 { whole + 1 } else { whole }
+            }
+            pub fn next_multiple_of(self, other: $int) -> $int {
+                match self % other {
+                    0 => self,
+                    over => self + (other - over),
+                }
+            }
+            pub fn checked_next_multiple_of(self, other: $int) -> Option<$int> {
+                match self.checked_rem(other)? {
+                    0 => Some(self),
+                    over => self.checked_add(other - over),
+                }
+            }
+
+            // with one of the type that has a sign
+            pub fn wrapping_add_signed(self, other: $signed) -> $int;
+            pub fn wrapping_sub_signed(self, other: $signed) -> $int;
+            pub fn checked_add_signed(self, other: $signed) -> Option<$int>;
+            pub fn checked_sub_signed(self, other: $signed) -> Option<$int>;
+            pub fn saturating_add_signed(self, other: $signed) -> $int;
+            pub fn saturating_sub_signed(self, other: $signed) -> $int;
+            pub fn overflowing_add_signed(self, other: $signed) -> ($int, bool);
+            pub fn overflowing_sub_signed(self, other: $signed) -> ($int, bool);
+            pub fn strict_add_signed(self, other: $signed) -> $int {
+                fits(self.checked_add_signed(other), "add")
+            }
+            pub fn strict_sub_signed(self, other: $signed) -> $int {
+                fits(self.checked_sub_signed(other), "subtract")
+            }
+            // how far `other` is below it
+            pub fn checked_signed_diff(self, other: $int) -> Option<$signed>;
+            // the same bits, of that type
+            pub fn cast_signed(self) -> $signed { self as $signed }
+
+            // Sums that are too wide for the type, a part of them at a time:
+            // the low part, and what is carried to the next.
+            pub fn carrying_add(self, other: $int, carry: bool) -> ($int, bool) {
+                let (sum, over) = self.overflowing_add(other);
+                let (sum, again) = sum.overflowing_add(carry as $int);
+                (sum, over || again)
+            }
+            pub fn borrowing_sub(self, other: $int, borrow: bool) -> ($int, bool) {
+                let (rest, under) = self.overflowing_sub(other);
+                let (rest, again) = rest.overflowing_sub(borrow as $int);
+                (rest, under || again)
+            }
+            pub fn carrying_mul(self, other: $int, carry: $int) -> ($int, $int) {
+                self.carrying_mul_add(other, carry, 0)
+            }
+            pub fn carrying_mul_add(self, other: $int, carry: $int, more: $int) -> ($int, $int);
         }
     )* };
 }
 
-unsigned!(u8 u16 u32 u64 u128 usize);
+unsigned!(u8 i8, u16 i16, u32 i32, u64 i64, u128 i128, usize isize,);
 
 // What a byte has of a char's: the kinds of ASCII, and its two cases.
 impl u8 {
@@ -160,6 +390,11 @@ impl u8 {
     pub fn is_ascii_graphic(&self) -> bool;
     pub fn to_ascii_uppercase(&self) -> u8;
     pub fn to_ascii_lowercase(&self) -> u8;
+    pub fn make_ascii_uppercase(&mut self) { *self = self.to_ascii_uppercase(); }
+    pub fn make_ascii_lowercase(&mut self) { *self = self.to_ascii_lowercase(); }
+    pub fn eq_ignore_ascii_case(&self, other: &u8) -> bool {
+        self.to_ascii_lowercase() == other.to_ascii_lowercase()
+    }
 }
 
 // Which integers a float may be cut to with nothing asked. (Rust's own trait
@@ -173,9 +408,20 @@ macro_rules! cut {
 cut!(f32 to i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize);
 cut!(f64 to i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize);
 
-// What a float has: with the integer that has the same bits.
+// The kinds of float there are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FpCategory {
+    Nan,
+    Infinite,
+    Zero,
+    Subnormal,
+    Normal,
+}
+
+// What a float has: with the integer that has the same bits, and how many
+// bytes it is.
 macro_rules! float {
-    ($($float:ident $bits:ident,)*) => { $(
+    ($($float:ident $bits:ident $bytes:literal,)*) => { $(
         impl $float {
             pub const MIN: $float;
             pub const MAX: $float;
@@ -208,6 +454,57 @@ macro_rules! float {
             pub fn trunc(self) -> $float;
             pub fn fract(self) -> $float;
             pub unsafe fn to_int_unchecked<Int>(self) -> Int where $float: FloatToInt<Int>;
+
+            // the nearest whole number: of two that are as near, the even one
+            pub fn round_ties_even(self) -> $float {
+                let down = self.floor();
+                let nearest = match self - down {
+                    over if over < 0.5 => down,
+                    over if over == 0.5 && down % 2.0 == 0.0 => down,
+                    over if over >= 0.5 => down + 1.0,
+                    _ => self,
+                };
+                nearest.copysign(self)
+            }
+
+            // what kind of number it is: a subnormal is one so small that
+            // some of its places are gone
+            pub fn is_subnormal(self) -> bool { self != 0.0 && self.abs() < $float::MIN_POSITIVE }
+            pub fn is_normal(self) -> bool { self.is_finite() && self.abs() >= $float::MIN_POSITIVE }
+            pub fn classify(self) -> FpCategory {
+                if self.is_nan() {
+                    FpCategory::Nan
+                } else if self.is_infinite() {
+                    FpCategory::Infinite
+                } else if self == 0.0 {
+                    FpCategory::Zero
+                } else if self.is_subnormal() {
+                    FpCategory::Subnormal
+                } else {
+                    FpCategory::Normal
+                }
+            }
+            // The next one there is. Away from nought, that is the one whose
+            // bits are one more.
+            pub fn next_up(self) -> $float {
+                if self.is_nan() || self == $float::INFINITY {
+                    self
+                } else if self == 0.0 {
+                    $float::from_bits(1)
+                } else if self > 0.0 {
+                    $float::from_bits(self.to_bits() + 1)
+                } else {
+                    $float::from_bits(self.to_bits() - 1)
+                }
+            }
+            pub fn next_down(self) -> $float { -(-self).next_up() }
+
+            pub fn to_be_bytes(self) -> [u8; $bytes] { self.to_bits().to_be_bytes() }
+            pub fn to_le_bytes(self) -> [u8; $bytes] { self.to_bits().to_le_bytes() }
+            pub fn to_ne_bytes(self) -> [u8; $bytes] { self.to_bits().to_ne_bytes() }
+            pub fn from_be_bytes(bytes: [u8; $bytes]) -> $float { $float::from_bits($bits::from_be_bytes(bytes)) }
+            pub fn from_le_bytes(bytes: [u8; $bytes]) -> $float { $float::from_bits($bits::from_le_bytes(bytes)) }
+            pub fn from_ne_bytes(bytes: [u8; $bytes]) -> $float { $float::from_bits($bits::from_ne_bytes(bytes)) }
 
             pub fn abs(self) -> $float;
             pub fn signum(self) -> $float;
@@ -252,4 +549,4 @@ macro_rules! float {
     )* };
 }
 
-float!(f32 u32, f64 u64,);
+float!(f32 u32 4, f64 u64 8,);

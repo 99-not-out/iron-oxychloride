@@ -104,4 +104,17 @@ impl From<ChildStderr> for Stdio {}
 pub fn exit(code: i32) -> !;
 pub fn id() -> u32;
 
-unsupported! { trait Termination; type CommandArgs, CommandEnvs, ExitCode; fn abort; }
+#[lisp = "process-abort"]
+pub fn abort() -> !;
+
+// What `main` may give: the status that the program leaves with.
+#[lisp = "exit-code"]
+pub struct ExitCode;
+impl ExitCode {
+    pub const SUCCESS: ExitCode;
+    pub const FAILURE: ExitCode;
+}
+implement!(Debug, Clone, Copy, Default, PartialEq for ExitCode);
+impl From<u8> for ExitCode {}
+
+unsupported! { trait Termination; type CommandArgs, CommandEnvs; }

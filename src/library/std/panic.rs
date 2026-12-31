@@ -1,6 +1,8 @@
 // std::panic: a panic that is caught.
 
 use crate::any::Any;
+use crate::boxed::Box;
+use crate::fmt::{Debug, Display};
 
 // (the closure is the call's own, to drop)
 #[std]
@@ -14,9 +16,36 @@ pub fn catch_unwind<F: FnOnce() -> R, R>(f: F) -> Result<R, Box<dyn Any + Send>>
 #[drops]
 pub fn AssertUnwindSafe<F>(vouched_for: F) -> F;
 
+// A panic that carries a value, and one that goes on with what was caught.
+#[std]
+pub fn panic_any<M: Any + Send>(carried: M) -> !;
+#[std]
+#[lisp = "resume-unwind"]
+pub fn resume_unwind(carried: Box<dyn Any + Send>) -> !;
+
+// What a hook is told of a panic. (Not where it was: docs/known-gaps.md.)
+#[std]
+#[lisp = "panic-hook-info"]
+pub struct PanicHookInfo<'a>;
+
+implement!(Debug, Display for PanicHookInfo<'_>);
+
+impl PanicHookInfo<'_> {
+    #[lisp = "panic-carried"]
+    pub fn payload(&self) -> &(dyn Any + Send);
+    pub fn payload_as_str(&self) -> Option<&str> {
+        match self.payload().downcast_ref::<&str>() {
+            Some(text) => Some(text),
+            None => self.payload().downcast_ref::<String>().map(|text| text.as_str()),
+        }
+    }
+}
+
+#[std]
+#[lisp = "set-panic-hook"]
+pub fn set_hook(hook: Box<dyn Fn(&PanicHookInfo<'_>) + Sync + Send + 'static>);
+#[std]
+#[lisp = "take-panic-hook"]
+pub fn take_hook() -> Box<dyn Fn(&PanicHookInfo<'_>) + Sync + Send + 'static>;
+
 unsupported! { trait RefUnwindSafe, UnwindSafe; type Location, PanicInfo; }
-#[std] #[unsupported] pub struct PanicHookInfo;
-#[std] #[unsupported] pub fn panic_any();
-#[std] #[unsupported] pub fn resume_unwind();
-#[std] #[unsupported] pub fn set_hook();
-#[std] #[unsupported] pub fn take_hook();

@@ -458,11 +458,18 @@ USE-DECL if it came by one. Nothing is asked about who may name it."
         (values own nil)
         (uses-lookup (module-uses module) name ns seen))))
 
+(declaim (inline same-name-p))
+(defun same-name-p (a b)
+  "Are A and B, strings or NIL, the same name? Most are told apart by how long
+they are, and a program that names much of the library asks this of each `use`
+that it has, for each that it has."
+  (and (= (length a) (length b)) (equal a b)))
+
 (defun uses-lookup (uses name ns &optional seen)
   "What NAME means by the `use` declarations USES: one that names it comes
 before one that brings it in with a `*`."
   (dolist (use uses)
-    (when (equal (use-decl-name use) name)
+    (when (same-name-p (use-decl-name use) name)
       ;; one that names nothing stands for whatever was meant: see CHECK-USE
       (when (use-decl-failed use)
         (return-from uses-lookup (values (make-binding :error nil :pub (use-decl-home use)) use)))
@@ -925,7 +932,7 @@ that there is: an error, as rustc words it for a path used as USE."
 (defun trait-path (segs)
   "What the path SEGS names here, where a trait is wanted. => (values OWN
 NAME): OWN is the trait of this crate that it names; NAME, where it names
-none, is the name by which the library declares what it names, `Display` for
+none, is the name that STD-TRAIT knows the library's by, `Display` for
 `Shown` after `use std::fmt::Display as Shown;`. Both are NIL for a path that
 names nothing. (Where a path is not gone on with in the library, NAME is the
 last name that was written: it may be the library's.)"
@@ -939,7 +946,8 @@ last name that was written: it may be the library's.)"
           ((library-path-p folded)
            (let ((binding (library-binding-at folded :type)))
              (if (and binding (eq (binding-kind binding) :trait))
-                 (values nil (car (last folded)))
+                 (let ((trait (library-trait-at folded)))
+                   (values nil (if trait (trait-known-as trait) (car (last folded)))))
                  (let ((loc (segment-loc segs (1- (length segs)))))
                    (error (loc-error loc
                                      (format nil "expected a trait, found `~{~A~^::~}`" segs)))))))
@@ -990,7 +998,8 @@ here, if it names one of the library's and none of the crate's."
     (push (lambda () (setf (module-uses module) old)) *undo-log*)
     (setf (module-uses module)
           (cons use (remove-if (lambda (other)
-                                 (and (equal (use-decl-segs other) (use-decl-segs use))
+                                 (and (same-name-p (use-decl-name other) (use-decl-name use))
+                                      (equal (use-decl-segs other) (use-decl-segs use))
                                       (equal (use-decl-alias other) (use-decl-alias use))
                                       (eq (use-decl-glob other) (use-decl-glob use))))
                                old)))))

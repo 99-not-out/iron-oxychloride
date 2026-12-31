@@ -1,0 +1,6 @@
+(0, "slack") [(4, "low"), (5, "high")] Some((1, "high")) Some((8, "low"))
+jars 40 true
+Some(4) Some(3) 7
+2 2
+guard 2 goes
+exit: 0

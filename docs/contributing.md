@@ -228,7 +228,7 @@ at all of the compiler's, and the runtime loads with no compiler there.
 ## The test suite
 
 ```sh
-tests/run.sh             # 648 checks
+tests/run.sh             # 674 checks
 tests/run.sh NAME        # one Rust program, by its name
 tests/run.sh --rustc     # first write the expected output again, with rustc
 tests/run.sh --rustc NAME
@@ -325,21 +325,21 @@ and that [the page of the tree](reference/syntax-tree.md) is what the
 declarations give.
 
 `tests/impls.lisp` holds [the table of impls](reference/traits.md#one-table-of-impls)
-to rustc's. `tests/impls.expected` has what rustc says of 59,568 pairs of a
-type and a bound of the library's, 219 types by 272 bounds: for each bound
-the types that meet it, and for 502 of the pairs that do not hold, the
+to rustc's. `tests/impls.expected` has what rustc says of 76,440 pairs of a
+type and a bound of the library's, 260 types by 294 bounds: for each bound
+the types that meet it, and for 567 of the pairs that do not hold, the
 number and the first line of rustc's error. `python3 tests/impls.py` writes
 that file, by giving rustc one program that asks every pair, and is run when
 a type or a bound is added to its lists. The check asks the compiler each
 pair as a program asks it, `fn need<T: ?Sized + BOUND>() {}` called with
-the type, and the two have to agree: five pairs differ and are listed in
+the type, and the two have to agree: four pairs differ and are listed in
 the check with the reason, as are two that are said in other words, and one
 that is listed and differs no longer fails it. `CLRUST_IMPLS=all` prints
 every pair that differs, and not the first forty. Then it writes, for each
-of 3,022 impls of the 56 traits that a program uses by writing something (an
+of 3,428 impls of the 56 traits that a program uses by writing something (an
 operator, a conversion, an index, a `{}`), the function that uses it, which
-has to compile: fourteen that do not are listed with the reason. It moves a
-value of each of the 135 types that are not `Copy` twice, which has to be
+has to compile: eleven that do not are listed with the reason. It moves a
+value of each of the 161 types that are not `Copy` twice, which has to be
 E0382, but for the three kinds of `&mut` that are listed. And before all
 that it looks at what reading `src/library/std.rs` has left in the compiler,
 since an executable is the compiler with a program in it: inference
@@ -351,7 +351,7 @@ that the library's text declares, and of what it only knows by name, it asks
 the compiler whether a `use` of it names anything, through each of `std`,
 `core` and `alloc`; whether the name alone does, as what the prelude has
 does; and how many types a type or a trait takes. `tests/std_paths.expected`
-has rustc's answers to those 4,421 questions, and `python3 tests/std_paths.py`
+has rustc's answers to those 4,555 questions, and `python3 tests/std_paths.py`
 writes it. The two have to agree but for 32, which are listed in the check
 with the reason.
 
@@ -367,9 +367,9 @@ fn q<T>() where T: Default {
 ```
 
 and of each bound the same line without it, which rustc has to refuse. That
-is 1,898 functions and 488 bounds, with 103 constants besides;
+is 2,953 functions and 660 bounds, with 135 constants besides;
 `tests/std_sigs.expected` has what rustc said, which
-`python3 tests/std_sigs.py` writes, and eight that differ are listed with
+`python3 tests/std_sigs.py` writes, and five that differ are listed with
 the reason. It finds a declaration that takes what Rust's does not. One that
 takes less than Rust's it does not find.
 

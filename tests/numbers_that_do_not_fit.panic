@@ -1,0 +1,12 @@
+attempt to add with overflow
+attempt to subtract with overflow
+attempt to multiply with overflow
+attempt to negate with overflow
+attempt to exponentiate with overflow
+attempt to divide with overflow
+attempt to shift left with overflow
+attempt to shift right with overflow
+attempt to add with overflow
+attempt to divide by zero
+argument of integer logarithm must be positive
+base of integer logarithm must be at least 2

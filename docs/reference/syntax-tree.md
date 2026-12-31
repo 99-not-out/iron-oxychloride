@@ -255,6 +255,8 @@ any order, and one that is not written is `nil`.
   - `trait`: `(optional type)`
   - `name`: `string`
 - **`(:t-never)`**: `!`.
+- **`(:t-const value)`**: The `3` of `first_chunk::<3>()`, among the types that a path is given: how long an array is.
+  - `value`: `expression`
 - **`(:t-infer)`**: `_`, a type that is left to be found.
 
 ## Statements

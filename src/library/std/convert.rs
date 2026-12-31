@@ -87,4 +87,4 @@ impl<T, const N: usize> AsRef<[T]> for [T; N] {}
 impl<T> AsMut<[T]> for [T] {}
 impl<T, const N: usize> AsMut<[T]> for [T; N] {}
 
-unsupported! { fn identity; }
+pub fn identity<T>(given: T) -> T { given }

@@ -49,21 +49,26 @@ macro_rules! implement {
     ($($trait:ident),+ for $ty:ty) => { $(impl $trait for $ty {})+ };
 }
 
-// What goes through a collection, by the names that Rust has for it in the
-// collection's module: LENT gives references, and GIVEN the things themselves.
-// Each is an iterator, as every iterator is here.
+// What goes through something, by the name that Rust has for it: NAME and its
+// parameters, and what it gives. Each is an iterator, as every iterator is
+// here, and so all of them are one type.
 macro_rules! iterators {
-    ($lent:ident, $given:ident) => {
-        #[lisp = "iter"]
-        pub struct $lent<'a, T>;
-        #[lisp = "iter"]
-        pub struct $given<T>;
+    ($($name:ident<$($life:lifetime)? $(,)? $($param:ident),*> of $item:ty;)+) => {
+        $( pub type $name<$($life,)? $($param),*> = crate::vec::IntoIter<$item>; )+
     };
 }
 
 // TRAITS of NAME<T>: each trait for NAME<T>, where T has it.
 macro_rules! lifted {
     ($($trait:ident),+ of $name:ident) => { $(impl<T: $trait> $trait for $name<T> {})+ };
+}
+
+// NAME..: what a guard shows is what it guards, which can be a slice or a str.
+macro_rules! guarding {
+    ($($name:ident),+) => {
+        $(impl<T: ?Sized + Debug> Debug for $name<T> {}
+        impl<T: ?Sized + Display> Display for $name<T> {})+
+    };
 }
 
 // TRAITS whatever NAME<T>: each trait for NAME<T>, with nothing asked of T.
@@ -184,6 +189,8 @@ macro_rules! counted {
             pub fn new(value: T) -> $name<T>;
             #[lisp = "rc-try-unwrap"]
             pub fn try_unwrap(this: $name<T>) -> Result<T, $name<T>>;
+            #[lisp = "rc-new-cyclic"]
+            pub fn new_cyclic<F: FnOnce(&$half<T>) -> T>(make: F) -> $name<T>;
             #[lisp = "rc-into-inner"]
             pub fn into_inner(this: $name<T>) -> Option<T>;
         }

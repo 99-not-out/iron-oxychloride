@@ -4,7 +4,7 @@ use crate::error::Error;
 use crate::ffi::{OsStr, OsString};
 use crate::fmt::{Debug, Display};
 use crate::io;
-use crate::path::PathBuf;
+use crate::path::{Path, PathBuf};
 
 #[lisp = "var-error"]
 pub enum VarError {
@@ -15,7 +15,7 @@ pub enum VarError {
 implement!(Display, Debug, Clone, PartialEq, Eq for VarError);
 implement!(Error for VarError);
 
-pub fn args() -> impl Iterator<Item = String>;
+pub fn args() -> Args;
 #[lisp = "env-var"]
 pub fn var<K: AsRef<OsStr>>(key: K) -> Result<String, VarError>;
 // (unsafe since Rust 2024: before it, called as any other)
@@ -28,9 +28,32 @@ pub fn current_dir() -> io::Result<PathBuf>;
 #[lisp = "temp-dir"]
 pub fn temp_dir() -> PathBuf;
 
+#[lisp = "env-var-os"]
+pub fn var_os<K: AsRef<OsStr>>(key: K) -> Option<OsString>;
+pub fn vars() -> Vars;
+pub fn vars_os() -> VarsOs;
+pub fn args_os() -> ArgsOs;
+#[lisp = "current-exe"]
+pub fn current_exe() -> io::Result<PathBuf>;
+#[lisp = "set-current-dir"]
+pub fn set_current_dir<P: AsRef<Path>>(path: P) -> io::Result<()>;
+
+iterators! {
+    Args<> of String;
+    ArgsOs<> of OsString;
+    Vars<> of (String, String);
+    VarsOs<> of (OsString, OsString);
+}
+
+// What the program was compiled for.
+pub mod consts {
+    pub const OS: &str;
+    pub const ARCH: &str;
+    pub const FAMILY: &str;
+    unsupported! { const DLL_EXTENSION, DLL_PREFIX, DLL_SUFFIX, EXE_EXTENSION, EXE_SUFFIX; }
+}
+
 unsupported! {
-    mod consts;
-    type Args, ArgsOs, JoinPathsError, SplitPaths, Vars, VarsOs;
-    fn args_os, current_exe, home_dir, join_paths, set_current_dir, split_paths, var_os, vars,
-       vars_os;
+    type JoinPathsError, SplitPaths;
+    fn home_dir, join_paths, split_paths;
 }

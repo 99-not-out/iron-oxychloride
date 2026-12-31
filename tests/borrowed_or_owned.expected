@@ -1,0 +1,32 @@
+plain "plain" lent 5
+two_words "two_words" owned 9
+owned a_b true
+SEA_SHELL true 9
+["sea", "shell"] Some('l')
+shell 9
+sea_shell    sea_shell|x----------|
+[1, 2, 3] lent [1, 2, 3] owned
+6 true
+[1, -2, 3]
+hey! you!
+mine! mine
+left and right
+left and right?
+1 base lent
+3 owned Settings { depth: 1, name: "base" }
+Settings { depth: 3, name: "base" }
+true true false true
+Equal true "z_z"
+Some(2) Some(1) 2
+2 true
+["a", "b_b", "c"] a/b_b/c
+Label { text: "near", size: 2 } lent true
+owned true 2
+far
+owned lent Some(1) [3, 4]
+p_q ab ""
+m_no m_no
+fine lent h�i owned
+h�i!
+a.b
+exit: 0

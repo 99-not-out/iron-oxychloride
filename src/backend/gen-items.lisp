@@ -10,6 +10,13 @@
   (loop for (key value) on spec by #'cddr
         when (and value (member key keys)) append (list key value)))
 
+(defun shown-by-a-call-p (form)
+  "Is FORM, an argument that FORMAT is given, one that may come to a `fmt` of
+the program's, which may fail?"
+  (and (consp form)
+       (or (member (car form) '(display-string debug-string number-string))
+           (and (eq (car form) 'format-text) (shown-by-a-call-p (second form))))))
+
 (defun format-directive (form ty spec &optional shown)
   "How FORMAT should print FORM, a value of the (dereferenced) type TY, under
 the format spec SPEC. Returns (values directive argument-form). SHOWN: FORM
@@ -28,6 +35,14 @@ SHOWN-ITERATOR."
            (flt (x &rest options)
              (values "~A" `(format-float ,x ,@options ,@number-layout ,@(spec-options spec :precision)))))
       (cond
+        ((and (member kind '(:hex :upper-hex :binary :octal :exp :upper-exp))
+              (not (integral-type-p ty)) (not (float-type-p ty)))
+         ;; an impl of the program's, or a number behind a trait object
+         (let ((asked (spec-options spec :fill :align :width :precision :plus :zero :alternate)))
+           (values "~A" `(number-string ,form ',(resolve ty) ,kind
+                                        ,@(cond ((null asked) nil)
+                                                ((every #'constantp asked) `(',asked))
+                                                (t `((list ,@asked))))))))
         ((member kind '(:hex :upper-hex :binary :octal))
          (apply #'int :radix (ecase kind ((:hex :upper-hex) 16) (:binary 2) (:octal 8))
                       :bits (int-bits ty)
@@ -35,6 +50,9 @@ SHOWN-ITERATOR."
                               (when (getf spec :alternate) '(:alternate t)))))
         ((member kind '(:exp :upper-exp)) ; of a float, or of an integer
          (apply #'flt form :exp t (when (eq kind :upper-exp) '(:upper t))))
+        ((and (integral-type-p ty) (getf spec :radix)) ; {:x?}
+         (int :radix 16 :upper (getf spec :upper) :alternate (getf spec :alternate)
+              :bits (int-bits ty)))
         ((integral-type-p ty)
          (if number-layout (int) (values "~D" form)))
         ((float-type-p ty)
@@ -45,7 +63,8 @@ SHOWN-ITERATOR."
         (debug
          ;; a width or a precision is for the numbers in the value, which may be
          ;; deep inside it: the runtime sees to each (see *DEBUG-SPEC*)
-         (let ((asked (spec-options spec :fill :align :width :precision :plus :zero))
+         (let ((asked (spec-options spec :fill :align :width :precision :plus :zero
+                                    :radix :upper))
                (pretty (eq kind :pretty-debug)))
            (values "~A" `(debug-string ,form ',(if shown
                                                    (list :shown (rest shown)
@@ -246,11 +265,17 @@ did to it: where the argument forms alone would not do that, BINDINGS does."
            `(,write ,target ,(if newline "~%" ""))
            (multiple-value-bind (control arg-forms bindings) (gen-format node)
              ;; (what is written to is worked out before the arguments are)
-             (let ((first (and bindings (not (simple-form-p target)) (gensym "TO"))))
+             (let* ((first (and bindings (not (simple-form-p target)) (gensym "TO")))
+                    (form `(,write ,(or first target)
+                                   ,(if newline (concatenate 'string control "~%") control)
+                                   ,@arg-forms)))
                (with-bindings (if first (cons (list first target) bindings) bindings)
-                 `(,write ,(or first target)
-                          ,(if newline (concatenate 'string control "~%") control)
-                          ,@arg-forms)))))))
+                 (if (and (eq write 'fmt-write) (cl:some #'shown-by-a-call-p arg-forms))
+                     `(fmt-tried ,form)
+                     form)))))))
+    ("format_args"
+     (multiple-value-bind (control arg-forms bindings literal) (gen-format node)
+       (or literal (with-bindings bindings `(fmt ,control ,@arg-forms)))))
     ("panic" `(panic ,(if args (gen-message node) "explicit panic")))
     ("unreachable"
      `(panic ,(gen-message node "internal error: entered unreachable code")))
@@ -258,9 +283,13 @@ did to it: where the argument forms alone would not do that, BINDINGS does."
     ("unimplemented" `(panic ,(gen-message node "not implemented")))
     (("assert" "debug_assert")
      `(unless ,(gen (first args))
-        (assert-failed ,(if (info node :message)
+        ,(let ((message (if (info node :message)
                             (gen (info node :message))
-                            (format nil "assertion failed: ~A" (or (first texts) "(condition)"))))))
+                            (format nil "assertion failed: ~A" (or (first texts) "(condition)")))))
+           ;; (one that was not put together is carried as it stands in the program)
+           (when (and (consp message) (eq (first message) 'to-string) (stringp (second message)))
+             (setf message (second message)))
+           `(assert-failed ,message ,@(when (stringp message) '(:text))))))
     (("assert_eq" "assert_ne" "debug_assert_eq" "debug_assert_ne")
      (let ((equal-p (member name '("assert_eq" "debug_assert_eq") :test #'string=))
            (left (gensym "LEFT")) (right (gensym "RIGHT")))
@@ -364,7 +393,7 @@ a variable of that name; tuple fields are positional."
                            ((null keywords) (if (cdr records) `(or ,@records) (first records)))
                            (t `(or (member ,@keywords) ,@records)))))
           (loop for v in (adt-variants adt)
-                when (variant-sym v)
+                when (and (variant-sym v) (not (get (variant-sym v) 'runtime-record)))
                   append (remove nil
                                  (list (record-form (variant-sym v) (variant-ctor v)
                                                     (variant-fields v) nil)

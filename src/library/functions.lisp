@@ -155,7 +155,9 @@ NIL for a type that is not known yet."
   (let ((ty (prune ty)))
     (cond ((keywordp ty) (string-downcase (symbol-name ty)))
           ((atom ty) nil)
-          ((member (car ty) '(:std :adt)) (string-downcase (symbol-name (second ty))))
+          ((member (car ty) '(:std :adt))
+           ;; (that of a type that is declared in full: see DECLARE-LIBRARY)
+           (or (get (second ty) 'kind-name) (string-downcase (symbol-name (second ty)))))
           (t (string-downcase (symbol-name (car ty)))))))
 
 (defun declare-library-method (self name entry)

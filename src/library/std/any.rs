@@ -1,11 +1,37 @@
 // std::any: what anything is.
 
-pub trait Any {
-    // (known by its name)
-    #[provided] #[unsupported]
+use crate::boxed::Box;
+use crate::fmt::Debug;
+use crate::hash::Hash;
+
+pub trait Any: 'static {
+    #[provided]
     fn type_id(&self) -> TypeId;
 }
 
 impl<T: ?Sized> Any for T {}
+// (shown as `Any { .. }`, whatever it is)
+implement!(Debug for dyn Any);
 
-unsupported! { type TypeId; fn type_name, type_name_of_val; }
+// A type, to be compared with another.
+#[lisp = "type-id"]
+pub struct TypeId;
+
+implement!(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash for TypeId);
+
+impl TypeId {
+    pub fn of<T: ?Sized + 'static>() -> TypeId;
+}
+
+// What is behind a trait object, where it is of the type that is asked for.
+// (A `dyn Any + Send` is a `dyn Any` here.)
+impl dyn Any {
+    pub fn is<T: Any>(&self) -> bool;
+    pub fn downcast_ref<T: Any>(&self) -> Option<&T>;
+    pub fn downcast_mut<T: Any>(&mut self) -> Option<&mut T>;
+}
+impl Box<dyn Any> {
+    pub fn downcast<T: Any>(self) -> Result<Box<T>, Box<dyn Any>>;
+}
+
+unsupported! { fn type_name, type_name_of_val; }

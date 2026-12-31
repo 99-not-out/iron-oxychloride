@@ -6,7 +6,7 @@
     bench/run.py some/tides.rs   a program of your own: any file that both compilers take
     bench/run.py --runs N        how many times each executable is run (default 5)
     bench/run.py --clrust PATH   the clrust to build with (default: this checkout's bin/clrust)
-    bench/run.py --keep          leave the executables in build/bench (clrust's are 48 MB each)
+    bench/run.py --keep          leave the executables in build/bench (clrust's are 68 MB each)
 
 Each program is built four ways, into build/bench:
 

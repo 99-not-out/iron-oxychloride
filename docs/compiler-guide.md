@@ -108,8 +108,8 @@ so it can stand in a pipe. Its exit status is what Rust's would be:
 | 0 | `main` returned |
 | 1 | the program was refused, or its file is not there, or a command was given what it does not take, or `main` returned an `Err`, which is printed as `Error: ...` |
 | 101 | the program panicked, or a test failed |
-| 134 | the program [ran out of stack](#how-deep-a-program-can-go), or panicked a second time while a panic was on its way out |
-| what it asked for | `std::process::exit(n)` |
+| 134 | the program called `std::process::abort()`, [ran out of stack](#how-deep-a-program-can-go), or panicked a second time while a panic was on its way out |
+| what it asked for | `std::process::exit(n)`, or [an `ExitCode`](reference/processes.md) that `main` returned |
 | 2 | clrust did not know the command, or the option that stood in its place |
 
 A file that is not there is turned down in rustc's words, whichever command
@@ -347,13 +347,13 @@ $ build/hold 70
 bin/clrust build FILE.rs                  # the output is named after the file, here
 bin/clrust build FILE.rs -o OUT
 bin/clrust build --release FILE.rs -o OUT   # integer overflow wraps
-bin/clrust build --compress FILE.rs -o OUT  # 15 MB, where it is 61 without
+bin/clrust build --compress FILE.rs -o OUT  # 16 MB, where it is 68 without
 ```
 
 An executable needs nothing else on the machine it runs on: no SBCL, no
 clrust. That is because it is a whole Lisp with the program in it, which is
-why it is 61 MB however small the program. It starts in about 15 ms, or
-about 40 ms compressed, and making one takes a quarter of a second.
+why it is 68 MB however small the program. It starts in about 15 ms, or
+about 45 ms compressed, and making one takes a quarter of a second.
 
 Since it contains SBCL, SBCL's `COPYING` applies to it and should go with
 it: see [the licence](../README.md#licence).
@@ -433,7 +433,7 @@ said it was, and SBCL compiles that to machine code.
   [generics](reference/generics.md#the-body-is-checked-where-it-is-written).
 - **The borrow checker refuses only what it is sure of**, as said above.
 - **It is slower, and its executables are large.** About as fast as rustc
-  without `-O`, about five times slower than with it, and 61 MB for
+  without `-O`, about five times slower than with it, and 68 MB for
   `hello world`. [How fast it is](performance.md) has the numbers.
 - **Compiling is quick**, since nothing is linked or written to disk.
   `examples/demo.rs`, 173 lines, is compiled and run in a twentieth of a

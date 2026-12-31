@@ -26,4 +26,10 @@ impl bool {
     pub fn then_some<T>(self, value: T) -> Option<T>;
     // what `make` makes, where it is true: and it is not asked where it is not
     pub fn then<T, F: FnOnce() -> T>(self, make: F) -> Option<T>;
+    // nothing, or the error where it is false
+    pub fn ok_or<E>(self, error: E) -> Result<(), E> { if self { Ok(()) } else { Err(error) } }
+    pub fn ok_or_else<E, F: FnOnce() -> E>(self, make: F) -> Result<(), E> {
+        if self { Ok(()) } else { Err(make()) }
+    }
+    pub fn toggle(&mut self) { *self = !*self; }
 }

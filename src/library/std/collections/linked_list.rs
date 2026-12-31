@@ -12,6 +12,15 @@ impl<T> LinkedList<T> {
 
     pub fn len(&self) -> usize;
     pub fn is_empty(&self) -> bool;
+    pub fn extract_if<F: FnMut(&mut T) -> bool>(&mut self, passes: F) -> ExtractIf<'_, T, F>;
+    pub fn push_front_mut(&mut self, item: T) -> &mut T {
+        self.push_front(item);
+        self.front_mut().unwrap()
+    }
+    pub fn push_back_mut(&mut self, item: T) -> &mut T {
+        self.push_back(item);
+        self.back_mut().unwrap()
+    }
 
     #[lisp = "vec-first"]
     pub fn front(&self) -> Option<&T>;
@@ -44,5 +53,9 @@ whatever!(Default whatever LinkedList);
 impl<T, const N: usize> From<[T; N]> for LinkedList<T> {}
 grown!(LinkedList);
 
-iterators!(Iter, IntoIter);
-unsupported! { type ExtractIf, IterMut; }
+iterators! {
+    Iter<'a, T> of &'a T;
+    IterMut<'a, T> of &'a mut T;
+    IntoIter<T> of T;
+    ExtractIf<'a, T, F> of T;
+}

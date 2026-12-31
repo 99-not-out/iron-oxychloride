@@ -112,29 +112,93 @@ if it comes to that, whether or not the item is in the range."
             (some (range-item at chars))
             :none))))
 
-(defun range-value-bounds (range start end &optional exhausted)
+(defun range-value-from-iter (range start high low chars)
+  "RANGE, a `RangeFrom<T>`, as the iterator that it is: it has no end but that
+T has one. HIGH is the greatest that T has, and LOW is as NUMBER-AFTER has it."
+  (endless (lambda ()
+             (let ((i (range-end range start chars)))
+               (when (and chars (= i high)) (panic "overflow in `Step::forward`"))
+               (setf (range-end range start chars) (number-after i high low))
+               (range-item i chars)))))
+
+;;; Any of the six kinds of range says which part of a row, of text or of a
+;;; map's keys is meant. START and END are NIL for an end that it has not;
+;;; INCLUSIVE is NIL where the end is not in it, T where it is, and for a
+;;; RangeInclusive the name of what reads its flag. One that has given its last
+;;; stops short of its end, as the library's `end_bound` has it.
+
+(declaim (inline read-range-end))
+(defun read-range-end (range accessor)
+  (and accessor (funcall (the symbol accessor) range)))
+
+(defun range-end-included-p (range inclusive)
+  (and inclusive
+       (or (eq inclusive t) (not (funcall (the symbol inclusive) range)))))
+
+(defun range-value-bounds (range start end inclusive)
   "The indices that RANGE is of, as SLICE-RANGE takes them: what a method
-such as `drain` is given. A RangeInclusive that has given its last stops
-short of its end, as the library's `end_bound` has it."
-  (let ((first (funcall (the symbol start) range))
-        (last (funcall (the symbol end) range)))
-    (if (and exhausted (not (funcall (the symbol exhausted) range)))
+such as `drain` is given."
+  (let ((first (read-range-end range start)) (last (read-range-end range end)))
+    (if (range-end-included-p range inclusive)
         (list first last)
         (cons first last))))
 
-(defun slice-by-range (object range text start end &optional exhausted)
+(defun range-value-keys (range start end inclusive)
+  "The keys that RANGE is of, as SORTED-BOUNDS takes them."
+  (list (and start t) (read-range-end range start)
+        (and end t) (read-range-end range end)
+        (range-end-included-p range inclusive)))
+
+(defun index-bounds (keys)
+  "KEYS are bounds as SORTED-BOUNDS takes them, and of indices: the same, as
+SLICE-RANGE takes them."
+  (destructuring-bind (lower-p lower upper-p upper inclusive) keys
+    (cons (and lower-p (if (eq lower-p :after) (1+ lower) lower))
+          (and upper-p (if inclusive (list upper) upper)))))
+
+(defun slice-by-bounds (object bounds text)
+  "The part of OBJECT that BOUNDS are of, which are as SLICE-RANGE takes them.
+OBJECT is text where TEXT; :IN-PLACE where the part is taken to be changed:
+see STR-SLICE-MUT."
+  (let ((cut (cond ((eq text :in-place) #'str-slice-mut) (text #'str-slice) (t #'slice)))
+        (end (cdr bounds)))
+    (if (consp end)
+        (funcall cut object (car bounds) (car end) t)
+        (funcall cut object (car bounds) end))))
+
+(defun slice-by-range (object range text start end inclusive)
   "`row[range]`, and `text[range]` where TEXT: the part of OBJECT that RANGE
-is of. A RangeInclusive that has given its last is the nothing after its end,
-where there is such a place. TEXT is :IN-PLACE where the part is taken to be
-changed: see STR-SLICE-MUT."
-  (let ((first (funcall (the symbol start) range))
-        (last (funcall (the symbol end) range))
-        (cut (cond ((eq text :in-place) #'str-slice-mut) (text #'str-slice) (t #'slice))))
-    (cond ((null exhausted) (funcall cut object first last))
-          ((and (funcall (the symbol exhausted) range)
-                (< last (if text (str-len object) (length object))))
-           (funcall cut object (1+ last) (1+ last)))
-          (t (funcall cut object first last t)))))
+is of, as SLICE-BY-BOUNDS has it. A RangeInclusive that has given its last is
+the nothing after its end, where there is such a place."
+  (if (and inclusive (not (range-end-included-p range inclusive)))
+      (let ((last (read-range-end range end)))
+        (slice-by-bounds object
+                         (if (< last (if text (str-len object) (length object)))
+                             (cons (1+ last) (1+ last))
+                             (list (read-range-end range start) last))
+                         text))
+      (slice-by-bounds object (range-value-bounds range start end inclusive) text)))
+
+(defun part-by-bounds (object bounds text)
+  "`row.get(range)`, and `text.get(range)` where TEXT: the part of OBJECT that
+BOUNDS are of, which are as SLICE-RANGE takes them; None where it has none."
+  (let* ((len (if text (str-len object) (length object)))
+         (first (or (car bounds) 0))
+         (end (cdr bounds))
+         (past (cond ((null end) len) ((consp end) (1+ (car end))) (t end))))
+    (cond ((not (<= first past len)) :none)
+          ((not text) (some (slice object first past)))
+          ((not (and (char-boundary object first) (char-boundary object past))) :none)
+          ((eq text :in-place) (some (str-slice-mut object first past)))
+          (t (some (str-slice object first past))))))
+
+(defun part-by-range (object range text start end inclusive)
+  "PART-BY-BOUNDS of RANGE's, as SLICE-BY-RANGE has `row[range]`."
+  (part-by-bounds object
+                  (if (and inclusive (not (range-end-included-p range inclusive)))
+                      (let ((past (1+ (read-range-end range end)))) (cons past past))
+                      (range-value-bounds range start end inclusive))
+                  text))
 
 (defun write-range-debug (value type stream indent)
   "`2..7`, `'a'..='e'`, `2..`; each end that there is as `{:?}` shows it, and
@@ -151,6 +215,30 @@ changed: see STR-SLICE-MUT."
       (show (field "end"))
       (when (and (field "exhausted") (funcall (field-accessor (field "exhausted")) value))
         (write-string " (exhausted)" stream)))))
+
+(defun str-range (s bounds)
+  "The characters of S that the bytes BOUNDS are, which are as SLICE-RANGE
+takes them: from which one, and up to which."
+  (multiple-value-bind (first past) (slice-range bounds (str-len s))
+    (values (or (char-boundary s first)
+                (panic "assertion failed: self.is_char_boundary(start)"))
+            (or (char-boundary s past)
+                (panic "assertion failed: self.is_char_boundary(end)")))))
+
+(defun str-drain (s bounds)
+  "String::drain: S without the bytes BOUNDS, and an iterator over the chars
+that those were."
+  (multiple-value-bind (from to) (str-range s bounds)
+    (let ((removed (subseq s from to)) (length (length s)))
+      (replace s s :start1 from :start2 to)
+      (setf (fill-pointer s) (- length (- to from)))
+      (vec-iter removed))))
+
+(defun str-extend-within (s bounds)
+  "String::extend_from_within: the bytes BOUNDS of S once more, at its end."
+  (multiple-value-bind (from to) (str-range s bounds)
+    (push-str s (subseq s from to))
+    nil))
 
 (defun str-replace-range (s bounds with)
   "String::replace_range: BOUNDS are in bytes, as SLICE-RANGE takes them."

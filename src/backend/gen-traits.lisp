@@ -13,9 +13,21 @@
 
 (defun user-iter-form (form impl)
   "FORM is a value whose type has the Iterator impl IMPL: the same thing as
-one of the runtime's own iterators."
+one of the runtime's own iterators. It can be gone through from its end where
+the type is a DoubleEndedIterator as well, and knows how long it is where it is
+an ExactSizeIterator."
   (setf *calls-functions* t)
-  `(user-iter #',(fsig-sym (gethash "next" (timpl-methods impl))) ,form))
+  (flet ((method (impl name)
+           (let ((sig (and impl (gethash name (timpl-methods impl)))))
+             (and (fsig-p sig) `#',(fsig-sym sig))))
+         (as-well (name)
+           (first (trait-impls-for (std-trait name) (timpl-self-type impl)))))
+    (let ((back (method (as-well "DoubleEndedIterator") "next_back"))
+          (hint (method impl "size_hint")))
+      `(user-iter ,(method impl "next") ,form
+                  ,@(and back `(:back ,back))
+                  ,@(and hint `(:hint ,hint))
+                  ,@(and hint (as-well "ExactSizeIterator") '(:exact t))))))
 
 (defun into-iter-call (form impl)
   "FORM is a value whose type has the IntoIterator impl IMPL: a form that
@@ -58,6 +70,16 @@ CONVERSION is how, as FIND-CONVERSION found it."
     (:char-code `(char-code ,form))
     (:code-char `(code-char ,form))
     (:some `(some ,form))
+    (:cow-borrowed `(make-cow-borrowed ,form))
+    (:cow-owned `(make-cow-owned ,form))
+    (:behind-cow (conversion-form (second conversion) `(cow-value ,form) to))
+    ;; what is in the Cow, where it owns it; and else that is made
+    (:from-cow (let* ((cow (gensym "COW"))
+                      (owned `(let ((,cow ,form))
+                                (if (cow-owned-p ,cow)
+                                    (cow-value ,cow)
+                                    ,(owned-form `(cow-value ,cow) (second conversion))))))
+                 (if (third conversion) `(make-rc ,owned) owned)))
     (:dyn (dyn-form form (second conversion)))
     ;; Box<dyn Error> from a message: an error that says it
     (:string-error `(make-dyn-box ':string (to-string ,form) t))))
@@ -220,8 +242,9 @@ METHOD of IMPL: the key to register it under."
                  ((and (is "PartialOrd") (string= method "partial_cmp") (same-rhs)) :partial-cmp)
                  ((and (is "Ord") (string= method "cmp")) :cmp)
                  ((and (is "Clone") (string= method "clone")) :clone)
-                 ((and (is "Display") (string= method "fmt")) :display)
-                 ((and (is "Debug") (string= method "fmt")) :debug)
+                 ((and (string= method "fmt") (car (rassoc-if #'is *traits-of-braces*))))
+                 ((and (is "fmt::Write") (string= method "write_str")) :write-str)
+                 ((and (is "fmt::Write") (string= method "write_char")) :write-char)
                  ((and (is "Error") (string= method "source")) :source)
                  ((and (is "Drop") (string= method "drop")) :drop) ; DROP-VALUE calls it
                  ;; rt-io.lisp reads and writes through these

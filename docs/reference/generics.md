@@ -59,7 +59,8 @@ of each.
 | `impl<T: Into<f64>> Average for Ring<T>` | an impl for each `Ring` it is used for: a method of `AVERAGE.AVERAGE` on the class `RING<F64>`, another on `RING<U8>` |
 | `impl<T: Display> Loud for T` | an impl for each type it is used for: `I32.LOUD.LOUD`, a method of `LOUD.LOUD` on a struct's class |
 | a trait's method with type parameters, `fn accept<T>(&mut self, item: T)` | functions `LINES.SINK.ACCEPT<I32>`, one for each impl and type. It is no generic function, so it cannot be called on a `dyn Sink`, which Rust does not allow either |
-| `F: Fn(i32) -> i32`, `I: Iterator<Item = u32>` | not a type parameter at all. To Lisp every closure is a function and every iterator an iterator, so `fn twice<F: Fn(i32) -> i32>` is the one function `TWICE` |
+| `struct Pairs<I: Iterator>`, used with `1..6` | struct `PAIRS<RANGE<I32>>`; with any iterator of the library's, by what it yields: `PAIRS<ITER<CHAR>>` |
+| `F: Fn(i32) -> i32`, or `I: Iterator<Item = u32>` of a function | not a type parameter at all. To Lisp every closure is a function and every iterator an iterator, so `fn twice<F: Fn(i32) -> i32>` is the one function `TWICE` |
 
 What follows from this:
 
@@ -95,6 +96,59 @@ What follows from this:
                `String: Into<f64>`
                which is required by `Ring<String>: Average`
   ```
+
+## Over any iterator
+
+Every iterator of the library's is of one type here, `Iter` of what it yields,
+where Rust has a type for each adaptor. So a function that takes an
+`I: Iterator` is one function, whatever it is handed. A struct, an impl or a
+trait that has such a parameter is made for each type it is used with, as with
+any other parameter, and may name what the iterator yields:
+
+```rust
+struct Pairs<I: Iterator> {
+    from: I,
+    held: Option<I::Item>,
+}
+
+impl<I: Iterator> Pairs<I> {
+    fn of(from: I) -> Pairs<I> {
+        Pairs { from, held: None }
+    }
+}
+
+impl<I: Iterator> Iterator for Pairs<I> {
+    type Item = (I::Item, I::Item);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.held = self.from.next();
+        Some((self.held.take()?, self.from.next()?))
+    }
+}
+
+fn longest<I: Iterator<Item = u32>>(depths: I) -> u32 {
+    depths.max().unwrap_or(0)
+}
+
+fn main() {
+    println!("{:?}", Pairs::of(1..6).collect::<Vec<_>>());
+    println!("{:?}", Pairs::of("tide".chars()).collect::<Vec<_>>());
+    println!("{:?}", Pairs::of(Pairs::of(0u8..8)).next());
+    println!("{} {}", longest(2..9), longest([4, 7, 1].into_iter()));
+}
+```
+
+```
+[(1, 2), (3, 4)]
+[('t', 'i'), ('d', 'e')]
+Some(((0, 1), (2, 3)))
+8 7
+```
+
+To Lisp these are the structs `PAIRS<RANGE<I32>>`, `PAIRS<ITER<CHAR>>` and
+`PAIRS<PAIRS<RANGE<U8>>>`, and the one function `LONGEST`.
+[Why the two differ](../adr/0027-a-type-over-an-iterator-is-made-for-that-iterator.md)
+is written down.
 
 ## The body is checked where it is written
 

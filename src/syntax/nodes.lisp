@@ -764,6 +764,10 @@ u32>`.")
 (defnode :t-never type ()
   "`!`.")
 
+(defnode :t-const type ((value expression))
+  "The `3` of `first_chunk::<3>()`, among the types that a path is given: how
+long an array is.")
+
 (defnode :t-infer type ()
   "`_`, a type that is left to be found.")
 

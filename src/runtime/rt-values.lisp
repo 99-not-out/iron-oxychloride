@@ -92,6 +92,7 @@ descriptor TYPE has of its own: see REGISTER-IMPL."
   (next nil :type function)
   (back nil)
   (len nil)
+  (hint nil)                            ; where LEN is not known: see SIZE-HINT
   (peek nil)                            ; set by .peekable()
   (fork nil))                           ; set once it was cloned: makes another (see CLONE-ITER)
 
@@ -146,10 +147,20 @@ character's (the surrogates, U+D800 to U+DFFF)."
                           (when (>= i last) (panic "overflow in `Step::forward`"))
                           (prog1 (rank-char i) (incf i))))))))
 
-(defun range-from-iter (lo)
-  "lo.."
+(declaim (inline number-after))
+(defun number-after (i high low)
+  "The integer after I, of a type whose greatest is HIGH. After that one comes
+LOW, the least of them, as a release build has it, or with a NIL a panic."
+  (cond ((/= i high) (1+ i))
+        (low)
+        (t (panic "attempt to add with overflow"))))
+
+(defun range-from-iter (lo high low)
+  "`lo..`, of integers: see NUMBER-AFTER. The one after is worked out as each is
+handed out, so the last of them never is."
   (let ((i lo))
-    (make-iter (lambda () (prog1 i (incf i))))))
+    (declare (type integer i high))
+    (endless (lambda () (prog1 i (setf i (number-after i high low)))))))
 
 (defun vec-iter (v)
   (let ((i 0) (j (length v)))
@@ -187,24 +198,66 @@ of the list is laid out as a vector the first time that is asked for."
                  (if (< i j) (svref v (decf j)) '%done))
                (lambda () (if v (- j i) (length list))))))
 
+(defun size-hint (it)
+  "Iterator::size_hint: how many items are left of the iterator IT, at the
+least, and at the most; the second is NIL where nothing is known of that. Its
+HINT says, a function that gives the two; and an iterator that has none and
+knows its length knows both."
+  (cond ((iter-hint it) (funcall (the function (iter-hint it))))
+        ((iter-len it) (let ((left (funcall (the function (iter-len it))))) (values left left)))
+        (t (values 0 nil))))
+
+(defun iter-size-hint (it)
+  (multiple-value-bind (least most) (size-hint (as-iter it))
+    (vector least (if most (some most) :none))))
+
+(defun hinting (it hint)
+  "The iterator IT, with HINT for what it says of how many items are left."
+  (setf (iter-hint it) hint)
+  it)
+
+(defconstant +no-end+ (1- (expt 2 64)) "The size hint of what never ends.")
+
+(defun endless (next)
+  "An iterator of what NEXT gives, which always gives another."
+  (hinting (make-iter next) (lambda () (values +no-end+ nil))))
+
+(defun at-most (it from)
+  "The iterator IT, which leaves out some of what the iterator FROM gives."
+  (hinting it (lambda () (values 0 (nth-value 1 (size-hint from))))))
+
 (defun lone-iter (item)
   "ITEM and no more, from whichever end; and nothing at all of a %DONE."
   (flet ((take () (prog1 item (setf item '%done))))
     (make-iter #'take #'take (lambda () (if (eq item '%done) 0 1)))))
 
-(defun user-iter (next object)
+(defun user-iter (next object &key back hint exact)
   "An `impl Iterator` of yours as one of ours: NEXT is its `next` method,
-which returns an Option, and OBJECT the value that keeps its state."
+which returns an Option, and OBJECT the value that keeps its state. BACK is its
+`next_back` and HINT its `size_hint`, where it has them; and EXACT says that it
+is an `ExactSizeIterator`, whose hint is how long it is."
   (declare (type function next))
-  (make-iter (lambda ()
-               (let ((item (funcall next object)))
-                 (if (some-p item) (some-value item) '%done)))))
+  (let ((it (make-iter (lambda ()
+                         (let ((item (funcall next object)))
+                           (if (some-p item) (some-value item) '%done)))
+                       (and back
+                            (lambda ()
+                              (let ((item (funcall (the function back) object)))
+                                (if (some-p item) (some-value item) '%done)))))))
+    (when hint
+      (flet ((hint ()
+               (let ((said (funcall (the function hint) object)))
+                 (values (svref said 0) (let ((most (svref said 1))) (and (some-p most) (some-value most)))))))
+        (if exact
+            (setf (iter-len it) (lambda () (values (hint))))
+            (setf (iter-hint it) #'hint))))
+    it))
 
 (defun iter-repeat (item &optional (how t))
   "std::iter::repeat: clones of ITEM for ever, each made as HOW says (see
 CLONE-AS)."
   (flet ((another () (clone-as item how)))
-    (make-iter #'another #'another)))
+    (hinting (make-iter #'another #'another) (lambda () (values +no-end+ nil)))))
 
 (defun iter-from-fn (next)
   "std::iter::from_fn: NEXT is called for each item, and gives an Option."
@@ -218,12 +271,22 @@ CLONE-AS)."
 as it is handed out."
   (declare (type function next))
   (let ((ahead first))
-    (forward-only (lambda ()
-                    (if (some-p ahead)
-                        (let ((item (some-value ahead)))
-                          (setf ahead (funcall next item))
-                          item)
-                        '%done)))))
+    (hinting (forward-only (lambda ()
+                             (if (some-p ahead)
+                                 (let ((item (some-value ahead)))
+                                   (setf ahead (funcall next item))
+                                   item)
+                                 '%done)))
+             (lambda () (if (some-p ahead) (values 1 nil) (values 0 0))))))
+
+(defun lent-one-iter (place heap)
+  "What the Option or the Result at PLACE holds, as a `&mut`: the one thing, or
+nothing. HEAP says that it is itself what is changed."
+  (let ((held (loc-value place)))
+    (typecase held
+      (some (lone-iter (if heap (some-value held) (locative (some-value held)))))
+      (ok (lone-iter (if heap (ok-value held) (locative (ok-value held)))))
+      (t (lone-iter '%done)))))
 
 (defun as-iter (x)
   (etypecase x
@@ -325,11 +388,13 @@ iterator to make the reader of; without it, a new one."
                                           (when (eq held '%empty) (setf held (out (from-front))))
                                           held)
                      (iter-back reader) nil
-                     (iter-len reader) nil))
+                     (iter-len reader) nil
+                     (iter-hint reader) nil))
               (t
                (setf (iter-next reader) (lambda () (out (from-front)))
                      (iter-back reader) (and (tee-back tee) (lambda () (out (from-back))))
-                     (iter-len reader) (and (tee-len tee) #'left))))
+                     (iter-len reader) (and (tee-len tee) #'left)
+                     (iter-hint reader) nil)))
         reader))))
 
 (defun clone-iter (it &optional (how t))
@@ -362,9 +427,12 @@ then as many are left of it as of what it adapts."
                   (flet ((pull () (funcall source)))
                     (declare (ignorable #'pull) (inline pull))
                     ,@(if as-many (rest body) body))))
-           (make-iter (adapt (iter-next ,it))
-                      (and (iter-back ,it) (adapt (iter-back ,it)))
-                      ,(and as-many `(iter-len ,it))))))))
+           (let ((adapted (make-iter (adapt (iter-next ,it))
+                                     (and (iter-back ,it) (adapt (iter-back ,it)))
+                                     ,(and as-many `(iter-len ,it)))))
+             ,(if as-many
+                  `(hinting adapted (iter-hint ,it))
+                  `(at-most adapted ,it))))))))
 
 (define-adaptor iter-map (it f)
   :as-many
@@ -419,26 +487,28 @@ then as many are left of it as of what it adapts."
 (defun iter-enumerate (it)
   "Each item with its place, which is counted from the front."
   (let* ((it (as-iter it)) (next (iter-next it)) (back (iter-back it)) (len (iter-len it)) (i 0))
-    (make-iter (lambda ()
-                 (let ((x (funcall next)))
-                   (if (eq x '%done) x (prog1 (vector i x) (incf i)))))
-               (and back len
-                    (lambda ()
-                      (let* ((left (funcall len)) (x (funcall back)))
-                        (if (eq x '%done) x (vector (+ i left -1) x)))))
-               len)))
+    (hinting
+     (make-iter (lambda ()
+                  (let ((x (funcall next)))
+                    (if (eq x '%done) x (prog1 (vector i x) (incf i)))))
+                (and back len
+                     (lambda ()
+                       (let* ((left (funcall len)) (x (funcall back)))
+                         (if (eq x '%done) x (vector (+ i left -1) x)))))
+                len)
+     (iter-hint it))))
 
 (defun iter-rev (it)
   (let ((it (as-iter it)))
     (unless (iter-back it) (panic "this iterator cannot be reversed (it is not double-ended)"))
-    (make-iter (iter-back it) (iter-next it) (iter-len it))))
+    (hinting (make-iter (iter-back it) (iter-next it) (iter-len it)) (iter-hint it))))
 
 (defun iter-zip (a b)
   (let* ((a (as-iter a)) (b (as-iter b))
          (na (iter-next a)) (nb (iter-next b))
          (ba (iter-back a)) (bb (iter-back b))
          (la (iter-len a)) (lb (iter-len b)))
-    (make-iter (lambda ()
+    (hinting (make-iter (lambda ()
                  (let ((x (funcall na)))
                    (if (eq x '%done)
                        x
@@ -456,7 +526,12 @@ then as many are left of it as of what it adapts."
                             x
                             (let ((y (funcall bb)))
                               (if (eq y '%done) y (vector x y)))))))
-               (and la lb (lambda () (min (funcall la) (funcall lb)))))))
+               (and la lb (lambda () (min (funcall la) (funcall lb)))))
+             (lambda ()
+               (multiple-value-bind (least-a most-a) (size-hint a)
+                 (multiple-value-bind (least-b most-b) (size-hint b)
+                   (values (min least-a least-b)
+                           (if (and most-a most-b) (min most-a most-b) (or most-a most-b)))))))))
 
 (defun iter-chain (a b)
   (let* ((a (as-iter a)) (b (as-iter b))
@@ -464,7 +539,7 @@ then as many are left of it as of what it adapts."
          (ba (iter-back a)) (bb (iter-back b))
          (la (iter-len a)) (lb (iter-len b))
          (first t) (second t))
-    (make-iter (lambda ()
+    (hinting (make-iter (lambda ()
                  (block chain
                    (when first
                      (let ((x (funcall na)))
@@ -477,11 +552,16 @@ then as many are left of it as of what it adapts."
                           (let ((x (funcall bb)))
                             (if (eq x '%done) (setf second nil) (return-from chain x))))
                         (funcall ba))))
-               (and la lb (lambda () (+ (funcall la) (funcall lb)))))))
+               (and la lb (lambda () (+ (funcall la) (funcall lb)))))
+             (lambda ()
+               (multiple-value-bind (least-a most-a) (size-hint a)
+                 (multiple-value-bind (least-b most-b) (size-hint b)
+                   (values (min +no-end+ (+ least-a least-b))
+                           (and most-a most-b (+ most-a most-b)))))))))
 
 (defun iter-take (it n)
   (let* ((it (as-iter it)) (next (iter-next it)) (back (iter-back it)) (len (iter-len it)) (left n))
-    (make-iter (lambda () (if (plusp left) (progn (decf left) (funcall next)) '%done))
+    (hinting (make-iter (lambda () (if (plusp left) (progn (decf left) (funcall next)) '%done))
                (and back len
                     (lambda ()
                       (if (plusp left)
@@ -491,24 +571,34 @@ then as many are left of it as of what it adapts."
                             (loop repeat past do (funcall back))
                             (funcall back))
                           '%done)))
-               (and len (lambda () (min left (funcall len)))))))
+               (and len (lambda () (min left (funcall len)))))
+             (lambda ()
+               (multiple-value-bind (least most) (size-hint it)
+                 (values (min left least) (min left (or most left))))))))
 
 (defun iter-skip (it n)
   (let* ((it (as-iter it)) (next (iter-next it)) (back (iter-back it)) (len (iter-len it)) (left n))
     (flet ((kept () (max 0 (- (funcall len) left))))
-      (make-iter (lambda ()
+      (hinting (make-iter (lambda ()
                    (loop while (plusp left)
                          do (decf left)
                             (when (eq (funcall next) '%done) (setf left 0) (return)))
                    (funcall next))
                  ;; (from the back, what is still to be skipped is not there to take)
                  (and back len (lambda () (if (plusp (kept)) (funcall back) '%done)))
-                 (and len #'kept)))))
+                 (and len #'kept))
+               (lambda ()
+                 (multiple-value-bind (least most) (size-hint it)
+                   (values (max 0 (- least left)) (and most (max 0 (- most left))))))))))
 
 (defun iter-step-by (it n)
   (when (zerop n) (panic "assertion failed: step != 0"))
   (let* ((it (as-iter it)) (next (iter-next it)) (back (iter-back it)) (len (iter-len it)) (first t))
-    (make-iter (lambda ()
+   (flet ((strides (left)
+            (cond ((not first) (floor left n))
+                  ((zerop left) 0)
+                  (t (1+ (floor (1- left) n))))))
+    (hinting (make-iter (lambda ()
                  (if first
                      (progn (setf first nil) (funcall next))
                      (let ((x nil))
@@ -525,30 +615,30 @@ then as many are left of it as of what it adapts."
                                          (t (1- over)))))
                         (loop repeat past do (funcall back))
                         (funcall back))))
-               (and len
-                    (lambda ()
-                      (let ((left (funcall len)))
-                        (cond ((not first) (floor left n))
-                              ((zerop left) 0)
-                              (t (1+ (floor (1- left) n))))))))))
+               (and len (lambda () (values (strides (funcall len))))))
+             (lambda ()
+               (multiple-value-bind (least most) (size-hint it)
+                 (values (values (strides least)) (and most (values (strides most))))))))))
 
 (defun iter-take-while (it pred)
-  (let ((next (iter-next (as-iter it))) (done nil))
-    (forward-only (lambda ()
-                    (if done
-                        '%done
-                        (let ((x (funcall next)))
-                          (cond ((eq x '%done) x)
-                                ((funcall pred x) x)
-                                (t (setf done t) '%done))))))))
+  (let* ((it (as-iter it)) (next (iter-next it)) (done nil))
+    (hinting (forward-only (lambda ()
+                             (if done
+                                 '%done
+                                 (let ((x (funcall next)))
+                                   (cond ((eq x '%done) x)
+                                         ((funcall pred x) x)
+                                         (t (setf done t) '%done))))))
+             (lambda () (values 0 (if done 0 (nth-value 1 (size-hint it))))))))
 
 (defun iter-skip-while (it pred)
-  (let ((next (iter-next (as-iter it))) (skipping t))
-    (forward-only (lambda ()
-                    (loop (let ((x (funcall next)))
-                            (when (or (eq x '%done) (not skipping) (not (funcall pred x)))
-                              (setf skipping nil)
-                              (return x))))))))
+  (let* ((it (as-iter it)) (next (iter-next it)) (skipping t))
+    (at-most (forward-only (lambda ()
+                             (loop (let ((x (funcall next)))
+                                     (when (or (eq x '%done) (not skipping) (not (funcall pred x)))
+                                       (setf skipping nil)
+                                       (return x))))))
+             it)))
 
 ;;; consumers
 
@@ -662,6 +752,25 @@ first Err that comes. Nothing after it is asked for."
     (do-iter (x it) (setf acc (funcall f acc x)))
     acc))
 
+(defun iter-try-fold (it init f goes-on-p held make)
+  "Iterator::try_fold: F is given what has been made so far and the next item,
+and says what is made of the two, or that this is as far as it goes: which it
+is, GOES-ON-P of its answer says. HELD is what an answer that goes on holds, and
+MAKE makes one."
+  (declare (type function f goes-on-p held make))
+  (let ((acc init))
+    (do-iter (x it)
+      (let ((said (funcall f acc x)))
+        (if (funcall goes-on-p said)
+            (setf acc (funcall held said))
+            (return-from iter-try-fold said))))
+    (funcall make acc)))
+
+(defun iter-try-for-each (it f goes-on-p held make)
+  "Iterator::try_for_each: the same, where there is nothing to be made."
+  (declare (type function f))
+  (iter-try-fold it nil (lambda (acc x) (declare (ignore acc)) (funcall f x)) goes-on-p held make))
+
 (defun iter-for-each (it f) (do-iter (x it) (funcall f x)) nil)
 (defun iter-any (it pred) (do-iter (x it) (when (funcall pred x) (return-from iter-any t))) nil)
 (defun iter-all (it pred) (do-iter (x it) (unless (funcall pred x) (return-from iter-all nil))) t)
@@ -733,49 +842,77 @@ found from the back, as Rust finds it."
 (defun iter-scan (it init f by-locative)
   "scan(): F gets `&mut state` -- the state itself when it is a heap object,
 a locative otherwise -- and the item; the iterator ends when F gives None."
-  (let* ((next (iter-next (as-iter it))) (state init) (done nil)
+  (let* ((it (as-iter it)) (next (iter-next it)) (state init) (done nil)
          (place (if by-locative (locative state) state)))
-    (forward-only (lambda ()
-                    (if done
-                        '%done
-                        (let ((x (funcall next)))
-                          (if (eq x '%done)
-                              x
-                              (let ((y (funcall f place x)))
-                                (cond ((some-p y) (some-value y))
-                                      (t (setf done t) '%done))))))))))
+    (at-most (forward-only (lambda ()
+                             (if done
+                                 '%done
+                                 (let ((x (funcall next)))
+                                   (if (eq x '%done)
+                                       x
+                                       (let ((y (funcall f place x)))
+                                         (cond ((some-p y) (some-value y))
+                                               (t (setf done t) '%done))))))))
+             it)))
 
 (defun iter-map-while (it f)
-  (let ((next (iter-next (as-iter it))) (done nil))
-    (forward-only (lambda ()
-                    (if done
-                        '%done
-                        (let ((x (funcall next)))
-                          (if (eq x '%done)
-                              x
-                              (let ((y (funcall f x)))
-                                (cond ((some-p y) (some-value y))
-                                      (t (setf done t) '%done))))))))))
+  (let* ((it (as-iter it)) (next (iter-next it)) (done nil))
+    (at-most (forward-only (lambda ()
+                             (if done
+                                 '%done
+                                 (let ((x (funcall next)))
+                                   (if (eq x '%done)
+                                       x
+                                       (let ((y (funcall f x)))
+                                         (cond ((some-p y) (some-value y))
+                                               (t (setf done t) '%done))))))))
+             it)))
 
 (defun iter-flatten (it)
   "Each item is itself something to iterate over: an iterator, a Vec, an
 Option (zero or one item) or a Result."
-  (let ((next (iter-next (as-iter it))) (inner nil))
+  (let* ((it (as-iter it)) (next (iter-next it)) (back (iter-back it))
+         ;; what is being gone through at the front, and what at the back
+         (front nil) (inner nil) (rear nil))
     (declare (type (or null function) inner))
-    (forward-only
+    (hinting
+     (make-iter
+      (lambda ()
+        (loop
+          (when inner
+            (let ((y (funcall inner)))
+              (unless (eq y '%done) (return y))
+              (setf inner nil front nil)))
+          (let ((x (funcall next)))
+            (when (eq x '%done)
+              (return (if rear (funcall (iter-next rear)) x)))
+            (setf front (as-iter x) inner (iter-next front)))))
+      (and back
+           (flet ((from-back (it)
+                    (funcall (the function
+                                  (or (iter-back it)
+                                      (panic "this iterator cannot be taken from the back (it is not double-ended)"))))))
+             (lambda ()
+               (loop
+                 (when rear
+                   (let ((y (from-back rear)))
+                     (unless (eq y '%done) (return y))
+                     (setf rear nil)))
+                 (let ((x (funcall (the function back))))
+                   (when (eq x '%done)
+                     (return (if front (from-back front) x)))
+                   (setf rear (as-iter x))))))))
      (lambda ()
-       (loop
-         (when inner
-           (let ((y (funcall inner)))
-             (unless (eq y '%done) (return y))
-             (setf inner nil)))
-         (let ((x (funcall next)))
-           (when (eq x '%done) (return x))
-           (setf inner (iter-next (as-iter x)))))))))
+       (flet ((left (part) (if part (size-hint part) (values 0 0))))
+         (multiple-value-bind (least-front most-front) (left front)
+           (multiple-value-bind (least-rear most-rear) (left rear)
+             (values (+ least-front least-rear)
+                     (and most-front most-rear (eql (nth-value 1 (size-hint it)) 0)
+                          (+ most-front most-rear))))))))))
 
 (defun iter-cycle (it)
-  (let ((next (iter-next (as-iter it))) (seen '()) (replay '()) (first t))
-    (forward-only
+  (let* ((it (as-iter it)) (next (iter-next it)) (seen '()) (replay '()) (first t))
+    (hinting (forward-only
      (lambda ()
        (block cycle
          (when first
@@ -786,7 +923,12 @@ Option (zero or one item) or a Result."
              (setf first nil seen (nreverse seen))))
          (when (null seen) (return-from cycle '%done))
          (when (null replay) (setf replay seen))
-         (pop replay))))))
+         (pop replay))))
+             (lambda ()
+               (multiple-value-bind (least most) (if first (size-hint it) (values 0 0))
+                 (cond ((or seen (plusp least)) (values +no-end+ nil))
+                       ((eql most 0) (values 0 0))
+                       (t (values 0 nil))))))))
 
 (defun iter-partition (it pred &optional (start #'make-vec) (put #'vector-push-onto))
   "partition(): the items of IT that PRED holds of, and the others. Each of the
@@ -815,16 +957,40 @@ for the seconds; NIL for a Vec."
   (let ((it (as-iter it)))
     (if (iter-peek it)
         it
-        (let* ((next (iter-next it)) (buffer '%empty)
+        (let* ((next (iter-next it)) (back (iter-back it)) (len (iter-len it)) (buffer '%empty)
                (peekable (make-iter (lambda ()
                                       (case buffer
                                         (%empty (funcall next))
-                                        (%done buffer)
-                                        (t (prog1 buffer (setf buffer '%empty))))))))
-          (setf (iter-peek peekable)
+                                        (%done (setf buffer '%empty) '%done)
+                                        (t (prog1 buffer (setf buffer '%empty)))))
+                                    ;; (what was looked at is the last to go)
+                                    (and back
+                                         (lambda ()
+                                           (if (eq buffer '%done)
+                                               buffer
+                                               (let ((x (funcall (the function back))))
+                                                 (if (and (eq x '%done) (not (eq buffer '%empty)))
+                                                     (prog1 buffer (setf buffer '%empty))
+                                                     x)))))
+                                    (and len
+                                         (lambda ()
+                                           (case buffer
+                                             (%empty (funcall (the function len)))
+                                             (%done 0)
+                                             (t (1+ (funcall (the function len))))))))))
+          (setf (iter-hint peekable)
                 (lambda ()
-                  (when (eq buffer '%empty) (setf buffer (funcall next)))
-                  buffer))
+                  (case buffer
+                    (%empty (size-hint it))
+                    (%done (values 0 0))
+                    (t (multiple-value-bind (least most) (size-hint it)
+                         (values (min +no-end+ (1+ least)) (and most (1+ most))))))))
+          (setf (iter-peek peekable)
+                ;; (with a value, that is what the next one is from now on)
+                (lambda (&optional (value nil value-p))
+                  (cond (value-p (setf buffer value))
+                        (t (when (eq buffer '%empty) (setf buffer (funcall next)))
+                           buffer))))
           peekable))))
 
 (defun iter-peek-opt (it)
@@ -832,6 +998,18 @@ for the seconds; NIL for a Vec."
     (unless peek (panic "`.peek()` needs an iterator made by `.peekable()`"))
     (let ((x (funcall (the function peek))))
       (if (eq x '%done) :none (some x)))))
+
+(defun iter-peek-mut (it heap)
+  "`peek_mut`: a `&mut` to the next item of IT, which with HEAP is the item itself."
+  (let ((next (iter-peek-opt it)))
+    (if (or heap (eq next :none))
+        next
+        (let ((peek (iter-peek it)))
+          (declare (type function peek))
+          (some (make-loc (lambda () (funcall peek)) (lambda (value) (funcall peek value))))))))
+
+(defun option-as-slice (option)
+  (if (some-p option) (vector (some-value option)) (vector)))
 
 (defun iter-extreme (it better)
   (let ((best '%done))
@@ -1311,8 +1489,9 @@ given back is this. Nothing in it is cloned."
 ;;; ------------------------------------------------------------------
 ;;; Assertions
 
-(defun assert-failed (message)
-  (restart-case (error 'rust-panic :message message)
+(defun assert-failed (message &optional payload)
+  "An `assert!` that failed. PAYLOAD is as RUST-PANIC has it."
+  (restart-case (error 'rust-panic :message message :payload payload)
     (continue () :report "Ignore the failed assertion and carry on." nil)))
 
 (defun assert-eq-failed (kind left right &optional message)

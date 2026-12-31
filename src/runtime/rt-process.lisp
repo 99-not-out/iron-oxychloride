@@ -61,6 +61,11 @@
         (declare (ignore indent))
         (format stream "ExitStatus(unix_wait_status(~D))" status)))
 
+(setf (get :exit-code 'debug-writer)    ; (an ExitCode is the number)
+      (lambda (code stream indent)
+        (declare (ignore indent))
+        (format stream "ExitCode(unix_exit_status(~D))" code)))
+
 ;;; ------------------------------------------------------------------
 ;;; Pipes
 
@@ -353,6 +358,11 @@ printed of a line that never was finished is not lost."
   (yield-output)
   (ignore-errors (finish-output *standard-output*))
   (sb-ext:exit :code code :abort t))
+
+(defun process-abort ()
+  "process::abort: the program is over as after SIGABRT, by no signal (see
+END-ON-EXHAUSTION); what was printed and not yet written is lost with it."
+  (sb-ext:exit :code 134 :abort t))
 
 (defun process-exit-status (process)
   "The ExitStatus of PROCESS, which is over."

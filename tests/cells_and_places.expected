@@ -1,0 +1,29 @@
+[12, 7] 2 first "first" true
+[39, 12] RefCell { value: <borrowed> }
+RefCell { value: ("first watch", [39, 12, 7]) }
+true
+rake
+2 true
+["rake", "spades!"] after 2
+3 c true
+true
+true
+(3, 'c') (6, 'd')
+true false
+ding once
+true false true
+true
+[0, 1, 4, 9, 16] ['a', 'b', 'c']
+[1, 3]
+Ok(3) Err(6)
+2
+Some(1) None
+Some(6) None
+[13, 15, 101, 102]
+120s 3600s
+3s 4.5s
+0.5 500ms
+Ok(250ms)
+cannot convert float seconds to Duration: value is negative
+true
+exit: 0

@@ -177,9 +177,7 @@ impl<T> RangeInclusive<T> {
     pub fn into_inner(self) -> (T, T);
 }
 
-// (A range that is written without one of its ends is never a value here:
-// it is gone through, or it says which part of a row is meant. These are
-// the types that `row[2..]` and `text[..=4]` ask the table about.)
+// (one that is written without one of its ends, or without either)
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RangeFrom<T> {
     pub start: T,
@@ -197,6 +195,105 @@ pub struct RangeToInclusive<T> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct RangeFull;
+
+macro_rules! has_in_it {
+    ($($range:ident),+) => {$(
+        impl<T> $range<T> {
+            pub fn contains<U: ?Sized + PartialOrd<T>>(&self, item: &U) -> bool
+            where
+                T: PartialOrd<U>;
+        }
+    )+};
+}
+has_in_it!(RangeFrom, RangeTo, RangeToInclusive);
+
+// Where a range starts, or ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Bound<T> {
+    Included(T),
+    Excluded(T),
+    Unbounded,
+}
+
+impl<T> Bound<T> {
+    pub fn as_ref(&self) -> Bound<&T> {
+        match self {
+            Bound::Included(at) => Bound::Included(at),
+            Bound::Excluded(at) => Bound::Excluded(at),
+            Bound::Unbounded => Bound::Unbounded,
+        }
+    }
+    pub fn map<U, F: FnOnce(T) -> U>(self, change: F) -> Bound<U> {
+        match self {
+            Bound::Included(at) => Bound::Included(change(at)),
+            Bound::Excluded(at) => Bound::Excluded(change(at)),
+            Bound::Unbounded => Bound::Unbounded,
+        }
+    }
+}
+impl<T: Clone> Bound<&T> {
+    pub fn cloned(self) -> Bound<T> { self.map(|at| at.clone()) }
+}
+
+// Whatever has a start and an end of these kinds: each of the ranges, and a
+// pair of bounds, which is the one way to leave out a start.
+pub trait RangeBounds<T: ?Sized> {
+    fn start_bound(&self) -> Bound<&T>;
+    fn end_bound(&self) -> Bound<&T>;
+    #[provided]
+    fn contains<U: ?Sized + PartialOrd<T>>(&self, item: &U) -> bool
+    where
+        T: PartialOrd<U>;
+}
+
+macro_rules! bounded {
+    ($($range:ident),+) => {$(
+        impl<T> RangeBounds<T> for $range<T> {}
+        impl<T> RangeBounds<T> for $range<&T> {}
+    )+};
+}
+bounded!(Range, RangeInclusive, RangeFrom, RangeTo, RangeToInclusive);
+impl<T: ?Sized> RangeBounds<T> for RangeFull {}
+impl<T> RangeBounds<T> for (Bound<T>, Bound<T>) {}
+impl<'a, T: ?Sized + 'a> RangeBounds<T> for (Bound<&'a T>, Bound<&'a T>) {}
+
+// ------------------------------------------------------------------
+// Whether to go on
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ControlFlow<B, C = ()> {
+    Continue(C),
+    Break(B),
+}
+
+impl<B, C> ControlFlow<B, C> {
+    pub fn is_break(&self) -> bool { matches!(self, ControlFlow::Break(_)) }
+    pub fn is_continue(&self) -> bool { matches!(self, ControlFlow::Continue(_)) }
+    pub fn break_value(self) -> Option<B> {
+        match self {
+            ControlFlow::Break(stopped) => Some(stopped),
+            ControlFlow::Continue(_) => None,
+        }
+    }
+    pub fn continue_value(self) -> Option<C> {
+        match self {
+            ControlFlow::Break(_) => None,
+            ControlFlow::Continue(so_far) => Some(so_far),
+        }
+    }
+    pub fn map_break<T, F: FnOnce(B) -> T>(self, change: F) -> ControlFlow<T, C> {
+        match self {
+            ControlFlow::Break(stopped) => ControlFlow::Break(change(stopped)),
+            ControlFlow::Continue(so_far) => ControlFlow::Continue(so_far),
+        }
+    }
+    pub fn map_continue<T, F: FnOnce(C) -> T>(self, change: F) -> ControlFlow<B, T> {
+        match self {
+            ControlFlow::Break(stopped) => ControlFlow::Break(stopped),
+            ControlFlow::Continue(so_far) => ControlFlow::Continue(change(so_far)),
+        }
+    }
+}
 
 // ------------------------------------------------------------------
 // What is behind what: `*x`, and where a method is looked for next
@@ -304,4 +401,4 @@ macro_rules! shifts {
 
 shifts!(i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize);
 
-unsupported! { trait AsyncFn, AsyncFnMut, AsyncFnOnce, RangeBounds; type Bound, ControlFlow; }
+unsupported! { trait AsyncFn, AsyncFnMut, AsyncFnOnce; }

@@ -1,6 +1,7 @@
 // std::string: a String, and what can be written out as one.
 
-use crate::borrow::{Borrow, BorrowMut};
+use crate::borrow::{Borrow, BorrowMut, Cow};
+use crate::collections::TryReserveError;
 use crate::convert::Infallible;
 use crate::error::Error;
 use crate::fmt::{self, Debug, Display, Write};
@@ -13,6 +14,8 @@ use crate::str::{FromStr, Utf8Error};
 pub struct String;
 #[lisp = "from-utf8-error"]
 pub struct FromUtf8Error;
+#[lisp = "from-utf16-error"]
+pub struct FromUtf16Error;
 
 impl FromUtf8Error {
     pub fn utf8_error(&self) -> Utf8Error;
@@ -30,17 +33,23 @@ impl String {
     pub fn with_capacity(bytes: usize) -> String;
     #[lisp = "string-from-utf8"]
     pub fn from_utf8(bytes: Vec<u8>) -> Result<String, FromUtf8Error>;
-    // (a `Cow<str>` in Rust, which only makes a String when it has to)
     #[lisp = "string-from-utf8-lossy"]
-    pub fn from_utf8_lossy(bytes: &[u8]) -> String;
+    pub fn from_utf8_lossy(bytes: &[u8]) -> Cow<'_, str>;
+
+    #[lisp = "string-from-utf16"]
+    pub fn from_utf16(units: &[u16]) -> Result<String, FromUtf16Error>;
+    pub fn from_utf16_lossy(units: &[u16]) -> String;
 
     #[lisp = "str-len"]
     pub fn len(&self) -> usize;
     pub fn is_empty(&self) -> bool;
     pub fn as_str(&self) -> &str;
+    pub fn as_mut_str(&mut self) -> &mut str;
     #[lisp = "str-bytes"]
     pub fn as_bytes(&self) -> &[u8];
     pub fn into_bytes(self) -> Vec<u8>;
+    pub fn into_boxed_str(self) -> Box<str>;
+    pub fn leak<'a>(self) -> &'a mut str;
 
     pub fn push(&mut self, c: char);
     #[lisp = "push-str"]
@@ -58,18 +67,26 @@ impl String {
     #[lisp = "str-truncate"]
     pub fn truncate(&mut self, bytes: usize);
     pub fn clear(&mut self);
-    // (`fmt::Write` gives a String these two, and there is no more of that
-    // trait here)
-    #[lisp = "fmt-write-str"]
-    pub fn write_str(&mut self, more: &str) -> fmt::Result;
-    pub fn write_char(&mut self, c: char) -> fmt::Result;
-
+    #[lisp = "str-drain"]
+    pub fn drain<R: RangeBounds<usize>>(&mut self, range: R) -> Drain<'_>;
+    #[lisp = "str-extend-within"]
+    pub fn extend_from_within<R: RangeBounds<usize>>(&mut self, range: R);
+    pub fn split_off(&mut self, at: usize) -> String {
+        assert!(self.is_char_boundary(at));
+        let rest = self[at..].to_string();
+        self.truncate(at);
+        rest
+    }
     #[lisp = "string-capacity"]
     pub fn capacity(&self) -> usize;
     #[lisp = "vec-reserve"]
     pub fn reserve(&mut self, more: usize);
     #[lisp = "vec-reserve"]
     pub fn reserve_exact(&mut self, more: usize);
+    #[lisp = "vec-try-reserve"]
+    pub fn try_reserve(&mut self, more: usize) -> Result<(), TryReserveError>;
+    #[lisp = "vec-try-reserve"]
+    pub fn try_reserve_exact(&mut self, more: usize) -> Result<(), TryReserveError>;
     pub fn shrink_to(&mut self, least: usize);
     pub fn shrink_to_fit(&mut self);
 }
@@ -80,7 +97,8 @@ impl<T: ?Sized + Display> ToString for T {}
 
 implement!(Display, Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash for String);
 implement!(Display, Debug, Clone, PartialEq, Eq for FromUtf8Error);
-implement!(Error for FromUtf8Error);
+implement!(Display, Debug for FromUtf16Error);
+implement!(Error for FromUtf8Error, FromUtf16Error);
 
 impl From<&str> for String {}
 impl From<&mut str> for String {}
@@ -117,4 +135,7 @@ either_way!(PartialEq; String, &str);
 impl Add<&str> for String { type Output = String; }
 impl AddAssign<&str> for String {}
 
-unsupported! { type Drain, FromUtf16Error, ParseError; }
+iterators! {
+    Drain<'a> of char;
+}
+unsupported! { type ParseError; }

@@ -28,8 +28,43 @@
   (thread nil :read-only t))
 
 ;;; What a thread that panicked leaves for whoever joins it: a `Box<dyn Any + Send>`.
-(defstruct (panic-payload (:constructor make-panic-payload (message)) (:copier nil))
-  (message nil :read-only t))
+
+(defun carried-text (text)
+  "TEXT, a String that was put together for a message, as what a panic carries."
+  (make-dyn-box :string (own-text text) t))
+
+(defun panic-carried (condition)
+  "What the panic that CONDITION is carries. An error of Lisp's own is one that
+has its report for a message."
+  (cond ((not (typep condition 'rust-panic)) (carried-text (princ-to-string condition)))
+        ((null (panic-payload condition)) (carried-text (panic-message condition)))
+        ((eq (panic-payload condition) :text)
+         (make-dyn-box '(:ref nil :str) (panic-message condition) t))
+        (t (panic-payload condition))))
+
+(defun payload-message (payload)
+  "What is said of a panic that was raised with PAYLOAD: it, where it is text."
+  (if (and (dyn-box-p payload) (member (dyn-box-type payload) '(:string (:ref nil :str)) :test #'equal))
+      (dyn-value payload)
+      "Box<dyn Any>"))
+
+(defun panic-any (payload)
+  "std::panic::panic_any(value): a panic that carries PAYLOAD, a `Box<dyn Any>`."
+  (error 'rust-panic :message (payload-message payload) :payload payload))
+
+(defun resume-unwind (payload)
+  "std::panic::resume_unwind(payload): the same, of which nothing is told."
+  (error 'rust-panic :message (payload-message payload) :payload payload :told t))
+
+(sb-ext:defglobal **panic-hook** nil
+  "What `set_hook` was given to be called for each panic; NIL for what tells of
+one on standard error.")
+
+(defun set-panic-hook (hook) (setf **panic-hook** hook) nil)
+
+(defun take-panic-hook ()
+  "std::panic::take_hook(): what was there; and it is as it was at the start."
+  (or (shiftf **panic-hook** nil) #'say-panic))
 
 (defstruct (thread-builder (:constructor make-thread-builder ()) (:copier nil))
   name)
@@ -73,6 +108,13 @@ other has its Lisp name and a ThreadId of its own."
 (defun thread-panicking () (and *panicking* t))
 
 (defun report-thread-panic (condition)
+  "This thread has panicked: tell of it, as the hook does if there is one."
+  (unless (and (typep condition 'rust-panic) (panic-told-p condition))
+    (if **panic-hook**
+        (funcall (the function **panic-hook**) condition)
+        (say-panic condition))))
+
+(defun say-panic (condition)
   "Say on standard error that this thread has panicked, as is said of the
 main thread; in one piece, so that nothing another thread says gets into it."
   (let ((text (if (typep condition 'rust-panic)
@@ -175,10 +217,7 @@ gets as far as here from that is one too many: see PANIC-IN-CLEANUP."
                               (when on-the-way-out (panic-in-cleanup))
                               (setf on-the-way-out t
                                     *panicking* t)
-                              (return (err (make-panic-payload
-                                            (if (typep e 'rust-panic)
-                                                (panic-message e)
-                                                (princ-to-string e))))))))
+                              (return (err (panic-carried e))))))
         (ok (unwind-protect (funcall function)
               (drop-value function)))))))
 
@@ -207,7 +246,7 @@ thread gets an Err."
                    (return-from spawned-outcome (thread-outcome function))))))
     (settle-stack)
     (say-exhaustion lines)
-    (err (make-panic-payload (car (last lines))))))
+    (err (carried-text (car (last lines))))))
 
 (defun catch-unwind (function)
   "std::panic::catch_unwind(f): call FUNCTION, and drop it. => what
@@ -318,7 +357,7 @@ again, which is then made anew and dropped in its turn.)"
              (*this-thread* thread)
              (*panicking* nil)
              (*thread-locals* (list nil))
-             (outcome (err (make-panic-payload "the thread was stopped"))))
+             (outcome (err (carried-text "the thread was stopped"))))
          (unwind-protect
               (unwind-protect (setf outcome (spawned-outcome function))
                 ;; what the thread had of its own goes before anyone hears that it is done
@@ -467,10 +506,6 @@ and that nobody joined, is a panic here."
       (lambda (id stream indent)
         (declare (ignore indent))
         (format stream "ThreadId(~D)" id))
-      (get :panic-payload 'debug-writer)
-      (lambda (payload stream indent)
-        (declare (ignore payload indent))
-        (write-string "Any { .. }" stream))
       (get :thread 'debug-writer)
       (lambda (thread stream indent)
         (write-items stream indent "Thread" "}"

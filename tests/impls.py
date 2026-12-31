@@ -44,19 +44,20 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 EXPECTED = os.path.join(HERE, "impls.expected")
 
 USES = """
-use std::any::Any;
+use std::any::{Any, TypeId};
 use std::array::TryFromSliceError;
-use std::borrow::{Borrow, BorrowMut};
+use std::borrow::{Borrow, BorrowMut, Cow};
 use std::cell::{BorrowError, BorrowMutError, Cell, LazyCell, OnceCell, Ref, RefCell, RefMut};
 use std::cmp::{Ordering, Reverse};
-use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, LinkedList, VecDeque};
+use std::collections::hash_map::{Entry, OccupiedEntry, VacantEntry};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, LinkedList};
+use std::collections::{TryReserveError, VecDeque};
 use std::char::{CharTryFromError, ParseCharError, TryFromCharError};
 use std::convert::{TryFrom, TryInto};
 use std::env::VarError;
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
-use std::fmt::{self, Debug, Display};
+use std::fmt::{self, Binary, Debug, Display, LowerExp, LowerHex, Octal, UpperExp, UpperHex};
 use std::fs::{DirEntry, File, FileType, Metadata, OpenOptions};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -68,14 +69,15 @@ use std::num::{ParseFloatError, ParseIntError, TryFromIntError};
 use std::ops::{Add, AddAssign, BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign};
 use std::ops::{Deref, DerefMut};
 use std::ops::{Div, DivAssign, Index, IndexMut, Mul, MulAssign, Neg, Not, Range, RangeInclusive};
-use std::ops::{RangeFrom, RangeFull, RangeTo, RangeToInclusive};
+use std::ops::{Bound, RangeBounds, RangeFrom, RangeFull, RangeTo, RangeToInclusive};
 use std::ops::{Rem, RemAssign, Shl, ShlAssign, Shr, ShrAssign, Sub, SubAssign};
+use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf, StripPrefixError};
-use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitCode, ExitStatus, Output, Stdio};
 use std::rc::Rc;
 use std::slice::SliceIndex;
 use std::str::{FromStr, ParseBoolError, Utf8Error};
-use std::string::FromUtf8Error;
+use std::string::{FromUtf16Error, FromUtf8Error};
 use std::sync::atomic::{AtomicBool, AtomicI16, AtomicI32, AtomicI64, AtomicI8, AtomicIsize};
 use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, AtomicU8, AtomicUsize};
 use std::sync::mpsc::{Receiver, RecvError, RecvTimeoutError, SendError, Sender, SyncSender};
@@ -83,7 +85,9 @@ use std::sync::mpsc::{TryRecvError, TrySendError};
 use std::sync::{Arc, Barrier, BarrierWaitResult, Condvar, LazyLock, Mutex, MutexGuard, Once, OnceLock};
 use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError, WaitTimeoutResult};
 use std::thread::{JoinHandle, LocalKey, Scope, ScopedJoinHandle, Thread, ThreadId};
-use std::time::{Duration, Instant, SystemTime, SystemTimeError};
+use std::collections::binary_heap::PeekMut;
+use std::mem::Discriminant;
+use std::time::{Duration, Instant, SystemTime, SystemTimeError, TryFromFloatSecsError};
 """.strip().split("\n")
 
 # Every type of the library that the compiler has, and each kind of type that
@@ -144,6 +148,8 @@ Box<dyn Error>
 Box<dyn Error + Send + Sync>
 Box<dyn Display>
 Box<dyn Any + Send>
+dyn Any
+&dyn Any
 dyn Error
 &dyn Error
 dyn Display
@@ -163,7 +169,10 @@ Cell<i32>
 Cell<String>
 RefCell<i32>
 Ref<'static, i32>
+Ref<'static, [i32]>
+Ref<'static, str>
 RefMut<'static, i32>
+RefMut<'static, [i32]>
 OnceCell<i32>
 LazyCell<i32>
 Mutex<i32>
@@ -205,6 +214,10 @@ HashMap<String, i32>
 HashMap<u8, f64>
 HashMap<String, Vec<f64>>
 Entry<'static, String, i32>
+OccupiedEntry<'static, String, i32>
+VacantEntry<'static, String, i32>
+std::collections::btree_map::Entry<'static, String, i32>
+std::collections::btree_map::OccupiedEntry<'static, String, i32>
 HashSet<i32>
 &HashSet<i32>
 &HashSet<f64>
@@ -236,11 +249,24 @@ Duration
 Instant
 SystemTime
 SystemTimeError
+TryFromFloatSecsError
+Discriminant<Option<f64>>
+PeekMut<'static, i32>
 Path
 &Path
 PathBuf
 &PathBuf
 std::path::Display<'static>
+fmt::Arguments<'static>
+fmt::Alignment
+fmt::DebugStruct<'static, 'static>
+fmt::DebugTuple<'static, 'static>
+fmt::DebugList<'static, 'static>
+fmt::DebugSet<'static, 'static>
+fmt::DebugMap<'static, 'static>
+&'static mut fmt::Formatter<'static>
+&'static mut String
+&'static mut i32
 StripPrefixError
 OsStr
 &OsStr
@@ -277,6 +303,25 @@ BorrowMutError
 VarError
 Thread
 ThreadId
+TryReserveError
+FromUtf16Error
+Bound<u8>
+Bound<String>
+(Bound<usize>, Bound<usize>)
+(Bound<&str>, Bound<&str>)
+RangeFrom<char>
+RangeTo<String>
+Range<&str>
+PanicHookInfo<'static>
+TypeId
+Cow<'static, str>
+Cow<'static, [u8]>
+Cow<'static, [f64]>
+Cow<'static, Path>
+Cow<'static, OsStr>
+Cow<'static, i32>
+Cow<'static, String>
+Vec<Cow<'static, str>>
 std::thread::Builder
 JoinHandle<i32>
 ScopedJoinHandle<'static, i32>
@@ -285,6 +330,9 @@ LocalKey<i32>
 Command
 Stdio
 ExitStatus
+ExitCode
+std::io::Empty
+std::io::Sink
 Child
 ChildStdin
 ChildStdout
@@ -298,6 +346,13 @@ TYPES = [t for line in TYPES for t in (line.split() if line.startswith("i8 ") el
 
 BOUNDS = """
 Display
+LowerHex
+UpperHex
+Binary
+Octal
+LowerExp
+UpperExp
+fmt::Write
 Debug
 Clone
 Copy
@@ -369,6 +424,9 @@ Index<&'static str>
 Index<&'static i32>
 Index<&'static String>
 Index<RangeFull>
+RangeBounds<usize>
+RangeBounds<u8>
+RangeBounds<str>
 Index<RangeFrom<usize>>
 Index<RangeFrom<usize>, Output = str>
 Index<Range<usize>, Output = [u8]>
@@ -400,6 +458,18 @@ PartialEq<OsStr>
 PartialEq<&'static OsStr>
 PartialEq<OsString>
 PartialOrd<i32>
+PartialEq<Cow<'static, str>>
+PartialEq<Cow<'static, [u8]>>
+PartialEq<Cow<'static, Path>>
+PartialOrd<Cow<'static, OsStr>>
+Add<Cow<'static, str>>
+AddAssign<Cow<'static, str>>
+Add<&'static str, Output = Cow<'static, str>>
+From<Cow<'static, str>>
+From<Cow<'static, [u8]>>
+From<Cow<'static, Path>>
+FromIterator<Cow<'static, str>>
+Extend<Cow<'static, OsStr>>
 PartialOrd<&'static i32>
 PartialOrd<String>
 PartialOrd<&'static str>

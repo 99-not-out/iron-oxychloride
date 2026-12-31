@@ -42,6 +42,7 @@
   (as "std::vec::Vec::append" "append" "append" nil)
   (as "std::vec::Vec::truncate" "truncate" nil nil)
   (as "std::vec::Vec::retain" "retain" nil nil)
+  (as "std::vec::Vec::retain_mut" "retain_mut" nil nil)
   (as "std::vec::Vec::resize" "resize" nil nil)
   (as "std::vec::Vec::capacity" "capacity" nil "capacity")
   (as "std::vec::Vec::shrink_to" "shrink_to" nil "shrink_to")
@@ -52,8 +53,10 @@
   (as "slice::binary_search" "binary_search" nil nil)
   (as "slice::iter_mut" "iter_mut" "iter_mut" nil)
   (as "slice::first_mut" "front_mut" "front_mut" nil)
-  (as "slice::last_mut" "back_mut" "back_mut" nil)
-  (as "slice::get_mut" "get_mut" nil nil))
+  (as "slice::last_mut" "back_mut" "back_mut" nil))
+
+(defemit "std::collections::vec_deque::VecDeque::get_mut" ((elt "T")) (q i)
+  (if (container-type-p elt) `(vec-get ,q ,i) `(vec-get-mut ,q ,i)))
 
 (defemit ("std::collections::vec_deque::VecDeque::push_front"
           "std::collections::linked_list::LinkedList::push_front")
@@ -82,6 +85,12 @@ one of its own. A heap is a Vec and keeps none (docs/adr/0022)."
 
 (defemit "std::collections::binary_heap::BinaryHeap::pop" ((heap "Self")) (h)
   `(heap-pop ,h ,@(heap-order heap)))
+
+(defemit "std::collections::binary_heap::BinaryHeap::peek_mut" ((heap "Self")) (h)
+  `(heap-peek-mut ,h ,@(heap-order heap)))
+
+(defemit "std::collections::linked_list::LinkedList::extract_if" ((elt "T")) (row passes)
+  `(vec-extract-if ,row '(nil) ,passes ,(lent-in-place-p elt)))
 
 (defemit "std::collections::binary_heap::BinaryHeap::append" ((heap "Self")) (h other)
   `(heap-append ,h ,other ,@(heap-order heap)))

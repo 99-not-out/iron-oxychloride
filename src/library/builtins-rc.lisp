@@ -25,6 +25,8 @@
 ;;; function of the runtime's that the declaration names.
 
 (defemit "std::boxed::Box::new" () (value) value) ; (a Box is what is in it)
+(defemit "std::boxed::Box::leak" ((held "T")) (value)
+  (if (lent-in-place-p held) `(let ((leaked ,value)) (locative leaked)) value))
 
 (defmacro defcounted (name types lambda-list &body body)
   "What a call becomes of the function NAME of an Rc, and of an Arc. The rest
@@ -70,5 +72,32 @@ is as DEFEMIT has it."
   `(let ((a ,a) (b ,b)) (rotatef (ref-cell-value a) (ref-cell-value b)) nil))
 (defemit "std::cell::RefCell::take" ((inner "T")) (cell)
   `(ref-cell-replace ,cell ,(default-form inner)))
+
+;;; A part of what a guard has borrowed, with a guard of its own
+
+(defemit "std::cell::Ref::clone" () (guard) `(cell-borrow (cell-guard-cell ,guard)))
+(defemit "std::cell::Ref::map" () (guard part)
+  `(let ((guard ,guard)) (guard-part guard (funcall ,part (guard-value guard)))))
+(defemit "std::cell::Ref::filter_map" () (guard part)
+  `(let ((guard ,guard)) (guard-part-if guard (funcall ,part (guard-value guard)))))
+(defemit "std::cell::Ref::map_split" () (guard parts)
+  `(let ((guard ,guard)) (guard-parts guard (funcall ,parts (guard-value guard)))))
+
+(defun lent-to-change (inner)
+  "The form of a `&mut` to what the RefMut that GUARD holds has borrowed, of
+the type INNER."
+  (if (lent-in-place-p inner) '(locative (guard-value guard)) '(guard-value guard)))
+
+(defemit "std::cell::RefMut::map" ((inner "T") (part-type "U")) (guard part)
+  `(let ((guard ,guard))
+     (guard-part-mut guard (funcall ,part ,(lent-to-change inner)) ,(lent-in-place-p part-type))))
+(defemit "std::cell::RefMut::filter_map" ((inner "T") (part-type "U")) (guard part)
+  `(let ((guard ,guard))
+     (guard-part-mut-if guard (funcall ,part ,(lent-to-change inner))
+                        ,(lent-in-place-p part-type))))
+(defemit "std::cell::RefMut::map_split" ((inner "T") (one "U") (other "V")) (guard parts)
+  `(let ((guard ,guard))
+     (guard-parts-mut guard (funcall ,parts ,(lent-to-change inner))
+                      ,(lent-in-place-p one) ,(lent-in-place-p other))))
 
 ;;; What a trait gives them

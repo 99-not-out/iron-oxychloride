@@ -52,6 +52,25 @@
 ;;; A MutexGuard, or one of an RwLock's.
 (defstruct (lock-guard (:include cell-guard) (:constructor make-lock-guard (cell)) (:copier nil)))
 
+;;; What a guard that `Ref::map` made has borrowed: a part of what another
+;;; guard has. It is a cell of its own with the part in it, so that the guard
+;;; is like any other; and when nobody has it any more, JOINT, (guard . how
+;;; many parts were made of what that has), is told. A part that is lent to be
+;;; written is put back where it came from then, LENT being the `&mut` to it:
+;;; nobody can have looked at it there meanwhile.
+(defstruct (part-cell (:include ref-cell) (:constructor make-part-cell (value borrows joint &optional lent))
+                      (:copier nil))
+  (joint nil :type cons :read-only t)
+  (lent nil :read-only t))
+
+;;; What the guard of BinaryHeap::peek_mut has borrowed: the greatest, which
+;;; has a cell of its own while it is lent, and goes back into HEAP, where it
+;;; belongs then, when it is given back.
+(defstruct (top-cell (:include ref-cell) (:constructor make-top-cell (value borrows heap compare))
+                     (:copier nil))
+  (heap nil :read-only t)
+  (compare nil :read-only t))
+
 (declaim (inline guard-value (setf guard-value)))
 (defun guard-value (guard)
   "What GUARD, a Ref or a RefMut, has borrowed."
@@ -70,14 +89,30 @@ again. => the new count"
          (when (eq (sb-ext:cas ,place ,old ,new) ,old)
            (return ,new))))))
 
+;;; A Cow<B>
+;;;
+;;; An enum of Rust's, and one that a program matches; but what it holds is
+;;; looked at through it, as through an Rc. So its two variants are the same
+;;; two structs whatever it is a Cow of (`#[records]`, in
+;;; src/library/std/borrow.rs), and what looks through one need not ask which
+;;; of the two it is.
+
+(defstruct (cow-record (:conc-name cow-) (:constructor nil) (:copier nil))
+  value)
+(defstruct (cow-borrowed (:include cow-record) (:constructor make-cow-borrowed (value))
+                         (:conc-name cow-) (:copier nil)))
+(defstruct (cow-owned (:include cow-record) (:constructor make-cow-owned (value))
+                      (:conc-name cow-) (:copier nil)))
+
 (declaim (inline key-pointee))
 (defun key-pointee (key)
-  "What KEY is behind all its Rcs. KEY is a key of a map or a set whose keys
-are `Rc<T>`, or what such a map is asked for a key with, which may be a
-`&T`: an `Rc<T>` lends a T, and here the T is not an Rc."
-  (loop while (rc-cell-p key)
-        do (setf key (rc-cell-value key)))
-  key)
+  "What KEY is behind all its Rcs and Cows. KEY is a key of a map or a set
+whose keys are `Rc<T>` or `Cow<T>`, or what such a map is asked for a key
+with, which may be a `&T`: an `Rc<T>` lends a T, and here the T is not an Rc."
+  (loop (typecase key
+          (rc-cell (setf key (rc-cell-value key)))
+          (cow-record (setf key (cow-value key)))
+          (t (return key)))))
 
 (defun rc-clone (cell)
   "Rc::clone, and Arc::clone: one more owner of the same value."
@@ -148,6 +183,7 @@ object here, and a copy of it is made."
   "Drop X as the compiler said to. HOW is NIL (nothing in it is owned that
 needs dropping), T (X knows: it is a struct, a trait object or a closure), or
   (:rc how)          an Rc, to a value that is dropped as HOW
+  (:cow how)         a Cow, of a value that is dropped as HOW where it is owned
   :weak              a Weak
   (:seq how)         a Vec, an array or a slice of such
   (:tuple how ...)   a tuple, part by part
@@ -169,6 +205,7 @@ done to."
         (t (let ((part (second how)))
              (ecase (first how)
                (:rc (rc-release x part))
+               (:cow (when (cow-owned-p x) (drop-as (cow-value x) part)))
                (:seq (when part (loop for item across x do (drop-as item part))))
                (:tuple (loop for part in (rest how)
                              for i from 0
@@ -210,6 +247,7 @@ refers to the same thing), (:by FUNCTION) (X is a struct or an enum, whose
                          copy))
                (:option (if (some-p x) (some (clone-as (some-value x) part)) x))
                (:iter (clone-iter x part))
+               (:cow (cow-clone x part))
                (:result (if (ok-p x)
                             (ok (clone-as (ok-value x) part))
                             (err (clone-as (err-value x) (third how)))))
@@ -255,6 +293,7 @@ fields are. All that is in X is taken to be X's own."
     (ok (drop-value (ok-value x)))
     (err (drop-value (err-value x)))
     (dyn-box (drop-as (dyn-box-value x) (dyn-box-drop x))) ; (by the type it was made from)
+    (cow-owned (drop-value (cow-value x)))
     (ref-cell (drop-value (ref-cell-value x)))
     (cell-guard (guard-release x))
     (buffered (drop-value (buffered-inner x))) ; a BufReader around a reader of your own
@@ -416,11 +455,62 @@ own clone, if it was shared, made as HOW says."
       (list :eq 'rc-equal :cmp 'rc-ordering :clone 'rc-clone :hash-code 'rc-hash))
 
 ;;; ------------------------------------------------------------------
+;;; Cow<B>
+
+(defun cow-clone (cow &optional (how t))
+  "Cow::clone: what is lent is lent once more, and what is owned is cloned,
+as HOW says (CLONE-AS)."
+  (if (cow-owned-p cow)
+      (make-cow-owned (clone-as (cow-value cow) how))
+      (make-cow-borrowed (cow-value cow))))
+
+(defun cow-add (cow more)
+  "`cow + more`, of text: MORE is a str, or a Cow of one. What nothing is
+added to stays as it was, and so does what is added to nothing."
+  (let ((text (if (cow-record-p more) (cow-value more) more)))
+    (cond ((zerop (length (cow-value cow)))
+           (if (cow-record-p more) more (make-cow-borrowed more)))
+          ((zerop (length text)) cow)
+          (t (let ((own (if (cow-owned-p cow) (cow-value cow) (to-string (cow-value cow)))))
+               (push-str own text)
+               (make-cow-owned own))))))
+
+(defun iter-behind-cows (it)
+  "What each Cow that IT gives holds."
+  (iter-map it #'cow-value))
+
+(flet ((held (x) (if (cow-record-p x) (cow-value x) x)))
+  (let ((rust-impls (list :eq (lambda (a b) (rust-equal (held a) (held b)))
+                          :cmp (lambda (a b) (ordering-of (rust-compare (held a) (held b))))
+                          :clone 'cow-clone
+                          :hash-code (lambda (cow) (rust-hash (cow-value cow))))))
+    (dolist (record '(cow-borrowed cow-owned))
+      (setf (get record 'rust-impls) rust-impls
+            (get record 'runtime-record) t))))
+
+(defun shown-as-cow (cow type)
+  (values (cow-value cow) (third type)))
+
+(defun write-cow-debug (cow type stream indent)
+  (write-debug (cow-value cow) (third type) stream indent))
+
+;;; ------------------------------------------------------------------
 ;;; Weak<T>
 
 (defun rc-downgrade (cell)
   (count-add (rc-cell-weak cell) 1)
   (make-weak-ref cell))
+
+(defun rc-new-cyclic (make)
+  "Rc::new_cyclic: MAKE is given a Weak of the Rc that what it makes is put
+in, which has no owner until then."
+  (let ((cell (make-rc nil)))
+    (setf (rc-cell-strong cell) 0)
+    (let* ((weak (rc-downgrade cell)) (value (funcall (the function make) weak)))
+      (setf (rc-cell-value cell) value
+            (rc-cell-strong cell) 1)
+      (count-add (rc-cell-weak cell) -1)
+      cell)))
 
 (defun weak-clone (weak)
   (let ((cell (weak-ref-cell weak)))
@@ -498,8 +588,69 @@ written there is the one guard, so the cell knows which kind this is.)"
   (let ((cell (cell-guard-cell guard)))
     (cond ((lock-cell-p cell) (lock-release cell)) ; a Mutex or an RwLock: someone may be waiting
           ((minusp (ref-cell-borrows cell)) (setf (ref-cell-borrows cell) 0))
-          (t (decf (ref-cell-borrows cell)))))
+          (t (decf (ref-cell-borrows cell))))
+    (cond ((top-cell-p cell) (top-given-back cell))
+          ((and (part-cell-p cell) (zerop (ref-cell-borrows cell))) (part-given-back cell))))
   nil)
+
+;;; BinaryHeap::peek_mut
+(defun heap-peek-mut (heap &optional compare)
+  (if (zerop (length heap))
+      :none
+      (some (make-cell-guard (make-top-cell (aref heap 0) -1 heap compare)))))
+
+(defun peek-mut-pop (guard)
+  "PeekMut::pop: the greatest is taken off, as it is now."
+  (let* ((cell (cell-guard-cell guard)) (heap (top-cell-heap cell)))
+    (setf (aref heap 0) (ref-cell-value cell))
+    (some-value (heap-pop heap (top-cell-compare cell)))))
+
+(defun top-given-back (cell)
+  (let ((heap (top-cell-heap cell)))
+    (setf (aref heap 0) (ref-cell-value cell))
+    (heap-sift-down heap 0 (length heap) (top-cell-compare cell))))
+
+(defun part-given-back (cell)
+  "The last guard of CELL, a PART-CELL, is gone."
+  (let ((lent (part-cell-lent cell)) (value (ref-cell-value cell)) (joint (part-cell-joint cell)))
+    (cond ((null lent))
+          ((loc-p lent) (setf (loc-value lent) value))
+          ((not (eq lent value)) (assign-into lent value)))
+    (when (zerop (decf (cdr joint)))
+      (guard-release (car joint)))))
+
+;;; mem::discriminant: the number of a variant
+(setf (get 'discriminant 'debug-writer)
+      (lambda (number type stream indent)
+        (declare (ignore type indent))
+        (format stream "Discriminant(~D)" number)))
+
+(defun guard-part (guard part &optional (joint (list* guard 1)))
+  "Ref::map: a guard of PART, which is a part of what GUARD has borrowed."
+  (make-cell-guard (make-part-cell part 1 joint)))
+
+(defun guard-part-mut (guard part by-locative &optional (joint (list* guard 1)))
+  "RefMut::map: a guard of what PART, a `&mut`, leads to. BY-LOCATIVE: it is a locative."
+  (make-cell-guard (make-part-cell (if by-locative (loc-value part) part) -1 joint part)))
+
+(defun guard-part-if (guard part)
+  "Ref::filter_map: PART is an Option. => Ok(a guard of what is in it), or Err(GUARD)."
+  (if (eq part :none) (err guard) (ok (guard-part guard (some-value part)))))
+
+(defun guard-part-mut-if (guard part by-locative)
+  "RefMut::filter_map"
+  (if (eq part :none) (err guard) (ok (guard-part-mut guard (some-value part) by-locative))))
+
+(defun guard-parts (guard parts)
+  "Ref::map_split: a guard of each of PARTS, a pair."
+  (let ((joint (list* guard 2)))
+    (vector (guard-part guard (svref parts 0) joint) (guard-part guard (svref parts 1) joint))))
+
+(defun guard-parts-mut (guard parts one-by-locative other-by-locative)
+  "RefMut::map_split"
+  (let ((joint (list* guard 2)))
+    (vector (guard-part-mut guard (svref parts 0) one-by-locative joint)
+            (guard-part-mut guard (svref parts 1) other-by-locative joint))))
 
 (defun cell-read (cell)
   "What CELL holds, to be read for a moment: cloned, or compared."
@@ -576,6 +727,10 @@ COMPARE (see ORDERING-BY)."
         (get kind 'debug-writer)
         (lambda (guard type stream indent)
           (write-debug (guard-value guard) (third type) stream indent))))
+
+(setf (get 'peek-mut 'debug-writer)
+      (lambda (guard type stream indent)
+        (write-items stream indent "PeekMut(" ")" (list (debug-item (guard-value guard) (third type))))))
 
 (setf (get :borrow-error 'display-text)
       (lambda (e) (declare (ignore e)) "RefCell already mutably borrowed")

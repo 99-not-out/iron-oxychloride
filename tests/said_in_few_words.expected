@@ -1,0 +1,17 @@
+[3, 5, 7]
+[5, 6, 8]
+[Metres(1.5), Metres(3.0)] Metres(2.5)
+Some(Marker)
+Ok(Port(80)) -1 is no port
+true
+[Port(22), Port(443)]
+0 is no port
+[1, 2]
+Some(('b', 'c'))
+leftright
+Ok([4, 8, 15])
+[   fig] [fig   ]
+0.7
+[banana] [banana]
+0.667
+exit: 0

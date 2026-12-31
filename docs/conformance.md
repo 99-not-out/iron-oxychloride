@@ -54,7 +54,7 @@ and python3, and fetches the book into `build/` on its first run.
 
 ## TheAlgorithms/Rust
 
-<!-- algorithms -->TheAlgorithms/Rust: the tests of 305 of 310 files run identically (98%)<!-- /algorithms -->.
+<!-- algorithms -->TheAlgorithms/Rust: the tests of 306 of 310 files run identically (99%)<!-- /algorithms -->.
 
 ```sh
 conformance/algorithms.py            # run every file's tests, rewrite conformance/algorithms.md
@@ -78,7 +78,7 @@ each one that fails, and the same exit status. The 310 files that count have
 directory, what stops each failing file, and the history of the score. It
 began at 217: `BTreeMap`, `VecDeque` and the other collections, ranges that
 are values, items that a block declares, and impls for references each came
-of reading what stopped a file. What stops the last five is under
+of reading what stopped a file. What stops the last four is under
 [known gaps](known-gaps.md): const generics, raw pointers and
 `Wrapping`. The script needs rustc, git and python3, and fetches the
 repository into `build/` on its first run.

@@ -690,10 +690,31 @@ as long as its parameters, with NIL where there is no default."
 (defun iterator-item (ty name syn)
   "What TY yields, given that it stands inside NAME<..>, one of the standard
 library's own names for an iterator: std::iter::Rev<I>, Chain<A, B>, ..."
-  (let ((item (fresh)))
-    (unless (unify ty (list :iter item))
-      (rust-error syn "`~A<..>` is made from an iterator, and `~A` is not one" name (type-string ty)))
-    item))
+  (let ((iterator (std-trait "Iterator")) (item (fresh)))
+    (cond ((and (not (tv-p (prune ty))) (unify ty (list :iter item))) item)
+          ((eq (implements ty iterator) :no)
+           (rust-error syn "`~A<..>` is made from an iterator, and `~A` is not one" name (type-string ty)))
+          (t (project ty iterator "Item")))))
+
+(defun closure-gives (ty params ret name syn)
+  "The type TY stands inside NAME<..>, one of the standard library's names for
+an iterator, for the closure that it calls: with PARAMS, and what it gives is
+of the type RET."
+  (unless (unify ty (list :fn params ret))
+    (rust-error syn "`~A<..>` is made with a function, and `~A` is not one that it can call"
+                name (type-string ty))))
+
+(defun resolve-type-argument (syn)
+  "One of the types that a function was given by name, as in `parse::<u8>()`:
+or how long an array is, as in `first_chunk::<4>()`, by a constant."
+  (cond ((eq (car syn) :t-const) (const-usize (second syn)))
+        ((and (eq (car syn) :t-path) (null (third syn))
+              (not (assoc (first (second syn)) *type-env* :test #'string=))
+              *crate* (const-item-at (second syn))
+              ;; (a name may be both, and `fmt::Error` is: it is the type then)
+              (null (walk-path (second syn) (here) :type :frames (frames))))
+         (const-usize (list :path (second syn) nil)))
+        (t (resolve-type syn))))
 
 (defun resolve-type (syn)
   (ecase (car syn)
@@ -705,6 +726,10 @@ library's own names for an iterator: std::iter::Rev<I>, Chain<A, B>, ..."
                   (fn-trait-mark (fourth syn))))
     (:t-never :never)
     (:t-infer (fresh))
+    ;; (where a constant may stand, RESOLVE-TYPE-ARGUMENT is asked)
+    (:t-const (coded-error (node-loc syn) "E0747" "constant provided when a type was expected")
+     (setf *tainted* t)
+     (fresh))
     (:t-dyn (resolve-dyn-type syn))
     (:t-qpath
      (destructuring-bind (self-syn trait-syn name) (cdr syn)
@@ -755,10 +780,7 @@ what names it."
            ;; what was written: `Result` with no `use` is the prelude's, and
            ;; `HashMap` with none is nothing.
            (library (library-path-p segs))
-           ;; `Box<dyn Any + Send>` is a type of its own here
-           (payload (and (not own) library (string= name "Box") (payload-syntax-p (third syn))))
-           (args (and (not payload) (mapcar #'resolve-type (third syn)))))
-      (when payload (return-from resolve-path-type :panic-payload))
+           (args (mapcar #'resolve-type (third syn))))
       (labels ((arg (i) (or (nth i args) (fresh)))
                (arity (n)
                  (when (> (length args) n)
@@ -858,10 +880,7 @@ and APPLIED are RESOLVE-PATH-TYPE's. NIL if the library has none of the name."
                   ("Error" (and (equal head "fmt") (progn (arity 0) :fmt-error)))
                   ;; the iterators by their own names: std::vec::IntoIter<T>, std::iter::Rev<I> ...
                   ("IntoIter" (arity 1) (list :iter (arg 0)))
-                  ;; (what comes out of a channel is given, and not lent)
-                  ("Iter" (arity 1) (list :iter (if (equal head "mpsc")
-                                                    (arg 0)
-                                                    (list :ref nil (arg 0)))))
+                  ("Iter" (arity 1) (list :iter (list :ref nil (arg 0))))
                   ("Chars" (arity 0) (list :iter :char))
                   (("Cycle" "Rev" "Skip" "Take" "StepBy" "Peekable")
                    (arity 1)
@@ -874,6 +893,25 @@ and APPLIED are RESOLVE-PATH-TYPE's. NIL if the library has none of the name."
                        (rust-error syn "the two iterators of `Chain<~A, ~A>` yield different things"
                                    (type-string (arg 0)) (type-string (arg 1))))
                      (list :iter item)))
+                  ;; what the closure gives: the item, or that in an Option
+                  (("Map" "FilterMap" "MapWhile")
+                   (arity 2)
+                   (let ((item (fresh)))
+                     (closure-gives (arg 1) (list (iterator-item (arg 0) name syn))
+                                    (if (string= name "Map") item (list :option item)) name syn)
+                     (list :iter item)))
+                  ("Scan"
+                   (arity 3)
+                   (let ((item (fresh)))
+                     (closure-gives (arg 2) (list (list :ref t (arg 1)) (iterator-item (arg 0) name syn))
+                                    (list :option item) name syn)
+                     (list :iter item)))
+                  (("FromFn" "RepeatWith" "OnceWith")
+                   (arity 1)
+                   (let ((item (fresh)))
+                     (closure-gives (arg 0) '() (if (string= name "FromFn") (list :option item) item)
+                                    name syn)
+                     (list :iter item)))
                   ("Zip" (arity 2) (list :iter (list :tuple (iterator-item (arg 0) name syn)
                                                      (iterator-item (arg 1) name syn)))))
                 (let ((adt (library-type-at segs)))
@@ -883,24 +921,6 @@ and APPLIED are RESOLVE-PATH-TYPE's. NIL if the library has none of the name."
 
 (defparameter *marker-traits* '("Send" "Sync" "Sized" "Unpin")
   "Bounds that say nothing a garbage-collected, single-threaded Rust needs to know.")
-
-(defun payload-syntax-p (args)
-  "Are ARGS, the type arguments written after `Box`, the one `dyn Any + Send`
-that makes it what a panic is carried in? `Any` is the library's there: no
-trait of the program's has that name where it is written. (Send is read and
-not kept, so a `Box<dyn Any>` is the same type here.)"
-  (and args (null (cdr args))
-       (let ((arg (first args)))
-         (and (eq (car arg) :t-dyn) (not (third arg))
-              (let ((traits (remove-if (lambda (bound)
-                                         (and (eq (car bound) :t-path)
-                                              (member (car (last (second bound))) *marker-traits*
-                                                      :test #'string=)))
-                                       (second arg))))
-                (and traits (null (cdr traits))
-                     (eq (car (first traits)) :t-path)
-                     (null (third (first traits)))
-                     (equal (library-trait-name (second (first traits))) "Any")))))))
 
 (defun closure-type-among (bound bounds)
   "The type of what BOUND, an `Fn(..)`, an `FnMut(..)` or an `FnOnce(..)`
@@ -1015,11 +1035,34 @@ names are left to whatever else wants them."
     (let ((previous (get sym 'rust-item)))
       (push (lambda () (setf (get sym 'rust-item) previous)) *undo-log*)
       (setf (get sym 'rust-item) item))
-    (set-table (crate-types *crate*) name
-               (if (and old (equal (adt-params old) params))
-                   old
-                   (make-adt :name (shown-name name) :sym sym :params params
-                             :kind (if (eq (car item) :struct) :struct :enum))))))
+    (let ((shell (if (and old (equal (adt-params old) params))
+                     old
+                     (make-adt :name (shown-name name) :sym sym :params params
+                               :kind (if (eq (car item) :struct) :struct :enum)))))
+      (set-table (crate-types *crate*) name shell)
+      ;; (which an impl may be of before it has its fields: INSTALL-ADT)
+      (unless (get sym 'adt)
+        (push (lambda () (setf (get sym 'adt) nil)) *undo-log*)
+        (setf (get sym 'adt) shell)))))
+
+(defun with-records-of-the-runtime (name variants)
+  "VARIANTS, the descriptions of the variants of an enum of the library's that
+is declared with `#[records = NAME]`: each that has a field is a struct that
+the runtime has, `cow-borrowed`, whatever type arguments the enum is made
+for, and NAME-value is what every one of them holds."
+  (flet ((called (control &rest arguments)
+           (let ((wanted (string-upcase (apply #'format nil control arguments))))
+             (or (find-symbol wanted :clrust.runtime)
+                 (error "the runtime has no `~A`" wanted)))))
+    (loop for variant in variants
+          for vname = (getf variant :name)
+          collect (list* :sym (called "~A-~A" name vname)
+                         :ctor (called "MAKE-~A-~A" name vname)
+                         :fields (loop for (fname type) in (getf variant :fields)
+                                       collect (list fname type (called "~A-VALUE" name)))
+                         (loop for (key value) on variant by #'cddr
+                               unless (member key '(:sym :ctor :fields))
+                                 append (list key value))))))
 
 (defun adt-description (item &optional instance-of)
   "Phase 2: the full plain-data description of a struct or enum. For a
@@ -1072,11 +1115,17 @@ which are what the parameters mean in *TYPE-ENV*."
                 :fields (field-specs lname name (getf plist :fields) item template)
                 generic))
         (:enum
-         (let ((next-disc 0))
+         (let ((next-disc 0)
+               (records (second (attr-named (getf plist :attrs) "records"))))
+           (when records (setf (get sym 'runtime-record) records))
            (list* :name name :sym sym :kind :enum
                  :copy copy
                  :derives (derived-traits item)
                  :variants
+                 (funcall
+                  (if records
+                      (lambda (variants) (with-records-of-the-runtime records variants))
+                      #'identity)
                  (loop for v in (getf plist :variants)
                        collect
                        (let* ((vname (getf v :name))
@@ -1101,7 +1150,7 @@ which are what the parameters mean in *TYPE-ENV*."
                                :disc disc
                                :default (and (attr-named (getf v :attrs) "default") t)
                                :fields (and vsym (field-specs vlname path (getf v :fields) item
-                                                              template)))))
+                                                              template))))))
                  generic)))))))
 
 (defparameter *derived-functions*
@@ -1144,9 +1193,10 @@ DERIVED-FORMS."
 
 (defun install-adt (item)
   (let* ((params (mapcar #'first (getf (cdr item) :generics)))
-         (description (let ((*type-env* (append (mapcar (lambda (name) (cons name (list :param name)))
-                                                        params)
-                                                *type-env*)))
+         (env (mapcar (lambda (name) (cons name (list :param name))) params))
+         (description (let ((*type-env* (append env *type-env*))
+                            ;; (which trait's `Item` an `I::Item` is)
+                            (*scope-bounds* (adt-own-bounds item env t)))
                         ;; (what a type parameter is when it is left out,
                         ;; `struct Shelf<T = Crate>`, names something where it
                         ;; is written, used or not)
@@ -1154,10 +1204,11 @@ DERIVED-FORMS."
                               when default do (resolve-type default))
                         (adt-description item)))
          (sym (getf description :sym))
-         (old (get sym 'adt))
+         (known (get sym 'adt))
+         (old (and known (adt-shape known) known)) ; (and not what DECLARE-ADT-SHELL made)
          (old-variants (and old (mapcar #'variant-sym (adt-variants old)))))
     (push (lambda ()
-            (setf (get sym 'adt) old)
+            (setf (get sym 'adt) known)
             (dolist (v old-variants) (when v (setf (get v 'variant-of) old))))
           *undo-log*)
     (let ((adt (register-adt description)))
@@ -1166,6 +1217,14 @@ DERIVED-FORMS."
 definition are now obsolete, and its methods must be compiled again" (adt-name adt)))
       (set-table (crate-types *crate*) (getf (cdr item) :name) adt)
       (note-generic-definition adt item (and old (not (eq old adt))))
+      (when (and (eq *crate* *std-crate*) (null params)) (setf (get sym 'library-type) t))
+      ;; (an `impl Copy` of the program's was declared before it)
+      (when (find-if (lambda (impl)
+                       (and (not (timpl-derived impl))
+                            (let ((of (prune (timpl-self-type impl))))
+                              (and (eq (type-head of) :adt) (eq (second of) sym)))))
+                     (trait-impls (std-trait "Copy")))
+        (setf (adt-copy-p adt) t))
       adt)))
 
 ;;; ------------------------------------------------------------------
@@ -1178,7 +1237,7 @@ definition are now obsolete, and its methods must be compiled again" (adt-name a
 ;;; fields of a type, to ask what its values are made of, would never be done.
 
 (defparameter *std-kinds-holding*
-  '((buf-reader 0) (buf-writer 0) (cursor 0) (map-entry 0) (ordered-entry 0) (ref-cell 0) (cell 0)
+  '((buf-reader 0) (buf-writer 0) (cursor 0) (ref-cell 0) (cell 0)
     (mutex 0) (rw-lock 0) (poison-error 0) (try-lock-error 0)
     (send-error 0) (try-send-error 0)
     (once-lock 0) (once-cell 0) (lazy-lock 0) (lazy-cell 0))
@@ -1650,10 +1709,6 @@ functions (see FLATTEN-MODULES)."
         (when (and (eq (car item) :fn) (not (template-fn-p item)))
           (fn-symbol item)))
       (do-items (item items)
-        (when (member (car item) '(:struct :enum))
-          (setf (info item :adt) (install-adt item))))
-      (setf unsized (check-sizes items))
-      (do-items (item items)
         (when (eq (car item) :trait) (declare-trait-members item)))
       (do-items (item items)
         (when (member (car item) '(:struct :enum)) (check-bound-names item)))
@@ -1661,7 +1716,7 @@ functions (see FLATTEN-MODULES)."
       ;; program's is looked at
       (do-items (item items)
         (when (member (car item) '(:struct :enum))
-          (derive-impls (info item :adt) item)))
+          (derive-impls (gethash (getf (cdr item) :name) (crate-types *crate*)) item)))
       ;; (an impl of a trait that there is not: that is said, and the rest of
       ;; the program is gone over without the impl)
       (let ((without '()))
@@ -1674,6 +1729,12 @@ functions (see FLATTEN-MODULES)."
                 (setf *tainted* t)
                 (push item without)))))
         (setf items (remove-if (lambda (item) (member item without :test #'eq)) items)))
+      ;; what a field is may hang on an impl, `Peekable<Words>` or
+      ;; `<Words as Iterator>::Item`: so they are all in the table by now
+      (do-items (item items)
+        (when (member (car item) '(:struct :enum))
+          (setf (info item :adt) (install-adt item))))
+      (setf unsized (check-sizes items))
       (do-items (item items) (declare-signatures item))
       (finish-traits items)
       (finish-generics)
@@ -1753,6 +1814,7 @@ note is the negation's: -128 is an i8, though 128 is not."
   ;; is known: of `map.get(&1)`, that the 1 is what the keys turned out to be
   (settle-bounds)
   (settle-before-defaults)
+  (settle-iterators)
   (settle-bounds)
   (setf *faulted-before-defaults* *type-faults*)
   (dolist (v *tvs*)
@@ -1760,6 +1822,9 @@ note is the negation's: -128 is an i8, though 128 is not."
       (case (tv-kind v)
         (:int (setf (tv-ref v) :i32 (tv-defaulted v) t))
         (:float (setf (tv-ref v) :f64 (tv-defaulted v) t)))))
+  ;; (what is never given back is `()`, where nothing says what it would be)
+  (dolist (given (shiftf *never-given* '()))
+    (when (tv-p (prune given)) (unify given :unit)))
   ;; what the bounds of the generic functions used here say about the types;
   ;; then the checks that were waiting for the types (which may ask for more)
   (loop
@@ -1984,6 +2049,22 @@ matches: => true, with the constant noted. Otherwise NIL, and nothing said."
           (t (setf *tainted* tainted)
              nil))))
 
+(defun settle-pattern-fields (type variant fields)
+  "FIELDS are those of a struct, or of the variant VARIANT of an enum, as a
+pattern of it has them, and what the pattern is of has turned out to be a
+TYPE. A field that is declared as an associated type of a type parameter,
+`Owned(<B as ToOwned>::Owned)`, is what it is of that TYPE: now, before what
+is in it is asked for."
+  (when (and (cl:some (lambda (field) (tv-p (prune (field-type field)))) fields)
+             (null (type-vars-in type)))
+    (let* ((adt (adt-of type))
+           (known (if variant
+                      (variant-fields (nth (variant-index variant) (adt-variants adt)))
+                      (adt-fields adt))))
+      (loop for field in fields
+            for as in known
+            do (unify (field-type field) (field-type as))))))
+
 (defun check-pattern (pat ty &optional (mode :move))
   "Check PAT against a value of type TY, binding its variables into *SCOPE*."
   (if (eq *pattern-names* :none)
@@ -2051,12 +2132,22 @@ matches: => true, with the constant noted. Otherwise NIL, and nothing said."
               (fixed (- (length pats) (if rest 1 0))))
          (when (and rest (find-if #'rest-pattern-p pats :start (1+ rest)))
            (rust-error pat "`..` can only be used once per slice pattern"))
+         ;; (`let [a, b] = part.try_into()?`: an array of so many, if nothing has said)
+         (when (and (tv-p inner) (null rest))
+           (unify inner (list :array (fresh) fixed))
+           (setf inner (prune inner)))
          (when (tv-p inner)
            (rust-error pat "type annotations needed: the type matched by this slice pattern must be known"))
          (unless (member (type-head inner) '(:slice :vec :array))
            (rust-error pat "expected an array or slice, found `~A`" (type-string ty)))
          (let ((elt (second inner))
-               (len (and (eq (car inner) :array) (third inner))))
+               (len (and (eq (car inner) :array) (prune (third inner)))))
+           ;; (an array of a length that nothing has said: as many as there are here)
+           (when (tv-p len)
+             (when rest
+               (rust-error pat "cannot pattern-match on an array without a fixed length"))
+             (unify len fixed)
+             (setf len fixed))
            (when (and len (if rest (> fixed len) (/= fixed len)))
              (rust-error pat "pattern requires ~D element~:P but the array has ~D" fixed len))
            (setf (info pat :rest) rest
@@ -2128,6 +2219,8 @@ matches: => true, with the constant noted. Otherwise NIL, and nothing said."
                     (rust-error pat "cannot find tuple struct or variant `~{~A~^::~}`" written)
                     (unresolved-name pat written :tuple-pattern)))
               (must-unify pat inner adt-type)
+              (settle-pattern-fields adt-type variant
+                                     (if variant (variant-fields variant) (adt-fields adt)))
               (let ((style (if variant (variant-style variant) (adt-style adt)))
                     (fields (if variant (variant-fields variant) (adt-fields adt))))
                 (unless (eq style :tuple)
@@ -2154,6 +2247,7 @@ matches: => true, with the constant noted. Otherwise NIL, and nothing said."
            (let ((fields (if variant (variant-fields variant) (adt-fields adt))))
              (setf (info pat :kind) (if variant :variant :struct)
                    (info pat :variant) variant)
+             (settle-pattern-fields adt-type variant fields)
              (dolist (given field-pats)
                (destructuring-bind (fname fpat) given
                  (let ((field (find fname fields :key #'field-name :test #'string=)))

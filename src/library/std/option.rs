@@ -123,7 +123,43 @@ impl<T> Option<T> {
         };
         if taking { self.take() } else { None }
     }
+
+    // It as it is, once what it holds has been looked at.
+    pub fn inspect<F: FnOnce(&T)>(self, look: F) -> Option<T> {
+        if let Some(held) = &self {
+            look(held);
+        }
+        self
+    }
+    pub fn iter_mut(&mut self) -> IterMut<'_, T> { self.as_mut().into_iter() }
+    pub fn map_or_default<U: Default, F: FnOnce(T) -> U>(self, change: F) -> U {
+        match self {
+            Some(held) => change(held),
+            None => U::default(),
+        }
+    }
+    pub fn get_or_insert_default(&mut self) -> &mut T
+    where
+        T: Default,
+    {
+        self.get_or_insert_with(T::default)
+    }
+    // (a row of the one, or of none)
+    #[lisp = "option-as-slice"]
+    pub fn as_slice(&self) -> &[T];
 }
 
-iterators!(Iter, IntoIter);
-unsupported! { type IterMut; }
+impl<A, B> Option<(A, B)> {
+    pub fn unzip(self) -> (Option<A>, Option<B>) {
+        match self {
+            Some((first, second)) => (Some(first), Some(second)),
+            None => (None, None),
+        }
+    }
+}
+
+iterators! {
+    Iter<'a, T> of &'a T;
+    IterMut<'a, T> of &'a mut T;
+    IntoIter<T> of T;
+}

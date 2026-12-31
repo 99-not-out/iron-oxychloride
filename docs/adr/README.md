@@ -36,6 +36,7 @@ it.
 | [0024](0024-the-library-is-a-crate-with-rusts-modules.md) | The library is a crate with Rust's modules, and a path is resolved in it | 2026-12-30 |
 | [0025](0025-a-function-of-the-library-is-declared-in-rust.md) | A function of the library is declared in Rust, and rustc is asked about each | 2026-12-30 |
 | [0026](0026-what-the-library-can-say-in-rust-it-says-in-rust.md) | What the library can say in Rust it says in Rust | 2026-12-30 |
+| [0027](0027-a-type-over-an-iterator-is-made-for-that-iterator.md) | A type over an iterator is made for that iterator, and a function is not | 2026-12-31 |
 
 ## Writing one
 

@@ -138,40 +138,34 @@ and HI, which are checked here; either may be missing."
     (when lo (check-expr lo ty))
     (when hi (check-expr hi ty))
     (format nil "~A~:[<~A>~;~]"
-            (cond ((and lo hi) (if inclusive "RangeInclusive" "Range"))
-                  (lo "RangeFrom")
-                  (hi (if inclusive "RangeToInclusive" "RangeTo"))
-                  (t "RangeFull"))
+            (written-range-name lo hi inclusive)
             (not (or lo hi)) (type-string ty))))
 
 (defcheck (:range lo hi inclusive)
-  (multiple-value-bind (kind item) (range-kind expected)
-    (cond (kind
-           ;; where a `Range<T>` is wanted, the range has to be one
-           (unless (and lo hi (eq kind (if inclusive :inclusive :range)))
-             (rust-error node "mismatched types: expected `~A`, found `~A`"
-                         (type-string expected) (written-range-type lo hi inclusive)))
-           (check-expr lo item)
-           (check-expr hi item)
-           (setf (info node :adt) (adt-of expected))
-           (prune expected))
-          ;; Where a range is gone through as soon as it is written, it is the
-          ;; iterator and nothing more: whoever goes through it says so, by
-          ;; wanting an iterator (see GONE-THROUGH). So is a range without an
-          ;; end, which is never anything else here.
-          ((or (null lo) (null hi) (eq (type-head (and expected (prune expected))) :iter))
-           (unless lo (rust-error node "a range used as a value needs a starting point"))
-           (list :iter (range-item-type lo hi)))
-          ;; Anywhere else it is a value of its own, as it is in Rust: a struct
-          ;; of the library's with its ends for fields, which can be kept,
-          ;; compared, shown and asked about, and is an iterator besides (see
-          ;; builtins-ranges.lisp).
-          (t
-           (let ((ty (written-range-value-type node)))
-             (check-expr lo (third ty))
-             (check-expr hi (third ty))
-             (setf (info node :adt) (adt-of ty))
-             ty)))))
+  (cond ((range-type-p expected)
+         ;; where a `Range<T>` is wanted, the range has to be one
+         (unless (string= (range-type-name expected) (written-range-name lo hi inclusive))
+           (rust-error node "mismatched types: expected `~A`, found `~A`"
+                       (type-string expected) (written-range-type lo hi inclusive)))
+         (when lo (check-expr lo (third (prune expected))))
+         (when hi (check-expr hi (third (prune expected))))
+         (setf (info node :adt) (adt-of expected))
+         (prune expected))
+        ;; Where a range is gone through as soon as it is written, it is the
+        ;; iterator and nothing more: whoever goes through it says so, by
+        ;; wanting an iterator (see GONE-THROUGH).
+        ((and lo (eq (type-head (and expected (prune expected))) :iter))
+         (list :iter (range-item-type lo hi)))
+        ;; Anywhere else it is a value of its own, as it is in Rust: a struct
+        ;; of the library's with its ends for fields, which can be kept,
+        ;; compared, shown and asked about, and is an iterator besides if it
+        ;; has a start (see builtins-ranges.lisp).
+        (t
+         (let ((ty (written-range-value-type node)))
+           (when lo (check-expr lo (third ty)))
+           (when hi (check-expr hi (third ty)))
+           (setf (info node :adt) (adt-of ty))
+           ty))))
 
 (defun gone-through (node)
   "What is wanted of NODE where it is only ever gone through: of a range
@@ -997,7 +991,7 @@ TY that is no reference."
          (*scope* nil) (*macro-ribs* nil) (*or-vars* nil) (*repl-level* nil) (*fn-ret* nil)
          (*fn-ret-at* nil) (*self-type* nil)
          (*untyped-lets* '())
-         (*uses* nil) (*view-infos* nil) (*closure-depth* 0)
+         (*uses* nil) (*view-infos* nil) (*closure-depth* 0) (*never-given* '())
          (*pattern-checks* '()) (*pattern-faults* nil) (*type-faults* nil)
          (*faulted-before-defaults* nil) (*tried-conversions* '()))
      ,@body))
@@ -1315,7 +1309,9 @@ type TY: or against what that refers to, where the constant is of that type."
     ("TryRecvError" . "std::sync::mpmc::TryRecvError")
     ("RecvTimeoutError" . "std::sync::mpmc::RecvTimeoutError")
     ("Range" . "std::ops::Range") ("RangeInclusive" . "std::ops::RangeInclusive")
-    ("Reverse" . "Reverse") ("PhantomData" . "PhantomData"))
+    ("Reverse" . "Reverse") ("PhantomData" . "PhantomData")
+    ("Entry" . "std::collections::btree_map::Entry")
+    ("hash_map::Entry" . "std::collections::hash_map::Entry"))
   "The enums and structs of the standard library that a pattern can take
 apart, and the path that rustc 1.100 writes each by where it names a pattern
 that is left out: the name alone, if nothing else in the library has it.")
@@ -1704,8 +1700,12 @@ is a body that rustc asks nothing more of, and so T.)"
                       (setf (info iter :coerce) (list :range-iter ty))
                       (how :iter)
                       item))))
-           (loop while (eq (type-head ty) :box) ; Box<dyn Iterator<Item = T>>
-                 do (setf ty (prune (second ty))))
+           ;; Box<dyn Iterator<Item = T>>, and a `&mut` of one
+           (loop (let ((lent (and (eq (type-head ty) :ref) (second ty) (prune (third ty)))))
+                   (cond ((eq (type-head ty) :box) (setf ty (prune (second ty))))
+                         ((eq (type-head lent) :box)
+                          (setf ty (list :ref t (prune (second lent)))))
+                         (t (return)))))
            (let ((entries (hash-iteration ty))) ; for (key, value) in &map
              (when entries
                (setf (info iter :coerce) (list :hash-iter ty))
@@ -1714,13 +1714,24 @@ is a body that rustc asks nothing more of, and so T.)"
            (case (type-head ty)
              (:iter (how :iter) (second ty))
              ((:vec :array :slice) (how :vec) (second ty))
+             ;; an Option or a Result: the one thing in it, or nothing
+             ((:option :result)
+              (setf (info iter :coerce) (list :as-iter))
+              (how :iter)
+              (second ty))
              (:ref
               (let ((inner (prune (third ty))))
                 (cond ((member (type-head inner) '(:vec :array :slice))
                        (how (if (second ty) :vec-mut :vec))
                        (list :ref (second ty) (second inner)))
+                      ((member (type-head inner) '(:option :result))
+                       (setf (info iter :coerce)
+                             (if (second ty) (list :lent-items inner) (list :as-iter)))
+                       (how :iter)
+                       (list :ref (second ty) (second inner)))
                       ((eq (type-head inner) :iter) (how :iter) (second inner))
                       ((promised ty))
+                      ((and (second ty) (promised inner))) ; a `&mut I`, where `I: Iterator`
                       ((yours inner))
                       ((gone-into ty))  ; impl IntoIterator for &Locker
                       ((and (second ty) (ranged inner))) ; for x in &mut range
@@ -1825,7 +1836,8 @@ macro's own and one of its caller's are two labels."
               do (check-pattern pat ty)
                  (binding-must-match pat ty "closure argument")))
       (let ((*fn-ret* ret-type) (*fn-ret-at* nil) (*loops* nil))
-        (check-expr body ret-type)))
+        (when (eq (prune (check-expr body ret-type)) :never)
+          (push ret-type *never-given*))))
     (list :fn param-types ret-type)))
 
 ;;; ------------------------------------------------------------------
@@ -1871,6 +1883,11 @@ string, which SPEC is the part of that starts at AT."
                               ((amount))
                               (t (rust-error node "unsupported format precision in `{:~A}`" spec)))))
       (let ((kind (subseq spec i)))
+        ;; `{:x?}` and `{:X?}`: the whole numbers in it to the base of sixteen
+        (when (member kind '("x?" "X?") :test #'string=)
+          (put :radix 16)
+          (when (string= kind "X?") (put :upper t))
+          (setf kind "?"))
         (put :kind (string-case kind
                      ("" :display)
                      ("?" (if (getf result :alternate) :pretty-debug :debug))
@@ -1992,6 +2009,11 @@ its items."
                     `.collect::<Vec<_>>()`, and print that"
               how (type-string ty) why))
 
+(defparameter *traits-of-braces*
+  '((:display . "Display") (:debug . "Debug") (:hex . "LowerHex") (:upper-hex . "UpperHex")
+    (:binary . "Binary") (:octal . "Octal") (:exp . "LowerExp") (:upper-exp . "UpperExp"))
+  "What each kind of braces asks of the type that is put in them.")
+
 (defun check-format (node args)
   "Check the arguments of a formatting macro; records the pieces for codegen."
   (unless (and args (eq (car (first args)) :lit-str))
@@ -2032,9 +2054,12 @@ its items."
                ;; argument that holds it, which has to be a usize
                (if (consp count)
                    (let ((expr (argument (second count) (third count))))
-                     (cond ((member expr used) (must-unify expr :usize (ty-of expr)))
-                           (t (check-expr expr :usize)
-                              (push expr used)))
+                     ;; (or a reference to one: the argument is lent, and what it
+                     ;; is lent as is looked through)
+                     (unless (member expr used)
+                       (check-expr expr)
+                       (push expr used))
+                     (must-unify expr :usize (peel (ty-of expr)))
                      (list :arg expr))
                    count)))
       (let ((resolved
@@ -2111,13 +2136,10 @@ its items."
                                                            argument is the call that makes it from a ~
                                                            collection or a string, as `v.iter()` and ~
                                                            `map.keys()` are"))))))
-                                    ((:hex :upper-hex :binary :octal)
-                                     (unless (int-type-p ty)
-                                       (rust-error expr "`~A` cannot be formatted as hex, binary or octal"
-                                                   (type-string ty))))
-                                    ((:exp :upper-exp)
-                                     (unless (numeric-type-p ty)
-                                       (rust-error expr "`~A` cannot be formatted with `{:e}`" (type-string ty))))))))
+                                    (t
+                                     (let ((trait (std-trait (cdr (assoc kind *traits-of-braces*)))))
+                                       (when (eq (implements whole trait) :no)
+                                         (say-unmet place whole trait nil))))))))
                             (list :arg expr spec)))))))
         (dolist (arg positional)
           (unless (member arg used) (rust-error arg "argument never used in the format string")))
@@ -2139,13 +2161,16 @@ its items."
      (when args (check-format node args))
      :unit)
     ("format" (check-format node args) :string)
+    ("format_args" (check-format node args) :fmt-arguments)
     (("write" "writeln")
      ;; write!(f, "...", args): into a Formatter, onto the end of a String, or
      ;; to anything of std::io that is written to, a File or a Vec<u8>
      (unless args (rust-error node "`~A!` needs something to write to" name))
      (let* ((given (check-expr (first args)))
             (target (peel given))
-            (text (member target '(:formatter :string)))
+            (text (or (member target '(:formatter :string))
+                      (and (implements-p target (std-trait "fmt::Write"))
+                           (not (implements-p target (std-trait "Write"))))))
             ;; (a `&mut [u8]` moves along: what is lent is the place that it is in)
             (room (and (not text) (lends-byte-room-p (settle-bytes given))))
             (io (or room

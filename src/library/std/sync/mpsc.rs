@@ -66,5 +66,8 @@ pub fn channel<T>() -> (Sender<T>, Receiver<T>);
 #[lisp = "channel-pair"]
 pub fn sync_channel<T>(bound: usize) -> (SyncSender<T>, Receiver<T>);
 
-iterators!(Iter, IntoIter);
-unsupported! { type TryIter; }
+iterators! {
+    Iter<'a, T> of T;
+    TryIter<'a, T> of T;
+    IntoIter<T> of T;
+}

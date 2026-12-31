@@ -490,11 +490,11 @@ tokens they were)."
                        fn counted() -> usize { let spent = Tally::spent; spent(Tin(3)) }")
        "error: type annotations needed: `Tally::spent(..)` does not say whose implementation it means; write `<Type as Tally>::spent(..)`")
 (check "nor one that a `use` of all that a module has may have brought in"
-       (compile-error "use std::ops::*; fn trimmed<T: RangeBounds<u8>>(lamp: T) -> T { lamp }")
-       "error: the standard library's `std::ops::RangeBounds` is not supported")
+       (compile-error "use std::panic::*; fn trimmed<T: RefUnwindSafe>(lamp: T) -> T { lamp }")
+       "error: the standard library's `std::panic::RefUnwindSafe` is not supported")
 (check "nor one that is named by its path"
-       (compile-error "fn carried(lamp: &dyn std::fmt::Binary) {}")
-       "error: the standard library's `std::fmt::Binary` is not supported")
+       (compile-error "fn carried(lamp: &dyn std::fmt::Pointer) {}")
+       "error: the standard library's `std::fmt::Pointer` is not supported")
 (check "an impl that is refused for a reason of this compiler's own is all that is said"
        (compile-errors "struct Lamp; impl Unpin for Lamp {} fn trimmed() -> u32 { no_such_wick }")
        '("error: the standard library's `std::marker::Unpin` is not supported"))
@@ -523,8 +523,8 @@ tokens they were)."
        (compile-error "use std::num::Wrapping; fn turned() -> u8 { Wrapping(250u8).0 }")
        "error: the standard library's `std::num::Wrapping` is not supported")
 (check "one function, by its path"
-       (compile-error "fn rowed() -> [u8; 3] { std::array::from_fn(|at| at as u8) }")
-       "error: the standard library's `std::array::from_fn` is not supported")
+       (compile-error "fn alone(one: &mut u8) -> &mut [u8; 1] { std::array::from_mut(one) }")
+       "error: the standard library's `std::array::from_mut` is not supported")
 (check "and one that `core` has, by that path"
        (compile-error "fn alone(one: &u8) -> &[u8] { core::slice::from_ref(one) }")
        "error: the standard library's `std::slice::from_ref` is not supported")
@@ -2845,8 +2845,8 @@ mod south { pub struct Gate; impl crate::Swing for Gate { fn creak(&self) -> u32
 ;;; out of scope where it is only that nothing is known here of what the path means:
 ;;; that would be to say what rustc says of a program that it refuses.
 (check "a path through a trait of the prelude that is not known here is not said to be out of scope"
-       (compile-error "fn longest(names: &[&str]) -> usize { names.iter().map(ExactSizeIterator::len).max().unwrap_or(0) }")
-       "error: cannot find `ExactSizeIterator::len` in this scope")
+       (compile-error "fn told(count: &dyn Fn(u8) -> u8) -> u8 { AsyncFn::call(count, (1,)) }")
+       "error: the standard library's `std::ops::AsyncFn` is not supported")
 (check "and one that is known is the function that it names, handed over"
        (rust:eval "fn labels(counts: &[u32]) -> Vec<String> { counts.iter().map(ToString::to_string).collect() }
                    labels(&[1, 22, 333]).concat().len()"
@@ -4513,7 +4513,7 @@ fn main() { }")
        "error: mismatched types: expected `fn() -> _`, found `fn(i32) -> i32`")
 (check "and its Err is what was panicked with, not a String"
        (compile-error (in-main "let r: Result<u8, String> = std::panic::catch_unwind(|| 1u8);"))
-       "error: mismatched types: expected `Result<u8, String>`, found `Result<u8, Box<dyn Any + Send>>`")
+       "error: mismatched types: expected `Result<u8, String>`, found `Result<u8, Box<dyn Any>>`")
 
 (check "`#[derive(Default)]` asks a default of every field"
        (compile-error "struct Lamp;

@@ -30,16 +30,34 @@
   "Duration::new: nanoseconds past a second carry into the seconds."
   (duration-checked (+ (* secs +nanos-per-sec+) nanos) "overflow in Duration::new"))
 
-(defun duration-from-float (secs)
-  "Duration::from_secs_f64 and from_secs_f32: SECS, to the nearest nanosecond,
-and to the even one of two that are as near."
+(defun duration-try-from-float (secs)
+  "Duration::try_from_secs_f64 and try_from_secs_f32 => Ok(SECS, to the
+nearest nanosecond, and to the even one of two that are as near), or what is
+wrong with SECS."
   (with-rust-floats
     (let ((unreal (or (sb-ext:float-nan-p secs) (sb-ext:float-infinity-p secs))))
-      (cond ((and (not (sb-ext:float-nan-p secs)) (< secs 0))
-             (panic "cannot convert float seconds to Duration: value is negative"))
-            ((or unreal (>= (rational secs) (expt 2 64)))
-             (panic "cannot convert float seconds to Duration: value is either too big or NaN"))
-            (t (values (round (* (rational secs) +nanos-per-sec+))))))))
+      (cond ((and (not (sb-ext:float-nan-p secs)) (< secs 0)) (err :negative))
+            ((or unreal (>= (rational secs) (expt 2 64))) (err :overflow-or-nan))
+            (t (ok (values (round (* (rational secs) +nanos-per-sec+)))))))))
+
+(defun float-secs-problem (kind)
+  "What a TryFromFloatSecsError says."
+  (format nil "cannot convert float seconds to Duration: value is ~:[either too big or NaN~;negative~]"
+          (eq kind :negative)))
+
+(setf (get :float-secs-error 'display-text) #'float-secs-problem)
+(setf (get :float-secs-error 'debug-writer)
+      (lambda (kind stream indent)
+        (write-items stream indent "TryFromFloatSecsError" "}"
+                     (list (cons "kind" (lambda (stream indent)
+                                          (declare (ignore indent))
+                                          (write-string (if (eq kind :negative) "Negative" "OverflowOrNan")
+                                                        stream)))))))
+
+(defun duration-from-float (secs)
+  "Duration::from_secs_f64 and from_secs_f32"
+  (let ((made (duration-try-from-float secs)))
+    (if (ok-p made) (ok-value made) (panic (float-secs-problem (err-value made))))))
 
 (defun duration-as-secs-f64 (d)
   (multiple-value-bind (secs nanos) (floor d +nanos-per-sec+)
@@ -82,6 +100,14 @@ and to the even one of two that are as near."
 
 (defun duration-div-f64 (d divisor)
   (duration-from-float (with-rust-floats (/ (duration-as-secs-f64 d) divisor))))
+
+(defun duration-mul-f32 (d factor)
+  (duration-from-float (with-rust-floats (* factor (duration-as-secs-f32 d)))))
+
+(defun duration-div-f32 (d divisor)
+  (duration-from-float (with-rust-floats (/ (duration-as-secs-f32 d) divisor))))
+
+(defun duration-saturating-mul (d n) (min (* d n) +duration-max+))
 
 (defun duration-sum (it)
   "Iterator::sum::<Duration>()"

@@ -6,6 +6,7 @@ use crate::char::ParseCharError;
 use crate::error::Error;
 use crate::fmt::{Debug, Display};
 use crate::num::{ParseFloatError, ParseIntError};
+use crate::slice::SliceIndex;
 
 pub trait FromStr { type Err; fn from_str(s: &str) -> Result<Self, Self::Err>; }
 
@@ -101,13 +102,48 @@ impl str {
     pub fn split<P: Pattern>(&self, by: P) -> impl Iterator<Item = &str>;
     pub fn rsplit<P: Pattern>(&self, by: P) -> impl Iterator<Item = &str>;
     pub fn splitn<P: Pattern>(&self, most: usize, by: P) -> impl Iterator<Item = &str>;
+    pub fn rsplitn<P: Pattern>(&self, most: usize, by: P) -> impl Iterator<Item = &str>;
+    // (what ends each piece is not in it, or is)
+    pub fn split_terminator<P: Pattern>(&self, by: P) -> impl Iterator<Item = &str>;
+    pub fn rsplit_terminator<P: Pattern>(&self, by: P) -> impl Iterator<Item = &str>;
+    pub fn split_inclusive<P: Pattern>(&self, by: P) -> impl Iterator<Item = &str>;
+    pub fn split_ascii_whitespace(&self) -> impl Iterator<Item = &str>;
     pub fn matches<P: Pattern>(&self, wanted: P) -> impl Iterator<Item = &str>;
+    pub fn rmatches<P: Pattern>(&self, wanted: P) -> impl Iterator<Item = &str>;
+    pub fn match_indices<P: Pattern>(&self, wanted: P) -> impl Iterator<Item = (usize, &str)>;
+    pub fn rmatch_indices<P: Pattern>(&self, wanted: P) -> impl Iterator<Item = (usize, &str)>;
     #[lisp = "str-split-once"]
     pub fn split_once<P: Pattern>(&self, by: P) -> Option<(&str, &str)>;
     #[lisp = "str-rsplit-once"]
     pub fn rsplit_once<P: Pattern>(&self, by: P) -> Option<(&str, &str)>;
     #[lisp = "str-split-at"]
     pub fn split_at(&self, at: usize) -> (&str, &str);
+    #[lisp = "str-split-at-mut"]
+    pub fn split_at_mut(&mut self, at: usize) -> (&mut str, &mut str);
+    pub fn split_at_checked(&self, at: usize) -> Option<(&str, &str)> {
+        if self.is_char_boundary(at) { Some(self.split_at(at)) } else { None }
+    }
+
+    // a part of it, if it has one there
+    pub fn get<I: SliceIndex<str>>(&self, part: I) -> Option<&I::Output>;
+    pub fn get_mut<I: SliceIndex<str>>(&mut self, part: I) -> Option<&mut I::Output>;
+
+    // where a char of it starts, or it ends: at a byte, and the nearest to one
+    pub fn is_char_boundary(&self, at: usize) -> bool;
+    pub fn floor_char_boundary(&self, at: usize) -> usize {
+        let mut found = at.min(self.len());
+        while !self.is_char_boundary(found) {
+            found -= 1;
+        }
+        found
+    }
+    pub fn ceil_char_boundary(&self, at: usize) -> usize {
+        let mut found = at.min(self.len());
+        while !self.is_char_boundary(found) {
+            found += 1;
+        }
+        found
+    }
 
     // what is in it, and where
     #[lisp = "str-contains"]
@@ -131,6 +167,21 @@ impl str {
     pub fn trim_matches<P: Pattern + FromBothEnds>(&self, unwanted: P) -> &str;
     pub fn trim_start_matches<P: Pattern>(&self, unwanted: P) -> &str;
     pub fn trim_end_matches<P: Pattern>(&self, unwanted: P) -> &str;
+    // (the names that these two pairs had before)
+    #[lisp = "str-trim-start"]
+    pub fn trim_left(&self) -> &str;
+    #[lisp = "str-trim-end"]
+    pub fn trim_right(&self) -> &str;
+    pub fn trim_left_matches<P: Pattern>(&self, unwanted: P) -> &str {
+        self.trim_start_matches(unwanted)
+    }
+    pub fn trim_right_matches<P: Pattern>(&self, unwanted: P) -> &str {
+        self.trim_end_matches(unwanted)
+    }
+    // (what is blank in ASCII, and no other char)
+    pub fn trim_ascii(&self) -> &str;
+    pub fn trim_ascii_start(&self) -> &str;
+    pub fn trim_ascii_end(&self) -> &str;
     #[lisp = "str-strip-prefix"]
     pub fn strip_prefix<P: Pattern>(&self, prefix: P) -> Option<&str>;
     #[lisp = "str-strip-suffix"]
@@ -139,6 +190,8 @@ impl str {
     // new text that is made of it
     #[lisp = "str-replace"]
     pub fn replace<P: Pattern>(&self, from: P, to: &str) -> String;
+    #[lisp = "str-replace"]
+    pub fn replacen<P: Pattern>(&self, from: P, to: &str, most: usize) -> String;
     #[lisp = "str-repeat"]
     pub fn repeat(&self, times: usize) -> String;
     pub fn to_uppercase(&self) -> String;
@@ -146,17 +199,39 @@ impl str {
     pub fn to_ascii_uppercase(&self) -> String;
     pub fn to_ascii_lowercase(&self) -> String;
     pub fn escape_default(&self) -> impl Iterator<Item = char> + '_;
+    pub fn escape_debug(&self) -> impl Iterator<Item = char> + '_;
+    pub fn escape_unicode(&self) -> impl Iterator<Item = char> + '_;
+    pub fn encode_utf16(&self) -> impl Iterator<Item = u16> + '_;
 
     pub fn eq_ignore_ascii_case(&self, other: &str) -> bool;
     pub fn make_ascii_uppercase(&mut self);
     pub fn make_ascii_lowercase(&mut self);
 }
 
+iterators! {
+    Bytes<'a> of u8;
+    CharIndices<'a> of (usize, char);
+    EncodeUtf16<'a> of u16;
+    EscapeDebug<'a> of char;
+    EscapeDefault<'a> of char;
+    EscapeUnicode<'a> of char;
+    Lines<'a> of &'a str;
+    SplitWhitespace<'a> of &'a str;
+    SplitAsciiWhitespace<'a> of &'a str;
+    Split<'a, P> of &'a str;
+    RSplit<'a, P> of &'a str;
+    SplitN<'a, P> of &'a str;
+    RSplitN<'a, P> of &'a str;
+    SplitInclusive<'a, P> of &'a str;
+    SplitTerminator<'a, P> of &'a str;
+    RSplitTerminator<'a, P> of &'a str;
+    Matches<'a, P> of &'a str;
+    RMatches<'a, P> of &'a str;
+    MatchIndices<'a, P> of (usize, &'a str);
+    RMatchIndices<'a, P> of (usize, &'a str);
+}
 unsupported! {
-    type Bytes, CharIndices, EncodeUtf16, EscapeDebug, EscapeDefault, EscapeUnicode, Lines,
-         LinesAny, MatchIndices, Matches, RMatchIndices, RMatches, RSplit, RSplitN,
-         RSplitTerminator, Split, SplitAsciiWhitespace, SplitInclusive, SplitN, SplitTerminator,
-         SplitWhitespace, Utf8Chunk, Utf8Chunks;
+    type LinesAny, Utf8Chunk, Utf8Chunks;
     fn from_utf8_mut, from_utf8_unchecked, from_utf8_unchecked_mut;
 }
 #[alloc] #[unsupported] pub fn from_boxed_utf8_unchecked();

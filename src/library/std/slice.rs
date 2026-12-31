@@ -3,7 +3,8 @@
 
 use crate::borrow::Borrow;
 use crate::cmp::Ordering;
-use crate::ops::{Range, RangeFrom, RangeFull, RangeInclusive, RangeTo, RangeToInclusive};
+use crate::ops::{Bound, Range, RangeBounds, RangeFrom, RangeFull, RangeInclusive, RangeTo};
+use crate::ops::RangeToInclusive;
 
 // What a row or text is indexed by, T being what is indexed: a `[u8]`, a
 // `str`. Its Output is what indexing by it gives.
@@ -37,13 +38,34 @@ macro_rules! parts {
 }
 impl<T> SliceIndex<[T]> for usize { type Output = T; }
 parts!(Range<usize>, RangeInclusive<usize>, RangeFrom<usize>, RangeTo<usize>,
-       RangeToInclusive<usize>, RangeFull);
+       RangeToInclusive<usize>, RangeFull, (Bound<usize>, Bound<usize>));
 
+iterators! {
+    IterMut<'a, T> of &'a mut T;
+    Windows<'a, T> of &'a [T];
+    Chunks<'a, T> of &'a [T];
+    ChunksExact<'a, T> of &'a [T];
+    RChunks<'a, T> of &'a [T];
+    RChunksExact<'a, T> of &'a [T];
+    ChunksMut<'a, T> of &'a mut [T];
+    ChunksExactMut<'a, T> of &'a mut [T];
+    RChunksMut<'a, T> of &'a mut [T];
+    RChunksExactMut<'a, T> of &'a mut [T];
+    ChunkBy<'a, T, P> of &'a [T];
+    Split<'a, T, P> of &'a [T];
+    SplitInclusive<'a, T, P> of &'a [T];
+    SplitN<'a, T, P> of &'a [T];
+    RSplit<'a, T, P> of &'a [T];
+    RSplitN<'a, T, P> of &'a [T];
+    ChunkByMut<'a, T, P> of &'a mut [T];
+    SplitMut<'a, T, P> of &'a mut [T];
+    SplitInclusiveMut<'a, T, P> of &'a mut [T];
+    SplitNMut<'a, T, P> of &'a mut [T];
+    RSplitMut<'a, T, P> of &'a mut [T];
+    RSplitNMut<'a, T, P> of &'a mut [T];
+}
 unsupported! {
-    type ArrayWindows, ChunkBy, ChunkByMut, Chunks, ChunksExact, ChunksExactMut, ChunksMut,
-         EscapeAscii, GetDisjointMutError, IterMut, RChunks, RChunksExact, RChunksExactMut,
-         RChunksMut, RSplit, RSplitMut, RSplitN, RSplitNMut, Split, SplitInclusive,
-         SplitInclusiveMut, SplitMut, SplitN, SplitNMut, Windows;
+    type ArrayWindows, EscapeAscii, GetDisjointMutError;
     fn from_mut, from_raw_parts, from_raw_parts_mut, from_ref;
 }
 
@@ -63,21 +85,21 @@ impl<T> [T] {
     pub fn len(&self) -> usize;
     pub fn is_empty(&self) -> bool;
 
-    // one of its elements, or all but that. (`get` takes a range as well in
-    // Rust, and gives the part of the slice that it says.)
+    // one of its elements, or all but that; or, of a range, a part of it
     #[lisp = "vec-first"]
     pub fn first(&self) -> Option<&T>;
     pub fn first_mut(&mut self) -> Option<&mut T>;
     #[lisp = "vec-last"]
     pub fn last(&self) -> Option<&T>;
     pub fn last_mut(&mut self) -> Option<&mut T>;
-    #[lisp = "vec-get"]
-    pub fn get(&self, at: usize) -> Option<&T>;
-    pub fn get_mut(&mut self, at: usize) -> Option<&mut T>;
+    pub fn get<I: SliceIndex<[T]>>(&self, at: I) -> Option<&I::Output>;
+    pub fn get_mut<I: SliceIndex<[T]>>(&mut self, at: I) -> Option<&mut I::Output>;
     #[lisp = "vec-split-first"]
     pub fn split_first(&self) -> Option<(&T, &[T])>;
     #[lisp = "vec-split-last"]
     pub fn split_last(&self) -> Option<(&T, &[T])>;
+    pub fn split_first_mut(&mut self) -> Option<(&mut T, &mut [T])>;
+    pub fn split_last_mut(&mut self) -> Option<(&mut T, &mut [T])>;
 
     // its elements or parts of it, one after the other
     #[lisp = "vec-iter"]
@@ -92,10 +114,40 @@ impl<T> [T] {
     pub fn chunks_exact(&self, size: usize) -> impl Iterator<Item = &[T]>;
     pub fn chunks_exact_mut(&mut self, size: usize) -> impl Iterator<Item = &mut [T]>;
     pub fn rchunks(&self, size: usize) -> impl Iterator<Item = &[T]>;
+    pub fn rchunks_mut(&mut self, size: usize) -> impl Iterator<Item = &mut [T]>;
+    pub fn rchunks_exact(&self, size: usize) -> impl Iterator<Item = &[T]>;
+    pub fn rchunks_exact_mut(&mut self, size: usize) -> impl Iterator<Item = &mut [T]>;
+
+    // the parts of it between the elements that pass
+    pub fn split<F: FnMut(&T) -> bool>(&self, ends_here: F) -> Split<'_, T, F>;
+    pub fn split_mut<F: FnMut(&T) -> bool>(&mut self, ends_here: F) -> SplitMut<'_, T, F>;
+    pub fn split_inclusive<F: FnMut(&T) -> bool>(&self, ends_here: F) -> SplitInclusive<'_, T, F>;
+    pub fn split_inclusive_mut<F: FnMut(&T) -> bool>(&mut self, ends_here: F) -> SplitInclusiveMut<'_, T, F>;
+    pub fn rsplit<F: FnMut(&T) -> bool>(&self, ends_here: F) -> RSplit<'_, T, F>;
+    pub fn rsplit_mut<F: FnMut(&T) -> bool>(&mut self, ends_here: F) -> RSplitMut<'_, T, F>;
+    pub fn splitn<F: FnMut(&T) -> bool>(&self, most: usize, ends_here: F) -> SplitN<'_, T, F>;
+    pub fn splitn_mut<F: FnMut(&T) -> bool>(&mut self, most: usize, ends_here: F) -> SplitNMut<'_, T, F>;
+    pub fn rsplitn<F: FnMut(&T) -> bool>(&self, most: usize, ends_here: F) -> RSplitN<'_, T, F>;
+    pub fn rsplitn_mut<F: FnMut(&T) -> bool>(&mut self, most: usize, ends_here: F) -> RSplitNMut<'_, T, F>;
+    #[lisp = "slice-chunk-by"]
+    pub fn chunk_by<F: FnMut(&T, &T) -> bool>(&self, together: F) -> ChunkBy<'_, T, F>;
+    #[lisp = "slice-chunk-by"]
+    pub fn chunk_by_mut<F: FnMut(&T, &T) -> bool>(&mut self, together: F) -> ChunkByMut<'_, T, F>;
     #[lisp = "slice-split-at"]
     pub fn split_at(&self, at: usize) -> (&[T], &[T]);
     #[lisp = "slice-split-at"]
     pub fn split_at_mut(&mut self, at: usize) -> (&mut [T], &mut [T]);
+
+    // pieces of it whose length is part of their type. (There are none here
+    // to change it by: an array is a row of its own.)
+    pub fn as_array<const N: usize>(&self) -> Option<&[T; N]>;
+    pub fn first_chunk<const N: usize>(&self) -> Option<&[T; N]>;
+    pub fn last_chunk<const N: usize>(&self) -> Option<&[T; N]>;
+    pub fn split_first_chunk<const N: usize>(&self) -> Option<(&[T; N], &[T])>;
+    pub fn split_last_chunk<const N: usize>(&self) -> Option<(&[T], &[T; N])>;
+    pub fn as_chunks<const N: usize>(&self) -> (&[[T; N]], &[T]);
+    pub fn as_rchunks<const N: usize>(&self) -> (&[T], &[[T; N]]);
+    pub fn array_windows<const N: usize>(&self) -> impl Iterator<Item = &[T; N]>;
 
     // what is in it, and where
     pub fn contains(&self, wanted: &T) -> bool
@@ -104,6 +156,8 @@ impl<T> [T] {
     pub fn binary_search(&self, wanted: &T) -> Result<usize, usize>
     where
         T: Ord;
+    #[lisp = "vec-binary-search-by"]
+    pub fn binary_search_by<'a, F: FnMut(&'a T) -> Ordering>(&'a self, order: F) -> Result<usize, usize>;
 
     // its elements in another order
     #[lisp = "vec-swap"]
@@ -138,6 +192,11 @@ impl<T> [T] {
     pub fn clone_from_slice(&mut self, from: &[T])
     where
         T: Clone;
+
+    #[lisp = "slice-copy-within"]
+    pub fn copy_within<R: RangeBounds<usize>>(&mut self, from: R, to: usize)
+    where
+        T: Copy;
 
     // something new that is made of it
     pub fn to_vec(&self) -> Vec<T>
@@ -190,6 +249,64 @@ impl<T> [T] {
         true
     }
 
+    pub fn is_sorted_by<'a, F: FnMut(&'a T, &'a T) -> bool>(&'a self, mut in_order: F) -> bool {
+        (1..self.len()).all(|at| in_order(&self[at - 1], &self[at]))
+    }
+    pub fn is_sorted_by_key<'a, F: FnMut(&'a T) -> K, K: PartialOrd>(&'a self, key: F) -> bool {
+        self.iter().is_sorted_by_key(key)
+    }
+    pub fn binary_search_by_key<'a, B: Ord, F: FnMut(&'a T) -> B>(&'a self, wanted: &B, mut key: F) -> Result<usize, usize> {
+        self.binary_search_by(|item| key(item).cmp(wanted))
+    }
+
+    pub fn split_at_checked(&self, at: usize) -> Option<(&[T], &[T])> {
+        if at <= self.len() { Some(self.split_at(at)) } else { None }
+    }
+    pub fn split_at_mut_checked(&mut self, at: usize) -> Option<(&mut [T], &mut [T])> {
+        if at <= self.len() { Some(self.split_at_mut(at)) } else { None }
+    }
+
+    pub fn fill_with<F: FnMut() -> T>(&mut self, mut make: F) {
+        for at in 0..self.len() {
+            self[at] = make();
+        }
+    }
+    pub fn swap_with_slice(&mut self, other: &mut [T]) {
+        assert!(self.len() == other.len(), "destination and source slices have different lengths");
+        for at in 0..self.len() {
+            crate::mem::swap(&mut self[at], &mut other[at]);
+        }
+    }
+
+    // The element that would be at `at` if they were in order, those that are
+    // no greater before it and those that are no less after. (Here they are all
+    // put in order, which is more than is asked.)
+    pub fn select_nth_unstable(&mut self, at: usize) -> (&mut [T], &mut T, &mut [T])
+    where
+        T: Ord,
+    {
+        self.select_nth_unstable_by(at, |a, b| a.cmp(b))
+    }
+    pub fn select_nth_unstable_by<F: FnMut(&T, &T) -> Ordering>(&mut self, at: usize, order: F) -> (&mut [T], &mut T, &mut [T]) {
+        let len = self.len();
+        assert!(at < len, "partition_at_index index {at} greater than length of slice {len}");
+        self.sort_by(order);
+        let (below, rest) = self.split_at_mut(at);
+        let (chosen, above) = rest.split_first_mut().unwrap();
+        (below, chosen, above)
+    }
+    pub fn select_nth_unstable_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, at: usize, mut key: F) -> (&mut [T], &mut T, &mut [T]) {
+        self.select_nth_unstable_by(at, |a, b| key(a).cmp(&key(b)))
+    }
+
+    // The rest of it, where it starts, or ends, with the elements of `part`.
+    pub fn strip_prefix<P: SlicePattern<T> + ?Sized>(&self, part: &P) -> Option<&[T]>
+    where
+        T: PartialEq;
+    pub fn strip_suffix<P: SlicePattern<T> + ?Sized>(&self, part: &P) -> Option<&[T]>
+    where
+        T: PartialEq;
+
     // Are its first elements those of `start`?
     pub fn starts_with(&self, start: &[T]) -> bool
     where
@@ -205,4 +322,44 @@ impl<T> [T] {
     {
         end.len() <= self.len() && self[self.len() - end.len()..] == *end
     }
+}
+
+// What a slice can be asked to begin or end with. (Rust's own trait for it is
+// not one that a program may name yet.)
+trait SlicePattern<T> {}
+impl<T> SlicePattern<T> for [T] {}
+impl<T, const N: usize> SlicePattern<T> for [T; N] {}
+
+impl<T, const N: usize> [[T; N]] {
+    #[lisp = "rows-flattened"]
+    pub fn as_flattened(&self) -> &[T];
+}
+
+// Bytes, taken as the text of ASCII that they may be.
+impl [u8] {
+    pub fn is_ascii(&self) -> bool { self.iter().all(|byte| byte.is_ascii()) }
+    pub fn eq_ignore_ascii_case(&self, other: &[u8]) -> bool {
+        self.len() == other.len() && self.iter().zip(other).all(|(a, b)| a.eq_ignore_ascii_case(b))
+    }
+    pub fn to_ascii_uppercase(&self) -> Vec<u8> { self.iter().map(|byte| byte.to_ascii_uppercase()).collect() }
+    pub fn to_ascii_lowercase(&self) -> Vec<u8> { self.iter().map(|byte| byte.to_ascii_lowercase()).collect() }
+    pub fn make_ascii_uppercase(&mut self) {
+        for byte in self {
+            *byte = byte.to_ascii_uppercase();
+        }
+    }
+    pub fn make_ascii_lowercase(&mut self) {
+        for byte in self {
+            *byte = byte.to_ascii_lowercase();
+        }
+    }
+    pub fn trim_ascii_start(&self) -> &[u8] {
+        let blank = self.iter().take_while(|byte| byte.is_ascii_whitespace()).count();
+        &self[blank..]
+    }
+    pub fn trim_ascii_end(&self) -> &[u8] {
+        let blank = self.iter().rev().take_while(|byte| byte.is_ascii_whitespace()).count();
+        &self[..self.len() - blank]
+    }
+    pub fn trim_ascii(&self) -> &[u8] { self.trim_ascii_start().trim_ascii_end() }
 }

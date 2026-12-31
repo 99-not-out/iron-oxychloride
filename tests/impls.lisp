@@ -62,18 +62,47 @@ pairs that do not hold, each (bound type number words)."
   "What the pairs of the `said` part are about, with the library: a struct
 that implements nothing, and a trait that nothing implements.")
 
+(defun words-of (text)
+  "The names in TEXT, a line of Rust."
+  (flet ((in-name-p (c) (or (alphanumericp c) (char= c #\_))))
+    (loop with end = 0
+          for start = (position-if #'in-name-p text :start end)
+          while start
+          do (setf end (or (position-if-not #'in-name-p text :start start) (length text)))
+          collect (subseq text start end))))
+
+(defvar *names-of-uses* (make-hash-table :test 'equal)
+  "The names in each `use` line that was asked about.")
+
+(defun those-named (uses text)
+  "The lines of USES that bring in a name that is in TEXT. A program with all
+of them takes most of its time to read them."
+  (let ((words (words-of text)))
+    (remove-if-not (lambda (line)
+                     (let ((names (or (gethash line *names-of-uses*)
+                                      (setf (gethash line *names-of-uses*) (words-of line)))))
+                       (intersection names words :test #'string=)))
+                   uses)))
+
 (defun meets-p (uses type bound)
   "Does the compiler take a program that needs TYPE to meet BOUND? The second
 value is the first line of what it said, where it did not."
-  (let ((source (format nil "~{~A~%~}fn need<T: ?Sized + ~A>() {}~%fn main() { need::<~A>(); }~%"
-                        uses bound type)))
-    (handler-case
-        (handler-bind ((warning #'muffle-warning))
-          (clrust::compiled-forms source :package :clrust-impls-test)
-          (values t nil))
-      (error (e)
-        (let ((text (princ-to-string e)))
-          (values nil (subseq text 0 (position #\Newline text))))))))
+  (let ((asked (format nil "fn need<T: ?Sized + ~A>() {}~%fn main() { need::<~A>(); }~%" bound type)))
+    (flet ((met (uses)
+             (handler-case
+                 (handler-bind ((warning #'muffle-warning))
+                   (clrust::compiled-forms (format nil "~{~A~%~}~A" uses asked)
+                                           :package :clrust-impls-test)
+                   (values t nil))
+               (error (e)
+                 (let ((text (princ-to-string e)))
+                   (values nil (subseq text 0 (position #\Newline text))))))))
+      (multiple-value-bind (met text) (met (those-named uses asked))
+        ;; (a name that is not there is no answer: then all of them are brought in)
+        (if (or met (not (or (search "cannot find" text) (search "undeclared" text)
+                             (search "unresolved" text))))
+            (values met text)
+            (met uses))))))
 
 (defun replace-all (text old new)
   (with-output-to-string (out)
@@ -107,6 +136,9 @@ is no longer so.")
 (defparameter *said-differently*
   '(("Never" "Box<dyn Error + Send + Sync>"
      "Send and Sync are read and not kept: docs/known-gaps.md")
+    ("Never" "Box<dyn Any + Send>" "the same")
+    ("Never" "dyn Any" "nor is the `'static` that a `dyn` type has where nothing else is said")
+    ("Never" "&dyn Any" "the same")
     ("Into<Box<dyn Error>>" "Flint"
      "a `dyn` type that a declaration names has a `'static` there, which rustc says and which is not kept"))
   "The pairs of which the compiler does not say what rustc says, and why:
@@ -237,9 +269,6 @@ is for a bound that says what an associated type is, which {E} then is.")
     ("From<i32>" "LazyLock<i32>" "the same")
     ("TryFrom<&'static [u8]>" "&[u8; 4]"
      "a slice is tried as an array by copying it: there is no array that is a part of another row")
-    ("Deref" "Box<dyn Any + Send>"
-     "what a panic was given is asked what it is through the Box, and not by a `*` of it")
-    ("DerefMut" "Box<dyn Any + Send>" "the same")
     ("DerefMut" "LazyCell<i32>" "what a lazy cell has made is read through it, and not written")
     ("DerefMut" "LazyLock<i32>" "the same")
     ("Any" "Box<dyn Error>"
@@ -396,7 +425,9 @@ handed over, but for the types of *NOT-MOVED*, and none of those is."
   (let ((copy (cdr (assoc "Copy" bounds :test #'string=)))
         (asked 0) (known 0) (wrong '()))
     (dolist (type types)
-      (unless (or (member type copy :test #'string=) (unsized-written-p type))
+      (unless (or (member type copy :test #'string=) (unsized-written-p type)
+                  ;; (a `&mut` is lent on where the type of what takes it is written)
+                  (eql 0 (search "&'static mut " type)))
         (incf asked)
         (let ((listed (find type *not-moved* :key #'first :test #'string=)))
           (multiple-value-bind (taken said)

@@ -1,17 +1,18 @@
 use
-	use std::any::Any;
+	use std::any::{Any, TypeId};
 	use std::array::TryFromSliceError;
-	use std::borrow::{Borrow, BorrowMut};
+	use std::borrow::{Borrow, BorrowMut, Cow};
 	use std::cell::{BorrowError, BorrowMutError, Cell, LazyCell, OnceCell, Ref, RefCell, RefMut};
 	use std::cmp::{Ordering, Reverse};
-	use std::collections::hash_map::Entry;
-	use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, LinkedList, VecDeque};
+	use std::collections::hash_map::{Entry, OccupiedEntry, VacantEntry};
+	use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, LinkedList};
+	use std::collections::{TryReserveError, VecDeque};
 	use std::char::{CharTryFromError, ParseCharError, TryFromCharError};
 	use std::convert::{TryFrom, TryInto};
 	use std::env::VarError;
 	use std::error::Error;
 	use std::ffi::{OsStr, OsString};
-	use std::fmt::{self, Debug, Display};
+	use std::fmt::{self, Binary, Debug, Display, LowerExp, LowerHex, Octal, UpperExp, UpperHex};
 	use std::fs::{DirEntry, File, FileType, Metadata, OpenOptions};
 	use std::collections::hash_map::DefaultHasher;
 	use std::hash::{Hash, Hasher};
@@ -23,14 +24,15 @@ use
 	use std::ops::{Add, AddAssign, BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign};
 	use std::ops::{Deref, DerefMut};
 	use std::ops::{Div, DivAssign, Index, IndexMut, Mul, MulAssign, Neg, Not, Range, RangeInclusive};
-	use std::ops::{RangeFrom, RangeFull, RangeTo, RangeToInclusive};
+	use std::ops::{Bound, RangeBounds, RangeFrom, RangeFull, RangeTo, RangeToInclusive};
 	use std::ops::{Rem, RemAssign, Shl, ShlAssign, Shr, ShrAssign, Sub, SubAssign};
+	use std::panic::PanicHookInfo;
 	use std::path::{Path, PathBuf, StripPrefixError};
-	use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio};
+	use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitCode, ExitStatus, Output, Stdio};
 	use std::rc::Rc;
 	use std::slice::SliceIndex;
 	use std::str::{FromStr, ParseBoolError, Utf8Error};
-	use std::string::FromUtf8Error;
+	use std::string::{FromUtf16Error, FromUtf8Error};
 	use std::sync::atomic::{AtomicBool, AtomicI16, AtomicI32, AtomicI64, AtomicI8, AtomicIsize};
 	use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, AtomicU8, AtomicUsize};
 	use std::sync::mpsc::{Receiver, RecvError, RecvTimeoutError, SendError, Sender, SyncSender};
@@ -38,7 +40,9 @@ use
 	use std::sync::{Arc, Barrier, BarrierWaitResult, Condvar, LazyLock, Mutex, MutexGuard, Once, OnceLock};
 	use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError, WaitTimeoutResult};
 	use std::thread::{JoinHandle, LocalKey, Scope, ScopedJoinHandle, Thread, ThreadId};
-	use std::time::{Duration, Instant, SystemTime, SystemTimeError};
+	use std::collections::binary_heap::PeekMut;
+	use std::mem::Discriminant;
+	use std::time::{Duration, Instant, SystemTime, SystemTimeError, TryFromFloatSecsError};
 types
 	i8
 	i16
@@ -110,6 +114,8 @@ types
 	Box<dyn Error + Send + Sync>
 	Box<dyn Display>
 	Box<dyn Any + Send>
+	dyn Any
+	&dyn Any
 	dyn Error
 	&dyn Error
 	dyn Display
@@ -171,6 +177,10 @@ types
 	HashMap<u8, f64>
 	HashMap<String, Vec<f64>>
 	Entry<'static, String, i32>
+	OccupiedEntry<'static, String, i32>
+	VacantEntry<'static, String, i32>
+	std::collections::btree_map::Entry<'static, String, i32>
+	std::collections::btree_map::OccupiedEntry<'static, String, i32>
 	HashSet<i32>
 	&HashSet<i32>
 	&HashSet<f64>
@@ -202,11 +212,24 @@ types
 	Instant
 	SystemTime
 	SystemTimeError
+	TryFromFloatSecsError
+	Discriminant<Option<f64>>
+	PeekMut<'static, i32>
 	Path
 	&Path
 	PathBuf
 	&PathBuf
 	std::path::Display<'static>
+	fmt::Arguments<'static>
+	fmt::Alignment
+	fmt::DebugStruct<'static, 'static>
+	fmt::DebugTuple<'static, 'static>
+	fmt::DebugList<'static, 'static>
+	fmt::DebugSet<'static, 'static>
+	fmt::DebugMap<'static, 'static>
+	&'static mut fmt::Formatter<'static>
+	&'static mut String
+	&'static mut i32
 	StripPrefixError
 	OsStr
 	&OsStr
@@ -243,6 +266,25 @@ types
 	VarError
 	Thread
 	ThreadId
+	TryReserveError
+	FromUtf16Error
+	Bound<u8>
+	Bound<String>
+	(Bound<usize>, Bound<usize>)
+	(Bound<&str>, Bound<&str>)
+	RangeFrom<char>
+	RangeTo<String>
+	Range<&str>
+	PanicHookInfo<'static>
+	TypeId
+	Cow<'static, str>
+	Cow<'static, [u8]>
+	Cow<'static, [f64]>
+	Cow<'static, Path>
+	Cow<'static, OsStr>
+	Cow<'static, i32>
+	Cow<'static, String>
+	Vec<Cow<'static, str>>
 	std::thread::Builder
 	JoinHandle<i32>
 	ScopedJoinHandle<'static, i32>
@@ -251,6 +293,9 @@ types
 	Command
 	Stdio
 	ExitStatus
+	ExitCode
+	std::io::Empty
+	std::io::Sink
 	Child
 	ChildStdin
 	ChildStdout
@@ -312,7 +357,11 @@ Display
 	TryRecvError
 	RecvTimeoutError
 	SystemTimeError
+	TryFromFloatSecsError
 	std::path::Display<'static>
+	fmt::Arguments<'static>
+	&'static mut String
+	&'static mut i32
 	StripPrefixError
 	io::Error
 	io::ErrorKind
@@ -330,7 +379,120 @@ Display
 	BorrowError
 	BorrowMutError
 	VarError
+	TryReserveError
+	FromUtf16Error
+	PanicHookInfo<'static>
+	Cow<'static, str>
+	Cow<'static, i32>
+	Cow<'static, String>
 	ExitStatus
+LowerHex
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	&i32
+	&mut i32
+	&'static mut i32
+UpperHex
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	&i32
+	&mut i32
+	&'static mut i32
+Binary
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	&i32
+	&mut i32
+	&'static mut i32
+Octal
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	&i32
+	&mut i32
+	&'static mut i32
+LowerExp
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	&i32
+	&mut i32
+	&f64
+	&'static mut i32
+UpperExp
+	i8
+	i16
+	i32
+	i64
+	i128
+	isize
+	u8
+	u16
+	u32
+	u64
+	u128
+	usize
+	f32
+	f64
+	&i32
+	&mut i32
+	&f64
+	&'static mut i32
+fmt::Write
+	String
+	&'static mut fmt::Formatter<'static>
+	&'static mut String
+	OsString
 Debug
 	i8
 	i16
@@ -400,6 +562,8 @@ Debug
 	Box<dyn Error>
 	Box<dyn Error + Send + Sync>
 	Box<dyn Any + Send>
+	dyn Any
+	&dyn Any
 	dyn Error
 	&dyn Error
 	Rc<i32>
@@ -459,6 +623,10 @@ Debug
 	HashMap<u8, f64>
 	HashMap<String, Vec<f64>>
 	Entry<'static, String, i32>
+	OccupiedEntry<'static, String, i32>
+	VacantEntry<'static, String, i32>
+	std::collections::btree_map::Entry<'static, String, i32>
+	std::collections::btree_map::OccupiedEntry<'static, String, i32>
 	HashSet<i32>
 	&HashSet<i32>
 	&HashSet<f64>
@@ -490,11 +658,18 @@ Debug
 	Instant
 	SystemTime
 	SystemTimeError
+	TryFromFloatSecsError
+	Discriminant<Option<f64>>
+	PeekMut<'static, i32>
 	Path
 	&Path
 	PathBuf
 	&PathBuf
 	std::path::Display<'static>
+	fmt::Arguments<'static>
+	fmt::Alignment
+	&'static mut String
+	&'static mut i32
 	StripPrefixError
 	OsStr
 	&OsStr
@@ -531,6 +706,25 @@ Debug
 	VarError
 	Thread
 	ThreadId
+	TryReserveError
+	FromUtf16Error
+	Bound<u8>
+	Bound<String>
+	(Bound<usize>, Bound<usize>)
+	(Bound<&str>, Bound<&str>)
+	RangeFrom<char>
+	RangeTo<String>
+	Range<&str>
+	PanicHookInfo<'static>
+	TypeId
+	Cow<'static, str>
+	Cow<'static, [u8]>
+	Cow<'static, [f64]>
+	Cow<'static, Path>
+	Cow<'static, OsStr>
+	Cow<'static, i32>
+	Cow<'static, String>
+	Vec<Cow<'static, str>>
 	std::thread::Builder
 	JoinHandle<i32>
 	ScopedJoinHandle<'static, i32>
@@ -539,6 +733,9 @@ Debug
 	Command
 	Stdio
 	ExitStatus
+	ExitCode
+	std::io::Empty
+	std::io::Sink
 	Child
 	ChildStdin
 	ChildStdout
@@ -608,6 +805,7 @@ Clone
 	Box<str>
 	Box<[u8]>
 	Box<f64>
+	&dyn Any
 	&dyn Error
 	Rc<i32>
 	Rc<str>
@@ -669,9 +867,13 @@ Clone
 	Instant
 	SystemTime
 	SystemTimeError
+	TryFromFloatSecsError
+	Discriminant<Option<f64>>
 	&Path
 	PathBuf
 	&PathBuf
+	fmt::Arguments<'static>
+	fmt::Alignment
 	StripPrefixError
 	&OsStr
 	OsString
@@ -694,7 +896,27 @@ Clone
 	VarError
 	Thread
 	ThreadId
+	TryReserveError
+	Bound<u8>
+	Bound<String>
+	(Bound<usize>, Bound<usize>)
+	(Bound<&str>, Bound<&str>)
+	RangeFrom<char>
+	RangeTo<String>
+	Range<&str>
+	TypeId
+	Cow<'static, str>
+	Cow<'static, [u8]>
+	Cow<'static, [f64]>
+	Cow<'static, Path>
+	Cow<'static, OsStr>
+	Cow<'static, i32>
+	Cow<'static, String>
+	Vec<Cow<'static, str>>
 	ExitStatus
+	ExitCode
+	std::io::Empty
+	std::io::Sink
 	Output
 	fn() -> u8
 	fn(i32) -> i32
@@ -740,6 +962,7 @@ Copy
 	Option<&str>
 	Option<Ordering>
 	Option<fn(i32) -> i32>
+	&dyn Any
 	&dyn Error
 	WaitTimeoutResult
 	std::sync::atomic::Ordering
@@ -762,8 +985,11 @@ Copy
 	Duration
 	Instant
 	SystemTime
+	Discriminant<Option<f64>>
 	&Path
 	&PathBuf
+	fmt::Arguments<'static>
+	fmt::Alignment
 	&OsStr
 	FileType
 	io::ErrorKind
@@ -774,7 +1000,14 @@ Copy
 	TryFromSliceError
 	Utf8Error
 	ThreadId
+	Bound<u8>
+	(Bound<usize>, Bound<usize>)
+	(Bound<&str>, Bound<&str>)
+	TypeId
 	ExitStatus
+	ExitCode
+	std::io::Empty
+	std::io::Sink
 	fn() -> u8
 	fn(i32) -> i32
 	fn(i32, i32) -> bool
@@ -890,7 +1123,19 @@ Default
 	OsString
 	Cursor<Vec<u8>>
 	fmt::Error
+	Range<&str>
+	Cow<'static, str>
+	Cow<'static, [u8]>
+	Cow<'static, [f64]>
+	Cow<'static, Path>
+	Cow<'static, OsStr>
+	Cow<'static, i32>
+	Cow<'static, String>
+	Vec<Cow<'static, str>>
 	ExitStatus
+	ExitCode
+	std::io::Empty
+	std::io::Sink
 PartialEq
 	i8
 	i16
@@ -1006,10 +1251,15 @@ PartialEq
 	Duration
 	Instant
 	SystemTime
+	TryFromFloatSecsError
+	Discriminant<Option<f64>>
 	Path
 	&Path
 	PathBuf
 	&PathBuf
+	fmt::Alignment
+	&'static mut String
+	&'static mut i32
 	StripPrefixError
 	OsStr
 	&OsStr
@@ -1029,7 +1279,25 @@ PartialEq
 	FromUtf8Error
 	VarError
 	ThreadId
+	TryReserveError
+	Bound<u8>
+	Bound<String>
+	(Bound<usize>, Bound<usize>)
+	(Bound<&str>, Bound<&str>)
+	RangeFrom<char>
+	RangeTo<String>
+	Range<&str>
+	TypeId
+	Cow<'static, str>
+	Cow<'static, [u8]>
+	Cow<'static, [f64]>
+	Cow<'static, Path>
+	Cow<'static, OsStr>
+	Cow<'static, i32>
+	Cow<'static, String>
+	Vec<Cow<'static, str>>
 	ExitStatus
+	ExitCode
 	Output
 	fn() -> u8
 	fn(i32) -> i32
@@ -1133,10 +1401,15 @@ Eq
 	Duration
 	Instant
 	SystemTime
+	TryFromFloatSecsError
+	Discriminant<Option<f64>>
 	Path
 	&Path
 	PathBuf
 	&PathBuf
+	fmt::Alignment
+	&'static mut String
+	&'static mut i32
 	StripPrefixError
 	OsStr
 	&OsStr
@@ -1156,6 +1429,22 @@ Eq
 	FromUtf8Error
 	VarError
 	ThreadId
+	TryReserveError
+	Bound<u8>
+	Bound<String>
+	(Bound<usize>, Bound<usize>)
+	(Bound<&str>, Bound<&str>)
+	RangeFrom<char>
+	RangeTo<String>
+	Range<&str>
+	TypeId
+	Cow<'static, str>
+	Cow<'static, [u8]>
+	Cow<'static, Path>
+	Cow<'static, OsStr>
+	Cow<'static, i32>
+	Cow<'static, String>
+	Vec<Cow<'static, str>>
 	ExitStatus
 	Output
 	fn() -> u8
@@ -1254,11 +1543,22 @@ PartialOrd
 	&Path
 	PathBuf
 	&PathBuf
+	&'static mut String
+	&'static mut i32
 	OsStr
 	&OsStr
 	OsString
 	io::ErrorKind
 	fmt::Error
+	TypeId
+	Cow<'static, str>
+	Cow<'static, [u8]>
+	Cow<'static, [f64]>
+	Cow<'static, Path>
+	Cow<'static, OsStr>
+	Cow<'static, i32>
+	Cow<'static, String>
+	Vec<Cow<'static, str>>
 	fn() -> u8
 	fn(i32) -> i32
 	fn(i32, i32) -> bool
@@ -1342,11 +1642,21 @@ Ord
 	&Path
 	PathBuf
 	&PathBuf
+	&'static mut String
+	&'static mut i32
 	OsStr
 	&OsStr
 	OsString
 	io::ErrorKind
 	fmt::Error
+	TypeId
+	Cow<'static, str>
+	Cow<'static, [u8]>
+	Cow<'static, Path>
+	Cow<'static, OsStr>
+	Cow<'static, i32>
+	Cow<'static, String>
+	Vec<Cow<'static, str>>
 	fn() -> u8
 	fn(i32) -> i32
 	fn(i32, i32) -> bool
@@ -1431,10 +1741,13 @@ Hash
 	Duration
 	Instant
 	SystemTime
+	Discriminant<Option<f64>>
 	Path
 	&Path
 	PathBuf
 	&PathBuf
+	&'static mut String
+	&'static mut i32
 	OsStr
 	&OsStr
 	OsString
@@ -1442,6 +1755,21 @@ Hash
 	io::ErrorKind
 	fmt::Error
 	ThreadId
+	Bound<u8>
+	Bound<String>
+	(Bound<usize>, Bound<usize>)
+	(Bound<&str>, Bound<&str>)
+	RangeFrom<char>
+	RangeTo<String>
+	Range<&str>
+	TypeId
+	Cow<'static, str>
+	Cow<'static, [u8]>
+	Cow<'static, Path>
+	Cow<'static, OsStr>
+	Cow<'static, i32>
+	Cow<'static, String>
+	Vec<Cow<'static, str>>
 	fn() -> u8
 	fn(i32) -> i32
 	fn(i32, i32) -> bool
@@ -1459,6 +1787,7 @@ Error
 	TryRecvError
 	RecvTimeoutError
 	SystemTimeError
+	TryFromFloatSecsError
 	StripPrefixError
 	io::Error
 	fmt::Error
@@ -1475,6 +1804,8 @@ Error
 	BorrowError
 	BorrowMutError
 	VarError
+	TryReserveError
+	FromUtf16Error
 Read
 	&[u8]
 	VecDeque<u8>
@@ -1483,6 +1814,7 @@ Read
 	Cursor<Vec<u8>>
 	Stdin
 	StdinLock<'static>
+	std::io::Empty
 	ChildStdout
 	ChildStderr
 BufRead
@@ -1491,6 +1823,7 @@ BufRead
 	BufReader<File>
 	Cursor<Vec<u8>>
 	StdinLock<'static>
+	std::io::Empty
 Write
 	&mut Vec<u8>
 	&mut [u8]
@@ -1503,6 +1836,8 @@ Write
 	Stderr
 	StdoutLock<'static>
 	StderrLock<'static>
+	std::io::Empty
+	std::io::Sink
 	ChildStdin
 Add
 	i8
@@ -1522,6 +1857,7 @@ Add
 	&i32
 	&f64
 	Duration
+	Cow<'static, str>
 Sub
 	i8
 	i16
@@ -1715,6 +2051,7 @@ AddAssign
 	f32
 	f64
 	Duration
+	Cow<'static, str>
 SubAssign
 	i8
 	i16
@@ -1849,6 +2186,7 @@ Add<Output = i32>
 	&i32
 Add<&'static str>
 	String
+	Cow<'static, str>
 Add<&'static str, Output = String>
 	String
 Add<f64>
@@ -1910,6 +2248,7 @@ Not<Output = bool>
 	bool
 AddAssign<&'static str>
 	String
+	Cow<'static, str>
 AddAssign<Duration>
 	Duration
 	Instant
@@ -1977,6 +2316,7 @@ Index<usize>
 	Vec<Rc<i32>>
 	VecDeque<i32>
 	VecDeque<u8>
+	Vec<Cow<'static, str>>
 Index<usize, Output = u8>
 	[u8]
 	[u8; 4]
@@ -1999,6 +2339,7 @@ Index<Range<usize>>
 	Vec<Option<f64>>
 	Vec<(String, f64)>
 	Vec<Rc<i32>>
+	Vec<Cow<'static, str>>
 Index<&'static str>
 	HashMap<String, i32>
 	HashMap<String, Vec<f64>>
@@ -2026,6 +2367,21 @@ Index<RangeFull>
 	Vec<(String, f64)>
 	Vec<Rc<i32>>
 	OsString
+	Vec<Cow<'static, str>>
+RangeBounds<usize>
+	Range<usize>
+	RangeInclusive<usize>
+	RangeFrom<usize>
+	RangeTo<usize>
+	RangeToInclusive<usize>
+	RangeFull
+	(Bound<usize>, Bound<usize>)
+RangeBounds<u8>
+	RangeFrom<u8>
+	RangeFull
+RangeBounds<str>
+	RangeFull
+	(Bound<&str>, Bound<&str>)
 Index<RangeFrom<usize>>
 	str
 	String
@@ -2043,6 +2399,7 @@ Index<RangeFrom<usize>>
 	Vec<Option<f64>>
 	Vec<(String, f64)>
 	Vec<Rc<i32>>
+	Vec<Cow<'static, str>>
 Index<RangeFrom<usize>, Output = str>
 	str
 	String
@@ -2067,6 +2424,7 @@ IndexMut<usize>
 	Vec<Rc<i32>>
 	VecDeque<i32>
 	VecDeque<u8>
+	Vec<Cow<'static, str>>
 IndexMut<Range<usize>>
 	str
 	String
@@ -2084,6 +2442,7 @@ IndexMut<Range<usize>>
 	Vec<Option<f64>>
 	Vec<(String, f64)>
 	Vec<Rc<i32>>
+	Vec<Cow<'static, str>>
 SliceIndex<[u8]>
 	usize
 	Range<usize>
@@ -2092,6 +2451,7 @@ SliceIndex<[u8]>
 	RangeTo<usize>
 	RangeToInclusive<usize>
 	RangeFull
+	(Bound<usize>, Bound<usize>)
 SliceIndex<[u8], Output = [u8]>
 	Range<usize>
 	RangeInclusive<usize>
@@ -2099,6 +2459,7 @@ SliceIndex<[u8], Output = [u8]>
 	RangeTo<usize>
 	RangeToInclusive<usize>
 	RangeFull
+	(Bound<usize>, Bound<usize>)
 SliceIndex<str>
 	Range<usize>
 	RangeInclusive<usize>
@@ -2106,6 +2467,7 @@ SliceIndex<str>
 	RangeTo<usize>
 	RangeToInclusive<usize>
 	RangeFull
+	(Bound<usize>, Bound<usize>)
 PartialEq<str>
 	str
 	String
@@ -2113,20 +2475,24 @@ PartialEq<str>
 	PathBuf
 	OsStr
 	OsString
+	Cow<'static, str>
 PartialEq<&'static str>
 	String
 	&str
 	&String
 	&Path
 	&PathBuf
+	&'static mut String
 	&OsStr
 	OsString
+	Cow<'static, str>
 PartialEq<String>
 	str
 	String
 	&str
 	Path
 	PathBuf
+	Cow<'static, str>
 PartialEq<i32>
 	i32
 PartialEq<f64>
@@ -2140,12 +2506,14 @@ PartialOrd<f64>
 PartialEq<&'static i32>
 	&i32
 	&mut i32
+	&'static mut i32
 PartialEq<&'static String>
 	&str
 	&&str
 	&String
 	&Path
 	&PathBuf
+	&'static mut String
 PartialEq<[u8]>
 	[u8]
 	[u8; 4]
@@ -2159,6 +2527,7 @@ PartialEq<&'static [u8]>
 	Vec<u8>
 	&Vec<u8>
 	VecDeque<u8>
+	Cow<'static, [u8]>
 PartialEq<&'static mut [u8]>
 	&mut Vec<u8>
 	&[u8]
@@ -2168,12 +2537,14 @@ PartialEq<&'static mut [u8]>
 	Vec<u8>
 	&Vec<u8>
 	VecDeque<u8>
+	Cow<'static, [u8]>
 PartialEq<Vec<u8>>
 	[u8]
 	&[u8]
 	&mut [u8]
 	Vec<u8>
 	VecDeque<u8>
+	Cow<'static, [u8]>
 PartialEq<[u8; 4]>
 	[u8]
 	&[u8]
@@ -2199,15 +2570,20 @@ PartialEq<Path>
 	OsStr
 	&OsStr
 	OsString
+	Cow<'static, Path>
+	Cow<'static, OsStr>
 PartialEq<&'static Path>
 	&str
 	&String
 	&Path
 	PathBuf
 	&PathBuf
+	&'static mut String
 	OsStr
 	&OsStr
 	OsString
+	Cow<'static, Path>
+	Cow<'static, OsStr>
 PartialEq<PathBuf>
 	str
 	String
@@ -2217,6 +2593,8 @@ PartialEq<PathBuf>
 	OsStr
 	&OsStr
 	OsString
+	Cow<'static, Path>
+	Cow<'static, OsStr>
 PartialEq<OsStr>
 	str
 	Path
@@ -2224,6 +2602,8 @@ PartialEq<OsStr>
 	PathBuf
 	OsStr
 	OsString
+	Cow<'static, Path>
+	Cow<'static, OsStr>
 PartialEq<&'static OsStr>
 	&str
 	Path
@@ -2232,6 +2612,8 @@ PartialEq<&'static OsStr>
 	&PathBuf
 	&OsStr
 	OsString
+	Cow<'static, Path>
+	Cow<'static, OsStr>
 PartialEq<OsString>
 	str
 	&str
@@ -2241,8 +2623,71 @@ PartialEq<OsString>
 	OsStr
 	&OsStr
 	OsString
+	Cow<'static, Path>
+	Cow<'static, OsStr>
 PartialOrd<i32>
 	i32
+PartialEq<Cow<'static, str>>
+	str
+	String
+	&str
+	Cow<'static, str>
+	Cow<'static, Path>
+	Cow<'static, OsStr>
+	Cow<'static, String>
+PartialEq<Cow<'static, [u8]>>
+	&[u8]
+	&mut [u8]
+	Vec<u8>
+	Cow<'static, [u8]>
+PartialEq<Cow<'static, Path>>
+	Path
+	&Path
+	PathBuf
+	OsStr
+	&OsStr
+	OsString
+	Cow<'static, str>
+	Cow<'static, Path>
+	Cow<'static, OsStr>
+	Cow<'static, String>
+PartialOrd<Cow<'static, OsStr>>
+	Path
+	&Path
+	PathBuf
+	OsStr
+	&OsStr
+	OsString
+	Cow<'static, OsStr>
+Add<Cow<'static, str>>
+	Cow<'static, str>
+AddAssign<Cow<'static, str>>
+	Cow<'static, str>
+Add<&'static str, Output = Cow<'static, str>>
+	Cow<'static, str>
+From<Cow<'static, str>>
+	String
+	Box<str>
+	Box<dyn Error>
+	Box<dyn Error + Send + Sync>
+	Rc<str>
+	Arc<str>
+	Cow<'static, str>
+From<Cow<'static, [u8]>>
+	Vec<u8>
+	Box<[u8]>
+	Rc<[u8]>
+	Cow<'static, [u8]>
+From<Cow<'static, Path>>
+	PathBuf
+	Cow<'static, Path>
+FromIterator<Cow<'static, str>>
+	String
+	Box<str>
+	Vec<Cow<'static, str>>
+Extend<Cow<'static, OsStr>>
+	PathBuf
+	OsString
 PartialOrd<&'static i32>
 	&i32
 PartialOrd<String>
@@ -2260,6 +2705,8 @@ PartialOrd<Path>
 	OsStr
 	&OsStr
 	OsString
+	Cow<'static, Path>
+	Cow<'static, OsStr>
 PartialOrd<&'static Path>
 	&Path
 	PathBuf
@@ -2267,6 +2714,8 @@ PartialOrd<&'static Path>
 	OsStr
 	&OsStr
 	OsString
+	Cow<'static, Path>
+	Cow<'static, OsStr>
 PartialOrd<PathBuf>
 	Path
 	&Path
@@ -2274,12 +2723,16 @@ PartialOrd<PathBuf>
 	OsStr
 	&OsStr
 	OsString
+	Cow<'static, Path>
+	Cow<'static, OsStr>
 PartialOrd<OsStr>
 	Path
 	&Path
 	PathBuf
 	OsStr
 	OsString
+	Cow<'static, Path>
+	Cow<'static, OsStr>
 PartialOrd<OsString>
 	Path
 	&Path
@@ -2287,6 +2740,8 @@ PartialOrd<OsString>
 	OsStr
 	&OsStr
 	OsString
+	Cow<'static, Path>
+	Cow<'static, OsStr>
 PartialOrd<&'static OsStr>
 	Path
 	&Path
@@ -2294,6 +2749,8 @@ PartialOrd<&'static OsStr>
 	&PathBuf
 	&OsStr
 	OsString
+	Cow<'static, Path>
+	Cow<'static, OsStr>
 PartialEq<&'static mut [u8; 4]>
 	&mut Vec<u8>
 	&[u8]
@@ -2306,6 +2763,7 @@ PartialEq<&'static PathBuf>
 	&String
 	&Path
 	&PathBuf
+	&'static mut String
 	&OsStr
 PartialEq<&'static OsString>
 	&str
@@ -2333,6 +2791,7 @@ From<u8>
 	f64
 	char
 	AtomicU8
+	ExitCode
 From<i32>
 	i32
 	i64
@@ -2401,6 +2860,7 @@ From<&'static str>
 	Arc<str>
 	PathBuf
 	OsString
+	Cow<'static, str>
 From<String>
 	String
 	Vec<u8>
@@ -2413,11 +2873,13 @@ From<String>
 	Cell<String>
 	PathBuf
 	OsString
+	Cow<'static, str>
 From<Vec<u8>>
 	Vec<u8>
 	Box<[u8]>
 	Rc<[u8]>
 	VecDeque<u8>
+	Cow<'static, [u8]>
 From<[u8; 4]>
 	[u8; 4]
 	Vec<u8>
@@ -2469,6 +2931,7 @@ Into<String>
 	&str
 	&String
 	Box<str>
+	Cow<'static, str>
 Into<Vec<u8>>
 	String
 	&str
@@ -2479,6 +2942,7 @@ Into<Vec<u8>>
 	Vec<u8>
 	Box<[u8]>
 	VecDeque<u8>
+	Cow<'static, [u8]>
 Into<PathBuf>
 	String
 	&str
@@ -2489,6 +2953,7 @@ Into<PathBuf>
 	&PathBuf
 	&OsStr
 	OsString
+	Cow<'static, Path>
 Into<Box<dyn Error>>
 	String
 	&str
@@ -2503,6 +2968,7 @@ Into<Box<dyn Error>>
 	TryRecvError
 	RecvTimeoutError
 	SystemTimeError
+	TryFromFloatSecsError
 	StripPrefixError
 	io::Error
 	fmt::Error
@@ -2519,6 +2985,9 @@ Into<Box<dyn Error>>
 	BorrowError
 	BorrowMutError
 	VarError
+	TryReserveError
+	FromUtf16Error
+	Cow<'static, str>
 Into<Option<i32>>
 	i32
 	Option<i32>
@@ -2555,6 +3024,7 @@ TryFrom<u8>
 	bool
 	char
 	AtomicU8
+	ExitCode
 TryFrom<usize>
 	i8
 	i16
@@ -2614,6 +3084,7 @@ TryFrom<&'static [u8]>
 	Vec<u8>
 	Box<[u8]>
 	Rc<[u8]>
+	Cow<'static, [u8]>
 TryFrom<Vec<u8>>
 	String
 	[u8; 4]
@@ -2621,6 +3092,7 @@ TryFrom<Vec<u8>>
 	Box<[u8]>
 	Rc<[u8]>
 	VecDeque<u8>
+	Cow<'static, [u8]>
 TryInto<u8>
 	i8
 	i16
@@ -2714,6 +3186,7 @@ From<&'static String>
 	&String
 	PathBuf
 	OsString
+	Cow<'static, str>
 From<&'static mut str>
 	String
 	Box<str>
@@ -2730,6 +3203,7 @@ From<&'static [u8]>
 	Vec<u8>
 	Box<[u8]>
 	Rc<[u8]>
+	Cow<'static, [u8]>
 From<&'static mut [u8]>
 	&mut [u8]
 	Vec<u8>
@@ -2738,6 +3212,7 @@ From<&'static mut [u8]>
 From<&'static [u8; 4]>
 	&[u8; 4]
 	Vec<u8>
+	Cow<'static, [u8]>
 From<Box<[u8]>>
 	Vec<u8>
 	Box<[u8]>
@@ -2765,17 +3240,21 @@ From<[(i32, String); 2]>
 From<PathBuf>
 	PathBuf
 	OsString
+	Cow<'static, Path>
 From<OsString>
 	PathBuf
 	OsString
+	Cow<'static, OsStr>
 From<&'static Path>
 	&Path
 	PathBuf
 	OsString
+	Cow<'static, Path>
 From<&'static OsStr>
 	PathBuf
 	&OsStr
 	OsString
+	Cow<'static, OsStr>
 From<io::ErrorKind>
 	io::Error
 	io::ErrorKind
@@ -2835,6 +3314,8 @@ AsRef<str>
 	Box<str>
 	Rc<str>
 	Arc<str>
+	&'static mut String
+	Cow<'static, str>
 AsRef<[u8]>
 	str
 	String
@@ -2851,6 +3332,8 @@ AsRef<[u8]>
 	&Vec<u8>
 	Box<[u8]>
 	Rc<[u8]>
+	&'static mut String
+	Cow<'static, [u8]>
 AsRef<Path>
 	str
 	String
@@ -2861,9 +3344,12 @@ AsRef<Path>
 	&Path
 	PathBuf
 	&PathBuf
+	&'static mut String
 	OsStr
 	&OsStr
 	OsString
+	Cow<'static, Path>
+	Cow<'static, OsStr>
 AsRef<OsStr>
 	str
 	String
@@ -2874,9 +3360,11 @@ AsRef<OsStr>
 	&Path
 	PathBuf
 	&PathBuf
+	&'static mut String
 	OsStr
 	&OsStr
 	OsString
+	Cow<'static, OsStr>
 AsRef<Vec<u8>>
 	&mut Vec<u8>
 	Vec<u8>
@@ -2885,6 +3373,7 @@ AsRef<i32>
 	Box<i32>
 	Rc<i32>
 	Arc<i32>
+	Cow<'static, i32>
 AsRef<[i32]>
 	[i32; 0]
 	[i32; 33]
@@ -2899,6 +3388,7 @@ AsMut<str>
 	str
 	String
 	Box<str>
+	&'static mut String
 AsMut<i32>
 	Box<i32>
 AsMut<Vec<u8>>
@@ -2967,6 +3457,7 @@ ToOwned
 	Box<str>
 	Box<[u8]>
 	Box<f64>
+	&dyn Any
 	&dyn Error
 	Rc<i32>
 	Rc<str>
@@ -3028,10 +3519,14 @@ ToOwned
 	Instant
 	SystemTime
 	SystemTimeError
+	TryFromFloatSecsError
+	Discriminant<Option<f64>>
 	Path
 	&Path
 	PathBuf
 	&PathBuf
+	fmt::Arguments<'static>
+	fmt::Alignment
 	StripPrefixError
 	OsStr
 	&OsStr
@@ -3055,7 +3550,27 @@ ToOwned
 	VarError
 	Thread
 	ThreadId
+	TryReserveError
+	Bound<u8>
+	Bound<String>
+	(Bound<usize>, Bound<usize>)
+	(Bound<&str>, Bound<&str>)
+	RangeFrom<char>
+	RangeTo<String>
+	Range<&str>
+	TypeId
+	Cow<'static, str>
+	Cow<'static, [u8]>
+	Cow<'static, [f64]>
+	Cow<'static, Path>
+	Cow<'static, OsStr>
+	Cow<'static, i32>
+	Cow<'static, String>
+	Vec<Cow<'static, str>>
 	ExitStatus
+	ExitCode
+	std::io::Empty
+	std::io::Sink
 	Output
 	fn() -> u8
 	fn(i32) -> i32
@@ -3119,7 +3634,11 @@ ToString
 	TryRecvError
 	RecvTimeoutError
 	SystemTimeError
+	TryFromFloatSecsError
 	std::path::Display<'static>
+	fmt::Arguments<'static>
+	&'static mut String
+	&'static mut i32
 	StripPrefixError
 	io::Error
 	io::ErrorKind
@@ -3137,6 +3656,12 @@ ToString
 	BorrowError
 	BorrowMutError
 	VarError
+	TryReserveError
+	FromUtf16Error
+	PanicHookInfo<'static>
+	Cow<'static, str>
+	Cow<'static, i32>
+	Cow<'static, String>
 	ExitStatus
 Borrow<str>
 	str
@@ -3145,6 +3670,7 @@ Borrow<str>
 	Box<str>
 	Rc<str>
 	Arc<str>
+	Cow<'static, str>
 Borrow<[u8]>
 	[u8]
 	&[u8]
@@ -3153,6 +3679,7 @@ Borrow<[u8]>
 	Vec<u8>
 	Box<[u8]>
 	Rc<[u8]>
+	Cow<'static, [u8]>
 Borrow<i32>
 	i32
 	&i32
@@ -3160,17 +3687,23 @@ Borrow<i32>
 	Box<i32>
 	Rc<i32>
 	Arc<i32>
+	&'static mut i32
+	Cow<'static, i32>
 Borrow<Path>
 	Path
 	&Path
 	PathBuf
+	Cow<'static, Path>
 Borrow<String>
 	String
 	&String
+	&'static mut String
+	Cow<'static, String>
 Borrow<OsStr>
 	OsStr
 	&OsStr
 	OsString
+	Cow<'static, OsStr>
 BorrowMut<str>
 	str
 	String
@@ -3185,11 +3718,13 @@ BorrowMut<i32>
 	i32
 	&mut i32
 	Box<i32>
+	&'static mut i32
 BorrowMut<Vec<u8>>
 	&mut Vec<u8>
 	Vec<u8>
 BorrowMut<String>
 	String
+	&'static mut String
 Deref
 	String
 	&str
@@ -3218,6 +3753,7 @@ Deref
 	Box<dyn Error + Send + Sync>
 	Box<dyn Display>
 	Box<dyn Any + Send>
+	&dyn Any
 	&dyn Error
 	Rc<i32>
 	Rc<str>
@@ -3239,23 +3775,37 @@ Deref
 	&HashSet<i32>
 	&HashSet<f64>
 	&BTreeSet<i32>
+	PeekMut<'static, i32>
 	&Path
 	PathBuf
 	&PathBuf
+	&'static mut fmt::Formatter<'static>
+	&'static mut String
+	&'static mut i32
 	&OsStr
 	OsString
+	Cow<'static, str>
+	Cow<'static, [u8]>
+	Cow<'static, [f64]>
+	Cow<'static, Path>
+	Cow<'static, OsStr>
+	Cow<'static, i32>
+	Cow<'static, String>
+	Vec<Cow<'static, str>>
 Deref<Target = str>
 	String
 	&str
 	Box<str>
 	Rc<str>
 	Arc<str>
+	Cow<'static, str>
 Deref<Target = [u8]>
 	&[u8]
 	&mut [u8]
 	Vec<u8>
 	Box<[u8]>
 	Rc<[u8]>
+	Cow<'static, [u8]>
 Deref<Target = i32>
 	&i32
 	&mut i32
@@ -3269,15 +3819,20 @@ Deref<Target = i32>
 	RwLockReadGuard<'static, i32>
 	RwLockWriteGuard<'static, i32>
 	LazyLock<i32>
+	PeekMut<'static, i32>
+	&'static mut i32
+	Cow<'static, i32>
 Deref<Target = Vec<u8>>
 	&mut Vec<u8>
 	&Vec<u8>
 Deref<Target = Path>
 	&Path
 	PathBuf
+	Cow<'static, Path>
 Deref<Target = OsStr>
 	&OsStr
 	OsString
+	Cow<'static, OsStr>
 DerefMut
 	String
 	&mut i32
@@ -3303,8 +3858,13 @@ DerefMut
 	MutexGuard<'static, i32>
 	RwLockWriteGuard<'static, i32>
 	LazyLock<i32>
+	PeekMut<'static, i32>
 	PathBuf
+	&'static mut fmt::Formatter<'static>
+	&'static mut String
+	&'static mut i32
 	OsString
+	Vec<Cow<'static, str>>
 Any
 	i8
 	i16
@@ -3376,6 +3936,8 @@ Any
 	Box<dyn Error + Send + Sync>
 	Box<dyn Display>
 	Box<dyn Any + Send>
+	dyn Any
+	&dyn Any
 	dyn Error
 	&dyn Error
 	dyn Display
@@ -3437,6 +3999,10 @@ Any
 	HashMap<u8, f64>
 	HashMap<String, Vec<f64>>
 	Entry<'static, String, i32>
+	OccupiedEntry<'static, String, i32>
+	VacantEntry<'static, String, i32>
+	std::collections::btree_map::Entry<'static, String, i32>
+	std::collections::btree_map::OccupiedEntry<'static, String, i32>
 	HashSet<i32>
 	&HashSet<i32>
 	&HashSet<f64>
@@ -3468,11 +4034,24 @@ Any
 	Instant
 	SystemTime
 	SystemTimeError
+	TryFromFloatSecsError
+	Discriminant<Option<f64>>
+	PeekMut<'static, i32>
 	Path
 	&Path
 	PathBuf
 	&PathBuf
 	std::path::Display<'static>
+	fmt::Arguments<'static>
+	fmt::Alignment
+	fmt::DebugStruct<'static, 'static>
+	fmt::DebugTuple<'static, 'static>
+	fmt::DebugList<'static, 'static>
+	fmt::DebugSet<'static, 'static>
+	fmt::DebugMap<'static, 'static>
+	&'static mut fmt::Formatter<'static>
+	&'static mut String
+	&'static mut i32
 	StripPrefixError
 	OsStr
 	&OsStr
@@ -3509,6 +4088,25 @@ Any
 	VarError
 	Thread
 	ThreadId
+	TryReserveError
+	FromUtf16Error
+	Bound<u8>
+	Bound<String>
+	(Bound<usize>, Bound<usize>)
+	(Bound<&str>, Bound<&str>)
+	RangeFrom<char>
+	RangeTo<String>
+	Range<&str>
+	PanicHookInfo<'static>
+	TypeId
+	Cow<'static, str>
+	Cow<'static, [u8]>
+	Cow<'static, [f64]>
+	Cow<'static, Path>
+	Cow<'static, OsStr>
+	Cow<'static, i32>
+	Cow<'static, String>
+	Vec<Cow<'static, str>>
 	std::thread::Builder
 	JoinHandle<i32>
 	ScopedJoinHandle<'static, i32>
@@ -3517,6 +4115,9 @@ Any
 	Command
 	Stdio
 	ExitStatus
+	ExitCode
+	std::io::Empty
+	std::io::Sink
 	Child
 	ChildStdin
 	ChildStdout
@@ -3645,6 +4246,7 @@ FromIterator<u8>
 	Box<[u8]>
 	Rc<[u8]>
 	VecDeque<u8>
+	Cow<'static, [u8]>
 FromIterator<&'static u8>
 FromIterator<i32>
 	HashSet<i32>
@@ -3654,9 +4256,11 @@ FromIterator<i32>
 	BinaryHeap<i32>
 FromIterator<f64>
 	Vec<f64>
+	Cow<'static, [f64]>
 FromIterator<char>
 	String
 	Box<str>
+	Cow<'static, str>
 FromIterator<&'static char>
 	String
 	Box<str>
@@ -3664,11 +4268,13 @@ FromIterator<&'static str>
 	String
 	Box<str>
 	PathBuf
+	Cow<'static, str>
 FromIterator<String>
 	String
 	Vec<String>
 	Box<str>
 	PathBuf
+	Cow<'static, str>
 FromIterator<(String, i32)>
 	HashMap<String, i32>
 FromIterator<(i32, String)>
@@ -3760,6 +4366,8 @@ said
 	Never	Box<dyn Error + Send + Sync>	E0277	the trait bound `Box<dyn std::error::Error + Send + Sync>: Never` is not satisfied
 	Never	Box<dyn Display>	E0277	the trait bound `Box<dyn std::fmt::Display>: Never` is not satisfied
 	Never	Box<dyn Any + Send>	E0277	the trait bound `Box<(dyn Any + Send + 'static)>: Never` is not satisfied
+	Never	dyn Any	E0277	the trait bound `(dyn Any + 'static): Never` is not satisfied
+	Never	&dyn Any	E0277	the trait bound `&(dyn Any + 'static): Never` is not satisfied
 	Never	dyn Error	E0277	the trait bound `dyn std::error::Error: Never` is not satisfied
 	Never	&dyn Error	E0277	the trait bound `&dyn std::error::Error: Never` is not satisfied
 	Never	dyn Display	E0277	the trait bound `dyn std::fmt::Display: Never` is not satisfied
@@ -3821,6 +4429,10 @@ said
 	Never	HashMap<u8, f64>	E0277	the trait bound `HashMap<u8, f64>: Never` is not satisfied
 	Never	HashMap<String, Vec<f64>>	E0277	the trait bound `HashMap<String, Vec<f64>>: Never` is not satisfied
 	Never	Entry<'static, String, i32>	E0277	the trait bound `std::collections::hash_map::Entry<'static, String, i32>: Never` is not satisfied
+	Never	OccupiedEntry<'static, String, i32>	E0277	the trait bound `std::collections::hash_map::OccupiedEntry<'static, String, i32>: Never` is not satisfied
+	Never	VacantEntry<'static, String, i32>	E0277	the trait bound `std::collections::hash_map::VacantEntry<'static, String, i32>: Never` is not satisfied
+	Never	std::collections::btree_map::Entry<'static, String, i32>	E0277	the trait bound `std::collections::btree_map::Entry<'static, String, i32>: Never` is not satisfied
+	Never	std::collections::btree_map::OccupiedEntry<'static, String, i32>	E0277	the trait bound `std::collections::btree_map::OccupiedEntry<'static, String, i32>: Never` is not satisfied
 	Never	HashSet<i32>	E0277	the trait bound `HashSet<i32>: Never` is not satisfied
 	Never	&HashSet<i32>	E0277	the trait bound `&HashSet<i32>: Never` is not satisfied
 	Never	&HashSet<f64>	E0277	the trait bound `&HashSet<f64>: Never` is not satisfied
@@ -3852,11 +4464,24 @@ said
 	Never	Instant	E0277	the trait bound `Instant: Never` is not satisfied
 	Never	SystemTime	E0277	the trait bound `SystemTime: Never` is not satisfied
 	Never	SystemTimeError	E0277	the trait bound `SystemTimeError: Never` is not satisfied
+	Never	TryFromFloatSecsError	E0277	the trait bound `TryFromFloatSecsError: Never` is not satisfied
+	Never	Discriminant<Option<f64>>	E0277	the trait bound `Discriminant<Option<f64>>: Never` is not satisfied
+	Never	PeekMut<'static, i32>	E0277	the trait bound `std::collections::binary_heap::PeekMut<'static, i32>: Never` is not satisfied
 	Never	Path	E0277	the trait bound `Path: Never` is not satisfied
 	Never	&Path	E0277	the trait bound `&Path: Never` is not satisfied
 	Never	PathBuf	E0277	the trait bound `PathBuf: Never` is not satisfied
 	Never	&PathBuf	E0277	the trait bound `&PathBuf: Never` is not satisfied
 	Never	std::path::Display<'static>	E0277	the trait bound `std::path::Display<'static>: Never` is not satisfied
+	Never	fmt::Arguments<'static>	E0277	the trait bound `Arguments<'static>: Never` is not satisfied
+	Never	fmt::Alignment	E0277	the trait bound `std::fmt::Alignment: Never` is not satisfied
+	Never	fmt::DebugStruct<'static, 'static>	E0277	the trait bound `DebugStruct<'static, 'static>: Never` is not satisfied
+	Never	fmt::DebugTuple<'static, 'static>	E0277	the trait bound `DebugTuple<'static, 'static>: Never` is not satisfied
+	Never	fmt::DebugList<'static, 'static>	E0277	the trait bound `DebugList<'static, 'static>: Never` is not satisfied
+	Never	fmt::DebugSet<'static, 'static>	E0277	the trait bound `DebugSet<'static, 'static>: Never` is not satisfied
+	Never	fmt::DebugMap<'static, 'static>	E0277	the trait bound `DebugMap<'static, 'static>: Never` is not satisfied
+	Never	&'static mut fmt::Formatter<'static>	E0277	the trait bound `&'static mut Formatter<'static>: Never` is not satisfied
+	Never	&'static mut String	E0277	the trait bound `&'static mut String: Never` is not satisfied
+	Never	&'static mut i32	E0277	the trait bound `&'static mut i32: Never` is not satisfied
 	Never	StripPrefixError	E0277	the trait bound `StripPrefixError: Never` is not satisfied
 	Never	OsStr	E0277	the trait bound `OsStr: Never` is not satisfied
 	Never	&OsStr	E0277	the trait bound `&OsStr: Never` is not satisfied
@@ -3893,6 +4518,25 @@ said
 	Never	VarError	E0277	the trait bound `VarError: Never` is not satisfied
 	Never	Thread	E0277	the trait bound `Thread: Never` is not satisfied
 	Never	ThreadId	E0277	the trait bound `ThreadId: Never` is not satisfied
+	Never	TryReserveError	E0277	the trait bound `TryReserveError: Never` is not satisfied
+	Never	FromUtf16Error	E0277	the trait bound `FromUtf16Error: Never` is not satisfied
+	Never	Bound<u8>	E0277	the trait bound `Bound<u8>: Never` is not satisfied
+	Never	Bound<String>	E0277	the trait bound `Bound<String>: Never` is not satisfied
+	Never	(Bound<usize>, Bound<usize>)	E0277	the trait bound `(Bound<usize>, Bound<usize>): Never` is not satisfied
+	Never	(Bound<&str>, Bound<&str>)	E0277	the trait bound `(Bound<&str>, Bound<&str>): Never` is not satisfied
+	Never	RangeFrom<char>	E0277	the trait bound `std::ops::RangeFrom<char>: Never` is not satisfied
+	Never	RangeTo<String>	E0277	the trait bound `RangeTo<String>: Never` is not satisfied
+	Never	Range<&str>	E0277	the trait bound `std::ops::Range<&str>: Never` is not satisfied
+	Never	PanicHookInfo<'static>	E0277	the trait bound `PanicHookInfo<'static>: Never` is not satisfied
+	Never	TypeId	E0277	the trait bound `TypeId: Never` is not satisfied
+	Never	Cow<'static, str>	E0277	the trait bound `Cow<'static, str>: Never` is not satisfied
+	Never	Cow<'static, [u8]>	E0277	the trait bound `Cow<'static, [u8]>: Never` is not satisfied
+	Never	Cow<'static, [f64]>	E0277	the trait bound `Cow<'static, [f64]>: Never` is not satisfied
+	Never	Cow<'static, Path>	E0277	the trait bound `Cow<'static, Path>: Never` is not satisfied
+	Never	Cow<'static, OsStr>	E0277	the trait bound `Cow<'static, OsStr>: Never` is not satisfied
+	Never	Cow<'static, i32>	E0277	the trait bound `Cow<'static, i32>: Never` is not satisfied
+	Never	Cow<'static, String>	E0277	the trait bound `Cow<'static, String>: Never` is not satisfied
+	Never	Vec<Cow<'static, str>>	E0277	the trait bound `Vec<Cow<'static, str>>: Never` is not satisfied
 	Never	std::thread::Builder	E0277	the trait bound `Builder: Never` is not satisfied
 	Never	JoinHandle<i32>	E0277	the trait bound `JoinHandle<i32>: Never` is not satisfied
 	Never	ScopedJoinHandle<'static, i32>	E0277	the trait bound `ScopedJoinHandle<'static, i32>: Never` is not satisfied
@@ -3901,6 +4545,9 @@ said
 	Never	Command	E0277	the trait bound `Command: Never` is not satisfied
 	Never	Stdio	E0277	the trait bound `Stdio: Never` is not satisfied
 	Never	ExitStatus	E0277	the trait bound `ExitStatus: Never` is not satisfied
+	Never	ExitCode	E0277	the trait bound `ExitCode: Never` is not satisfied
+	Never	std::io::Empty	E0277	the trait bound `std::io::Empty: Never` is not satisfied
+	Never	std::io::Sink	E0277	the trait bound `Sink: Never` is not satisfied
 	Never	Child	E0277	the trait bound `Child: Never` is not satisfied
 	Never	ChildStdin	E0277	the trait bound `ChildStdin: Never` is not satisfied
 	Never	ChildStdout	E0277	the trait bound `ChildStdout: Never` is not satisfied
@@ -3910,6 +4557,13 @@ said
 	Never	fn(i32) -> i32	E0277	the trait bound `fn(i32) -> i32: Never` is not satisfied
 	Never	fn(i32, i32) -> bool	E0277	the trait bound `fn(i32, i32) -> bool: Never` is not satisfied
 	Display	Flint	E0277	`Flint` doesn't implement `std::fmt::Display`
+	LowerHex	Flint	E0277	the trait bound `Flint: LowerHex` is not satisfied
+	UpperHex	Flint	E0277	the trait bound `Flint: UpperHex` is not satisfied
+	Binary	Flint	E0277	the trait bound `Flint: Binary` is not satisfied
+	Octal	Flint	E0277	the trait bound `Flint: Octal` is not satisfied
+	LowerExp	Flint	E0277	the trait bound `Flint: LowerExp` is not satisfied
+	UpperExp	Flint	E0277	the trait bound `Flint: UpperExp` is not satisfied
+	fmt::Write	Flint	E0277	the trait bound `Flint: std::fmt::Write` is not satisfied
 	Debug	Flint	E0277	`Flint` doesn't implement `Debug`
 	Clone	Flint	E0277	the trait bound `Flint: Clone` is not satisfied
 	Copy	Flint	E0277	the trait bound `Flint: Copy` is not satisfied
@@ -3981,6 +4635,9 @@ said
 	Index<&'static i32>	Flint	E0277	the type `Flint` cannot be indexed by `&'static i32`
 	Index<&'static String>	Flint	E0277	the type `Flint` cannot be indexed by `&'static String`
 	Index<RangeFull>	Flint	E0277	the type `Flint` cannot be indexed by `RangeFull`
+	RangeBounds<usize>	Flint	E0277	the trait bound `Flint: RangeBounds<usize>` is not satisfied
+	RangeBounds<u8>	Flint	E0277	the trait bound `Flint: RangeBounds<u8>` is not satisfied
+	RangeBounds<str>	Flint	E0277	the trait bound `Flint: RangeBounds<str>` is not satisfied
 	Index<RangeFrom<usize>>	Flint	E0277	the type `Flint` cannot be indexed by `std::ops::RangeFrom<usize>`
 	Index<RangeFrom<usize>, Output = str>	Flint	E0277	the type `Flint` cannot be indexed by `std::ops::RangeFrom<usize>`
 	Index<Range<usize>, Output = [u8]>	Flint	E0277	the type `Flint` cannot be indexed by `std::ops::Range<usize>`
@@ -4012,6 +4669,18 @@ said
 	PartialEq<&'static OsStr>	Flint	E0277	can't compare `Flint` with `&'static OsStr`
 	PartialEq<OsString>	Flint	E0277	can't compare `Flint` with `OsString`
 	PartialOrd<i32>	Flint	E0277	can't compare `Flint` with `i32`
+	PartialEq<Cow<'static, str>>	Flint	E0277	can't compare `Flint` with `Cow<'static, str>`
+	PartialEq<Cow<'static, [u8]>>	Flint	E0277	can't compare `Flint` with `Cow<'static, [u8]>`
+	PartialEq<Cow<'static, Path>>	Flint	E0277	can't compare `Flint` with `Cow<'static, Path>`
+	PartialOrd<Cow<'static, OsStr>>	Flint	E0277	can't compare `Flint` with `Cow<'static, OsStr>`
+	Add<Cow<'static, str>>	Flint	E0277	cannot add `Cow<'static, str>` to `Flint`
+	AddAssign<Cow<'static, str>>	Flint	E0277	cannot add-assign `Cow<'static, str>` to `Flint`
+	Add<&'static str, Output = Cow<'static, str>>	Flint	E0277	cannot add `&'static str` to `Flint`
+	From<Cow<'static, str>>	Flint	E0277	the trait bound `Flint: From<Cow<'static, str>>` is not satisfied
+	From<Cow<'static, [u8]>>	Flint	E0277	the trait bound `Flint: From<Cow<'static, [u8]>>` is not satisfied
+	From<Cow<'static, Path>>	Flint	E0277	the trait bound `Flint: From<Cow<'static, Path>>` is not satisfied
+	FromIterator<Cow<'static, str>>	Flint	E0277	a value of type `Flint` cannot be built from an iterator over elements of type `Cow<'static, str>`
+	Extend<Cow<'static, OsStr>>	Flint	E0277	the trait bound `Flint: Extend<Cow<'static, OsStr>>` is not satisfied
 	PartialOrd<&'static i32>	Flint	E0277	can't compare `Flint` with `&'static i32`
 	PartialOrd<String>	Flint	E0277	can't compare `Flint` with `String`
 	PartialOrd<&'static str>	Flint	E0277	can't compare `Flint` with `&'static str`

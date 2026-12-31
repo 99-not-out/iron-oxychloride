@@ -116,7 +116,9 @@ declares is never dropped itself: each thread drops its own, as it ends."
         (case (car ty)
           (:std (case (second ty)
                   (#.*dropped-kinds* t)
-                  ((map-entry ordered-entry local-key) nil)
+                  ((occupied-entry vacant-entry ordered-occupied-entry ordered-vacant-entry
+                    local-key)
+                   nil)
                   ;; (until it is looked at it holds a closure, which may own anything)
                   ((lazy-lock lazy-cell) (or (needs-drop-p (third ty) seen) (drops-in-use-p)))
                   (t (cl:some (lambda (arg) (needs-drop-p arg seen)) (cddr ty)))))
@@ -140,7 +142,7 @@ closure; otherwise the parts of it that are owned, by their own types."
            (:std (case (second ty)
                    ((rc arc) (list :rc (drop-descriptor (third ty))))
                    ((weak sync-weak) :weak)
-                   ((cell-ref cell-mut mutex-guard rw-read-guard rw-write-guard) :guard)
+                   ((cell-ref cell-mut mutex-guard rw-read-guard rw-write-guard peek-mut) :guard)
                    ((hash-map btree-map)
                     (list :map (drop-descriptor (third ty)) (drop-descriptor (fourth ty))))
                    ((hash-set btree-set) (list :map (drop-descriptor (third ty)) nil))
@@ -158,6 +160,7 @@ closure; otherwise the parts of it that are owned, by their own types."
            (:option (list :option (drop-descriptor (second ty))))
            (:result (list :result (drop-descriptor (second ty)) (drop-descriptor (third ty))))
            (:tuple (cons :tuple (mapcar #'drop-descriptor (cdr ty))))
+           (:adt (if (cow-inner ty) (list :cow (drop-descriptor (cow-owns ty))) t))
            (t t)))))
 
 (defun drop-how-form (form how)

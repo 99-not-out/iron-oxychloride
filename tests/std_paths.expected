@@ -206,6 +206,7 @@ yes	use std::any::type_name_of_val
 yes	use core::any::type_name_of_val
 no	use alloc::any::type_name_of_val
 yes	trait 0 std::any::Any
+yes	type 0 0 std::any::TypeId
 yes	use std::array::IntoIter
 yes	use core::array::IntoIter
 no	use alloc::array::IntoIter
@@ -239,6 +240,13 @@ no	use core::borrow::ToOwned
 yes	use alloc::borrow::ToOwned
 yes	trait 1 std::borrow::Borrow
 yes	trait 1 std::borrow::BorrowMut
+yes	use std::borrow::Cow::Borrowed
+no	use core::borrow::Cow::Borrowed
+yes	use alloc::borrow::Cow::Borrowed
+yes	use std::borrow::Cow::Owned
+no	use core::borrow::Cow::Owned
+yes	use alloc::borrow::Cow::Owned
+yes	type 1 1 std::borrow::Cow
 yes	trait 0 std::borrow::ToOwned
 yes	use std::boxed::Box
 no	use core::boxed::Box
@@ -309,6 +317,12 @@ no	use alloc::char::ParseCharError
 yes	use std::char::REPLACEMENT_CHARACTER
 yes	use core::char::REPLACEMENT_CHARACTER
 no	use alloc::char::REPLACEMENT_CHARACTER
+yes	use std::char::ToLowercase
+yes	use core::char::ToLowercase
+no	use alloc::char::ToLowercase
+yes	use std::char::ToUppercase
+yes	use core::char::ToUppercase
+no	use alloc::char::ToUppercase
 yes	use std::char::TryFromCharError
 yes	use core::char::TryFromCharError
 no	use alloc::char::TryFromCharError
@@ -433,6 +447,7 @@ yes	use alloc::collections::linked_list
 yes	use std::collections::vec_deque
 no	use core::collections::vec_deque
 yes	use alloc::collections::vec_deque
+yes	type 0 0 std::collections::TryReserveError
 yes	use std::collections::binary_heap::BinaryHeap
 no	use core::collections::binary_heap::BinaryHeap
 yes	use alloc::collections::binary_heap::BinaryHeap
@@ -449,8 +464,7 @@ yes	use std::collections::binary_heap::PeekMut
 no	use core::collections::binary_heap::PeekMut
 yes	use alloc::collections::binary_heap::PeekMut
 yes	type 0 1 std::collections::binary_heap::BinaryHeap
-yes	type 0 1 std::collections::binary_heap::IntoIter
-yes	type 1 1 std::collections::binary_heap::Iter
+yes	type 1 1 std::collections::binary_heap::PeekMut
 yes	use std::collections::btree_map::BTreeMap
 no	use core::collections::btree_map::BTreeMap
 yes	use alloc::collections::btree_map::BTreeMap
@@ -497,7 +511,15 @@ yes	use std::collections::btree_map::ValuesMut
 no	use core::collections::btree_map::ValuesMut
 yes	use alloc::collections::btree_map::ValuesMut
 yes	type 0 2 std::collections::btree_map::BTreeMap
+yes	use std::collections::btree_map::Entry::Vacant
+no	use core::collections::btree_map::Entry::Vacant
+yes	use alloc::collections::btree_map::Entry::Vacant
+yes	use std::collections::btree_map::Entry::Occupied
+no	use core::collections::btree_map::Entry::Occupied
+yes	use alloc::collections::btree_map::Entry::Occupied
 yes	type 1 2 std::collections::btree_map::Entry
+yes	type 1 2 std::collections::btree_map::OccupiedEntry
+yes	type 1 2 std::collections::btree_map::VacantEntry
 yes	use std::collections::btree_set::BTreeSet
 no	use core::collections::btree_set::BTreeSet
 yes	use alloc::collections::btree_set::BTreeSet
@@ -526,8 +548,6 @@ yes	use std::collections::btree_set::Union
 no	use core::collections::btree_set::Union
 yes	use alloc::collections::btree_set::Union
 yes	type 0 1 std::collections::btree_set::BTreeSet
-yes	type 0 1 std::collections::btree_set::IntoIter
-yes	type 1 1 std::collections::btree_set::Iter
 yes	use std::collections::hash_map::DefaultHasher
 no	use core::collections::hash_map::DefaultHasher
 no	use alloc::collections::hash_map::DefaultHasher
@@ -576,8 +596,16 @@ no	use alloc::collections::hash_map::Values
 yes	use std::collections::hash_map::ValuesMut
 no	use core::collections::hash_map::ValuesMut
 no	use alloc::collections::hash_map::ValuesMut
+yes	use std::collections::hash_map::Entry::Vacant
+no	use core::collections::hash_map::Entry::Vacant
+no	use alloc::collections::hash_map::Entry::Vacant
+yes	use std::collections::hash_map::Entry::Occupied
+no	use core::collections::hash_map::Entry::Occupied
+no	use alloc::collections::hash_map::Entry::Occupied
 yes	type 1 2 std::collections::hash_map::Entry
 yes	type 0 2 std::collections::hash_map::HashMap
+yes	type 1 2 std::collections::hash_map::OccupiedEntry
+yes	type 1 2 std::collections::hash_map::VacantEntry
 yes	use std::collections::hash_set::Difference
 no	use core::collections::hash_set::Difference
 no	use alloc::collections::hash_set::Difference
@@ -606,8 +634,6 @@ yes	use std::collections::hash_set::Union
 no	use core::collections::hash_set::Union
 no	use alloc::collections::hash_set::Union
 yes	type 0 1 std::collections::hash_set::HashSet
-yes	type 0 1 std::collections::hash_set::IntoIter
-yes	type 1 1 std::collections::hash_set::Iter
 yes	use std::collections::linked_list::ExtractIf
 no	use core::collections::linked_list::ExtractIf
 yes	use alloc::collections::linked_list::ExtractIf
@@ -623,8 +649,6 @@ yes	use alloc::collections::linked_list::IterMut
 yes	use std::collections::linked_list::LinkedList
 no	use core::collections::linked_list::LinkedList
 yes	use alloc::collections::linked_list::LinkedList
-yes	type 0 1 std::collections::linked_list::IntoIter
-yes	type 1 1 std::collections::linked_list::Iter
 yes	type 0 1 std::collections::linked_list::LinkedList
 yes	use std::collections::vec_deque::Drain
 no	use core::collections::vec_deque::Drain
@@ -641,8 +665,6 @@ yes	use alloc::collections::vec_deque::IterMut
 yes	use std::collections::vec_deque::VecDeque
 no	use core::collections::vec_deque::VecDeque
 yes	use alloc::collections::vec_deque::VecDeque
-yes	type 0 1 std::collections::vec_deque::IntoIter
-yes	type 1 1 std::collections::vec_deque::Iter
 yes	type 0 1 std::collections::vec_deque::VecDeque
 yes	use std::convert::AsMut
 yes	use core::convert::AsMut
@@ -755,6 +777,30 @@ yes	use std::env::VarError::NotUnicode
 no	use core::env::VarError::NotUnicode
 no	use alloc::env::VarError::NotUnicode
 yes	type 0 0 std::env::VarError
+yes	use std::env::consts::ARCH
+no	use core::env::consts::ARCH
+no	use alloc::env::consts::ARCH
+yes	use std::env::consts::DLL_EXTENSION
+no	use core::env::consts::DLL_EXTENSION
+no	use alloc::env::consts::DLL_EXTENSION
+yes	use std::env::consts::DLL_PREFIX
+no	use core::env::consts::DLL_PREFIX
+no	use alloc::env::consts::DLL_PREFIX
+yes	use std::env::consts::DLL_SUFFIX
+no	use core::env::consts::DLL_SUFFIX
+no	use alloc::env::consts::DLL_SUFFIX
+yes	use std::env::consts::EXE_EXTENSION
+no	use core::env::consts::EXE_EXTENSION
+no	use alloc::env::consts::EXE_EXTENSION
+yes	use std::env::consts::EXE_SUFFIX
+no	use core::env::consts::EXE_SUFFIX
+no	use alloc::env::consts::EXE_SUFFIX
+yes	use std::env::consts::FAMILY
+no	use core::env::consts::FAMILY
+no	use alloc::env::consts::FAMILY
+yes	use std::env::consts::OS
+no	use core::env::consts::OS
+no	use alloc::env::consts::OS
 yes	use std::error::Error
 yes	use core::error::Error
 no	use alloc::error::Error
@@ -1130,10 +1176,32 @@ yes	use alloc::fmt::from_fn
 yes	use std::fmt::write
 yes	use core::fmt::write
 yes	use alloc::fmt::write
+yes	use std::fmt::Alignment::Left
+yes	use core::fmt::Alignment::Left
+yes	use alloc::fmt::Alignment::Left
+yes	use std::fmt::Alignment::Right
+yes	use core::fmt::Alignment::Right
+yes	use alloc::fmt::Alignment::Right
+yes	use std::fmt::Alignment::Center
+yes	use core::fmt::Alignment::Center
+yes	use alloc::fmt::Alignment::Center
+yes	type 0 0 std::fmt::Alignment
+yes	type 1 0 std::fmt::Arguments
+yes	trait 0 std::fmt::Binary
 yes	trait 0 std::fmt::Debug
+yes	type 2 0 std::fmt::DebugList
+yes	type 2 0 std::fmt::DebugMap
+yes	type 2 0 std::fmt::DebugSet
+yes	type 2 0 std::fmt::DebugStruct
+yes	type 2 0 std::fmt::DebugTuple
 yes	trait 0 std::fmt::Display
 yes	type 0 0 std::fmt::Error
 yes	type 1 0 std::fmt::Formatter
+yes	trait 0 std::fmt::LowerExp
+yes	trait 0 std::fmt::LowerHex
+yes	trait 0 std::fmt::Octal
+yes	trait 0 std::fmt::UpperExp
+yes	trait 0 std::fmt::UpperHex
 yes	trait 0 std::fmt::Write
 yes	use std::fs::DirBuilder
 no	use core::fs::DirBuilder
@@ -1440,6 +1508,7 @@ yes	type 0 1 std::io::BufReader
 yes	type 0 1 std::io::BufWriter
 yes	type 0 1 std::io::Bytes
 yes	type 0 1 std::io::Cursor
+yes	type 0 0 std::io::Empty
 yes	type 0 0 std::io::Error
 yes	use std::io::ErrorKind::NotFound
 unstable	use core::io::ErrorKind::NotFound
@@ -1576,6 +1645,7 @@ unstable	use alloc::io::ErrorKind::Uncategorized
 yes	type 0 0 std::io::ErrorKind
 yes	type 0 1 std::io::Lines
 yes	trait 0 std::io::Read
+yes	type 0 0 std::io::Sink
 yes	type 0 1 std::io::Split
 yes	type 0 0 std::io::Stderr
 yes	type 1 0 std::io::StderrLock
@@ -1755,12 +1825,20 @@ yes	trait 0 std::iter::DoubleEndedIterator
 yes	type 0 1 std::iter::Enumerate
 yes	trait 0 std::iter::ExactSizeIterator
 yes	trait 1 std::iter::Extend
+yes	type 0 2 std::iter::FilterMap
+yes	type 0 1 std::iter::FromFn
 yes	trait 1 std::iter::FromIterator
+yes	trait 0 std::iter::FusedIterator
 yes	trait 0 std::iter::IntoIterator
 yes	trait 0 std::iter::Iterator
+yes	type 0 2 std::iter::Map
+yes	type 0 2 std::iter::MapWhile
+yes	type 0 1 std::iter::OnceWith
 yes	type 0 1 std::iter::Peekable
 yes	trait 1 std::iter::Product
+yes	type 0 1 std::iter::RepeatWith
 yes	type 0 1 std::iter::Rev
+yes	type 0 3 std::iter::Scan
 yes	type 0 1 std::iter::Skip
 yes	type 0 1 std::iter::StepBy
 yes	trait 1 std::iter::Sum
@@ -1868,6 +1946,7 @@ no	use alloc::mem::uninitialized
 yes	use std::mem::zeroed
 yes	use core::mem::zeroed
 no	use alloc::mem::zeroed
+yes	type 0 1 std::mem::Discriminant
 yes	use std::num::FpCategory
 yes	use core::num::FpCategory
 no	use alloc::num::FpCategory
@@ -1928,6 +2007,22 @@ no	use alloc::num::TryFromIntError
 yes	use std::num::Wrapping
 yes	use core::num::Wrapping
 no	use alloc::num::Wrapping
+yes	use std::num::FpCategory::Nan
+yes	use core::num::FpCategory::Nan
+no	use alloc::num::FpCategory::Nan
+yes	use std::num::FpCategory::Infinite
+yes	use core::num::FpCategory::Infinite
+no	use alloc::num::FpCategory::Infinite
+yes	use std::num::FpCategory::Zero
+yes	use core::num::FpCategory::Zero
+no	use alloc::num::FpCategory::Zero
+yes	use std::num::FpCategory::Subnormal
+yes	use core::num::FpCategory::Subnormal
+no	use alloc::num::FpCategory::Subnormal
+yes	use std::num::FpCategory::Normal
+yes	use core::num::FpCategory::Normal
+no	use alloc::num::FpCategory::Normal
+yes	type 0 0 std::num::FpCategory
 yes	type 0 0 std::num::ParseFloatError
 yes	type 0 0 std::num::ParseIntError
 yes	type 0 0 std::num::TryFromIntError
@@ -2065,6 +2160,23 @@ yes	trait 1 std::ops::BitOr
 yes	trait 1 std::ops::BitOrAssign
 yes	trait 1 std::ops::BitXor
 yes	trait 1 std::ops::BitXorAssign
+yes	use std::ops::Bound::Included
+yes	use core::ops::Bound::Included
+no	use alloc::ops::Bound::Included
+yes	use std::ops::Bound::Excluded
+yes	use core::ops::Bound::Excluded
+no	use alloc::ops::Bound::Excluded
+yes	use std::ops::Bound::Unbounded
+yes	use core::ops::Bound::Unbounded
+no	use alloc::ops::Bound::Unbounded
+yes	type 0 1 std::ops::Bound
+yes	use std::ops::ControlFlow::Continue
+yes	use core::ops::ControlFlow::Continue
+no	use alloc::ops::ControlFlow::Continue
+yes	use std::ops::ControlFlow::Break
+yes	use core::ops::ControlFlow::Break
+no	use alloc::ops::ControlFlow::Break
+yes	type 0 2 std::ops::ControlFlow
 yes	trait 0 std::ops::Deref
 yes	trait 0 std::ops::DerefMut
 yes	trait 1 std::ops::Div
@@ -2077,6 +2189,7 @@ yes	trait 1 std::ops::MulAssign
 yes	trait 0 std::ops::Neg
 yes	trait 0 std::ops::Not
 yes	type 0 1 std::ops::Range
+yes	trait 1 std::ops::RangeBounds
 yes	type 0 1 std::ops::RangeFrom
 yes	type 0 0 std::ops::RangeFull
 yes	type 0 1 std::ops::RangeInclusive
@@ -2102,8 +2215,6 @@ no	use alloc::option::IterMut
 yes	use std::option::Option
 yes	use core::option::Option
 no	use alloc::option::Option
-yes	type 0 1 std::option::IntoIter
-yes	type 1 1 std::option::Iter
 yes	use std::option::Option::None
 yes	use core::option::Option::None
 no	use alloc::option::Option::None
@@ -2219,6 +2330,7 @@ no	use alloc::panic::set_hook
 yes	use std::panic::take_hook
 no	use core::panic::take_hook
 no	use alloc::panic::take_hook
+yes	type 1 0 std::panic::PanicHookInfo
 yes	use std::path::Ancestors
 no	use core::path::Ancestors
 no	use alloc::path::Ancestors
@@ -3067,6 +3179,7 @@ yes	type 0 0 std::process::ChildStderr
 yes	type 0 0 std::process::ChildStdin
 yes	type 0 0 std::process::ChildStdout
 yes	type 0 0 std::process::Command
+yes	type 0 0 std::process::ExitCode
 yes	type 0 0 std::process::ExitStatus
 yes	type 0 0 std::process::Output
 yes	type 0 0 std::process::Stdio
@@ -3090,8 +3203,6 @@ no	use alloc::result::IterMut
 yes	use std::result::Result
 yes	use core::result::Result
 no	use alloc::result::Result
-yes	type 0 1 std::result::IntoIter
-yes	type 1 1 std::result::Iter
 yes	use std::result::Result::Ok
 yes	use core::result::Result::Ok
 no	use alloc::result::Result::Ok
@@ -3312,6 +3423,7 @@ yes	use alloc::string::String
 yes	use std::string::ToString
 no	use core::string::ToString
 yes	use alloc::string::ToString
+yes	type 0 0 std::string::FromUtf16Error
 yes	type 0 0 std::string::FromUtf8Error
 yes	type 0 0 std::string::String
 yes	trait 0 std::string::ToString
@@ -3520,8 +3632,6 @@ no	use alloc::sync::mpsc::channel
 yes	use std::sync::mpsc::sync_channel
 no	use core::sync::mpsc::sync_channel
 no	use alloc::sync::mpsc::sync_channel
-yes	type 0 1 std::sync::mpsc::IntoIter
-yes	type 1 1 std::sync::mpsc::Iter
 yes	type 0 1 std::sync::mpsc::Receiver
 yes	type 0 0 std::sync::mpsc::RecvError
 yes	use std::sync::mpsc::RecvTimeoutError::Timeout
@@ -3631,6 +3741,7 @@ yes	type 0 0 std::time::Duration
 yes	type 0 0 std::time::Instant
 yes	type 0 0 std::time::SystemTime
 yes	type 0 0 std::time::SystemTimeError
+yes	type 0 0 std::time::TryFromFloatSecsError
 yes	use std::u128::MAX
 yes	use core::u128::MAX
 no	use alloc::u128::MAX
@@ -3676,14 +3787,12 @@ yes	use alloc::vec::ExtractIf
 yes	use std::vec::IntoIter
 no	use core::vec::IntoIter
 yes	use alloc::vec::IntoIter
-yes	use std::vec::Splice
-no	use core::vec::Splice
-yes	use alloc::vec::Splice
 yes	use std::vec::Vec
 no	use core::vec::Vec
 yes	use alloc::vec::Vec
 yes	type 0 1 std::vec::IntoIter
 yes	type 0 1 std::vec::Vec
+no	use ARCH
 no	use ATOMIC_BOOL_INIT
 no	use ATOMIC_ISIZE_INIT
 no	use ATOMIC_USIZE_INIT
@@ -3738,9 +3847,11 @@ no	use Borrow
 no	use BorrowError
 no	use BorrowMut
 no	use BorrowMutError
+no	use Borrowed
 no	use Bound
 yes	use Box
 no	use BoxedArrayIntoIter
+no	use Break
 no	use BrokenPipe
 no	use BufRead
 no	use BufReader
@@ -3752,6 +3863,7 @@ no	use Bytes
 no	use CStr
 no	use CString
 no	use Cell
+no	use Center
 no	use Chain
 no	use CharIndices
 no	use CharTryFromError
@@ -3777,6 +3889,7 @@ no	use Condvar
 no	use ConnectionAborted
 no	use ConnectionRefused
 no	use ConnectionReset
+no	use Continue
 no	use ControlFlow
 no	use Copied
 yes	use Copy
@@ -3785,6 +3898,9 @@ no	use CrossesDevices
 no	use Cursor
 no	use Cycle
 no	use DIGITS
+no	use DLL_EXTENSION
+no	use DLL_PREFIX
+no	use DLL_SUFFIX
 no	use Deadlock
 yes	use Debug
 no	use DebugList
@@ -3817,6 +3933,8 @@ no	use Duration
 no	use E
 no	use EPSILON
 no	use EULER_GAMMA
+no	use EXE_EXTENSION
+no	use EXE_SUFFIX
 no	use Empty
 no	use EncodeUtf16
 no	use Entry
@@ -3831,11 +3949,13 @@ no	use EscapeDebug
 no	use EscapeDefault
 no	use EscapeUnicode
 yes	use ExactSizeIterator
+no	use Excluded
 no	use ExecutableFileBusy
 no	use ExitCode
 no	use ExitStatus
 yes	use Extend
 no	use ExtractIf
+no	use FAMILY
 no	use FRAC_1_PI
 no	use FRAC_1_SQRT_2
 no	use FRAC_2_PI
@@ -3883,9 +4003,11 @@ no	use Hasher
 no	use HostUnreachable
 no	use INFINITY
 no	use InProgress
+no	use Included
 no	use Index
 no	use IndexMut
 no	use Infallible
+no	use Infinite
 no	use InputOutputError
 no	use Inspect
 no	use Instant
@@ -3921,6 +4043,7 @@ no	use LOG2_10
 no	use LOG2_E
 no	use LazyCell
 no	use LazyLock
+no	use Left
 no	use Less
 no	use LineWriter
 no	use Lines
@@ -3955,6 +4078,7 @@ no	use Mutex
 no	use MutexGuard
 no	use NAN
 no	use NEG_INFINITY
+no	use Nan
 no	use Neg
 no	use NetworkDown
 no	use NetworkUnreachable
@@ -3972,6 +4096,7 @@ no	use NonZeroU64
 no	use NonZeroU8
 no	use NonZeroUsize
 yes	use None
+no	use Normal
 no	use Not
 no	use NotADirectory
 no	use NotConnected
@@ -3982,6 +4107,8 @@ no	use NotUnicode
 no	use NulError
 no	use NumBuffer
 no	use ONCE_INIT
+no	use OS
+no	use Occupied
 no	use OccupiedEntry
 no	use Octal
 yes	use Ok
@@ -4000,6 +4127,7 @@ no	use OsString
 no	use Other
 no	use OutOfMemory
 no	use Output
+no	use Owned
 no	use PI
 no	use PanicHookInfo
 no	use PanicInfo
@@ -4071,6 +4199,7 @@ no	use ResourceBusy
 yes	use Result
 no	use Rev
 no	use Reverse
+no	use Right
 no	use RwLock
 no	use RwLockReadGuard
 no	use RwLockWriteGuard
@@ -4096,7 +4225,6 @@ no	use Skip
 no	use SkipWhile
 no	use SliceIndex
 yes	use Some
-no	use Splice
 no	use Split
 no	use SplitAsciiWhitespace
 no	use SplitInclusive
@@ -4121,6 +4249,7 @@ yes	use String
 no	use StripPrefixError
 no	use Sub
 no	use SubAssign
+no	use Subnormal
 no	use Successors
 no	use Sum
 no	use SymmetricDifference
@@ -4136,8 +4265,10 @@ no	use Thread
 no	use ThreadId
 no	use TimedOut
 no	use Timeout
+no	use ToLowercase
 yes	use ToOwned
 yes	use ToString
+no	use ToUppercase
 no	use TooManyLinks
 no	use TooManyOpenFiles
 yes	use TryFrom
@@ -4155,6 +4286,7 @@ no	use TrySendError
 no	use TypeId
 no	use UNICODE_VERSION
 no	use UNIX_EPOCH
+no	use Unbounded
 no	use Uncategorized
 no	use UnexpectedEof
 no	use Union
@@ -4168,6 +4300,7 @@ no	use Utf8Chunk
 no	use Utf8Chunks
 no	use Utf8Error
 no	use VaList
+no	use Vacant
 no	use VacantEntry
 no	use Values
 no	use ValuesMut
@@ -4184,6 +4317,7 @@ no	use Wrapping
 no	use Write
 no	use WriteZero
 no	use WriterPanicked
+no	use Zero
 no	use Zip
 no	use abort
 no	use absolute

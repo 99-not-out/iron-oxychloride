@@ -34,6 +34,9 @@
 (defvar *tv-counter* 0)
 (defvar *tvs* nil "Inference variables made while checking the current body.")
 
+(defvar *never-given* '()
+  "What the closures of the current body give back that never do, `|| panic!()`.")
+
 (defun fresh (&optional (kind :any) sized)
   "A new inference variable. KIND is :any, :int ({integer}) or :float ({float})."
   (let ((v (%make-tv (incf *tv-counter*) kind sized)))
@@ -182,6 +185,7 @@ Nothing follows it in the type of a closure as it is written, or of a
   (consts (make-hash-table :test 'equal))    ; name -> the `const` item
   impls                                 ; list of TIMPL
   std                                   ; true for a trait of the standard library
+  known-as                              ; what the compiler calls one of those: see STD-TRAIT
   item)
 
 (defstruct tmethod
@@ -225,13 +229,15 @@ Nothing follows it in the type of a closure as it is written, or of a
     (:stdin-lock . "StdinLock") (:stdout-lock . "StdoutLock") (:stderr-lock . "StderrLock")
     (:utf8-error . "Utf8Error") (:from-utf8-error . "FromUtf8Error")
     (:try-from-int-error . "TryFromIntError") (:try-from-slice-error . "TryFromSliceError")
+    (:try-reserve-error . "TryReserveError")
+    (:from-utf16-error . "FromUtf16Error")
     (:parse-bool-error . "ParseBoolError") (:parse-char-error . "ParseCharError")
     (:char-try-from-error . "CharTryFromError") (:try-from-char-error . "TryFromCharError")
     (:borrow-error . "BorrowError") (:borrow-mut-error . "BorrowMutError")
-    (:duration . "Duration") (:instant . "Instant") (:default-hasher . "DefaultHasher")
+    (:duration . "Duration") (:float-secs-error . "TryFromFloatSecsError") (:instant . "Instant") (:default-hasher . "DefaultHasher")
     (:system-time . "SystemTime") (:system-time-error . "SystemTimeError")
     (:thread . "Thread") (:thread-id . "ThreadId") (:thread-builder . "thread::Builder")
-    (:thread-scope . "thread::Scope") (:panic-payload . "Box<dyn Any + Send>")
+    (:thread-scope . "thread::Scope") (:panic-hook-info . "PanicHookInfo") (:type-id . "TypeId")
     (:condvar . "Condvar") (:wait-timeout-result . "WaitTimeoutResult") (:recv-error . "RecvError")
     (:barrier . "Barrier") (:barrier-wait-result . "BarrierWaitResult")
     (:atomic-bool . "AtomicBool")
@@ -241,7 +247,11 @@ Nothing follows it in the type of a closure as it is written, or of a
     (:atomic-u64 . "AtomicU64") (:atomic-usize . "AtomicUsize")
     (:once . "Once")
     (:command . "Command") (:stdio . "Stdio") (:exit-status . "ExitStatus")
-    (:child-stdin . "ChildStdin") (:child-stdout . "ChildStdout") (:child-stderr . "ChildStderr"))
+    (:child-stdin . "ChildStdin") (:child-stdout . "ChildStdout") (:child-stderr . "ChildStderr")
+    (:exit-code . "ExitCode") (:empty . "Empty") (:sink . "Sink")
+    (:fmt-arguments . "Arguments")
+    (:debug-struct . "DebugStruct") (:debug-tuple . "DebugTuple") (:debug-list . "DebugList")
+    (:debug-set . "DebugSet") (:debug-map . "DebugMap"))
   "The types of the standard library that are a thing of their own at run
 time, with nothing for a program to see inside: keyword . Rust name. A name
 with `::` in it is one that only means the type after its module. See
@@ -250,8 +260,8 @@ builtins-io.lisp for what can be done with each.")
 (defparameter *copy-opaque-types*
   '(:file-type :utf8-error :try-from-int-error :try-from-slice-error
     :char-try-from-error :try-from-char-error
-    :duration :instant :system-time :thread-id
-    :wait-timeout-result :recv-error :exit-status)
+    :duration :instant :system-time :thread-id :type-id
+    :wait-timeout-result :recv-error :exit-status :exit-code :empty :sink :fmt-arguments)
   "Those of *OPAQUE-TYPES* that are Copy. The suite holds the list to rustc
 \(tests/impls.lisp): a type of the library is Copy here if it is for rustc, and
 a value of one that is not is gone once it has been handed over.")
@@ -263,8 +273,9 @@ and a Command shuts what it was given to hand on. See drops.lisp.")
 
 (defparameter *std-generics*
   '((buf-reader "BufReader" 1) (buf-writer "BufWriter" 1) (cursor "Cursor" 1)
-    (hash-map "HashMap" 2) (hash-set "HashSet" 1) (map-entry "Entry" 2)
-    (ordered-entry "Entry" 2 "btree_map")
+    (hash-map "HashMap" 2) (hash-set "HashSet" 1) (occupied-entry "OccupiedEntry" 2)
+    (vacant-entry "VacantEntry" 2) (ordered-occupied-entry "OccupiedEntry" 2 "btree_map")
+    (ordered-vacant-entry "VacantEntry" 2 "btree_map")
     (vec-deque "VecDeque" 1) (linked-list "LinkedList" 1) (binary-heap "BinaryHeap" 1)
     (btree-map "BTreeMap" 2) (btree-set "BTreeSet" 1)
     (rc "Rc" 1) (weak "Weak" 1) (ref-cell "RefCell" 1) (cell "Cell" 1)
@@ -277,7 +288,8 @@ and a Command shuts what it was given to hand on. See drops.lisp.")
     (sender "Sender" 1) (sync-sender "SyncSender" 1) (receiver "Receiver" 1)
     (send-error "SendError" 1) (try-send-error "TrySendError" 1)
     (once-lock "OnceLock" 1) (once-cell "OnceCell" 1)
-    (lazy-lock "LazyLock" 1) (lazy-cell "LazyCell" 1) (local-key "LocalKey" 1))
+    (lazy-lock "LazyLock" 1) (lazy-cell "LazyCell" 1) (local-key "LocalKey" 1)
+    (discriminant "Discriminant" 1) (peek-mut "PeekMut" 1))
   "The types of the standard library that are a thing of their own at run
 time and take type arguments: symbol, Rust name, how many; and the module
 whose type it is, where another module has one of the same name. `BufReader<File>`
@@ -323,15 +335,24 @@ what it says: the library has another type of the same name somewhere.")
     (:thread-builder . "Builder") (:path-display . "std::path::Display<'_>")
     (:stdin-lock . "StdinLock<'_>") (:stdout-lock . "StdoutLock<'_>")
     (:stderr-lock . "StderrLock<'_>") (:thread-scope . "Scope<'_, '_>")
-    (:panic-payload . "Box<(dyn Any + Send + 'static)>")
+    (:panic-hook-info . "PanicHookInfo<'_>") (:formatter . "Formatter<'_>")
+    (:fmt-arguments . "Arguments<'_>") (:debug-struct . "DebugStruct<'_, '_>")
+    (:debug-tuple . "DebugTuple<'_, '_>") (:debug-list . "DebugList<'_, '_>")
+    (:debug-set . "DebugSet<'_, '_>") (:debug-map . "DebugMap<'_, '_>")
+    ("Alignment" . "std::fmt::Alignment")
     (ordering . "std::cmp::Ordering") (atomic-ordering . "std::sync::atomic::Ordering")
     (try-recv-error . "std::sync::mpmc::TryRecvError")
     (recv-timeout-error . "std::sync::mpmc::RecvTimeoutError")
     ("Range" . "std::ops::Range") ("RangeInclusive" . "std::ops::RangeInclusive")
     ("RangeFrom" . "std::ops::RangeFrom") ("RangeToInclusive" . "std::ops::RangeToInclusive")
     (try-lock-error . "std::sync::TryLockError") (cursor . "std::io::Cursor")
-    (map-entry . "std::collections::hash_map::Entry")
-    (ordered-entry . "std::collections::btree_map::Entry"))
+    ("entry" . "std::collections::btree_map::Entry")
+    ("hash_map::entry" . "std::collections::hash_map::Entry")
+    (peek-mut . "std::collections::binary_heap::PeekMut") (:empty . "std::io::Empty")
+    (occupied-entry . "std::collections::hash_map::OccupiedEntry")
+    (vacant-entry . "std::collections::hash_map::VacantEntry")
+    (ordered-occupied-entry . "std::collections::btree_map::OccupiedEntry")
+    (ordered-vacant-entry . "std::collections::btree_map::VacantEntry"))
   "More of the same, for what rustc says of a bound that is not met: there
 it writes these with the whole path, or without their module, and the prompt
 goes on writing them as a program does. Keyed as *WRITTEN-WITH-MODULE* is,
@@ -342,7 +363,7 @@ holds this list to what rustc writes.)")
 
 (defparameter *traits-written-with-path*
   '(("Display" . "std::fmt::Display") ("Error" . "std::error::Error")
-    ("Read" . "std::io::Read") ("Write" . "std::io::Write"))
+    ("Read" . "std::io::Read") ("Write" . "std::io::Write") ("fmt::Write" . "std::fmt::Write"))
   "The traits of the library that rustc writes with their path in what it
 says, for the same reason.")
 
@@ -395,26 +416,31 @@ it was until then."
                (:tuple (format nil "(~{~A~^, ~}~:[~;,~])" (mapcar #'type-string (cdr ty))
                                (= (length ty) 2)))
                (:adt (let ((adt (find-adt (second ty))))
+                       ;; (and that of a Cow: Cow<'_, str>)
                        (format nil "~A~@[<~{~A~^, ~}>~]"
                                (cond ((and *as-rustc-names*
                                            (or (cdr (assoc (second ty) *written-with-path*))
                                                (and adt
                                                     (library-package-p
                                                      (symbol-package (second ty)))
-                                                    (cdr (assoc (adt-name adt) *written-with-path*
-                                                                :test #'equal))))))
+                                                    (cdr (or (assoc (adt-name adt) *written-with-path*
+                                                                    :test #'equal)
+                                                             ;; (one of two that have the name)
+                                                             (assoc (get (second ty) 'kind-name)
+                                                                    *written-with-path*
+                                                                    :test #'equal)))))))
                                      (adt (adt-name adt))
                                      (t (string-downcase (second ty))))
-                               (mapcar #'type-string (cddr ty)))))
+                               (append (and (get (second ty) 'runtime-record) '("'_"))
+                                       (mapcar #'type-string (cddr ty))))))
                ;; (rustc writes the lifetime that a guard has: Ref<'_, u32>)
                (:std (format nil "~A<~:[~;'_, ~]~{~A~^, ~}>"
                              (or (and *as-rustc-names*
                                       (cdr (assoc (second ty) *written-with-path*)))
                                  (cdr (assoc (second ty) *written-with-module*))
                                  (second (assoc (second ty) *std-generics*)))
-                             (or (guard-inner ty)
-                                 (and *as-rustc-names*
-                                      (member (second ty) '(map-entry ordered-entry scoped-join-handle))))
+                             (or (guard-inner ty) (map-entry-type-p ty)
+                                 (and *as-rustc-names* (eq (second ty) 'scoped-join-handle)))
                              (mapcar #'type-string (cddr ty))))
                ;; (rustc writes a type of a type parameter in full, with its
                ;; trait: the program's `T::Item` is `<T as Iterator>::Item`.
@@ -448,7 +474,7 @@ it was until then."
   "The name of TRAIT as a message has it: with its path, where rustc writes
 that and the message is one of rustc's that does (see *AS-RUSTC-NAMES*)."
   (or (and *as-rustc-names* (trait-std trait)
-           (cdr (assoc (trait-name trait) *traits-written-with-path* :test #'string=)))
+           (cdr (assoc (trait-known-as trait) *traits-written-with-path* :test #'string=)))
       (trait-name trait)))
 
 (defun type-said (ty)
@@ -539,10 +565,11 @@ struct or enum whose type arguments were not known yet.")
   "What the type TY points at, when it is an `Rc<T>` or an `Arc<T>`. TY is pruned."
   (and (eq (type-head ty) :std) (member (second ty) '(rc arc)) (third ty)))
 
-(defparameter *guard-kinds* '(cell-ref cell-mut mutex-guard rw-read-guard rw-write-guard)
+(defparameter *guard-kinds* '(cell-ref cell-mut mutex-guard rw-read-guard rw-write-guard peek-mut)
   "The types of the standard library that are guards: a `Ref<T>` and a
 `RefMut<T>`, which a RefCell lends what it holds by, and what a Mutex and an
-RwLock lend theirs by. Each is (:std kind T).")
+RwLock lend theirs by; and what a BinaryHeap lends its greatest by. Each is
+\(:std kind T).")
 
 (defparameter *dropped-kinds*
   (append '(rc weak arc sync-weak sender sync-sender receiver) *guard-kinds*)
@@ -567,7 +594,7 @@ to hold such a value, as a LazyLock may in its closure?"
            t)
           (t (cl:some #'dropped-type-in-p (type-parts ty))))))
 
-(defparameter *mut-guard-kinds* '(cell-mut mutex-guard rw-write-guard)
+(defparameter *mut-guard-kinds* '(cell-mut mutex-guard rw-write-guard peek-mut)
   "Those of *GUARD-KINDS* that have borrowed what they have to change it.")
 
 (defun guard-inner (ty)
@@ -584,11 +611,34 @@ to hold such a value, as a LazyLock may in its closure?"
 `LazyLock<T>` or a `LazyCell<T>`. TY is pruned."
   (and (eq (type-head ty) :std) (member (second ty) '(lazy-lock lazy-cell)) (third ty)))
 
+(defun map-entry-type-p (ty)
+  "Is the type TY what a variant of a map's `Entry` holds? TY is pruned."
+  (and (eq (type-head ty) :std)
+       (member (second ty) '(occupied-entry vacant-entry ordered-occupied-entry ordered-vacant-entry))
+       t))
+
+(defun cow-inner (ty)
+  "What the type TY lends, or owns, when it is a `Cow<B>`: the B. TY is
+pruned. (The mark is put on the name of the enum when it is declared, with
+`#[records]`: see ADT-DESCRIPTION.)"
+  (and (eq (type-head ty) :adt) (equal (get (second ty) 'runtime-record) "cow") (third ty)))
+
+(defun cow-owns (ty)
+  "What the type TY, a `Cow<B>`, has when it owns it: `<B as ToOwned>::Owned`."
+  (field-type (first (variant-fields (find "Owned" (adt-variants (adt-of ty))
+                                           :key #'variant-name :test #'string=)))))
+
 (defun pointee (ty)
   "What a value of the type TY stands for wherever more is asked of it than
-it can do itself, TY being an Rc, one of a RefCell's guards, or a LazyLock.
-TY is pruned."
-  (or (rc-inner ty) (guard-inner ty) (lazy-inner ty)))
+it can do itself, TY being an Rc, one of a RefCell's guards, a LazyLock, or a
+Cow. TY is pruned."
+  (or (rc-inner ty) (guard-inner ty) (lazy-inner ty) (cow-inner ty)))
+
+(defun behind-references (ty)
+  "TY without the references that it begins with: what a pattern takes apart."
+  (let ((ty (prune ty)))
+    (loop while (eq (type-head ty) :ref) do (setf ty (prune (third ty))))
+    ty))
 
 (defun peel (ty)
   "Strip every reference, Box, Rc and guard layer: the type auto-deref arrives at."
@@ -610,7 +660,7 @@ which `{}` does not show at all."
       (setf ty (prune (case (type-head ty)
                         (:ref (third ty))
                         (:box (second ty))
-                        (t (or (rc-inner ty) (guard-inner ty) (return)))))))
+                        (t (or (rc-inner ty) (guard-inner ty) (cow-inner ty) (return)))))))
     ty))
 
 ;;; ------------------------------------------------------------------
@@ -623,7 +673,9 @@ generic definition with them filled in as far as they are known."
   (let ((ty (prune ty)))
     (and (eq (type-head ty) :adt)
          (let ((adt (find-adt (second ty))))
-           (if (and adt (cddr ty)) (adt-at adt (cddr ty)) adt)))))
+           (cond ((and adt (cddr ty)) (adt-at adt (cddr ty)))
+                 (t (when (get (second ty) 'library-type) (want-library-type adt))
+                    adt))))))
 
 (defun shared-handle-p (ty)
   "Is TY a `&File`, or a `&` to Stdin, Stdout or Stderr? Rust reads from one
@@ -670,9 +722,11 @@ For these, `&mut T` is simply the object. For everything else it is a locative."
            (not (member ty '(:string :str :formatter :parse-int-error :parse-float-error))))
           (t (case (car ty)
                (:ref (not (second ty)))
-               ;; what a channel hands back when it did not take it
-               (:std (and (member (second ty) '(send-error try-send-error))
-                          (copy-type-p (third ty))))
+               ;; what a channel hands back when it did not take it; and which
+               ;; variant something is, whatever that is
+               (:std (or (eq (second ty) 'discriminant)
+                         (and (member (second ty) '(send-error try-send-error))
+                              (copy-type-p (third ty)))))
                (:tuple (every #'copy-type-p (cdr ty)))
                (:array (copy-type-p (second ty)))
                (:option (copy-type-p (second ty)))

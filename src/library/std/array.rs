@@ -10,9 +10,16 @@ pub struct TryFromSliceError;
 implement!(Display, Debug, Clone, Copy for TryFromSliceError);
 implement!(Error for TryFromSliceError);
 
-unsupported! { type IntoIter; fn from_fn, from_mut, from_ref, repeat; }
+// each element made of its place
+pub fn from_fn<T, const N: usize, F: FnMut(usize) -> T>(make: F) -> [T; N];
+pub fn from_ref<T>(one: &T) -> &[T; 1];
+
+unsupported! { type IntoIter; fn from_mut, repeat; }
 
 impl<T, const N: usize> [T; N] {
     pub fn as_slice(&self) -> &[T];
+    pub fn as_mut_slice(&mut self) -> &mut [T];
+    pub fn each_ref(&self) -> [&T; N];
+    pub fn each_mut(&mut self) -> [&mut T; N];
     pub fn map<F: FnMut(T) -> U, U>(self, f: F) -> [U; N];
 }

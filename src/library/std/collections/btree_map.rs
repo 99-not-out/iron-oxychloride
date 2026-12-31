@@ -62,6 +62,12 @@ impl<K, V> BTreeMap<K, V> {
         K: Borrow<Q> + Ord;
 
     // from either end, and between two keys
+    pub fn first_entry(&mut self) -> Option<OccupiedEntry<'_, K, V>>
+    where
+        K: Ord;
+    pub fn last_entry(&mut self) -> Option<OccupiedEntry<'_, K, V>>
+    where
+        K: Ord;
     pub fn first_key_value(&self) -> Option<(&K, &V)>
     where
         K: Ord;
@@ -95,11 +101,24 @@ impl<K, V> BTreeMap<K, V> {
     pub fn retain<F: FnMut(&K, &mut V) -> bool>(&mut self, keep: F)
     where
         K: Ord;
+    pub fn extract_if<F: FnMut(&K, &mut V) -> bool, R: RangeBounds<K>>(&mut self, range: R, passes: F)
+        -> ExtractIf<'_, K, V, R, F>
+    where
+        K: Ord;
 }
 
-// What `entry` gives, as hash_map.rs has it for the other kind of map.
-#[lisp = "ordered-entry"]
-pub enum Entry<'a, K, V> {}
+// What `entry` gives: a place in a map for a key, as hash_map.rs has it. A program may ask
+// whether something is there by matching it, and has the place in hand then.
+// At run time all three are the one thing, a MAP-ENTRY (rt-hash.lisp).
+#[records = "entry"]
+pub enum Entry<'a, K: 'a, V: 'a> {
+    Vacant(VacantEntry<'a, K, V>),
+    Occupied(OccupiedEntry<'a, K, V>),
+}
+#[lisp = "ordered-occupied-entry"]
+pub struct OccupiedEntry<'a, K, V>;
+#[lisp = "ordered-vacant-entry"]
+pub struct VacantEntry<'a, K, V>;
 
 impl<'a, K: Ord, V> Entry<'a, K, V> {
     pub fn or_insert(self, value: V) -> &'a mut V;
@@ -108,13 +127,39 @@ impl<'a, K: Ord, V> Entry<'a, K, V> {
     pub fn and_modify<F: FnOnce(&mut V)>(self, change: F) -> Entry<'a, K, V>;
     #[lisp = "entry-key"]
     pub fn key(&self) -> &K;
+    pub fn insert_entry(self, value: V) -> OccupiedEntry<'a, K, V>;
+}
+
+impl<'a, K: Ord, V> OccupiedEntry<'a, K, V> {
+    #[lisp = "entry-key"]
+    pub fn key(&self) -> &K;
+    pub fn get(&self) -> &V;
+    pub fn get_mut(&mut self) -> &mut V;
+    pub fn into_mut(self) -> &'a mut V;
+    #[lisp = "entry-replace"]
+    pub fn insert(&mut self, value: V) -> V;
+    #[lisp = "entry-remove"]
+    pub fn remove(self) -> V;
+    #[lisp = "entry-remove-entry"]
+    pub fn remove_entry(self) -> (K, V);
+}
+
+impl<'a, K: Ord, V> VacantEntry<'a, K, V> {
+    #[lisp = "map-entry-key"]
+    pub fn key(&self) -> &K;
+    #[lisp = "map-entry-key"]
+    pub fn into_key(self) -> K;
+    pub fn insert(self, value: V) -> &'a mut V;
+    pub fn insert_entry(self, value: V) -> OccupiedEntry<'a, K, V>;
 }
 
 impl<'a, K: Ord, V: Default> Entry<'a, K, V> {
     pub fn or_default(self) -> &'a mut V;
 }
 
-impl<K: Debug + Ord, V: Debug> Debug for Entry<K, V> {}
+impl<K: Debug + Ord, V: Debug> Debug for Entry<'_, K, V> {}
+impl<K: Debug + Ord, V: Debug> Debug for OccupiedEntry<K, V> {}
+impl<K: Debug + Ord, V> Debug for VacantEntry<K, V> {}
 
 of_both!(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash of BTreeMap);
 impl<K, V> Default for BTreeMap<K, V> {}
@@ -125,7 +170,16 @@ impl<K: Ord, V> FromIterator<(K, V)> for BTreeMap<K, V> {}
 // (by a reference to what its keys lend, to be read: there is no IndexMut)
 impl<K: Borrow<Q> + Ord, Q: Ord + ?Sized, V> Index<&Q> for BTreeMap<K, V> { type Output = V; }
 
-unsupported! {
-    type ExtractIf, IntoIter, IntoKeys, IntoValues, Iter, IterMut, Keys, OccupiedEntry, Range,
-         RangeMut, VacantEntry, Values, ValuesMut;
+iterators! {
+    Iter<'a, K, V> of (&'a K, &'a V);
+    IterMut<'a, K, V> of (&'a K, &'a mut V);
+    IntoIter<K, V> of (K, V);
+    Keys<'a, K, V> of &'a K;
+    Values<'a, K, V> of &'a V;
+    ValuesMut<'a, K, V> of &'a mut V;
+    IntoKeys<K, V> of K;
+    IntoValues<K, V> of V;
+    Range<'a, K, V> of (&'a K, &'a V);
+    RangeMut<'a, K, V> of (&'a K, &'a mut V);
+    ExtractIf<'a, K, V, R, F> of (K, V);
 }

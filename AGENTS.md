@@ -9,7 +9,7 @@ which this page condenses.
 clrust compiles Rust to Common Lisp. Each Rust `fn` becomes an ordinary Lisp
 function, which SBCL compiles to machine code. The compiler is written in
 Common Lisp, runs on SBCL only, and has no dependencies. `src/` is about
-57,000 lines, 5,000 of them the standard library's declarations, in Rust.
+61,000 lines, 6,600 of them the standard library's declarations, in Rust.
 
 rustc is the judge of everything. A Rust program in the tests is run by
 rustc and by clrust, and the two have to agree.
@@ -22,7 +22,7 @@ bin/clrust test FILE.rs           # run its #[test] functions
 bin/clrust expand FILE.rs         # print the Lisp it compiles to
 bin/clrust eval 'RUST'            # one expression or some statements
 
-tests/run.sh                      # the whole suite: 648 checks, about a minute
+tests/run.sh                      # the whole suite: 674 checks, about a minute
 tests/run.sh NAME                 # one Rust program of the suite
 tests/run.sh --rustc NAME         # write NAME's expected output again, from rustc
 sbcl --noinform --non-interactive --load tests/interop.lisp    # the Lisp-side checks alone
@@ -73,9 +73,12 @@ Read the decision that covers a part before redesigning it.
 
 ## Rules
 
-- **rustc is right.** Messages of panics and errors are rustc's, word for
-  word; an error that rustc numbers has rustc's number, line and column. A
-  difference that stays is written in `docs/known-gaps.md`.
+- **rustc is right.** What a program prints, its panics included, is rustc's,
+  word for word. An error that rustc numbers has rustc's number, line and
+  column; `tests/refuse/` compares its first line as well. Beyond that, what
+  the compiler says need only be close to what rustc says: do not spend effort
+  on its labels, its notes or how it spells a type. A difference in what a
+  program does is written in `docs/known-gaps.md`.
 - **Never refuse what rustc compiles** in the checks of moves and borrows.
   Where a check cannot be sure, it lets the program through. Do not make a
   test pass by loosening a check for everything else.
@@ -156,7 +159,7 @@ Read the decision that covers a part before redesigning it.
   in an `unsupported!` of its module, and comes out of it when it is made.
 - **An impl of the library's is declared there too, and has no functions.** It
   is one that Rust's library has, written out in our own words from what rustc
-  answers: the suite asks the compiler nearly 60,000 pairs of a type and a bound
+  answers: the suite asks the compiler over 76,000 pairs of a type and a bound
   (`tests/impls.lisp`) and compares with rustc's answers in
   `tests/impls.expected`, which `python3 tests/impls.py` writes. A pair that
   has to differ is listed in the check with the reason, and in

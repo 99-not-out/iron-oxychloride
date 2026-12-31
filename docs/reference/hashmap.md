@@ -61,6 +61,57 @@ What follows from this:
   `&Path`. A key type's own `impl Borrow` is
   [not gone by](../known-gaps.md#the-standard-library).
 
+## An entry is one of two
+
+`map.entry(key)` gives an `Entry`, which is an enum: `Occupied` where the key
+is there, `Vacant` where it is not. A `match` takes it apart, and what each
+holds can put a value in, change it or take it out, without looking the key up
+again in the program's text. A `BTreeMap` has an `Entry` of its own, in
+`std::collections::btree_map`.
+
+```rust
+use std::collections::hash_map::Entry;
+use std::collections::HashMap;
+
+fn berth(quay: &mut HashMap<u32, String>, at: u32, ship: &str) -> String {
+    match quay.entry(at) {
+        Entry::Vacant(free) => {
+            free.insert(ship.to_string());
+            format!("{ship} lies at {at}")
+        }
+        Entry::Occupied(taken) if taken.get() == ship => {
+            taken.remove();
+            format!("{ship} sails, and {at} is free")
+        }
+        Entry::Occupied(mut taken) => {
+            let before = taken.insert(ship.to_string());
+            format!("{ship} lies at {at}, where {before} was")
+        }
+    }
+}
+
+fn main() {
+    let mut quay = HashMap::new();
+    println!("{}", berth(&mut quay, 4, "Osprey"));
+    println!("{}", berth(&mut quay, 4, "Petrel"));
+    println!("{}", berth(&mut quay, 4, "Petrel"));
+    quay.insert(5, "Tern".to_string());
+    println!("{:?}", quay.entry(4));
+    println!("{:?}", quay.entry(5));
+}
+```
+
+```
+Osprey lies at 4
+Petrel lies at 4, where Osprey was
+Petrel sails, and 4 is free
+Entry(VacantEntry(4))
+Entry(OccupiedEntry { key: 5, value: "Tern", .. })
+```
+
+`or_insert`, `or_insert_with`, `or_default`, `and_modify` and `insert_entry`
+are there as well, and are what most programs need.
+
 ## Hashing
 
 `Hash` is a trait like the others: derived, or written by hand. What it is

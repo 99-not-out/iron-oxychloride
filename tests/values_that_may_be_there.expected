@@ -1,0 +1,28 @@
+Some(8) [4, 8] None
+[Ok(12), Err("\"x\": invalid digit found in string")] <12>
+wrong: "y": invalid digit found in string
+Ok('c') Err("bad")
+Ok(1) Err(5) Ok(2)
+bad true
+2 0
+3 0
+[1] None
+Some(Parcel { to: "Anna", grams: 25 })
+Some(20) Ok(4)
+Ok(40) Err("no way")
+Ok("SHOUT") Ok("SHOUT")
+Some(Parcel { to: "B", grams: 3 })
+Ok(3) Ok(3)
+Ok(7)
+(Some(1), Some("one")) (None, None)
+[5] []
+Err("inner")
+or
+[a] and
+(b) [b] 
+[d] half
+[c] 
+2 None Some('b')
+Some(101) Some(2)
+[9, 3] None
+exit: 0

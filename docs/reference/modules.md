@@ -177,11 +177,11 @@ own words, since Rust has nothing against it:
 ```rust
 use core::collections::HashMap;
 use std::io::Readers;
-use std::borrow::Cow;
+use std::num::Wrapping;
 
 fn main() {
-    let names: Cow<str> = "oats".into();
-    println!("{names}");
+    let berth: Wrapping<u8> = Wrapping(250);
+    println!("{berth}");
 }
 ```
 
@@ -198,11 +198,17 @@ error[E0432]: unresolved import `std::io::Readers`
  2 | use std::io::Readers;
    |     ^
 
-error: the standard library's `std::borrow::Cow` is not supported
+error: the standard library's `std::num::Wrapping` is not supported
   --> crates.rs:6:16
    |
- 6 |     let names: Cow<str> = "oats".into();
+ 6 |     let berth: Wrapping<u8> = Wrapping(250);
    |                ^
+
+error: the standard library's `std::num::Wrapping` is not supported
+  --> crates.rs:6:31
+   |
+ 6 |     let berth: Wrapping<u8> = Wrapping(250);
+   |                               ^
 ```
 
 Any other crate is not there, and that is said as rustc says it:

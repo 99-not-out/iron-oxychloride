@@ -1,6 +1,6 @@
 # TheAlgorithms/Rust
 
-**TheAlgorithms/Rust: the tests of 305 of 310 files run identically (98%).**
+**TheAlgorithms/Rust: the tests of 306 of 310 files run identically (99%).**
 
 [TheAlgorithms/Rust](https://github.com/TheAlgorithms/Rust) at commit `976f1cd` is a collection of algorithms by many hands: each
 in a file of its own, with its unit tests in the same file. A file counts when rustc (1.100.1)
@@ -23,10 +23,10 @@ under what became of its tests.
 
 | Files | Stopped by |
 |---:|---|
-| 2 | Something missing from the standard library: `NonNull`, `Wrapping` |
 | 1 | const generics are not supported yet: only type parameters are |
-| 1 | expected type, found `64` |
 | 1 | raw pointers are not supported; this is a garbage-collected Rust |
+| 1 | the standard library's `std::num::Wrapping` is not supported |
+| 1 | the standard library's `std::ptr` is not supported |
 
 ## By directory
 
@@ -45,7 +45,7 @@ under what became of its tests.
 | geometry | 1 | 1 | 100% |
 | graph | 20 | 20 | 100% |
 | greedy | 4 | 4 | 100% |
-| hashing | 4 | 5 | 80% |
+| hashing | 5 | 5 | 100% |
 | machine_learning | 17 | 17 | 100% |
 | math | 69 | 70 | 99% |
 | navigation | 3 | 3 | 100% |
@@ -64,6 +64,7 @@ changes that were not yet committed.
 |---|---|---:|---:|---:|---|
 | 2026-12-27 | `80a93cf` | 217 | 310 | 70% | First measurement |
 | 2026-12-27 | `80a93cf+` | 305 | 310 | 98% | The other collections, ranges that are values, what a block declares, impls for references, and the library's smaller corners |
+| 2026-12-31 | `512c80d+` | 306 | 310 | 99% | More of the standard library, and a length in angle brackets: `as_chunks::<64>()` |
 
 ## Left out
 

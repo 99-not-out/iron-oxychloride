@@ -104,7 +104,9 @@
    #:make-vec #:new-string #:option-and-then #:option-as-mut #:option-get-or-insert
    #:option-insert #:option-map #:option-replace #:option-take #:option-transpose #:parse-bool #:parse-char #:parse-float
    #:parse-int #:program-args #:push-str #:result-transpose #:rows-join #:saturate #:slice #:slice-clone-from #:slice-fill
-   #:slice-copy-from #:slice-repeat #:slice-rotate-left #:slice-rotate-right #:slice-split-at
+   #:slice-copy-from #:slice-copy-within #:slice-of #:slice-chunk-by #:slice-split #:slice-strip
+   #:vec-binary-search-by #:vec-try-reserve #:vec-dedup-by #:vec-retain-mut #:vec-split-first-mut #:vec-split-last-mut
+   #:slice-repeat #:slice-rotate-left #:slice-rotate-right #:slice-split-at
    #:slice-try-into-array #:str-bytes #:str-concat #:str-contains #:str-ends-with #:str-find
    #:str-insert #:str-len #:str-lines #:str-matches #:str-remove #:str-repeat #:str-replace
    #:str-rfind #:str-rsplit-once #:str-slice #:str-slice-mut #:str-split #:str-split-at
@@ -132,7 +134,7 @@
    #:u128+ #:u128- #:u128* #:u128/ #:u128-rem #:u128-neg #:u128<< #:u128>>
    #:usize+ #:usize- #:usize* #:usize/ #:usize-rem #:usize-neg #:usize<< #:usize>>
    ;; --- rt-values.lisp: what is known of each struct and enum; iterators; clone, equality and order
-   #:as-iter #:assert-eq-failed #:assert-failed #:assign-into #:both-ends #:char-range-iter
+   #:as-iter #:lent-one-iter #:assert-eq-failed #:assert-failed #:assign-into #:both-ends #:char-range-iter
    #:clone-value #:copy-value #:do-iter #:enum-compare #:float-total-cmp #:forward-only #:iter
    #:iter-all #:iter-any #:iter-chain #:iter-cloned #:iter-cmp #:iter-collect #:iter-collect-ok
    #:iter-collect-some #:iter-collect-string #:iter-count #:iter-cycle #:iter-enumerate
@@ -140,14 +142,14 @@
    #:iter-flatten #:iter-fold #:iter-fold-while #:iter-for-each #:iter-from-fn #:iter-inspect
    #:iter-last #:iter-map #:iter-map-while #:iter-max #:iter-max-by #:iter-max-by-key #:iter-min
    #:iter-min-by #:iter-min-by-key #:iter-next-back-opt #:iter-next-opt #:iter-nth
-   #:iter-nth-back #:iter-partial-cmp #:iter-partition #:iter-peek-opt #:iter-peekable
+   #:iter-nth-back #:iter-partial-cmp #:iter-partition #:iter-peek-opt #:iter-peek-mut #:option-as-slice #:iter-peekable
    #:iter-position #:iter-product #:iter-reduce #:iter-repeat #:iter-rev #:iter-rfind
    #:iter-rfold #:iter-rposition #:iter-scan #:iter-skip #:iter-skip-while #:iter-step-by
    #:iter-successors #:iter-sum #:iter-take #:iter-take-while #:iter-unzip #:iter-zip
    #:lisp-value #:list-iter #:match-failed #:missing-field #:moved-out #:ordering #:ordering-of
-   #:ordering-reverse #:ordering-test #:partial-ordering #:range-from-iter #:range-iter
+   #:ordering-reverse #:ordering-test #:partial-ordering #:range-from-iter #:number-after #:range-iter
    #:rust-compare #:rust-equal #:rust-less #:rust-object #:str-char-indices #:string-extend
-   #:swap-values #:user-iter #:vec-extend #:vec-iter #:vec-iter-mut
+   #:swap-values #:iter-size-hint #:iter-try-fold #:iter-try-for-each #:endless #:user-iter #:vec-extend #:vec-iter #:vec-iter-mut
    ;; --- what `==` is for a type that says so itself, and the like (docs/adr/0022): the
    ;; functions that are handed the function of the type that is held
    #:hash-tables-equal #:loc-free #:option-equal #:ref-cell-equal #:result-equal #:seq-equal
@@ -156,8 +158,13 @@
    #:result-compare #:seq-compare #:sorted-maps-compare
    ;; --- rt-format.lisp: {} and {:?}, and trait objects
    #:debug-float #:display-float #:dyn-box #:dyn-impl #:dyn-receiver #:error-source #:fmt-pad
-   #:fmt-write #:fmt-write-str #:format-float #:format-int #:format-text #:formatter-spec
-   #:make-dyn-box #:option-of #:forget-method #:register-adt #:register-dyn-impl #:register-impl
+   #:debug-begin #:debug-entries #:debug-entry #:debug-field #:debug-finish #:debug-key
+   #:debug-map-entries #:debug-map-entry #:debug-value #:fmt-as #:fmt-failed #:fmt-pad-integral
+   #:fmt-tried #:fmt-write #:fmt-write-char #:fmt-write-str #:format-float #:format-int #:format-text #:formatter-spec
+   #:number-string #:text-for-to-string
+   #:make-dyn-box #:dyn-is #:dyn-downcast #:dyn-downcast-box #:dyn-type-id #:type-id-of
+   #:panic-any #:resume-unwind #:set-panic-hook #:take-panic-hook #:panic-carried #:panic-with-text
+   #:option-of #:forget-method #:register-adt #:register-dyn-impl #:register-impl
    ;; --- rt-path.lisp: std::path and std::ffi
    #:as-fs-path #:fs-path-absolute-p #:fs-path-ancestors #:fs-path-ends-with #:fs-path-extend
    #:fs-path-extension #:fs-path-file-name #:fs-path-file-stem #:fs-path-from #:fs-path-iter
@@ -192,7 +199,10 @@
    #:sorted-map #:sorted-pop #:sorted-range #:sorted-split-off
    ;; --- rt-ranges.lisp: a range that is a value
    #:range-inclusive-iter #:range-inclusive-nth #:range-value-bounds #:range-value-iter
-   #:slice-by-range #:str-replace-range #:write-range-debug
+   #:slice-by-range #:part-by-range #:slice-by-bounds #:part-by-bounds #:range-value-from-iter #:range-value-keys #:index-bounds #:str-replace-range #:str-drain #:str-extend-within
+   #:str-match-indices #:char-boundary #:str-rsplit #:str-split-terminator #:str-split-inclusive
+   #:str-split-ascii-whitespace #:str-trim-ascii #:str-split-at-mut #:str-utf16
+   #:string-from-utf16 #:char-encode #:char-escape-debug #:write-range-debug
    ;; --- rt-hash.lisp: DefaultHasher, and what the `hash` of a type feeds one
    #:copy-default-hasher #:hash-into #:hash-option #:hash-ordering #:hash-result #:hash-seq #:hash-sorted-map
    #:hasher-finish #:hasher-write-bytes #:hasher-write-duration #:hasher-write-int
@@ -207,12 +217,25 @@
    #:hash-set-intersection #:hash-set-remove #:hash-set-replace #:hash-set-retain
    #:hash-set-subset-p #:hash-set-symmetric-difference #:hash-set-take #:hash-set-union
    #:iter-collect-map #:iter-collect-set #:make-map-entry #:map-entry #:map-entry-key
+   #:current-exe #:env-var-os #:env-vars #:make-nothing-to-read #:process-abort #:set-current-dir
+   #:table-capacity #:table-extract-if #:table-get-disjoint
+   #:slice-array-windows #:slice-as-chunks #:slice-first-chunk #:slice-last-chunk #:slice-whole
+   #:rows-flattened #:vec-extract-if #:vec-splice #:rc-new-cyclic #:heap-peek-mut #:peek-mut
+   #:peek-mut-pop
+   #:entry-fill #:entry-insert-entry #:entry-occupied #:entry-record #:entry-remove
+   #:entry-remove-entry #:entry-replace #:entry-vacant #:entry-value #:entry-value-there
+   #:make-entry-occupied #:make-entry-vacant #:sorted-end-occupied
+   #:occupied-entry #:ordered-occupied-entry #:ordered-vacant-entry #:vacant-entry #:write-entry-debug
    #:table-append #:table-entries #:table-keys
    ;; --- rt-rc.lisp: Rc, Arc and Weak, RefCell and Cell, and what it is to drop a value
    #:call-borrowing #:call-borrowing-mut #:cell-borrow #:cell-borrow-mut #:cell-try-borrow
    #:cell-try-borrow-mut #:clone-as #:drop-all #:drop-as #:dropping-unless #:guard-value
+   #:cell-guard-cell #:guard-part #:guard-part-if #:guard-part-mut #:guard-part-mut-if #:guard-parts
+   #:guard-parts-mut #:discriminant
    #:hash-map-clear-dropping #:hash-map-insert-dropping #:hash-map-remove-dropping
    #:hash-set-insert-dropping #:hash-set-remove-dropping #:held-error-value #:make-lock-cell
+   #:cow-add #:cow-borrowed #:cow-borrowed-p #:cow-clone #:cow-owned #:cow-owned-p #:cow-value
+   #:iter-behind-cows #:make-cow-borrowed #:make-cow-owned #:runtime-record #:shown-as #:shown-as-cow #:write-cow-debug
    #:key-pointee #:make-weak-ref #:note-temp #:owning-closure #:owns-p #:rc-cell-strong #:rc-cell-value
    #:rc-cell-weak #:rc-clone #:rc-downgrade #:rc-get-mut #:rc-into-inner #:rc-make-mut
    #:rc-try-unwrap #:rc-unwrap-or-clone #:ref-cell #:ref-cell-replace #:ref-cell-swap
@@ -236,7 +259,8 @@
    ;; --- rt-time.lisp: std::time
    #:duration #:duration-add #:duration-as-secs-f32 #:duration-as-secs-f64 #:duration-checked-add
    #:duration-checked-div #:duration-checked-mul #:duration-checked-sub #:duration-div
-   #:duration-div-f64 #:duration-from-float #:duration-mul #:duration-mul-f64 #:duration-new
+   #:duration-div-f32 #:duration-div-f64 #:duration-from-float #:duration-mul #:duration-mul-f32
+   #:duration-mul-f64 #:duration-new #:duration-saturating-mul #:duration-try-from-float
    #:duration-saturating-add #:duration-saturating-sub #:duration-sub #:duration-sum
    #:duration-times #:instant #:instant-add #:instant-checked-add #:instant-checked-since
    #:instant-checked-sub #:instant-elapsed #:instant-now #:instant-since #:instant-sub

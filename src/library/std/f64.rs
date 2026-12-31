@@ -17,12 +17,21 @@ pub mod consts {
     pub const SQRT_2: f64;
     pub const LN_2: f64;
     pub const LN_10: f64;
+    pub const FRAC_PI_2: f64;
+    pub const FRAC_PI_3: f64;
+    pub const FRAC_PI_4: f64;
+    pub const FRAC_PI_6: f64;
+    pub const FRAC_PI_8: f64;
+    pub const FRAC_1_PI: f64;
+    pub const FRAC_2_PI: f64;
+    pub const FRAC_2_SQRT_PI: f64;
+    pub const FRAC_1_SQRT_2: f64;
+    pub const LOG2_E: f64;
+    pub const LOG10_E: f64;
+    pub const LOG2_10: f64;
+    pub const LOG10_2: f64;
 
-    unsupported! {
-        const EULER_GAMMA, FRAC_1_PI, FRAC_1_SQRT_2, FRAC_2_PI, FRAC_2_SQRT_PI, FRAC_PI_2,
-              FRAC_PI_3, FRAC_PI_4, FRAC_PI_6, FRAC_PI_8, GOLDEN_RATIO, LOG10_2, LOG10_E, LOG2_10,
-              LOG2_E;
-    }
+    unsupported! { const EULER_GAMMA, GOLDEN_RATIO; }
 }
 
 unsupported! { const DIGITS, MANTISSA_DIGITS, MAX_10_EXP, MAX_EXP, MIN_10_EXP, MIN_EXP, RADIX; }

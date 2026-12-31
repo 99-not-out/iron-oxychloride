@@ -1,6 +1,6 @@
 // std::path: the paths of files.
 
-use crate::borrow::Borrow;
+use crate::borrow::{Borrow, Cow};
 use crate::convert::Infallible;
 use crate::error::Error;
 use crate::ffi::{OsStr, OsString};
@@ -27,8 +27,8 @@ impl Path {
     pub fn new<S: ?Sized + AsRef<OsStr>>(text: &S) -> &Path;
     pub fn as_os_str(&self) -> &OsStr;
     pub fn to_str(&self) -> Option<&str>;
-    // (a Cow<str> in Rust; every path here is text, so there is nothing to lose)
-    pub fn to_string_lossy(&self) -> String;
+    // (every path here is text, so there is nothing to lose)
+    pub fn to_string_lossy(&self) -> Cow<'_, str>;
     #[lisp = "fs-path-from"]
     pub fn to_path_buf(&self) -> PathBuf;
     pub fn display(&self) -> Display<'_>;

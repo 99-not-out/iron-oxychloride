@@ -1,0 +1,54 @@
+Point { x: 1, y: 2.0, name: "a \"b\"" }
+Point {
+    x: 1,
+    y: 2.0,
+    name: "a \"b\"",
+}
+Point { x:      1, y:    2.0, name: "a \"b\"" }
+Partly { hidden: <3 bits>, .. } Partly { .. }
+Partly {
+    hidden: <3 bits>,
+    ..
+}
+Pair(1) Pair(2, Point { x: 1, y: 2.0, name: "a \"b\"" })
+Some(
+    Pair(
+        2,
+        Point {
+            x: 1,
+            y: 2.0,
+            name: "a \"b\"",
+        },
+    ),
+)
+[1, 2, "end"] [
+    3,
+    "end",
+]
+{"x", "y"} {
+    "z",
+}
+{"one": [1], "two": [2, 3], "total": 3, 'c': ()}
+{
+    "one": [
+        1,
+    ],
+    "two": [
+        2,
+        3,
+    ],
+    "total": 3,
+    'c': (),
+}
+Nothing Nothing { .. } Nothing (1,) []{}{}
+Nothing Nothing { .. } Nothing (
+    1,
+) []{}{}
+1.5m 2.00m      3.2m|+1m 4.0 5.000
+[   ab] [12   ] [  c  ] [*true**]
+[.  ] [  7] [   t] [00009]
+ff000a #ff000a FF000A 0x00FF000A
+101 0b110 0000000111 10 0o11 [1e1]
+a:ff ff000a:010203
+11|0b11|000000000011 11111110|0b11111110|000011111110
+exit: 0

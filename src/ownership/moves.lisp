@@ -155,9 +155,10 @@ something to write to, and so is not Copy itself.")
                (:ref (and (second ty) t))
                ((:box :vec :iter) t)
                ;; (what a channel hands back is Copy if what it would not take is)
-               (:std (if (member (second ty) '(send-error try-send-error))
-                         (never-copy-p (third ty))
-                         (and (find (second ty) *std-generics* :key #'first) t)))
+               (:std (case (second ty)
+                       ((send-error try-send-error) (never-copy-p (third ty)))
+                       (discriminant nil)
+                       (t (and (find (second ty) *std-generics* :key #'first) t))))
                (:tuple (cl:some #'never-copy-p (cdr ty)))
                ((:array :option) (never-copy-p (second ty)))
                (:result (or (never-copy-p (second ty)) (never-copy-p (third ty))))
@@ -217,15 +218,20 @@ for a String.)"
 (defun extend (place &rest legs)
   (make-place (place-root place) (append (place-legs place) legs)))
 
-(defun through-pointers (place ty)
+(defun through-references (place ty)
+  "PLACE, which holds a value of the type TY, and then what the references
+that TY begins with point at: where a pattern takes a value apart."
+  (through-pointers place ty t))
+
+(defun through-pointers (place ty &optional only-references)
   "PLACE, which holds a value of type TY, and then what the pointers that TY
 is made of point at: where auto-deref arrives, to get at a field or an element."
   (let ((ty (prune ty)) (legs '()))
     (loop
-      (let ((to (case (type-head ty)
-                  (:ref (third ty))
-                  (:box (second ty))
-                  (t (or (pointee ty) (return))))))
+      (let ((to (cond ((eq (type-head ty) :ref) (third ty))
+                      (only-references (return))
+                      ((eq (type-head ty) :box) (second ty))
+                      (t (or (pointee ty) (return))))))
         (push (make-leg :deref (case (type-head ty)
                                  (:ref (if (second ty) :mut :shared))
                                  (:box :box)
@@ -1221,7 +1227,8 @@ but for `let x = a;`, which is `a` being used, where `a` is written."
                (:p-path
                 (case (info pat :kind)
                   ((:none :variant)
-                   (variant-read (through-pointers place (ty-of pat)) (peel (ty-of pat))))
+                   (variant-read (through-references place (ty-of pat))
+                                 (behind-references (ty-of pat))))
                   (:const (compared))))
                (:p-bind
                 (if (info pat :as-path)
@@ -1268,8 +1275,8 @@ but for `let x = a;`, which is `a` being used, where `a` is written."
                   (setf *gone* met)))
                (t
                 ;; a pattern that takes a value apart looks through the pointers to it
-                (let* ((inner (through-pointers place (ty-of pat)))
-                       (from (peel (ty-of pat))))
+                (let* ((inner (through-references place (ty-of pat)))
+                       (from (behind-references (ty-of pat))))
                   (ecase (car pat)
                     (:p-tuple
                      (loop for sub in (second pat)
@@ -1762,7 +1769,8 @@ thrown away."
                        (when (consp (getf spec key)) (borrow (second (getf spec key)))))
                      (borrow expr))))))))
     (string-case name
-      (("println" "print" "eprintln" "eprint" "format" "panic" "unreachable" "todo" "unimplemented")
+      (("println" "print" "eprintln" "eprint" "format" "format_args"
+        "panic" "unreachable" "todo" "unimplemented")
        (formatted node))
       (("write" "writeln")
        (flow-borrowed (first args))

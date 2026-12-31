@@ -7,8 +7,10 @@
 ;;;; table that holds each element under itself. `BTreeMap<K, V>` is (:std btree-map K V) and
 ;;;; `BTreeSet<T>` is (:std btree-set T): at run time each is a SORTED-MAP,
 ;;;; which keeps its keys in order (rt-collections.lisp). What `map.entry(key)`
-;;;; gives is (:std map-entry K V), and of a BTreeMap (:std ordered-entry K V):
-;;;; at run time a MAP-ENTRY, whichever it is.
+;;;; gives is an enum that is declared in Rust, hash_map.rs and btree_map.rs,
+;;;; and what its variants hold (:std occupied-entry K V) and (:std vacant-entry
+;;;; K V), or of a BTreeMap (:std ordered-occupied-entry K V) and so on: at run
+;;;; time a MAP-ENTRY, whichever it is.
 
 (in-package :clrust.compiler)
 
@@ -87,17 +89,21 @@ of its keys what one that is made empty is told (KEY-FUNCTIONS)."
 (defmacro defkeyed (name kinds types lambda-list &body body)
   "What a call becomes of the method NAME of each of KINDS, of :HASH-MAP,
 :HASH-SET, :BTREE-MAP and :BTREE-SET, and of :HASH-ENTRY and :BTREE-ENTRY,
-which `entry` gives of either kind of map. The rest is as DEFEMIT has it."
+which `entry` gives of either kind of map, and of :OCCUPIED and :VACANT, what
+the variants of those hold. The rest is as DEFEMIT has it."
   `(defemit ,(loop for kind in kinds
-                   collect (format nil "std::collections::~A::~A"
-                                   (ecase kind
-                                     (:hash-map "hash_map::HashMap")
-                                     (:hash-set "hash_set::HashSet")
-                                     (:btree-map "btree_map::BTreeMap")
-                                     (:btree-set "btree_set::BTreeSet")
-                                     (:hash-entry "hash_map::Entry")
-                                     (:btree-entry "btree_map::Entry"))
-                                   name))
+                   append (loop for type in (ecase kind
+                                              (:hash-map '("hash_map::HashMap"))
+                                              (:hash-set '("hash_set::HashSet"))
+                                              (:btree-map '("btree_map::BTreeMap"))
+                                              (:btree-set '("btree_set::BTreeSet"))
+                                              (:hash-entry '("hash_map::Entry"))
+                                              (:btree-entry '("btree_map::Entry"))
+                                              (:occupied '("hash_map::OccupiedEntry"
+                                                           "btree_map::OccupiedEntry"))
+                                              (:vacant '("hash_map::VacantEntry"
+                                                         "btree_map::VacantEntry")))
+                                collect (format nil "std::collections::~A::~A" type name)))
        ,types ,lambda-list
      ,@body))
 
@@ -139,6 +145,17 @@ away is handed last: how each is dropped. Nothing where none has to be."
   (if (lent-in-place-p v) `(hash-map-iter-mut ,m) `(hash-map-iter ,m)))
 (defkeyed "retain" (:hash-map :btree-map) ((map "Self") (v "V")) (m keep)
   `(hash-map-retain ,m ,keep ,(lent-in-place-p v) ,@(told-how-to-drop map)))
+
+(defkeyed "extract_if" (:hash-map) ((v "V")) (m passes)
+  `(table-extract-if ,m nil ,passes ,(lent-in-place-p v)))
+(defkeyed "extract_if" (:hash-set) () (s passes) `(table-extract-if ,s nil ,passes))
+(defkeyed "extract_if" (:btree-map) ((v "V")) (m bounds passes)
+  `(table-extract-if ,m ,bounds ,passes ,(lent-in-place-p v)))
+(defkeyed "extract_if" (:btree-set) () (s bounds passes) `(table-extract-if ,s ,bounds ,passes))
+(defkeyed "shrink_to" (:hash-map :hash-set) () (m least) `(progn ,m ,least nil))
+(defkeyed "try_reserve" (:hash-map :hash-set) () (m more) `(progn ,m ,more (ok nil)))
+(defkeyed "get_disjoint_mut" (:hash-map) ((v "V")) (m keys)
+  `(table-get-disjoint ,m ,keys ,(lent-in-place-p v)))
 
 (defkeyed "range_mut" (:btree-map) ((v "V")) (m bounds)
   `(sorted-range ,m ,bounds ,(lent-in-place-p v)))
@@ -186,6 +203,15 @@ away is handed last: how each is dropped. Nothing where none has to be."
                          ',(drop-descriptor k)))
 (defkeyed "and_modify" (:hash-entry :btree-entry) ((v "V")) (e change)
   `(entry-and-modify ,e ,change ,(lent-in-place-p v)))
+(defkeyed "insert_entry" (:hash-entry :btree-entry :vacant) ((v "V")) (e value)
+  `(entry-insert-entry ,e ,value ',(drop-descriptor v)))
+
+(defkeyed "get" (:occupied) () (e) `(entry-value-there ,e nil))
+(defkeyed "get_mut" (:occupied) ((v "V")) (e) `(entry-value-there ,e ,(lent-in-place-p v)))
+(defkeyed "into_mut" (:occupied) ((v "V")) (e) `(entry-value-there ,e ,(lent-in-place-p v)))
+(defkeyed "insert" (:vacant) ((v "V")) (e value) `(entry-fill ,e ,value ,(lent-in-place-p v)))
+(defkeyed "first_entry" (:btree-map) () (m) `(sorted-end-occupied ,m nil))
+(defkeyed "last_entry" (:btree-map) () (m) `(sorted-end-occupied ,m t))
 
 (defun set-operator (op)
   "The runtime function behind OP between two HashSets, or two BTreeSets,

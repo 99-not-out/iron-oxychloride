@@ -1,6 +1,5 @@
 // std::boxed: a Box.
 
-use crate::any::Any;
 use crate::borrow::{Borrow, BorrowMut};
 use crate::error::Error;
 use crate::fmt::{Debug, Display};
@@ -13,6 +12,12 @@ pub struct Box<T: ?Sized>;
 
 impl<T> Box<T> {
     pub fn new(value: T) -> Box<T>;
+}
+
+impl<T: ?Sized> Box<T> {
+    pub fn leak<'a>(held: Box<T>) -> &'a mut T
+    where
+        T: 'a;
 }
 
 pointer!(Box);
@@ -46,11 +51,5 @@ impl<H: ?Sized + Hasher> Hasher for Box<H> {}
 impl<R: ?Sized + Read> Read for Box<R> {}
 impl<B: ?Sized + BufRead> BufRead for Box<B> {}
 impl<W: ?Sized + Write> Write for Box<W> {}
-
-// What a panic is carried in is a type of its own here, and no Box: shown
-// as `Any { .. }`, whatever it holds.
-implement!(Debug for Box<dyn Any + Send>);
-impl Deref for Box<dyn Any + Send> { type Target = dyn Any + Send; }
-impl DerefMut for Box<dyn Any + Send> {}
 
 unsupported! { type BoxedArrayIntoIter; }

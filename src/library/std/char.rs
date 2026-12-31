@@ -16,12 +16,15 @@ implement!(Display, Debug, Clone, Copy, PartialEq, Eq for CharTryFromError, TryF
 implement!(Error for ParseCharError, CharTryFromError, TryFromCharError);
 
 pub const MAX: char;
+pub const REPLACEMENT_CHARACTER: char;
 pub fn from_u32(number: u32) -> Option<char>;
 #[lisp = "char-from-digit"]
 pub fn from_digit(digit: u32, radix: u32) -> Option<char>;
 
 impl char {
     pub const MAX: char;
+    // (what stands for what could not be read)
+    pub const REPLACEMENT_CHARACTER: char;
 
     // a char from its number, and from a digit in a base
     pub fn from_u32(number: u32) -> Option<char>;
@@ -61,6 +64,8 @@ impl char {
     #[lisp = "char-ascii-downcase"]
     pub fn to_ascii_lowercase(&self) -> char;
     pub fn eq_ignore_ascii_case(&self, other: &char) -> bool;
+    pub fn make_ascii_uppercase(&mut self) { *self = self.to_ascii_uppercase(); }
+    pub fn make_ascii_lowercase(&mut self) { *self = self.to_ascii_lowercase(); }
 
     // the other case, which may be several chars
     pub fn to_uppercase(self) -> impl Iterator<Item = char>;
@@ -68,14 +73,26 @@ impl char {
 
     // how many bytes it is in a str
     pub fn len_utf8(self) -> usize;
+    pub fn len_utf16(self) -> usize;
+    // (written at the start of a row that is long enough)
+    pub fn encode_utf8(self, room: &mut [u8]) -> &mut str;
+    pub fn encode_utf16(self, room: &mut [u16]) -> &mut [u16];
 
     // as it would be written in a program
     pub fn escape_default(self) -> impl Iterator<Item = char>;
+    pub fn escape_debug(self) -> impl Iterator<Item = char>;
     pub fn escape_unicode(self) -> impl Iterator<Item = char>;
 }
 
+iterators! {
+    EscapeDebug<> of char;
+    EscapeDefault<> of char;
+    EscapeUnicode<> of char;
+    ToLowercase<> of char;
+    ToUppercase<> of char;
+}
 unsupported! {
-    type DecodeUtf16, DecodeUtf16Error, EscapeDebug, EscapeDefault, EscapeUnicode;
+    type DecodeUtf16, DecodeUtf16Error;
     fn decode_utf16, from_u32_unchecked;
-    const REPLACEMENT_CHARACTER, UNICODE_VERSION;
+    const UNICODE_VERSION;
 }

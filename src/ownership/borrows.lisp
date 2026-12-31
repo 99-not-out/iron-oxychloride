@@ -166,7 +166,7 @@ type that cannot be told of. A value of a type with none holds no loan."
                  (:tuple (sum (cdr ty)))
                  ;; a guard, or the entry of a map, has borrowed what it came from
                  (:std (cond ((or (member (second ty) *guard-kinds*)
-                                  (member (second ty) '(map-entry ordered-entry)))
+                                  (map-entry-type-p ty))
                               (min 2 (1+ (sum (cddr ty)))))
                              ;; (it holds the closure that it is made by)
                              ((member (second ty) '(lazy-lock lazy-cell)) 2)
@@ -920,7 +920,8 @@ of what is taken through two references or more, nothing is said at all.)"
           (t nil))))
 
 (defparameter *macros-that-call*
-  '("println" "print" "eprintln" "eprint" "format" "panic" "unreachable" "todo" "unimplemented"
+  '("println" "print" "eprintln" "eprint" "format" "format_args"
+    "panic" "unreachable" "todo" "unimplemented"
     "write" "writeln" "assert" "debug_assert" "assert_eq" "assert_ne" "debug_assert_eq"
     "debug_assert_ne" "vec" "dbg")
   "The macros that are written out as code with a call in it.")
@@ -1090,7 +1091,7 @@ all. => what a value made of them holds."
 
 (deflower (:range lo hi inclusive)
   (cond ((info node :adt)               ; a value of its own, that holds its ends
-         (lower-parts (list lo hi) node))
+         (lower-parts (remove nil (list lo hi)) node))
         (t (when lo (lower lo))
            (when hi (lower hi))
            nil)))
@@ -1281,8 +1282,8 @@ takes a value apart looks through the references to it, and so the way does.
                    (:p-or (dolist (alt (second pat)) (walk alt way)))
                    (t
                     (let ((inner (append way
-                                         (place-legs (through-pointers (make-place nil) (ty-of pat)))))
-                          (from (peel (ty-of pat))))
+                                         (place-legs (through-references (make-place nil) (ty-of pat)))))
+                          (from (behind-references (ty-of pat))))
                       (case (car pat)
                         (:p-tuple
                          (loop for sub in (second pat)
@@ -1783,7 +1784,8 @@ is known to be so."
                      (borrow expr)))))
              (used temps node :call))))
     (string-case name
-      (("println" "print" "eprintln" "eprint" "format" "panic" "unreachable" "todo" "unimplemented")
+      (("println" "print" "eprintln" "eprint" "format" "format_args"
+        "panic" "unreachable" "todo" "unimplemented")
        (formatted node)
        nil)
       (("write" "writeln")

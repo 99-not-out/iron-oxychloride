@@ -88,6 +88,12 @@ asked with one: what it says of its own parameters is said in the question.")
   "What a reference to a reference asks: `&'a &'b str` is a type only where
 the inner one is there for as long as the outer, \"'b: 'a\".")
 
+(defun outlasts (lifetime)
+  "LIFETIME, as it is written, is in what a reference refers to: note what
+that asks of it."
+  (when (and *within* (string/= *within* lifetime) (string/= lifetime "'_"))
+    (pushnew (format nil "~A: ~A" lifetime *within*) *outlasting* :test #'string=)))
+
 (defun named (name)
   "The lifetime NAME, as it is written, noted among those that the question names."
   (let ((text (format nil "'~A" name)))
@@ -131,8 +137,9 @@ NIL where it stays left out."
   (ecase (car syn)
     (:t-path
      (destructuring-bind (segs args) (cdr syn)
-       (let ((given (append (mapcar #'lifetime-text (clrust::lifetimes-of syn))
-                            (mapcar #'type-text args))))
+       (let* ((lifetimes (mapcar #'lifetime-text (clrust::lifetimes-of syn)))
+              (given (append lifetimes (mapcar #'type-text args))))
+         (dolist (lifetime lifetimes) (outlasts lifetime))
          (format nil "~A~@[<~{~A~^, ~}>~]" (path-text segs) given))))
     (:t-binding (format nil "~A = ~A" (second syn) (type-text (third syn))))
     (:t-ref
@@ -143,8 +150,7 @@ NIL where it stays left out."
               ;; (`&(dyn A + 'a)`: a `+` after a `&` wants its brackets)
               (several (and (eq (car referent) :t-dyn)
                             (or (cdr (second referent)) (clrust::lifetimes-of referent)))))
-         (when (and *within* lifetime (string/= *within* lifetime))
-           (pushnew (format nil "~A: ~A" lifetime *within*) *outlasting* :test #'string=))
+         (when lifetime (outlasts lifetime))
          (format nil "&~@[~A ~]~:[~;mut ~]~:[~A~;(~A)~]" lifetime mut several inside))))
     (:t-tuple (format nil "(~{~A~^, ~}~:[~;,~])" (mapcar #'type-text (second syn))
                       (= (length (second syn)) 1)))
@@ -155,7 +161,7 @@ NIL where it stays left out."
        ;; (the lifetimes left out of a `Fn(&T) -> &U` are its own; and so is
        ;; one that it names and the declaration has not)
        (let* ((outer *named*)
-              (text (let ((*where* :inner) (*named* '()))
+              (text (let ((*where* :inner) (*named* '()) (*outlasting* '()))
                       (prog1 (format nil "~A(~{~A~^, ~})~@[ -> ~A~]" (or trait "fn")
                                      (mapcar #'type-text params) (and ret (type-text ret)))
                         (setf outer (append *named* outer)))))
@@ -183,15 +189,20 @@ NIL where it stays left out."
     (:t-never "!")
     (:t-infer "_")))
 
+(defun assoc-type-said (by name)
+  "The associated type NAME of the `impl` BY, a part of the tree."
+  (let ((item (find-if (lambda (item)
+                         (and (eq (car item) :assoc-type) (equal (getf (cdr item) :name) name)))
+                       (getf (cdr by) :items))))
+    (and item (getf (cdr item) :type))))
+
 (defun said-by-the-impl (name)
   "The associated type NAME of the `impl` that *BY* is, as Rust: a type of
 that `impl`, whose parameters are its own."
-  (let ((item (find-if (lambda (item)
-                         (and (eq (car item) :assoc-type) (equal (getf (cdr item) :name) name)))
-                       (getf (cdr *by*) :items)))
+  (let ((said (assoc-type-said *by* name))
         (*standing* '()))
-    (if item
-        (type-text (getf (cdr item) :type))
+    (if said
+        (type-text said)
         ;; (asked of a type that has not the trait: what comes back is nothing)
         "()")))
 
@@ -289,10 +300,19 @@ it cannot be."
                        ((and (eq (car asked) :t-slice) (eq (car has) :t-slice))
                         (stand (second asked) (second has)))
                        (t (string= (type-text asked) (type-text has)))))))
-      (and (loop for asked in (cons type (third bound))
-                 for has in (cons (getf (cdr by) :type) (third (getf (cdr by) :trait)))
-                 always (stand asked has))
-           standing))))
+      (flet ((binding-p (arg) (eq (car arg) :t-binding)))
+        (and (loop for asked in (cons type (remove-if #'binding-p (third bound)))
+                   for has in (cons (getf (cdr by) :type) (third (getf (cdr by) :trait)))
+                   always (stand asked has))
+             ;; (`R: Try<Output = B>`: what the `impl` says its `Output` is; and
+             ;; of `Try<Output = ()>`, a parameter of the `impl`'s is that)
+             (loop for (nil name asked) in (remove-if-not #'binding-p (third bound))
+                   for has = (assoc-type-said by name)
+                   always (or (stand asked has)
+                              (when (assoc (first (second has)) (getf (cdr by) :generics)
+                                           :test #'equal)
+                                (setf standing (subst asked has standing :test #'equal)))))
+             standing)))))
 
 (defun stand-ins (own-asked parameters &key without by)
   "What stands in a question for the parameter that the bounds OWN-ASKED are
@@ -334,6 +354,14 @@ itself gives what OWN-ASKED asks: the first that may be the one."
        (loop for (nil nil bound) in own-asked
                thereis (find-if (lambda (impl) (stand-ins own-asked parameters :by impl))
                                 (cdr (own-trait-of bound))))))
+
+(defun asked-of-self (self)
+  "What a type of the library's asks of its own lifetimes, where SELF is one
+that does: the parser keeps the `'b: 'a` of a function, and drops that of an
+`impl`."
+  (and (loop for name in '("DebugStruct" "DebugTuple" "DebugList" "DebugSet" "DebugMap")
+               thereis (eql 0 (search (format nil "~A<'a, 'b>" name) self)))
+       (list "'b: 'a")))
 
 (defun question-text (impl fn path &key without more by)
   "The line of Rust that compiles if Rust's library has the function that FN
@@ -414,6 +442,7 @@ after which come those of BY."
                                    append (loop for lifetime in longer
                                                 collect (format nil "~A: ~A" name
                                                                 (named lifetime))))
+                             (and *self* (asked-of-self *self*))
                              (loop for (name . longer) in (getf fn-plist :lifetimes)
                                    append (loop for lifetime in longer
                                                 collect (format nil "~A: ~A" (named name)
@@ -652,7 +681,8 @@ one has in sight, as the lines of `use` that say so to rustc: (module . lines)."
                                        (constant-questions item member module)))
                    (push question questions)))))
             (:fn
-             (unless (unsupported-p item)
+             ;; (one that is not `pub` is there for the library's own text)
+             (unless (or (unsupported-p item) (not (getf (cdr item) :pub)))
                (pushnew module homes)
                (push (list nil item module) declarations)
                (dolist (question (questions-of nil item module))
@@ -737,11 +767,6 @@ each by what it is called, with the reason: docs/known-gaps.md has them.")
 ;; the closure inside is. Here what it is given passes through as it is.
 (differing "`AssertUnwindSafe(f)` is `f` itself, and not a struct with `f` in it"
            "std::panic::AssertUnwindSafe")
-
-;; A `Cow<str>` in Rust, which is the text itself where all of it is right.
-;; There is no `Cow` here, and it is always a String of its own.
-(differing "it gives a `Cow<str>` in Rust, and a String here"
-           "<String>::from_utf8_lossy" "<OsStr>::to_string_lossy" "<Path>::to_string_lossy")
 
 ;;; ------------------------------------------------------------------
 ;;; The check

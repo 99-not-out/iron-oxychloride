@@ -1,6 +1,8 @@
 # 0021. Every impl is in one table, the library's among them
 
-- Status: accepted
+- Status: accepted. The last point of the decision, that iterators stay
+  outside the table, is replaced for structs, impls and traits by
+  [0027](0027-a-type-over-an-iterator-is-made-for-that-iterator.md).
 - Date: 2026-12-28
 
 ## Context

@@ -1,5 +1,8 @@
 // std::collections: each collection in its own module, and by its name here.
 
+use crate::error::Error;
+use crate::fmt::{Debug, Display};
+
 #[alloc] pub mod binary_heap;
 #[alloc] pub mod btree_map;
 #[alloc] pub mod btree_set;
@@ -16,5 +19,11 @@ pub use self::hash_set::HashSet;
 pub use self::linked_list::LinkedList;
 pub use self::vec_deque::VecDeque;
 
-unsupported! { type TryReserveError; }
+// What a collection says that is asked for more room than there can be.
+#[alloc]
+#[lisp = "try-reserve-error"]
+pub struct TryReserveError;
+
+implement!(Display, Debug, Clone, PartialEq, Eq for TryReserveError);
+implement!(Error for TryReserveError);
 #[std] #[unsupported] pub struct Bound;

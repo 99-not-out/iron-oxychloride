@@ -1,5 +1,7 @@
 // std::collections::vec_deque
 
+use crate::cmp::Ordering;
+use crate::collections::TryReserveError;
 use crate::fmt::Debug;
 use crate::hash::Hash;
 use crate::ops::{Index, IndexMut, RangeBounds};
@@ -83,8 +85,51 @@ impl<T> VecDeque<T> {
     pub fn reserve(&mut self, more: usize);
     #[lisp = "vec-reserve"]
     pub fn reserve_exact(&mut self, more: usize);
+    #[lisp = "vec-try-reserve"]
+    pub fn try_reserve(&mut self, more: usize) -> Result<(), TryReserveError>;
+    #[lisp = "vec-try-reserve"]
+    pub fn try_reserve_exact(&mut self, more: usize) -> Result<(), TryReserveError>;
     pub fn shrink_to(&mut self, least: usize);
     pub fn shrink_to_fit(&mut self);
+}
+
+impl<T> VecDeque<T> {
+    pub fn retain_mut<F: FnMut(&mut T) -> bool>(&mut self, keep: F);
+    pub fn binary_search_by<'a, F: FnMut(&'a T) -> Ordering>(&'a self, order: F) -> Result<usize, usize> {
+        self.as_slices().0.binary_search_by(order)
+    }
+    pub fn binary_search_by_key<'a, B: Ord, F: FnMut(&'a T) -> B>(&'a self, wanted: &B, key: F) -> Result<usize, usize> {
+        self.as_slices().0.binary_search_by_key(wanted, key)
+    }
+    pub fn partition_point<P: FnMut(&T) -> bool>(&self, passes: P) -> usize {
+        self.as_slices().0.partition_point(passes)
+    }
+    pub fn pop_front_if(&mut self, passes: impl FnOnce(&mut T) -> bool) -> Option<T> {
+        let first = self.front_mut()?;
+        if passes(first) { self.pop_front() } else { None }
+    }
+    pub fn pop_back_if(&mut self, passes: impl FnOnce(&mut T) -> bool) -> Option<T> {
+        let last = self.back_mut()?;
+        if passes(last) { self.pop_back() } else { None }
+    }
+    pub fn push_front_mut(&mut self, item: T) -> &mut T {
+        self.push_front(item);
+        self.front_mut().unwrap()
+    }
+    pub fn push_back_mut(&mut self, item: T) -> &mut T {
+        self.push_back(item);
+        self.back_mut().unwrap()
+    }
+    pub fn insert_mut(&mut self, at: usize, item: T) -> &mut T {
+        self.insert(at, item);
+        &mut self[at]
+    }
+    pub fn resize_with(&mut self, len: usize, mut make: impl FnMut() -> T) {
+        self.truncate(len);
+        while self.len() < len {
+            self.push_back(make());
+        }
+    }
 }
 
 impl<T: Clone> VecDeque<T> {
@@ -108,5 +153,9 @@ impl<T: PartialEq<U>, U, const N: usize> PartialEq<[U; N]> for VecDeque<T> {}
 impl<T: PartialEq<U>, U, const N: usize> PartialEq<&[U; N]> for VecDeque<T> {}
 impl<T: PartialEq<U>, U, const N: usize> PartialEq<&mut [U; N]> for VecDeque<T> {}
 
-iterators!(Iter, IntoIter);
-unsupported! { type Drain, IterMut; }
+iterators! {
+    Iter<'a, T> of &'a T;
+    IterMut<'a, T> of &'a mut T;
+    IntoIter<T> of T;
+    Drain<'a, T> of T;
+}

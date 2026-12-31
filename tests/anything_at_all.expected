@@ -1,0 +1,50 @@
+an i32, 5
+a u8, 5
+a &str, five
+a String, cinq
+a kettle of 2
+5 ml of water
+something else
+bytes
+something else
+a pair
+something else
+an i32, 7 a kettle of 1
+Any { .. } 2
+Some(15)
+None
+16
+Kettle { litres: 3 }
+2
+counter 2 true
+plain 42 false
+None None
+Some(1) None
+Some(2) Some([1.5, 2.5]) None
+true false
+true
+"plain" 3
+have taken out
+dropped taken out
+nearly
+dropped in a box
+&str: said
+String: said 1
+&str: explicit panic
+&str: called `Option::unwrap()` on a `None` value
+String: one
+String: called `Result::unwrap()` on an `Err` value: "bad"
+&str: assertion failed: things_said() == 2
+&str: not two
+String: assertion `left == right` failed
+  left: 1
+ right: 2
+&str: internal error: entered unreachable code
+String: index out of bounds: the len is 2 but the index is 2
+&str: attempt to divide by zero
+Any { .. }
+&str: said so
+String: again
+Ok(Kettle { litres: 4 })
+Some("in a thread")
+exit: 0

@@ -30,6 +30,46 @@
   "The Rust type of the value a trait object stands for."
   (if (dyn-box-p object) (dyn-box-type object) (list :adt (type-of object))))
 
+(defun any-type-p (type)
+  "Is TYPE, as compiled code has it, `dyn Any`? Of such a value nothing is shown."
+  (let ((trait (first (second type))))
+    (and trait (string= trait "ANY")
+         (string= (package-name (symbol-package trait)) "RUST.STD.ANY"))))
+
+;;; `dyn Any`: which type it is of. A type is known by what the compiler wrote
+;;; of it: `(:adt SYM)` for a struct, SYM being its own class, whatever it was made
+;;; from; and else as a DYN-BOX has it.
+
+(defun dyn-is (object type)
+  "Does the trait object OBJECT stand for a value of TYPE?"
+  (if (dyn-box-p object)
+      (equal (dyn-box-type object) type)
+      (and (consp type) (eq (car type) :adt) (eq (type-of object) (second type)))))
+
+(defun dyn-downcast (object type mut)
+  "OBJECT, a `&dyn Any`, or with MUT a `&mut` to one, as a reference to a value of
+TYPE: an Option."
+  (cond ((not (dyn-is object type)) :none)
+        ((dyn-box-p object) (some (dyn-receiver object mut)))
+        (t (some object))))
+
+(defun dyn-downcast-box (object type)
+  "OBJECT, a `Box<dyn Any>`, as the Box of a value of TYPE; or as it is."
+  (cond ((not (dyn-is object type)) (err object))
+        ((dyn-box-p object) (ok (dyn-value object)))
+        (t (ok object))))
+
+(sb-ext:define-load-time-global **type-ids** (make-hash-table :test 'equal :synchronized t)
+  "The number that each type goes by which was asked for one: its TypeId.")
+
+(defun type-id-of (type)
+  "TypeId::of::<T>(), of the TYPE that T is."
+  (sb-ext:with-locked-hash-table (**type-ids**)
+    (or (gethash type **type-ids**)
+        (setf (gethash type **type-ids**) (1+ (hash-table-count **type-ids**))))))
+
+(defun dyn-type-id (object) (type-id-of (dyn-type object)))
+
 (defun dyn-receiver (box mut)
   "What to pass as `self` to the implementation for the value in BOX; MUT
 says the method takes `&mut self`."
@@ -103,7 +143,8 @@ and WRITTEN-TYPE gives the list.")
 
 (defun register-impl (type-sym key function)
   "Record that the Rust type named TYPE-SYM has its own FUNCTION for KEY:
-:eq, :cmp, :partial-cmp, :clone, :display, :debug or :source."
+:eq, :cmp, :partial-cmp, :clone, :display, :debug, :source, and what else
+REGISTRY-KEY names."
   (flet ((put (sym) (setf (getf (get sym 'rust-impls) key) function)))
     (put type-sym)
     (let ((adt (find-adt type-sym)))
@@ -125,30 +166,114 @@ and WRITTEN-TYPE gives the list.")
                            (:constructor make-formatter (stream &optional spec))
                            (:copier nil))
   stream
-  spec)                                 ; plist: :width :fill :align :precision :alternate...
+  spec)                                 ; plist: :width :fill :align :precision :alternate :plus
+                                        ; :zero, and :radix and :upper for {:x?}
 
 (defun option-of (value)
   "NIL becomes None; anything else is wrapped in Some."
   (if value (some value) :none))
 
-(defun fmt-write (target control &rest args)
-  "write!(target, ...): TARGET is a Formatter or a String. => Ok(())"
-  (etypecase target
-    (rust-formatter (apply #'format (formatter-stream target) control args))
-    (string (with-output-to-string (out target) (apply #'format out control args))))
-  (ok nil))
+;;; A `fmt` may say that it failed, with Err(fmt::Error). Whatever asked for the
+;;; text then goes no further: the Err is what a `write!` around it gives, and
+;;; where there is none, as in a `format!`, that is a panic.
 
-(defun fmt-write-str (f string)
-  (etypecase f
-    (rust-formatter (write-string string (formatter-stream f)))
-    (string (push-str f string)))
-  (ok nil))
+(defun fmt-give-up ()
+  "A `fmt` gave an Err: go back to the `write!` that asked for it, or panic."
+  (handler-case (throw 'fmt-failed t)
+    (control-error ()                   ; (nobody is waiting for it)
+      ;; (the message was put together: it is a String to whoever catches it)
+      (panic (to-string (format nil "a formatting trait implementation returned an error ~
+                                     when the underlying stream did not: Error"))))))
+
+(defun fmt-checked (result)
+  "RESULT is what a `fmt` of the program's gave."
+  (when (err-p result) (fmt-give-up)))
+
+(defmacro fmt-tried (form)
+  "The Result that FORM gives, or Err(fmt::Error) where a `fmt` that it came to
+gave an Err."
+  (let ((result (gensym "RESULT")))
+    `(let ((,result (catch 'fmt-failed ,form)))
+       (if (eq ,result t) (err :fmt-error) ,result))))
+
+(defun text-for-to-string (text)
+  "TEXT is what a `catch` of FMT-FAILED gave around the text of a value."
+  (if (stringp text)
+      text
+      (panic (to-string "a Display implementation returned an error unexpectedly: Error"))))
+
+;;; What a program writes to that implements fmt::Write is one more stream of
+;;; Lisp's: each piece of the text is handed to its `write_str` as it comes, and
+;;; the first Err is the last of it.
+
+(defclass writer-stream (sb-gray:fundamental-character-output-stream)
+  ((writer :initarg :writer :reader stream-writer)))
+
+(defun writer-write-str (writer string)
+  "WRITER, a struct that implements fmt::Write, is given STRING. => its Result"
+  (funcall (or (impl-of writer :write-str) (error "~S is nothing that Rust can write to." writer))
+           writer string))
+
+(defun writer-write-char (writer char)
+  (let ((own (impl-of writer :write-char)))
+    (if own (funcall own writer char) (writer-write-str writer (string char)))))
+
+(defmethod sb-gray:stream-write-string ((stream writer-stream) string &optional (start 0) end)
+  (fmt-checked (writer-write-str (stream-writer stream)
+                                 (if (and (eql start 0) (or (null end) (= end (length string))))
+                                     string
+                                     (subseq string start end))))
+  string)
+
+(defmethod sb-gray:stream-write-char ((stream writer-stream) char)
+  (fmt-checked (writer-write-char (stream-writer stream) char))
+  char)
+
+(defmethod sb-gray:stream-line-column ((stream writer-stream))
+  (declare (ignorable stream))
+  nil)
+
+(defun fmt-write (target control &rest args)
+  "write!(target, ...): TARGET is a Formatter, a String, or what else
+implements fmt::Write. => Ok(()), or the Err that it gave"
+  (typecase target
+    (rust-formatter (fmt-tried (progn (apply #'format (formatter-stream target) control args)
+                                      (ok nil))))
+    (string (with-output-to-string (out target) (apply #'format out control args)) (ok nil))
+    (dyn-box (apply #'fmt-write (dyn-value target) control args))
+    (t (fmt-tried (progn (apply #'format (make-instance 'writer-stream :writer target) control args)
+                         (ok nil))))))
+
+(defun fmt-write-str (target string)
+  (typecase target
+    (rust-formatter (fmt-tried (progn (write-string string (formatter-stream target)) (ok nil))))
+    (string (push-str target string) (ok nil))
+    (dyn-box (fmt-write-str (dyn-value target) string))
+    (t (writer-write-str target string))))
+
+(defun fmt-write-char (target char)
+  (typecase target
+    (rust-formatter (fmt-tried (progn (write-char char (formatter-stream target)) (ok nil))))
+    (string (vector-push-extend char target) (ok nil))
+    (dyn-box (fmt-write-char (dyn-value target) char))
+    (t (writer-write-char target char))))
 
 (defun fmt-pad (f string)
   "Formatter::pad: write STRING the way the format spec asked, {:>8} and so on."
   (let ((spec (formatter-spec f)))
     (write-string (format-text string :precision (getf spec :precision) :width (getf spec :width)
                                       :align (getf spec :align) :fill (getf spec :fill))
+                  (formatter-stream f))
+    (ok nil)))
+
+(defun fmt-pad-integral (f positive prefix digits)
+  "Formatter::pad_integral: the DIGITS of a number, set as the braces asked."
+  (let ((spec (formatter-spec f)))
+    (write-string (pad-number (cond ((not positive) "-") ((getf spec :plus) "+") (t ""))
+                              digits
+                              (if (getf spec :alternate) prefix "")
+                              (getf spec :width) (getf spec :align) (getf spec :fill)
+                              (getf spec :zero))
                   (formatter-stream f))
     (ok nil)))
 
@@ -274,7 +399,7 @@ binary value half-to-even."
                 (if alternate (ecase radix (16 "0x") (8 "0o") (2 "0b") (10 "")) "")
                 width align fill zero)))
 
-(defun format-float (x &key precision plus zero width align fill debug exp upper)
+(defun format-float (x &key precision plus zero width align fill debug exp upper &allow-other-keys)
   "X as the braces ask for a float to be shown. With EXP that is {:e}, which
 an integer can be shown in as well."
   (let* ((body (cond (exp (float-exp (abs x) upper precision))
@@ -286,7 +411,7 @@ an integer can be shown in as well."
                        (minusp x))))
     (pad-number (cond (negative "-") (plus "+") (t "")) body "" width align fill zero)))
 
-(defun format-text (string &key precision width align fill)
+(defun format-text (string &key precision width align fill &allow-other-keys)
   (pad (if (and precision (< precision (length string))) (subseq string 0 precision) string)
        width (or align :left) fill))
 
@@ -389,8 +514,14 @@ they are.")
   "TEXT as Formatter::pad leaves it under *DEBUG-SPEC*: cut to the precision,
 then padded to the width."
   (if *debug-spec*
-      (apply #'format-text text (spec-less *debug-spec* :plus :zero))
+      (apply #'format-text text *debug-spec*)
       text))
+
+(defun type-bits (type)
+  "How many bits a whole number of TYPE has, :U8 or the like."
+  (case type
+    ((:isize :usize) 64)
+    (t (parse-integer (symbol-name type) :start 1))))
 
 (defun write-debug (value type stream indent)
   (when (loc-p value) (setf value (loc-value value)))
@@ -419,7 +550,9 @@ then padded to the width."
         (t (let ((writer (get type 'debug-writer))) ; a type of rt-path.lisp, say
              (cond (writer (funcall writer value stream indent))
                    (*debug-spec*        ; (an integer has no use for a precision)
-                    (write-string (apply #'format-int value (spec-less *debug-spec* :precision))
+                    (write-string (apply #'format-int value :alternate (and indent t)
+                                         :bits (and (getf *debug-spec* :radix) (type-bits type))
+                                         (spec-less *debug-spec* :precision))
                                   stream))
                    (t (format stream "~D" value))))))
       (ecase (car type)
@@ -441,7 +574,9 @@ then padded to the width."
          (if (ok-p value)
              (write-items stream indent "Ok(" ")" (list (debug-item (ok-value value) (second type))))
              (write-items stream indent "Err(" ")" (list (debug-item (err-value value) (third type))))))
-        (:dyn (write-debug (dyn-value value) (dyn-type value) stream indent))
+        (:dyn (if (any-type-p type)
+                  (write-string "Any { .. }" stream)
+                  (write-debug (dyn-value value) (dyn-type value) stream indent)))
         ;; a BufReader<File>, say: see rt-io.lisp
         (:std (funcall (get (second type) 'debug-writer) value type stream indent))
         (:adt
@@ -459,12 +594,12 @@ then padded to the width."
                         ;; inside something that {:#?} is laying out, each line
                         ;; that the impl goes on to is set in as far as its first
                         (let ((text (with-output-to-string (s)
-                                      (funcall custom value (make-formatter s spec)))))
+                                      (fmt-checked (funcall custom value (make-formatter s spec))))))
                           (loop for c across text
                                 do (write-char c stream)
                                    (when (char= c #\Newline)
                                      (dotimes (i indent) (write-char #\Space stream)))))
-                        (funcall custom value (make-formatter stream spec)))))
+                        (fmt-checked (funcall custom value (make-formatter stream spec))))))
                  ((null adt) (format stream "~S" value))
                  ((eq (adt-kind adt) :struct)
                   (write-fields stream indent (adt-name adt) (adt-style adt) (adt-fields adt) value))
@@ -537,6 +672,41 @@ then padded to the width."
                                        (declare (ignore indent))
                                        (write-string "()" stream)))))))
 
+(setf (get :panic-hook-info 'display-text)
+      (lambda (condition)
+        (format nil "panicked:~%~A" (if (typep condition 'rust-panic) (panic-message condition) condition)))
+      (get :panic-hook-info 'debug-writer)
+      (lambda (condition stream indent)
+        (declare (ignore condition))
+        (write-items stream indent "PanicHookInfo" "}"
+                     (list (cons "payload" (lambda (stream indent)
+                                             (declare (ignore indent))
+                                             (write-string "Any { .. }" stream))))
+                     :braces t :more t)))
+
+(setf (get :type-id 'debug-writer)
+      (lambda (id stream indent)
+        (declare (ignore indent))
+        (format stream "TypeId(0x~(~32,'0x~))" id)))
+
+(setf (get :try-reserve-error 'debug-writer)
+      (lambda (kind stream indent)
+        (declare (ignore kind))
+        (write-items stream indent "TryReserveError" "}"
+                     (list (cons "kind" (lambda (stream indent)
+                                          (declare (ignore indent))
+                                          (write-string "CapacityOverflow" stream))))
+                     :braces t)))
+
+(setf (get :from-utf16-error 'debug-writer)
+      (lambda (kind stream indent)
+        (declare (ignore kind))
+        (write-items stream indent "FromUtf16Error" "}"
+                     (list (cons "kind" (lambda (stream indent)
+                                          (declare (ignore indent))
+                                          (write-string "LoneSurrogate" stream))))
+                     :braces t)))
+
 (setf (get :try-from-int-error 'debug-writer)
       (lambda (kind stream indent)
         (write-items stream indent "TryFromIntError(" ")"
@@ -573,25 +743,185 @@ impl have one. SPEC is what the braces asked for, as in {:>8}: a plist."
           ((member type '(:parse-int-error :parse-float-error))
            (laid-out (parse-failure-message value)))
           ((eq type :fmt-error)
-           (laid-out "an error occurred when formatting"))
+           (laid-out "an error occurred when formatting an argument"))
           ((and (keywordp type) (get type 'display-text))
            (laid-out (funcall (get type 'display-text) value)))
           ((keywordp type)
            (if spec
-               (apply #'format-int value (spec-less spec :precision :alternate))
+               (apply #'format-int value (spec-less spec :precision :alternate :radix :upper))
                (format nil "~D" value)))
           ((member (car type) '(:ref :box))
            (display-string value (if (eq (car type) :ref) (third type) (second type)) spec))
           ((eq (car type) :dyn) (display-string (dyn-value value) (dyn-type value) spec))
-          ((and (eq (car type) :std) (get (second type) 'shown-as))
+          ((and (member (car type) '(:std :adt)) (get (second type) 'shown-as))
            ;; an Rc shows as what it points to: rt-rc.lisp says which value that is
            (multiple-value-bind (inner inner-type) (funcall (get (second type) 'shown-as) value type)
              (display-string inner inner-type spec)))
           ((and (eq (car type) :adt) (type-impl type :display))
            ;; an `impl Display` of yours: it sees the spec, and decides what to do with it
            (with-output-to-string (s)
-             (funcall (type-impl type :display) value (make-formatter s spec))))
+             (fmt-checked (funcall (type-impl type :display) value (make-formatter s spec)))))
           (t (laid-out (debug-string value type))))))
+
+(defun number-string (value type how &optional spec)
+  "The text of VALUE, of TYPE, by the trait that HOW stands for: :HEX and
+:UPPER-HEX, :BINARY, :OCTAL, :EXP and :UPPER-EXP. SPEC is what else the braces
+asked for."
+  (when (loc-p value) (setf value (loc-value value)))
+  (cond ((and (consp type) (member (car type) '(:ref :box)))
+         (number-string value (if (eq (car type) :ref) (third type) (second type)) how spec))
+        ((and (consp type) (eq (car type) :dyn))
+         (number-string (dyn-value value) (dyn-type value) how spec))
+        ((and (consp type) (type-impl type how)) ; an impl of the program's own
+         (with-output-to-string (s)
+           (fmt-checked (funcall (type-impl type how) value (make-formatter s spec)))))
+        ((member how '(:exp :upper-exp))
+         (apply #'format-float value :exp t :upper (eq how :upper-exp) (spec-less spec :alternate)))
+        (t (apply #'format-int value
+                  :radix (ecase how ((:hex :upper-hex) 16) (:binary 2) (:octal 8))
+                  :upper (eq how :upper-hex)
+                  :bits (type-bits type)
+                  (spec-less spec :precision)))))
+
+(defun fmt-as (value type how f)
+  "The `fmt` that VALUE, of TYPE, has of the trait that HOW stands for, given
+the Formatter F: it is written there as the braces that F is for asked."
+  (let ((spec (formatter-spec f)) (stream (formatter-stream f)))
+    (fmt-tried
+     (progn
+       (case how
+         (:display (write-string (display-string value type spec) stream))
+         (:debug (let ((*debug-spec* (spec-less spec :alternate)))
+                   (write-debug value type stream (and (getf spec :alternate) 0))))
+         (t (write-string (number-string value type how spec) stream)))
+       (ok nil)))))
+
+;;; ------------------------------------------------------------------
+;;; Formatter::debug_struct and the others: a `{:?}` that is put together by
+;;; hand. Each writes as it is told, and what a `fmt` in it gave as an Err is
+;;; kept for `finish` to give.
+
+(defstruct (debug-builder (:constructor make-debug-builder (formatter kind &optional nameless)) (:copier nil))
+  formatter
+  kind                                  ; :struct, :tuple, :list, :set or :map
+  nameless                              ; true of a tuple that was given no name
+  (count 0 :type fixnum)                ; how many are written
+  keyed                                 ; true where a key waits for its value
+  failed)
+
+(defun debug-builder-opening (kind)
+  (ecase kind (:struct " {") (:tuple "(") (:list "[") ((:set :map) "{")))
+
+(defun debug-builder-closing (kind)
+  (ecase kind ((:struct :set :map) "}") (:tuple ")") (:list "]")))
+
+(defmacro building ((builder) &body body)
+  "Do BODY, which writes a part of what BUILDER puts together: unless a part
+before it failed. => BUILDER"
+  `(progn
+     (unless (debug-builder-failed ,builder)
+       (when (catch 'fmt-failed ,@body nil)
+         (setf (debug-builder-failed ,builder) t)))
+     ,builder))
+
+(defun debug-begin (formatter kind &optional (name ""))
+  "What `f.debug_struct(name)` and the like give, for KIND."
+  (let ((builder (make-debug-builder formatter kind (string= name ""))))
+    (building (builder)
+      (write-string name (formatter-stream formatter))
+      ;; (a row is in its brackets even with nothing in it; a struct is its name)
+      (when (member kind '(:list :set :map))
+        (write-string (debug-builder-opening kind) (formatter-stream formatter))))
+    builder))
+
+(defun debug-next (builder stream pretty)
+  "Get STREAM to where the next part of BUILDER's goes."
+  (let ((kind (debug-builder-kind builder)) (first (zerop (debug-builder-count builder))))
+    (when (and first (member kind '(:struct :tuple)))
+      (write-string (debug-builder-opening kind) stream))
+    (cond (pretty (when first (terpri stream))
+                  (write-string "    " stream))
+          ((not first) (write-string ", " stream))
+          ((eq kind :struct) (write-char #\Space stream)))
+    (incf (debug-builder-count builder))))
+
+(defun debug-part (builder value type)
+  "VALUE, of TYPE, as `{:?}` has it, is what comes next of BUILDER."
+  (let* ((formatter (debug-builder-formatter builder))
+         (stream (formatter-stream formatter))
+         (spec (formatter-spec formatter))
+         (*debug-spec* (spec-less spec :alternate)))
+    (write-debug value type stream (and (getf spec :alternate) 4))
+    (when (getf spec :alternate) (format stream ",~%"))))
+
+(defun debug-builder-pretty (builder)
+  (getf (formatter-spec (debug-builder-formatter builder)) :alternate))
+
+(defun debug-builder-stream (builder)
+  (formatter-stream (debug-builder-formatter builder)))
+
+(defun debug-field (builder name value type)
+  "A field of a struct, by its NAME; or of a tuple, and NAME is NIL."
+  (building (builder)
+    (debug-next builder (debug-builder-stream builder) (debug-builder-pretty builder))
+    (when name (format (debug-builder-stream builder) "~A: " name))
+    (debug-part builder value type)))
+
+(defun debug-entry (builder value type) (debug-field builder nil value type))
+
+(defun debug-entries (builder items type)
+  "Each of ITEMS, an iterator over values of TYPE, as an entry."
+  (do-iter (item items) (debug-field builder nil item type))
+  builder)
+
+(defun debug-key (builder key type)
+  (building (builder)
+    (when (debug-builder-keyed builder)
+      (panic "attempted to begin a new map entry without completing the previous one"))
+    (let ((stream (debug-builder-stream builder)) (pretty (debug-builder-pretty builder)))
+      (debug-next builder stream pretty)
+      (let ((*debug-spec* (spec-less (formatter-spec (debug-builder-formatter builder)) :alternate)))
+        (write-debug key type stream (and pretty 4)))
+      (write-string ": " stream)
+      (setf (debug-builder-keyed builder) t))))
+
+(defun debug-value (builder value type)
+  (building (builder)
+    (unless (debug-builder-keyed builder)
+      (panic "attempted to format a map value before its key"))
+    (debug-part builder value type)
+    (setf (debug-builder-keyed builder) nil)))
+
+(defun debug-map-entry (builder key key-type value value-type)
+  (debug-value (debug-key builder key key-type) value value-type))
+
+(defun debug-map-entries (builder items key-type value-type)
+  "Each of ITEMS, an iterator over pairs, as a key and its value."
+  (do-iter (pair items)
+    (debug-map-entry builder (svref pair 0) key-type (svref pair 1) value-type))
+  builder)
+
+(defun debug-finish (builder &optional more)
+  "The end of what BUILDER puts together; with MORE, `..` says that there is
+more of it than is shown. => Ok(()), or the Err that a part of it gave"
+  (building (builder)
+    (when (debug-builder-keyed builder)
+      (panic "attempted to finish a map with a partial entry"))
+    (let ((stream (debug-builder-stream builder)) (pretty (debug-builder-pretty builder))
+          (kind (debug-builder-kind builder)) (count (debug-builder-count builder)))
+      (cond ((and more (plusp count))
+             (format stream (cond (pretty "    ..~%") ((eq kind :struct) ", .. ") (t ", .."))))
+            (more
+             (when (member kind '(:struct :tuple))
+               (write-string (debug-builder-opening kind) stream))
+             (write-string (if (eq kind :struct) " .. " "..") stream))
+            ((and (eq kind :struct) (plusp count) (not pretty)) (write-char #\Space stream))
+            ;; (`(1,)` is the tuple of one, where `Name(1)` has a name)
+            ((and (eq kind :tuple) (= count 1) (debug-builder-nameless builder) (not pretty))
+             (write-char #\, stream)))
+      (when (or more (plusp count) (not (member kind '(:struct :tuple))))
+        (write-string (debug-builder-closing kind) stream))))
+  (if (debug-builder-failed builder) (err :fmt-error) (ok nil)))
 
 (defmethod print-object ((object rust-object) stream)
   (let* ((type (type-of object))
@@ -631,7 +961,9 @@ an identical description keeps the existing one (and its methods)."
                            (loop for v in variants
                                  for i from 0
                                  collect (destructuring-bind (&key name style sym ctor keyword disc default fields) v
-                                           (when sym (setf (get sym 'variant-of) adt))
+                                           ;; (a record of the runtime's own is whatever enum it is met as)
+                                           (when (and sym (not (get sym 'runtime-record)))
+                                             (setf (get sym 'variant-of) adt))
                                            ;; a unit variant is a bare keyword: note whose it may be
                                            (when keyword (pushnew (adt-sym adt) (get keyword 'rust-enums)))
                                            (make-variant :name name :style style :sym sym :ctor ctor
@@ -647,3 +979,9 @@ an identical description keeps the existing one (and its methods)."
                              (setf (get definition 'adt-instances) (make-hash-table :test 'equal))))
                 adt)))
       adt)))
+
+;; (the text is made where `format_args!` is, and is shown as it stands)
+(setf (get :fmt-arguments 'debug-writer)
+      (lambda (text stream indent)
+        (declare (ignore indent))
+        (write-string text stream)))

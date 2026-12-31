@@ -1,0 +1,43 @@
+Ok(50)
+Err("invalid digit found in string")
+None, and [7] left
+Some(7)
+Break(12) Continue(3)
+None
+Err("no name after 2") ["ash", "elm"]
+Some(())
+true false Some(12) None
+Continue(8)
+on, with 4
+a row: at least 5, at most Some(5)
+filtered: at least 0, at most Some(5)
+mapped: at least 5, at most Some(5)
+chained: at least 6, at most Some(6)
+chained and filtered: at least 5, at most Some(10)
+zipped: at least 5, at most Some(5)
+the first few: at least 0, at most Some(3)
+without the first: at least 3, at most Some(3)
+in strides: at least 3, at most Some(3)
+while: at least 0, at most Some(5)
+without end: at least 18446744073709551615, at most None
+nothing: at least 0, at most Some(0)
+one: at least 1, at most Some(1)
+an option: at least 1, at most Some(1)
+again and again: at least 18446744073709551615, at most None
+a few of those: at least 4, at most Some(4)
+round and round: at least 18446744073709551615, at most None
+from a function: at least 0, at most None
+looked at: at least 4, at most Some(4)
+true false
+true false
+true
+true
+false
+true
+Some(5) Some(1) Some(4)
+[2, 3]
+dcba
+Some(1)
+Some(3) Some(2) 1
+Some(1) None
+exit: 0

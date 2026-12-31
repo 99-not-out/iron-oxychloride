@@ -208,6 +208,17 @@ lifted!(Debug, Clone, Default, PartialEq, Eq of Cursor);
 
 // ---- what is read from, and what is written to
 
+// (nothing to read, and nowhere to write)
+#[lisp = "empty"]
+pub struct Empty;
+#[lisp = "sink"]
+pub struct Sink;
+implement!(Debug, Clone, Copy, Default for Empty, Sink);
+implement!(Read, BufRead for Empty);
+implement!(Write for Sink, &Sink, Empty, &Empty);
+pub fn empty() -> Empty;
+pub fn sink() -> Sink;
+
 implement!(Read for Stdin, StdinLock, &Stdin, &[u8]);
 impl<R: Read> Read for BufReader<R> {}
 impl<T: AsRef<[u8]>> Read for Cursor<T> {}
@@ -238,7 +249,7 @@ pub mod prelude {
 
 unsupported! {
     trait IsTerminal, Seek;
-    type Chain, Empty, IntoInnerError, IoSlice, IoSliceMut, LineWriter, PipeReader, PipeWriter,
-         Repeat, SeekFrom, Sink, Take, WriterPanicked;
-    fn empty, pipe, repeat, sink;
+    type Chain, IntoInnerError, IoSlice, IoSliceMut, LineWriter, PipeReader, PipeWriter,
+         Repeat, SeekFrom, Take, WriterPanicked;
+    fn pipe, repeat;
 }

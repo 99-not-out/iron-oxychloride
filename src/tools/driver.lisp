@@ -82,7 +82,7 @@ that has not Rust's `Termination`. Nothing, a function that never returns,
 and a Result of something that has it, have it: so of a Result it is what is
 inside that is at fault, however far in that is."
   (let ((type (prune type)))
-    (cond ((member type '(:unit :never)) nil)
+    (cond ((member type '(:unit :never :exit-code)) nil)
           ((eq (type-head type) :result) (no-outcome-type (second type)))
           (t type))))
 
@@ -474,7 +474,9 @@ struct comes after the structs its fields are declared to hold.
                                         (loop for v in (adt-variants adt) append (variant-fields v))))
                    (dolist (inner (adts-in (field-type field)))
                      (when (member inner *new-adts*) (visit inner))))
-                 (let* ((home (second (get (first (adt-instance-of adt)) 'generic-definition)))
+                 (let* ((home (if (get (adt-sym adt) 'library-type)
+                                  *std-crate*
+                                  (second (get (first (adt-instance-of adt)) 'generic-definition))))
                         (own (append (when *emit-registration* (list (adt-registration adt)))
                                      (let ((*crate* (or home *crate*)))
                                        (gen-adt adt)))))
@@ -1458,6 +1460,8 @@ names it defined."
       (cond ((and (eq (type-head ret) :result) (err-p result))
              (format *error-output* "Error: ~A~%" (debug-string (err-value result) (third ret)))
              1)
+            ((eq ret :exit-code) result)
+            ((and (eq (type-head ret) :result) (eq (prune (second ret)) :exit-code)) (ok-value result))
             (t 0)))))
 
 (defun run (file &key (package *crate-package*))

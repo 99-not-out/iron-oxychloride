@@ -335,7 +335,12 @@ are the second value."
         (err (make-utf8-error where length)))))
 
 (defun string-from-utf8-lossy (bytes)
-  (to-string (utf8-lossy (octets-of bytes))))
+  "String::from_utf8_lossy => a Cow: lent where all of BYTES is text."
+  (let* ((octets (octets-of bytes))
+         (text (utf8-decode octets 0 (length octets))))
+    (if text
+        (make-cow-borrowed text)
+        (make-cow-owned (to-string (utf8-lossy octets))))))
 
 (defun utf8-error-text (e)
   (if (utf8-error-error-len e)
@@ -701,6 +706,11 @@ finds bytes that are no character, have it go on past them, and fail after."
   (pos 0)                               ; how far into them reading, or writing, has got
   text                                  ; of a Cursor made around a String or a str: that
   (bare t))                             ; a `&[u8]` and no more: not a Cursor, nor in a BufReader
+
+;;; io::empty(), a reader that is at its end: and as a writer it keeps
+;;; nothing, as io::sink() does, which is :SINK.
+(defstruct (nothing-to-read (:include byte-reader (data #()))
+                            (:constructor make-nothing-to-read ()) (:copier nil)))
 
 (defun slice-reading (place function)
   "Call FUNCTION with a reader of the bytes that PLACE, a locative, holds;
@@ -1236,6 +1246,8 @@ so much of it: a `&mut [u8]`, which is written to by moving it along, so that
 the locative to it holds what is left afterwards; or a Cursor around one. =>
 how many bytes that was. NIL of any other writer, and then nothing has been
 written: it takes whatever it is given."
+  (when (or (eq writer :sink) (nothing-to-read-p writer))
+    (return-from write-what-fits (length bytes)))
   (let* ((place (loc-p writer))
          (room (cond (place (loc-value writer))
                      ((byte-reader-p writer) (byte-reader-data writer)))))
@@ -1547,9 +1559,22 @@ is taken away, not followed."
           (native-path original) (native-path link))
     nil))
 
+(defun current-exe ()
+  "std::env::current_exe: the program itself; of one that is run by clrust
+and was not made into an executable, that is SBCL."
+  (io-result (make-fs-path (namestring (truename (or sb-ext:*runtime-pathname* (first *args*)))))))
+
 (defun current-dir ()
   "std::env::current_dir"
   (io-result (make-fs-path (sb-unix:posix-getcwd))))
+
+(defun set-current-dir (path)
+  "std::env::set_current_dir. (Lisp has a directory of its own that a file is
+looked for from.)"
+  (io-result
+    (libc ("chdir" sb-alien:int (sb-alien:c-string :external-format :utf-8)) (native-path path))
+    (setf *default-pathname-defaults* #p"")
+    nil))
 
 ;;; std::env's variables. VarError says why one could not be read: it is
 ;;; :NOT-PRESENT, or a NotUnicode around what the variable held instead of
@@ -1595,6 +1620,19 @@ VarError>. A name with a NUL in it is the name of no variable."
     (cond ((null octets) (err :not-present))
           ((utf8-decode octets) (ok (to-string (utf8-decode octets))))
           (t (err (%make-var-error-not-unicode (to-string (utf8-lossy octets))))))))
+
+(defun env-var-os (name)
+  "std::env::var_os: an Option of what the variable NAME is set to."
+  (let* ((name (os-text name))
+         (octets (and (not (find (code-char 0) name)) (env-octets (coerce name 'simple-string)))))
+    (if octets (some (to-string (utf8-lossy octets))) :none)))
+
+(defun env-vars ()
+  "std::env::vars: the name of each variable that there is, with what it is set to."
+  (loop for entry in (sb-ext:posix-environ)
+        for cut = (position #\= entry :start (min 1 (length entry)))
+        when cut
+          collect (vector (to-string (subseq entry 0 cut)) (to-string (subseq entry (1+ cut))))))
 
 (defun env-set-var (name value)
   "std::env::set_var, which panics where the system will not have it."
@@ -1642,7 +1680,7 @@ thing, which macOS does, and /tmp."
 ;;; ------------------------------------------------------------------
 ;;; {:?} for the rest
 
-(loop for (type . text) in '((:stdin . "Stdin { .. }") (:stdout . "Stdout { .. }")
+(loop for (type . text) in '((:empty . "Empty") (:sink . "Sink") (:stdin . "Stdin { .. }") (:stdout . "Stdout { .. }")
                              (:stderr . "Stderr { .. }") (:stdin-lock . "StdinLock { .. }")
                              (:stdout-lock . "StdoutLock { .. }")
                              (:stderr-lock . "StderrLock { .. }"))

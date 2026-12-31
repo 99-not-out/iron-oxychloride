@@ -425,6 +425,16 @@ There may be no types at all, and a comma may follow the last."
                     (let ((name (expect-ident)))
                       (next)
                       (push (list :t-binding name (parse-type)) types)))
+                   ;; (the length of an array: nothing else takes a constant here)
+                   ((and (member (tok-kind (cur)) '(:int))
+                         (tok-is (la) :punct) (find (char (tok-val (la)) 0) ">,"))
+                    (let* ((at (next)) (digits (tok-val at)))
+                      (push (mark at (list :t-const (mark at (list :lit-int (car digits) (cdr digits)))))
+                            types)))
+                   ((at-punct "{")
+                    (let ((at (next)))
+                      (push (mark at (list :t-const (parse-expr))) types)
+                      (expect-punct "}")))
                    ((generic-arg-ahead-p) (push (parse-type) types))
                    ;; (a second comma, or what ends something else: in rustc's words)
                    (t (rust-error (cur) "expected one of `>`, a const expression, lifetime, or type, found ~A"
@@ -697,6 +707,16 @@ where a macro's tokens are measured.)")
     (let ((tok (next)))
       (list* (tok-val tok) (tok-line tok) (tok-col tok)))))
 
+(defun skip-for-lifetimes ()
+  "Past the `for<'a, 'b>` that a bound may begin with, or what is bound."
+  (when (and (tok-is (cur) :kw "for") (tok-is (la) :punct "<"))
+    (next)
+    (next)
+    (loop until (at-punct ">")
+          do (next)
+             (when (tok-is (cur) :eof) (return)))
+    (expect-close-angle)))
+
 (defun parse-bounds ()
   "Shape + Send + 'a  =>  the bounds as a list of types: and, as a second
 value, the lifetimes among them (see *LIFETIMES*), which say nothing to the
@@ -705,13 +725,7 @@ checker. The third is true where `?Sized` is among them (see
   (let ((bounds '()) (lifetimes '()) (unsized nil))
     (loop
       ;; for<'a> Fn(&'a str) -> usize: the lifetimes, again, say nothing
-      (when (and (tok-is (cur) :kw "for") (tok-is (la) :punct "<"))
-        (next)
-        (next)
-        (loop until (at-punct ">")
-              do (next)
-                 (when (tok-is (cur) :eof) (return)))
-        (expect-close-angle))
+      (skip-for-lifetimes)
       (cond ((tok-is (cur) :lifetime) (push (take-lifetime) lifetimes))
             ((accept-punct "?") (parse-type) (setf unsized t))
             (t (push (parse-type) bounds)))
@@ -1882,7 +1896,8 @@ type with what it is bound by."
                               do (setf entry (append entry (list (tok-val (next)))))
                                  (unless (accept-punct "+") (return)))
                         (setf *where-lifetimes* (append *where-lifetimes* (list entry)))))
-                     (t (let ((ty (parse-type)))
+                     (t (let ((ty (progn (skip-for-lifetimes) ; for<'a> &'a C: IntoIterator
+                                         (parse-type))))
                           (expect-punct ":")
                           (multiple-value-bind (bounds lifetimes unsized)
                               (and (not (or (at-punct ",") (at-punct "{") (at-punct ";")))

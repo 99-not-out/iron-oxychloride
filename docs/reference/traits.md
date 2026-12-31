@@ -131,10 +131,10 @@ error[E0277]: the trait bound `{float}: Ord` is not satisfied
 
 [A check of the suite](../contributing.md#the-test-suite) asks the compiler
 about every pair of a type and a bound of the library's that rustc was asked
-about, nearly 60,000 of them, and the two have to agree, but for five pairs that
-the check lists.
-[Known gaps](../known-gaps.md#generics-and-traits) says what is outside the
-table: iterators and closures, `Sized`, and `Send` and `Sync`.
+about, more than 76,000 of them, and the two have to agree, but for four pairs
+that the check lists. [Known gaps](../known-gaps.md#generics-and-traits) says
+what is outside the table: closures, much of what is asked of an iterator,
+`Sized`, and `Send` and `Sync`.
 
 ## Comparing, hashing and cloning
 
@@ -313,21 +313,73 @@ The standard library's traits that a program can implement are `Display`,
 `Hash`, the operators (`Add` to `Shr`, `Neg`, `Not`, `AddAssign` and the rest,
 `Index`, `IndexMut`), `From`, `Into`, `TryFrom`, `FromStr`, `ToString`,
 `AsRef`, `AsMut`, `Borrow`, `BorrowMut`, `ToOwned`, `Deref`, `DerefMut`,
-`Iterator`, `IntoIterator`, `FromIterator`, `Extend`, `Sum`, `Product` and
-`Error`. An impl of the program's is found wherever the library's own would
-be: by a bound, and by what the library calls it for, so that `.sum()` makes
-a `Load` where there is an `impl Sum for Load`, and `.extend(..)` and
-`.collect()` go to the program's `Extend` and `FromIterator`. (`Deref` is
-the exception: it is called by name, and
-[a `*` does not call it](../known-gaps.md#generics-and-traits).)
-With `Error` come `Box<dyn Error>`, `?` converting an error through `From`,
-and `source()`. Printed with `~A`, a boxed error is its message.
+`Iterator`, `DoubleEndedIterator`, `ExactSizeIterator`, `IntoIterator`,
+`FromIterator`, `Extend`, `Sum`, `Product`, `Error`, `RangeBounds`,
+`fmt::Write`, the `Read` and `Write` of `std::io`, `Drop`, and the traits
+behind `{:x}`, `{:X}`, `{:b}`, `{:o}`, `{:e}` and `{:E}`. An impl of the
+program's is found wherever the library's own would be: by a bound, and by
+what the library calls it for, so that `.sum()` makes a `Load` where there is
+an `impl Sum for Load`, and `.extend(..)` and `.collect()` go to the program's
+`Extend` and `FromIterator`. (`Deref` is the exception: it is called by name,
+and [a `*` does not call it](../known-gaps.md#generics-and-traits).) With
+`Error` come `Box<dyn Error>`, `?` converting an error through `From`, and
+`source()`. Printed with `~A`, a boxed error is its message.
 
 A closure is made into a trait object wherever one is asked for: a
 `Box<dyn Fn(u8) -> u8>`, a `&dyn Fn(u8) -> u8`, a `&mut dyn FnMut()`, an
 `Rc<dyn Fn(u8) -> u8>` and a `Box<dyn FnOnce() -> String>` are each the Lisp
 function that the closure is. A `&mut Box<dyn Solid>` is a place that holds
 one, so that `*solid = Box::new(Cube { side: 2.0 });` puts another there.
+
+A `fmt` of the program's is handed a `Formatter` that has what Rust's has: the
+width, the precision and the flags that were asked for, `pad` and
+`pad_integral`, and the builders that lay out a struct, a tuple, a list, a set
+or a map for `{:?}` and `{:#?}`. One `fmt` can hand its formatter to another,
+and then what was asked of the first is asked of the second:
+
+```rust
+use std::fmt::{self, Write};
+
+struct Signal {
+    hoist: u16,
+    flags: Vec<char>,
+}
+
+impl fmt::Debug for Signal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Signal").field("flags", &self.flags.len()).finish_non_exhaustive()
+    }
+}
+
+impl fmt::Display for Signal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for flag in &self.flags {
+            f.write_char(*flag)?;
+        }
+        if f.alternate() { write!(f, " at {}", self.hoist) } else { Ok(()) }
+    }
+}
+
+impl fmt::LowerHex for Signal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::LowerHex::fmt(&self.hoist, f)
+    }
+}
+
+fn main() {
+    let signal = Signal { hoist: 171, flags: vec!['N', 'C'] };
+    println!("{signal} {signal:#} {signal:?} {signal:#06x}");
+    println!("{signal:#?}");
+}
+```
+
+```
+NC NC at 171 Signal { flags: 2, .. } 0x00ab
+Signal {
+    flags: 2,
+    ..
+}
+```
 
 ## Which method a call means
 

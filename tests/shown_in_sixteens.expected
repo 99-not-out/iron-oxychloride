@@ -1,0 +1,30 @@
+Packet { bytes: [a, ff], offset: Some(ff), scale: 1.5, name: "ab", rest: ('a', true, ()) }
+Packet { bytes: [A, FF], offset: Some(FF), scale: 1.5, name: "ab", rest: ('a', true, ()) }
+Packet { bytes: [0a, ff], offset: Some(ff), scale: 1.5, name: "ab", rest: ('a', true, ()) }
+Packet {
+    bytes: [
+        0xa,
+        0xff,
+    ],
+    offset: Some(
+        0xff,
+    ),
+    scale: 1.5,
+    name: "ab",
+    rest: (
+        'a',
+        true,
+        (),
+    ),
+}
+[
+    0x000A,
+] ab AB 0xfffe     a|
+1e/30/30[1e] 0x1f/31/31[
+    0x1f,
+] Some(FFFFFFFF/-1/-1[FFFFFFFF])
+1..=14 {
+    0x11: "a",
+}
+Cell { value: 4d }
+exit: 0

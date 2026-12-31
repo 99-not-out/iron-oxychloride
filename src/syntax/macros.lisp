@@ -2379,7 +2379,7 @@ wrong in the program. => an expression to stand in its place."
   (poisoned tok))
 
 (defparameter *macros-not-here*
-  '("env" "option_env" "format_args" "include" "include_str" "include_bytes")
+  '("env" "option_env" "include" "include_str" "include_bytes")
   "The macros that the standard library has, and that this compiler has not.")
 
 (defun unknown-macro (tok name from)

@@ -99,8 +99,10 @@ since one that is no number has no order, wherever it is held."
     (if (atom ty)
         (not (and (eq key :partial-cmp) (float-type-p ty)))
         (case (car ty)
+          ;; (a Cow is what it holds, and what it is held against need be no Cow)
           (:adt (let ((adt (adt-of ty)))
-                  (not (or (own-function-p ty key)
+                  (not (or (cow-inner ty)
+                           (own-function-p ty key)
                            (and order adt (eq (adt-kind adt) :enum))))))
           ((:fn :dyn :iter :param :proj) t)
           (t (every (lambda (part) (plain-type-p part key)) (type-parts ty)))))))
@@ -351,8 +353,8 @@ what the runtime does when it is handed nothing."
 (defun key-behind (form ty)
   "FORM is of a key of a map or a set whose keys are of the type TY, or of
 what such a map is asked for a key with. => a form for what is behind the
-references, the boxes and the Rcs of TY, in either; the type of that; and
-whether an Rc was among them."
+references, the boxes, the Rcs and the Cows of TY, in either; the type of
+that; and whether an Rc or a Cow was among them."
   (let ((inner (prune ty))
         (shared nil))
     (loop
@@ -361,10 +363,11 @@ whether an Rc was among them."
                   (return)
                   (setf inner (prune (third inner)))))
         (:box (setf inner (prune (second inner))))
-        (t (if (rc-inner inner)
-               (setf shared t
-                     inner (prune (rc-inner inner)))
-               (return)))))
+        (t (let ((held (or (rc-inner inner) (cow-inner inner))))
+             (if held
+                 (setf shared t
+                       inner (prune held))
+                 (return))))))
     (if shared
         (values `(key-pointee ,form) inner t)
         (multiple-value-bind (form inner) (deref-all form ty)
@@ -498,6 +501,22 @@ structs that the variables A and B hold."
         collect (held-order-form mode `(,accessor ,a) (field-type field)
                                  `(,accessor ,b) (field-type field))))
 
+(defun variant-number-form (adt x)
+  "A form for the discriminant of the variant that the value of the enum ADT
+is, which the variable X holds."
+  (let* ((variants (adt-variants adt))
+         (records (remove nil variants :key #'variant-sym))
+         (plain (remove nil variants :key #'variant-keyword))
+         (by-keyword `(ecase ,x
+                        ,@(loop for v in plain
+                                collect `(,(variant-keyword v) ,(variant-disc v))))))
+    (if records
+        `(typecase ,x
+           ,@(loop for v in records
+                   collect `(,(variant-sym v) ,(variant-disc v)))
+           (t ,(if plain by-keyword 0)))
+        by-keyword)))
+
 (defun derived-order-body (adt mode a b)
   "A form for the order under MODE of the two values of ADT that the
 variables A and B hold, as a derive has it. Two structs are in the order of
@@ -510,23 +529,13 @@ the order of its fields."
     (:enum
      (let* ((variants (adt-variants adt))
             (records (remove nil variants :key #'variant-sym))
-            (plain (remove nil variants :key #'variant-keyword))
             (rank (make-symbol "RANK"))
             (x (make-symbol "X"))
             (mine (make-symbol "MINE"))
-            (theirs (make-symbol "THEIRS"))
-            (by-keyword `(ecase ,x
-                           ,@(loop for v in plain
-                                   collect `(,(variant-keyword v) ,(variant-disc v))))))
+            (theirs (make-symbol "THEIRS")))
        (if (null variants)
            :equal
-           `(flet ((,rank (,x)
-                     ,(if records
-                          `(typecase ,x
-                             ,@(loop for v in records
-                                     collect `(,(variant-sym v) ,(variant-disc v)))
-                             (t ,(if plain by-keyword 0)))
-                          by-keyword)))
+           `(flet ((,rank (,x) ,(variant-number-form adt x)))
               (declare (inline ,rank))
               (let ((,mine (,rank ,a)) (,theirs (,rank ,b)))
                 (cond ((< ,mine ,theirs) :less)

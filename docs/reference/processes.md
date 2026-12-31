@@ -63,9 +63,36 @@ how a pipeline is made); `Child` (`wait`, `try_wait`, `kill`, `id`,
   to the Lisp that is what ignoring was, and the programs it starts do not
   inherit it.
 
+`main` can say what the program leaves with. It returns an `ExitCode`, or a
+`Result<ExitCode, E>`, whose `Err` is printed and leaves with 1, as that of
+any `main` does:
+
+```rust
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    let hands = std::env::args().skip(1).count();
+    println!("{hands} aboard");
+    if hands < 3 {
+        return ExitCode::from(4);
+    }
+    ExitCode::SUCCESS
+}
+```
+
+```
+$ bin/clrust status.rs Ada Bo; echo $?
+2 aboard
+4
+```
+
+`process::abort()` stops the program there and then with 134, which is what a
+shell reports of a program that aborted; the program was not sent the signal,
+and `ExitStatus::code()` has the number where rustc's is `None`.
+
 These are left out: `Command::get_args`, `get_envs` and `get_current_dir`;
-`process::abort`, `ExitCode` and `Termination`; and what
-`std::os::unix::process` adds (`exec`, `uid`, `ExitStatus::signal`). The
+an `impl Termination` of the program's own; and what `std::os::unix::process`
+adds (`exec`, `uid`, `ExitStatus::signal`). The
 program is looked for along the `PATH` of this process, even when the
 `Command` gives it another. `{:#?}` shows a `Command` on one line. And a
 `Child` can be written as a struct literal, which rustc refuses because one

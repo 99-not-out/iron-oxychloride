@@ -173,9 +173,7 @@ the names of the structs and enums that are declared in full."
     (dolist (row *std-generics*)
       (want (string-downcase (symbol-name (first row))) "the generic type"))
     (dolist (row *opaque-types*)
-      ;; (what a panic is carried in has no name of its own in Rust)
-      (unless (eq (car row) :panic-payload)
-        (want (string-downcase (symbol-name (car row))) "the type")))
+      (want (string-downcase (symbol-name (car row))) "the type"))
     (dolist (name *lisp-types-of-the-language*)
       (want name "the type"))
     (maphash (lambda (name adt)
@@ -222,6 +220,8 @@ function of the types that the call settled and the forms of its arguments.
 NIL where it is one that is not made here (SAID-IN-LISP-P)."
   (let ((named (attr-named (getf (cdr member) :attrs) "lisp"))
         (written (gethash path *emitters*)))
+    (when (> (count "lisp" (getf (cdr member) :attrs) :key #'first :test #'equal) 1)
+      (rust-error member "`~A` is said to be two functions of the runtime's" path))
     (when (and named written)
       (rust-error member "`~A` names a function of the runtime's, `#[lisp = ~S]`, and an ~
                           emitter is written for it as well"
@@ -262,8 +262,10 @@ as `LazyLock::new` keeps one: the declaration says so, `#[keeps]`."
 
 (defun refuse-own-borrow (of lent)
   "Refuse a call that takes a value of the type OF for the LENT that it lends,
-where an `impl Borrow` of the program's says how."
+where an `impl Borrow` of the program's says how. (A Cow lends what it
+holds, and what goes by it looks there.)"
   (when (and (eq (type-head (prune of)) :adt)
+             (not (cow-inner (prune of)))
              (not (equal (resolve of) (resolve lent))))
     (refuse-call "`~A` is to be taken for the `~A` that it lends by an `impl Borrow` of the ~
                   program's, and clrust does not carry that out yet"
@@ -421,19 +423,28 @@ once, as functions of that type, `Self::Item` being its parameter. (A range
 and a type of the program's have them by being made one: ITERATOR-METHOD.)
 
 What is marked `#[provided]` in it an impl of the program's need not have. In
-Rust those are the functions of a trait that have a body."
-  (let ((self-type (list :iter (list :param "Self::Item")))
+Rust those are the functions of a trait that have a body; and here one of them
+may have a body as well, in Rust. => those, each (MEMBER . GFN), to be checked
+as written."
+  (let ((bodies '())
+        (self-type (list :iter (list :param "Self::Item")))
         (path (library-path (gethash (cons :type (key-name (getf (cdr item) :name)))
                                      (module-items (item-module item))))))
     (dolist (member (getf (cdr item) :items))
       (when (eq (car member) :fn)
         (let* ((name (getf (cdr member) :name))
                (*self-type* self-type)
-               (path (format nil "~{~A~^::~}::~A" path name)))
-          (when (said-in-lisp-p member path)
-            (declare-library-method self-type name
-                                    (declare-library-fn member path self-type
-                                                        (list "Self::Item") '()))))))))
+               (path (format nil "~{~A~^::~}::~A" path name))
+               (body (getf (cdr member) :body)))
+          (when (or body (said-in-lisp-p member path))
+            (let ((entry (declare-library-fn member path self-type (list "Self::Item") '())))
+              (setf (info member :sig) entry)
+              (declare-library-method self-type name entry)
+              (when body
+                ;; (what an instance of it is made with: `Self::Item` has a type there)
+                (push (cons "Self::Item" (list :param "Self::Item")) (gfn-env entry))
+                (push (cons member entry) bodies)))))))
+    (nreverse bodies)))
 
 (defun declare-library-trait (item)
   "ITEM is the declaration of a trait of the library's: declare its functions,
@@ -574,16 +585,18 @@ being built."
           ;; the types that are ordinary structs
           (do-library-items (item types) (declare-adt-shell item))
           (do-library-items (item types)
-            (let ((adt (install-adt item)))
-              ;; (the compiler knows such a type by its name alone)
-              (when (member (adt-name adt) in-rust :test #'string=)
-                (rust-error item "the library declares two types called `~A` in full, and ~
-                                  the compiler knows one of them by the name alone"
-                            (adt-name adt)))
-              (push (adt-name adt) in-rust)
-              (note-kind-path (string-downcase (symbol-name (adt-sym adt)))
+            (let* ((adt (install-adt item))
+                   ;; (the compiler knows such a type by its name alone, or the
+                   ;; second of a name after its module: see LIBRARY-TYPE-AT)
+                   (known-as (if (member (adt-name adt) in-rust :test #'string=)
+                                 (format nil "~A::~A" (car (last (module-path (item-module item))))
+                                         (adt-name adt))
+                                 (adt-name adt))))
+              (push known-as in-rust)
+              (setf (get (adt-sym adt) 'kind-name) (string-downcase known-as))
+              (note-kind-path (string-downcase known-as)
                               (append (module-path (item-module item)) (list (adt-name adt))))
-              (setf (gethash (adt-name adt) *builtin-types*) adt)
+              (setf (gethash known-as *builtin-types*) adt)
               (derive-impls adt item)))
           ;; those that Lisp says the meaning of
           (do-library-items (item lisp-types) (check-lisp-own-type item claimed))
@@ -618,7 +631,8 @@ being built."
                                              (and (eq (car item) :trait)
                                                   (member (shown-name (getf (cdr item) :name))
                                                           *iterator-traits* :test #'string=)))))
-              (declare-iterator-trait item))
+              (dolist (body (declare-iterator-trait item))
+                (push (cons item body) bodies)))
             (clrhash *library-trait-fns*)
             (do-library-items (item traits)
               (unless (member (shown-name (getf (cdr item) :name)) *iterator-traits*
@@ -642,7 +656,8 @@ being built."
             (report-library-mistakes)
             (loop for (item member . gfn) in (reverse bodies)
                   do (with-item-scope (item)
-                       (let ((*item-in-hand* member))
+                       (let ((*item-in-hand* member)
+                             (*self-type* (gfn-self-type gfn)))
                          (handler-case
                              (let ((*move-errors* :signal))
                                (check-template-fn member gfn))
@@ -697,5 +712,12 @@ the reading needed."
 (let-go-of-the-reading)
 
 ;;; (a range shows itself as it is written)
-(dolist (name '("Range" "RangeInclusive" "RangeFrom" "RangeTo" "RangeToInclusive"))
+(dolist (name *range-types*)
   (setf (get (adt-sym (gethash name *builtin-types*)) 'debug-writer) 'write-range-debug))
+;;; (the entry of a map as what the map has there)
+(dolist (name '("Entry" "hash_map::Entry"))
+  (setf (get (adt-sym (gethash name *builtin-types*)) 'debug-writer) 'write-entry-debug))
+;;; (and a Cow as what it holds)
+(let ((cow (adt-sym (gethash "Cow" *builtin-types*))))
+  (setf (get cow 'shown-as) 'shown-as-cow
+        (get cow 'debug-writer) 'write-cow-debug))

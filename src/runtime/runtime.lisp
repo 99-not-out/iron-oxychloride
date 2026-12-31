@@ -6,7 +6,13 @@
 ;;; Panics are conditions. Conditions have restarts. Rust never had it so good.
 
 (define-condition rust-panic (error)
-  ((message :initarg :message :reader panic-message))
+  ((message :initarg :message :reader panic-message)
+   ;; What whoever catches it is handed, a `Box<dyn Any + Send>`: this where
+   ;; it was raised with a value; or :TEXT for the message, as a `&str`; and
+   ;; else the message, as a String. See PANIC-CARRIED.
+   (payload :initarg :payload :initform nil :reader panic-payload)
+   ;; (`resume_unwind` raises one again: it has been told of)
+   (told :initarg :told :initform nil :reader panic-told-p))
   (:report (lambda (c s)
              (format s "thread '~A' panicked:~%~A"
                      (let ((thread sb-thread:*current-thread*))
@@ -34,6 +40,27 @@
       :interactive read-value
       value)))
 
+;;; What Rust's own message is made of when the program is compiled, a panic
+;;; carries as a `&'static str`; and one that was put together, as a String. Here
+;;; the first is a call with the text itself in it.
+
+(defun panic-with-text (message)
+  "PANIC with a MESSAGE that stands in the program."
+  (restart-case (error 'rust-panic :message message :payload :text)
+    (continue ()
+      :report "Ignore the panic and carry on."
+      nil)
+    (use-value (value)
+      :report "Supply a value for the panicking expression to return."
+      :interactive read-value
+      value)))
+
+(define-compiler-macro panic (&whole call message &rest format-args)
+  (if (and (stringp message) (null format-args)) `(panic-with-text ,message) call))
+
+(define-compiler-macro recoverable-panic (&whole call message type what &optional payload)
+  (if (and (stringp message) (null payload)) `(recoverable-panic ,message ,type ,what :text) call))
+
 (defun supplied (value type report)
   "VALUE, which a restart was given in answer to a panic, if it is of the Lisp
 type TYPE. One that is not is a TYPE-ERROR, and not the panic over again: a
@@ -48,10 +75,11 @@ the function REPORT describes it, so a person at the debugger can try again."
                     :interactive read-value
                     value)))))
 
-(defun recoverable-panic (message type what)
-  "Panic, offering to continue with a user-supplied value of Lisp type TYPE."
+(defun recoverable-panic (message type what &optional payload)
+  "Panic, offering to continue with a user-supplied value of Lisp type TYPE.
+PAYLOAD is as RUST-PANIC has it."
   (flet ((report (s) (format s "Supply a value to use instead~@[ (~A)~]." what)))
-    (supplied (restart-case (error 'rust-panic :message message)
+    (supplied (restart-case (error 'rust-panic :message message :payload payload)
                 (use-value (value)
                   :report report
                   :interactive read-value
@@ -210,7 +238,8 @@ them first where BIG-END, and otherwise the lowest, which is how this machine ke
   `(sb-c::mask-signed-field ,bits ,form))
 
 (defun arith-overflow (what value bits signed)
-  (restart-case (error 'rust-panic :message (format nil "attempt to ~A with overflow" what))
+  (restart-case (error 'rust-panic :message (format nil "attempt to ~A with overflow" what)
+                                   :payload :text)
     (wrap ()
       :report (lambda (s) (format s "Wrap around, as a release build would (giving ~D)."
                                   (wrap-int value bits signed)))
@@ -224,7 +253,7 @@ them first where BIG-END, and otherwise the lowest, which is how this machine ke
   (recoverable-panic (if (string= what "divide")
                          "attempt to divide by zero"
                          "attempt to calculate the remainder with a divisor of zero")
-                     'integer "as the result"))
+                     'integer "as the result" :text))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun int-symbol (type-name suffix)
@@ -826,6 +855,11 @@ its characters in, as SLICE makes of a Vec, and for the reason given there."
 (defun char-upcase-list (c) (coerce (sb-unicode:uppercase (string c)) 'list))
 (defun char-downcase-list (c) (coerce (sb-unicode:lowercase (string c)) 'list))
 
+(defun blank-ascii-p (c)
+  "The whitespace of ASCII, as Rust has it: no vertical tab."
+  (and (find c '(#\Space #\Tab #\Newline #\Page #\Return)) t))
+(defun str-split-ascii-whitespace (s) (str-split-whitespace s #'blank-ascii-p))
+(defun str-trim-ascii (s left right) (string-trim-if #'blank-ascii-p s left right))
 (defun str-trim (s) (string-trim-if #'whitespace-p s t t))
 (defun str-trim-start (s) (string-trim-if #'whitespace-p s t nil))
 (defun str-trim-end (s) (string-trim-if #'whitespace-p s nil t))
@@ -874,8 +908,9 @@ its characters in, as SLICE makes of a Vec, and for the reason given there."
             do (let ((end (match-at s pattern i)))
                  (when end (return (values i end)))))))
 
-(defun find-last-match (s pattern)
-  (loop for end from (length s) downto 0
+(defun find-last-match (s pattern &optional (past (length s)))
+  "The last match of PATTERN in S that ends at PAST or before => (values start end), or NIL."
+  (loop for end from past downto 0
         do (let ((start (match-before s pattern end)))
              (when start (return (values start end))))))
 
@@ -930,14 +965,88 @@ again one character on."
                (funcall function start end)
                (setf from (if (= end start) (1+ end) end))))))
 
-(defun str-matches (s pattern)
+(defun map-matches-back (function s pattern)
+  "MAP-MATCHES from the right: the last match first, which of two that lie over
+each other makes it the other one that is left out."
+  (let ((past (length s)))
+    (loop while (>= past 0)
+          do (multiple-value-bind (start end) (find-last-match s pattern past)
+               (unless start (return))
+               (funcall function start end)
+               (setf past (if (= end start) (1- start) start))))))
+
+(defun str-matches (s pattern &optional from-end)
   "Every non-overlapping match of PATTERN in S."
   (let ((found '()))
-    (map-matches (lambda (start end) (push (subseq s start end) found)) s pattern)
+    (funcall (if from-end #'map-matches-back #'map-matches)
+             (lambda (start end) (push (subseq s start end) found)) s pattern)
     (nreverse found)))
+
+(defun str-match-indices (s pattern &optional from-end)
+  "Every non-overlapping match of PATTERN in S, each with the byte that it
+starts at: a list of pairs."
+  (let ((found '()) (at 0) (byte 0))
+    (funcall (if from-end #'map-matches-back #'map-matches)
+             (lambda (start end) (push (vector start (subseq s start end)) found)) s pattern)
+    ;; (the bytes are counted once, going through S from the left)
+    (setf found (if from-end found (nreverse found)))
+    (dolist (pair found)
+      (loop while (< at (svref pair 0))
+            do (incf byte (char-width (char s at)))
+               (incf at))
+      (setf (svref pair 0) byte))
+    (if from-end (nreverse found) found)))
 
 (defun str-split-at (s mid)
   (vector (str-slice s 0 mid) (str-slice s mid nil)))
+
+(defun str-split-at-mut (s mid)
+  "STR-SPLIT-AT of text that is to be changed: the two parts are S's own."
+  (vector (str-slice-mut s 0 mid) (str-slice-mut s mid nil)))
+
+(defun str-utf16 (s)
+  "What S is in UTF-16: a vector of its units."
+  (let ((units '()))
+    (loop for c across s
+          for code = (char-code c)
+          do (cond ((< code #x10000) (push code units))
+                   (t (let ((over (- code #x10000)))
+                        (push (logior #xD800 (ash over -10)) units)
+                        (push (logior #xDC00 (logand over #x3FF)) units)))))
+    (coerce (nreverse units) 'simple-vector)))
+
+(defun string-from-utf16 (units &optional lossy)
+  "String::from_utf16: a Result, where a half of a pair that stands alone is
+an Err. LOSSY is `from_utf16_lossy`, a String that has U+FFFD for each of those."
+  (let ((out (new-string (length units))) (i 0) (n (length units)))
+    (loop while (< i n)
+          do (let* ((unit (aref units i))
+                    (next (and (< (1+ i) n) (aref units (1+ i))))
+                    (paired (and next (<= #xD800 unit #xDBFF) (<= #xDC00 next #xDFFF))))
+               (cond (paired
+                      (vector-push-extend (code-char (+ #x10000 (ash (- unit #xD800) 10)
+                                                        (- next #xDC00)))
+                                          out)
+                      (incf i))
+                     ((not (<= #xD800 unit #xDFFF)) (vector-push-extend (code-char unit) out))
+                     (lossy (vector-push-extend (code-char #xFFFD) out))
+                     (t (return-from string-from-utf16 (err :from-utf16-error))))
+               (incf i)))
+    (if lossy out (ok out))))
+
+(setf (get :from-utf16-error 'display-text)
+      (lambda (kind) (declare (ignore kind)) "invalid utf-16: lone surrogate found"))
+
+(defun char-encode (c room wide)
+  "char::encode_utf8, and with WIDE encode_utf16: what C is, in ROOM, a row
+that is filled from its start. => the part that was filled, of UTF-8 as text."
+  (let* ((units (if wide (str-utf16 (string c)) (str-bytes (string c))))
+         (count (length units)))
+    (when (< (length room) count)
+      (panic (format nil "encode_utf~D: need ~D bytes to encode U+~4,'0X but buffer has just ~D"
+                     (if wide 16 8) count (char-code c) (length room))))
+    (replace room units)
+    (if wide (slice room 0 count) (to-string (string c)))))
 
 (defun str-insert (s offset x)
   "String::insert and insert_str: X is a char or a string, OFFSET in bytes."
@@ -968,14 +1077,19 @@ again one character on."
   "The UTF-8 encoding of S."
   (coerce (sb-ext:string-to-octets s :external-format :utf-8) 'simple-vector))
 
-(defun str-replace (s from to)
-  "str::replace: S with TO for every match of the pattern FROM."
+(defun str-replace (s from to &optional most)
+  "str::replace: S with TO for every match of the pattern FROM, or for the
+first MOST of them."
   (let ((out (new-string (length s))) (kept 0))
-    (map-matches (lambda (start end)
-                   (push-str out (subseq s kept start))
-                   (push-str out to)
-                   (setf kept end))
-                 s from)
+    (block replacing
+      (map-matches (lambda (start end)
+                     (when most
+                       (when (zerop most) (return-from replacing))
+                       (decf most))
+                     (push-str out (subseq s kept start))
+                     (push-str out to)
+                     (setf kept end))
+                   s from))
     (push-str out (subseq s kept))
     out))
 
@@ -1001,11 +1115,45 @@ again one character on."
 (defun str-splitn (s limit pattern)
   (if (zerop limit) '() (str-split s pattern limit)))
 
-(defun str-split-whitespace (s)
+(defun str-rsplit (s pattern &optional limit)
+  "STR-SPLIT from the right: the last piece first."
+  (let ((parts '()) (count 1) (past (length s)))
+    (unless (eql limit 0)
+      (block splitting
+        (map-matches-back (lambda (start end)
+                            (when (and limit (>= count limit)) (return-from splitting))
+                            (incf count)
+                            (push (subseq s end past) parts)
+                            (setf past start))
+                          s pattern))
+      (push (subseq s 0 past) parts))
+    (nreverse parts)))
+
+(defun str-split-terminator (s pattern &optional from-end)
+  "The pieces of S that a match of PATTERN ends each of: what follows the last
+match is a piece too, if it is anything."
+  (let* ((parts (if from-end (reverse (str-rsplit s pattern)) (str-split s pattern)))
+         (parts (if (zerop (length (first (last parts)))) (butlast parts) parts)))
+    (if from-end (reverse parts) parts)))
+
+(defun str-split-inclusive (s pattern)
+  "The pieces of S, each with the match of PATTERN that ends it."
+  (let ((parts '()) (from 0))
+    (map-matches (lambda (start end)
+                   (declare (ignore start))
+                   (push (subseq s from end) parts)
+                   (setf from end))
+                 s pattern)
+    (when (< from (length s)) (push (subseq s from) parts))
+    (nreverse parts)))
+
+(defun str-split-whitespace (s &optional (blank #'whitespace-p))
+  "The pieces of S that have no char in them that BLANK says yes to."
+  (declare (type function blank))
   (let ((parts '()) (start nil))
     (loop for i from 0 to (length s)
           for c = (and (< i (length s)) (char s i))
-          do (cond ((and c (not (whitespace-p c)))
+          do (cond ((and c (not (funcall blank c)))
                     (unless start (setf start i)))
                    (start (push (subseq s start i) parts) (setf start nil))))
     (nreverse parts)))
@@ -1367,6 +1515,17 @@ they are in no simple vector."
     (when (< (array-dimension v 0) wanted) (adjust-array v wanted))
     nil))
 
+(defun vec-try-reserve (v more)
+  "`try_reserve`: the same, where what there can be no room for is an Err."
+  (if (>= (+ (length v) more) array-dimension-limit)
+      (err :capacity-overflow)
+      (ok (vec-reserve v more))))
+
+(setf (get :try-reserve-error 'display-text)
+      (lambda (kind)
+        (declare (ignore kind))
+        "memory allocation failed because the computed capacity exceeded the collection's maximum"))
+
 (defun string-capacity (s)
   "String::capacity, in bytes as Rust counts it: those S has, and room for as many more
 as it has places for chars."
@@ -1436,6 +1595,11 @@ has no places, X is dropped."
     (#\Tab "\\t") (#\Return "\\r") (#\Newline "\\n")
     (#\' "\\'") (#\" "\\\"") (#\\ "\\\\")
     (t (if (<= #x20 (char-code c) #x7e) (string c) (char-escape-unicode c)))))
+
+(defun char-escape-debug (c)
+  "char::escape_debug: C as `{:?}` shows it, with either kind of quote escaped."
+  (with-output-to-string (out)
+    (write-escaped c out (if (char= c #\") #\" #\'))))
 
 (defun vec-swap (v i j)
   (let ((a (vref v i)) (b (vref v j)))
@@ -1527,6 +1691,10 @@ LESS, or as Rust orders what is in it."
   "sort_by(): COMPARE returns an Ordering."
   (vec-sort v (lambda (a b) (eq (funcall compare a b) :less))))
 
+(defun vec-binary-search-by (v order)
+  "The same where ORDER says how an element stands to what is looked for."
+  (vec-binary-search v nil (lambda (item x) (declare (ignore x)) (funcall (the function order) item))))
+
 (defun vec-binary-search (v x &optional compare)
   "Ok(index of X) or Err(where X would be inserted), in a sorted V. Where
 several are X, the one found is the one that Rust's search comes to: it does
@@ -1557,12 +1725,12 @@ ORDERING-BY)."
 (defun vec-chunks (v size &optional exact from-end)
   "chunks(): V, SIZE at a time, each a view of it; what is left over comes last, and is
 shorter. With EXACT, chunks_exact(): what is left over is left out. With FROM-END,
-rchunks(): they are taken from the end, and what is left over is the start of V."
+rchunks() and rchunks_exact(): they are taken from the end, and what is left over is the start of V."
   (when (zerop size) (panic "chunk size must be non-zero"))
   (let ((n (length v)))
     (both-ends
      (if from-end
-         (loop for end from n above 0 by size
+         (loop for end from n above (if exact (rem n size) 0) by size
                collect (slice v (max 0 (- end size)) end))
          (loop for start from 0 below (if exact (- n (rem n size)) n) by size
                collect (slice v start (min n (+ start size))))))))
@@ -1572,6 +1740,148 @@ rchunks(): they are taken from the end, and what is left over is the start of V.
   (when (zerop size) (panic "window size must be non-zero"))
   (both-ends (loop for start from 0 to (- (length v) size)
                    collect (slice v start (+ start size)))))
+
+(defun row-array (v start n)
+  "The N elements of V from START on, as an array."
+  (declare (type vector v) (type fixnum start n))
+  (let ((row (make-array n)))
+    (dotimes (i n row) (setf (svref row i) (aref v (+ start i))))))
+
+(defun slice-whole (v n)
+  "as_array::<N>()"
+  (if (= n (length v)) (some (row-array v 0 n)) :none))
+
+(defun slice-first-chunk (v n &optional and-rest)
+  "first_chunk::<N>(), and with AND-REST split_first_chunk."
+  (cond ((> n (length v)) :none)
+        (and-rest (some (vector (row-array v 0 n) (slice v n nil))))
+        (t (some (row-array v 0 n)))))
+
+(defun slice-last-chunk (v n &optional and-rest)
+  "last_chunk::<N>(), and with AND-REST split_last_chunk."
+  (let ((at (- (length v) n)))
+    (cond ((minusp at) :none)
+          (and-rest (some (vector (slice v 0 at) (row-array v at n))))
+          (t (some (row-array v at n))))))
+
+(defun slice-as-chunks (v n &optional from-end)
+  "as_chunks::<N>(): (the arrays of N elements that V is made of, what is
+left over). FROM-END, as_rchunks: what is left over is at the front, and first."
+  (multiple-value-bind (count left) (floor (length v) n)
+    (let ((chunks (make-array count)) (start (if from-end left 0)))
+      (dotimes (i count) (setf (svref chunks i) (row-array v (+ start (* i n)) n)))
+      (if from-end
+          (vector (slice v 0 left) chunks)
+          (vector chunks (slice v (* count n) nil))))))
+
+(defun slice-array-windows (v n)
+  "array_windows::<N>()"
+  (both-ends (loop for start from 0 to (- (length v) n) collect (row-array v start n))))
+
+(defun rows-flattened (rows)
+  "as_flattened: the elements of each of ROWS, one after the other."
+  (let ((all (make-array (loop for row across rows sum (length (the simple-vector row))))) (at 0))
+    (declare (type fixnum at))
+    (loop for row across rows
+          do (replace all (the simple-vector row) :start1 at)
+             (incf at (length (the simple-vector row))))
+    all))
+
+(defun slice-split (v ends-here &key keep limit from-end)
+  "split(): the parts of V that lie between the elements that ENDS-HERE is true
+of, each a view of it. With KEEP, split_inclusive(): each part ends with the
+element that ends it, and there is no empty one after the last. FROM-END,
+rsplit(): they come from the end. LIMIT, splitn(), is how many parts there may
+be: the last of them is all that is left."
+  (declare (type function ends-here))
+  (let* ((parts '()) (made 0) (start 0) (end (length v)))
+    (declare (type fixnum made start end))
+    (flet ((part (from to) (incf made) (push (slice v from to) parts))
+           (more-p () (or (null limit) (< (1+ made) limit))))
+      (unless (eql limit 0)
+        (cond (from-end
+               (loop for at of-type fixnum from (1- end) downto 0
+                     while (more-p)
+                     do (when (funcall ends-here (aref v at))
+                          (part (1+ at) end)
+                          (setf end at)))
+               (part 0 end))
+              (t
+               (loop for at of-type fixnum from 0 below end
+                     while (more-p)
+                     do (when (funcall ends-here (aref v at))
+                          (part start (if keep (1+ at) at))
+                          (setf start (1+ at))))
+               (unless (and keep (= start end)) (part start end))))))
+    (both-ends (nreverse parts))))
+
+(defun slice-chunk-by (v together)
+  "chunk_by(): the longest runs of V in which TOGETHER is true of each element
+and the next, each a view of it."
+  (declare (type function together))
+  (let ((runs '()) (start 0) (n (length v)))
+    (loop for at from 1 below n
+          do (unless (funcall together (aref v (1- at)) (aref v at))
+               (push (slice v start at) runs)
+               (setf start at)))
+    (when (plusp n) (push (slice v start n) runs))
+    (both-ends (nreverse runs))))
+
+(defun slice-strip (v part from-end &optional (test #'rust-equal))
+  "strip_prefix() and, FROM-END, strip_suffix(): V without PART, in a Some, if
+that is what it begins or ends with; its elements are equal by TEST."
+  (let* ((n (length v)) (m (length part)) (at (if from-end (- n m) 0)))
+    (if (and (<= m n)
+             (loop for i from 0 below m always (funcall (the function test) (aref v (+ at i)) (aref part i))))
+        (some (if from-end (slice v 0 at) (slice v m nil)))
+        :none)))
+
+(defun slice-of (v bounds)
+  "The part of V that BOUNDS says, as SLICE-RANGE takes them: a copy of it, for
+when V itself is to change."
+  (multiple-value-bind (start end) (slice-range bounds (length v)) (subseq v start end)))
+
+(defun slice-copy-within (v bounds to)
+  "copy_within(): the part of V that BOUNDS says, over what is at TO."
+  (multiple-value-bind (start end) (slice-range bounds (length v))
+    (when (> to (- (length v) (- end start))) (panic "dest is out of bounds"))
+    (replace v v :start1 to :start2 start :end2 end)
+    nil))
+
+(defun element-place (v i by-place)
+  "What a `&mut` to the element I of V is: a locative where BY-PLACE, and the
+element itself where it is an object that can be changed."
+  (if by-place (locative (aref v i)) (aref v i)))
+
+(defun vec-dedup-by (v same how by-place)
+  "Vec::dedup_by: an element goes if SAME is true of it and of the last one that
+stays, each handed over as a `&mut`. It is dropped as HOW says: see DROP-AS."
+  (declare (type function same))
+  (let ((kept 0))
+    (declare (type fixnum kept))
+    (loop for i of-type fixnum from 0 below (length v)
+          do (cond ((or (zerop i)
+                        (not (funcall same (element-place v i by-place)
+                                      (element-place v (1- kept) by-place))))
+                    (setf (aref v kept) (aref v i))
+                    (incf kept))
+                   (how (drop-as (aref v i) how))))
+    (setf (fill-pointer v) kept)
+    nil))
+
+(defun vec-retain-mut (v keep how by-place)
+  "Vec::retain_mut: an element stays if KEEP is true of it, which is handed it as
+a `&mut`. What goes is dropped as HOW says."
+  (declare (type function keep))
+  (let ((kept 0))
+    (declare (type fixnum kept))
+    (loop for i of-type fixnum from 0 below (length v)
+          do (cond ((funcall keep (element-place v i by-place))
+                    (setf (aref v kept) (aref v i))
+                    (incf kept))
+                   (how (drop-as (aref v i) how))))
+    (setf (fill-pointer v) kept)
+    nil))
 
 (defun vec-drain (v bounds)
   "Remove the range BOUNDS from V, which are as SLICE-RANGE takes them; an
@@ -1611,6 +1921,18 @@ DROP-HOW and CLONE-HOW say how that is done to an element: see DROP-AS."
 
 (defun vec-split-first (v)
   (if (zerop (length v)) :none (some (vector (aref v 0) (slice v 1 nil)))))
+
+(defun vec-split-first-mut (v by-place)
+  "split_first_mut(): a `&mut` to the first, and the rest."
+  (if (zerop (length v))
+      :none
+      (some (vector (element-place v 0 by-place) (slice v 1 nil)))))
+
+(defun vec-split-last-mut (v by-place)
+  (let ((last (1- (length v))))
+    (if (minusp last)
+        :none
+        (some (vector (element-place v last by-place) (slice v 0 last))))))
 
 (defun vec-split-last (v)
   (let ((n (length v)))

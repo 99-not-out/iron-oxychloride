@@ -1,8 +1,8 @@
 // std::ffi: the text of the system, which may not be a program's text.
 
-use crate::borrow::Borrow;
+use crate::borrow::{Borrow, Cow};
 use crate::convert::Infallible;
-use crate::fmt::Debug;
+use crate::fmt::{Debug, Write};
 use crate::hash::Hash;
 use crate::ops::{Deref, DerefMut, Index, IndexMut, RangeFull};
 use crate::path::PathBuf;
@@ -51,9 +51,9 @@ impl OsStr {
     pub fn is_empty(&self) -> bool;
     #[lisp = "some"]
     pub fn to_str(&self) -> Option<&str>;
-    // (a Cow<str> in Rust; all of it is text here, so there is nothing to lose)
-    #[lisp = "to-string"]
-    pub fn to_string_lossy(&self) -> String;
+    // (all of it is text here, so there is nothing to lose)
+    #[lisp = "make-cow-borrowed"]
+    pub fn to_string_lossy(&self) -> Cow<'_, str>;
     #[lisp = "to-string"]
     pub fn to_os_string(&self) -> OsString;
     pub fn eq_ignore_ascii_case<S: AsRef<OsStr>>(&self, other: S) -> bool;
@@ -71,6 +71,7 @@ impl OsString {
 implement!(Debug, PartialEq, Eq, PartialOrd, Ord, Hash for OsStr);
 implement!(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash for OsString);
 impl Default for &OsStr {}
+impl Write for OsString {}
 impl ToOwned for OsStr { type Owned = OsString; }
 
 impl<T: ?Sized + AsRef<OsStr>> From<&T> for OsString {}

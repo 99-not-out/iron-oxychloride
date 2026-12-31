@@ -1,0 +1,4 @@
+E0277 7:21 the trait bound `T: UpperHex` is not satisfied
+E0277 11:22 the trait bound `Peg: LowerHex` is not satisfied
+E0277 12:27 the trait bound `f32: Binary` is not satisfied
+E0277 12:35 the trait bound `str: LowerExp` is not satisfied

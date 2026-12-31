@@ -71,17 +71,15 @@ trait gives every type."
                     generic)))))
     (and to (not (type-has-params-p to)) to)))
 
-(defun library-generic-named (name)
+(defun library-generic-named (name &optional module)
   "The type of the standard library that is written NAME<..>, with nothing
 said yet of what it holds: Vec, Option, Result, Rc. NIL if NAME names none of
-them."
+them. MODULE is the one that it was written after, if any: `sync::Weak`."
   (cond ((string= name "Vec") (list :vec (fresh)))
         ((string= name "Option") (list :option (fresh)))
         ((string= name "Result") (list :result (fresh) (fresh)))
         ((string= name "Box") (list :box (fresh)))
-        (t (let ((entry (find-if (lambda (entry)
-                                   (and (string= (second entry) name) (null (fourth entry))))
-                                 *std-generics*)))
+        (t (let ((entry (std-generic-named name module)))
              (and entry
                   (list* :std (first entry) (loop repeat (third entry) collect (fresh))))))))
 
@@ -150,8 +148,7 @@ where no impl of the program's gives the function: a method that the library's
 types have, which is called the long way round (METHOD-THE-LONG-WAY), after
 what such a path asks and a method call does not. What the method is called
 on is given as it is, and nothing is borrowed for it as it would be after a
-dot; and the type of it has to have the trait, which the table says (all but
-what an iterator is, which it has not got).
+dot; and the type of it has to have the trait.
 
 KIND is how the method takes what it is called on, or NIL where that is not
 known, and nothing is asked; SELF-AGAIN, whether it takes another `Self`
@@ -178,8 +175,7 @@ over. RECV-TYPE is the type of RECV if it has been checked already."
         (let ((subject (if (eq kind :value) given (prune (third given))))
               (with (mapcar (lambda (param) (declare (ignore param)) (fresh))
                             (trait-params trait))))
-          (when (and (not (member (trait-name trait) *iterator-bounds* :test #'string=))
-                     (eq (implements subject trait with) :no))
+          (when (eq (implements subject trait with) :no)
             (say-unmet (if self-again (expr-start node) recv) subject trait with)
             (nothing)))))
     (method-the-long-way node recv name (rest args) expected recv-type (expr-start recv))))
@@ -246,10 +242,10 @@ first of them, if that has been checked already. => the type of the call."
     (settle-by-wanted sig expected)
     (fsig-ret sig)))
 
-(defun library-generic-of (name type-targs node)
+(defun library-generic-of (name type-targs node &optional module)
   "LIBRARY-GENERIC-NAMED, of a NAME that the path of the call NODE has: with
 the types that are written after it there, as in `HashMap::<u8, u8>::new`."
-  (let ((ty (library-generic-named name)))
+  (let ((ty (library-generic-named name module)))
     (loop for given in type-targs
           for arg in (cond ((atom ty) '())
                            ((eq (car ty) :std) (cddr ty))
@@ -323,19 +319,7 @@ TARGS are the types of a turbofish on it."
           ((equal module "primitive")
            (or (type-name-keyword name) (and (string= name "str") :str)))
           ;; (these are types of the compiler's own: see TYPE-PARTS)
-          ((member name '("Vec" "Option" "Result" "VecDeque" "LinkedList" "BinaryHeap"
-                          "HashMap" "HashSet" "BTreeMap" "BTreeSet" "Box" "Rc" "Arc"
-                          "Cell" "RefCell" "OnceCell" "OnceLock" "LazyCell" "LazyLock"
-                          "Mutex" "RwLock" "PoisonError" "Sender" "SyncSender" "Receiver"
-                          "JoinHandle" "ScopedJoinHandle" "LocalKey"
-                          "BufReader" "BufWriter" "Cursor")
-                   :test #'string=)
-           (library-generic-of name targs nil))
-          ;; (two types have the name)
-          ((string= name "Weak")
-           (let ((ty (list :std (if (equal module "sync") 'sync-weak 'weak) (fresh))))
-             (when targs (unify (third ty) (first targs)))
-             ty))
+          ((library-generic-named name module) (library-generic-of name targs nil module))
           ((library-opaque-type name module))
           (t (let ((adt (library-type-at path)))
                (and adt
@@ -413,6 +397,9 @@ what is wanted."
                  ;; (a `clone` is Clone's whatever the type is: see METHOD-BY-PATH)
                  (and (own-type-p owner)
                       (cdr (assoc name *clone-family* :test #'string=)))
+                 ;; (what text is read as is no method that is declared: see
+                 ;; PARSE-METHOD)
+                 (and (eq owner :str) (string= name "parse") 1)
                  ;; a method of the library's own, or one of a trait's that
                  ;; is not declared with it here
                  (and (not (own-type-p owner)) (library-method-arity owner name))
@@ -447,7 +434,7 @@ type."
   "Type of a path used as a value (not a local variable); sets NODE's info.
 EXPECTED is the type that is wanted of it, if that is known."
   (let* ((n (length segs)) (name (car (last segs))) (builtin (builtin-variant segs))
-         (*call-site* (cons node (and (eq (car node) :path) (mapcar #'resolve-type (third node))))))
+         (*call-site* (cons node (and (eq (car node) :path) (mapcar #'resolve-type-argument (third node))))))
     (labels ((found (kind &rest more)
                (setf (info node :kind) kind)
                (loop for (k v) on more by #'cddr do (setf (info node k) v)))
@@ -472,7 +459,7 @@ EXPECTED is the type that is wanted of it, if that is known."
                ;; have no names is the function that makes it. ADT is LOCATED,
                ;; and TY is its type.
                (ecase (adt-style adt)
-                 (:unit (refuse-range-full adt node) (found :unit-struct :adt adt) (turbofish ty))
+                 (:unit (found :unit-struct :adt adt) (turbofish ty))
                  (:tuple
                   (when (constructor-private-p adt)
                     (coded-error (name-loc node) "E0603" "tuple struct constructor `~A` is private"
@@ -504,7 +491,7 @@ EXPECTED is the type that is wanted of it, if that is known."
          (let ((g (find-global name)) (f (find-fn name)) (adt (own-type name)))
            (cond (g (found :global :gvar g) (gvar-type g))
                  (f (let ((sig (if (gfn-p f)  ; largest::<i32>, or just `largest`
-                                   (use-gfn f node :targs (mapcar #'resolve-type (third node)))
+                                   (use-gfn f node :targs (mapcar #'resolve-type-argument (third node)))
                                    f)))
                       (found :fn :fsig sig)
                       (fn-value-type sig)))
@@ -516,11 +503,15 @@ EXPECTED is the type that is wanted of it, if that is known."
                     (declare (ignore variant))
                     (ecase (adt-style adt)
                       (:unit
-                       (refuse-range-full adt node)
                        (found :unit-struct :adt adt)
                        (turbofish ty))
                       (:tuple (found :struct-fn :adt adt)
                        (list :fn (mapcar #'field-type (adt-fields adt)) (turbofish ty))))))
+                 ;; `Self`, of a tuple struct the function that makes it: .map(Self)
+                 ((and (string= name "Self") *self-type* (adt-of *self-type*)
+                       (eq (adt-kind (adt-of *self-type*)) :struct)
+                       (member (adt-style (adt-of *self-type*)) '(:unit :tuple)))
+                  (struct-value (adt-of *self-type*) *self-type*))
                  ((folded-p name)
                   ;; a struct with named fields, a trait, an alias
                   (rust-error node "expected a value, found `~A`" (shown-name name)))
@@ -539,7 +530,7 @@ EXPECTED is the type that is wanted of it, if that is known."
                    ;; .for_each(drop): a function of the library's, handed over
                    ((let* ((f (library-function segs))
                            (sig (if (gfn-p f)
-                                    (use-gfn f node :targs (mapcar #'resolve-type (third node)))
+                                    (use-gfn f node :targs (mapcar #'resolve-type-argument (third node)))
                                     f)))
                       (when sig
                         (found :fn :fsig sig)
@@ -553,7 +544,7 @@ EXPECTED is the type that is wanted of it, if that is known."
                            ;; trait's, whatever the type has of that name (docs/adr/0023)
                            (decided (decided-trait node))
                            (method (and (not decided)
-                                        (let ((targs (mapcar #'resolve-type (third node))))
+                                        (let ((targs (mapcar #'resolve-type-argument (third node))))
                                           (or (and owner
                                                    (inherent-method owner-type name node targs))
                                               (and owner-type
@@ -605,7 +596,7 @@ EXPECTED is the type that is wanted of it, if that is known."
                                (fn-value-type sig)))
                             ;; Clone::clone, u8::cmp, String::clone
                             ((let ((sig (library-trait-use
-                                         node owner-type name (mapcar #'resolve-type (third node))
+                                         node owner-type name (mapcar #'resolve-type-argument (third node))
                                          :trait (or decided
                                                     (and (null owner-type) (trait-before-last segs)))
                                          :args (or (decided-arguments node)
@@ -650,15 +641,6 @@ EXPECTED is the type that is wanted of it, if that is known."
                                (return-from resolve-value-path (unknown-after-fault)))
                              (rust-error node "cannot find `~{~A~^::~}` in this scope" (shown)))))))))))))))
 
-(defun refuse-range-full (adt node)
-  "Refuse NODE, a unit struct that is named to be a value, where ADT is the
-library's `RangeFull`: a struct of the library's is defined in Lisp when it is
-made for some types, and that one is for none."
-  (when (and (library-struct-p adt) (null (adt-params adt)) (null (adt-instance-of adt)))
-    (rust-error (name-loc node) "`~A` as a value is in Rust's library, and clrust does not carry ~
-                                 it out yet"
-                (adt-name adt))))
-
 (defcheck (:path segs targs &optional type-targs)
   (let ((var (and (null (cdr segs)) (lookup-var (first segs) (node-hygiene node)))))
     (cond (var (setf (info node :var) var) (var-type var))
@@ -692,7 +674,9 @@ with items of the type ITEM."
       ((:iter :vec :array :slice :option :result) (must-unify arg item (second ty)))
       (:ref (let ((inner (prune (third ty))))
               (cond ((member (type-head inner) '(:vec :array :slice :option :result))
-                     (must-unify arg item (list :ref nil (second inner))))
+                     ;; (behind a `&mut`, each thing is there to be changed)
+                     (must-unify arg item (list :ref (second ty) (second inner)))
+                     (when (second ty) (setf (info arg :coerce) (list :lent-items inner))))
                     ((fit-gone-into arg ty item)) ; impl IntoIterator for &Locker
                     (t (rust-error arg "`~A` is not an iterator" (type-string ty))))))
       (t (let ((impl (iterator-impl ty)))  ; a type of yours with `impl Iterator`
@@ -720,15 +704,26 @@ stands. True if so."
       t)))
 
 (defun check-arg (arg param)
-  (cond ((and (equal param '(:range-bounds)) (not (eq (car arg) :range)))
-         ;; ... or a `Range<usize>` that is a value of its own
-         (let ((ty (prune (check-expr arg))))
-           (multiple-value-bind (kind item) (range-kind ty)
-             (unless kind
-               (rust-error arg "expected a range of indices here, such as `1..3` or `..`"))
-             (must-unify arg :usize item)
-             (note-range-struct ty)
-             (setf (info arg :coerce) (list :range-bounds ty)))))
+  (cond ((and (or (equal param '(:range-bounds)) (eq (type-head param) :key-range))
+              (not (eq (car arg) :range)))
+         ;; ... or a value that has bounds: a range that was kept, a pair of `Bound`s
+         (let* ((ty (prune (check-expr arg)))
+                (item (bounds-item ty))
+                (wanted (if (equal param '(:range-bounds)) :usize (second param))))
+           ;; (both of a pair are of one type: what the one is of, the other is)
+           (when (and item (eq (type-head ty) :tuple))
+             (must-unify arg item (bound-item (second ty))))
+           (cond ((null item)
+                  (say-unmet (expr-start arg) ty (std-trait "RangeBounds") (list wanted)))
+                 ((eq item t))          ; a `..`
+                 ;; (a range of references is one of what they are to)
+                 ((and (ref-type-p item) (not (tv-p (prune wanted))) (not (ref-type-p (prune wanted))))
+                  (must-unify arg wanted (third item)))
+                 (t (must-unify arg wanted item)))
+           (when item
+             (when (range-kind ty) (note-range-struct ty))
+             (setf (info arg :coerce)
+                   (list (if (equal param '(:range-bounds)) :range-bounds :key-bounds) ty)))))
         ((equal param '(:range-bounds))
          ;; the range of indices given to Vec::drain: 1..3, 2.., ..
          (destructuring-bind (lo hi inclusive) (cdr arg)
@@ -739,8 +734,6 @@ stands. True if so."
                  (info arg :bounds) t)))
         ((and (consp param) (eq (car param) :key-range))
          ;; the range of keys given to BTreeMap::range: 'a'..'m', 3.., ..
-         (unless (eq (car arg) :range)
-           (rust-error arg "expected a range of keys here, such as `1..3` or `..`"))
          (destructuring-bind (lo hi inclusive) (cdr arg)
            (declare (ignore inclusive))
            (let ((key (second param)))
@@ -856,7 +849,7 @@ converted, what there is to do when it has been checked."
                    (fold-value-path written :function)))
          (n (length segs))
          (name (car (last segs)))
-         (targs (mapcar #'resolve-type (third callee)))
+         (targs (mapcar #'resolve-type-argument (third callee)))
          (type-targs (mapcar #'resolve-type (fourth callee)))
          (builtin (builtin-variant segs))
          (x (and expected (prune expected)))
@@ -1789,12 +1782,14 @@ borrowed to be changed itself, whatever was to be done with the element."
                          ;; `(1..n).is_empty()` asks the value
                          ((member name *asked-of-a-range-value* :test #'string=) (check-expr recv))
                          (t (check-expr recv (gone-through recv)))))
-        (targs (mapcar #'resolve-type targs))
+        (targs (mapcar #'resolve-type-argument targs))
         (by-path (named-by-path node)))
     ;; (`i64::pow(2, 40)`: a number that is given to a method by the path of
     ;; its type is of that type, whatever it might have been)
     (when (and by-path (literal-type-p recv-type) (could-unify recv-type (second by-path)))
       (unify recv-type (second by-path)))
+    (let ((open (type-vars-in recv-type)))
+      (when open (settle-iterators open)))
     ;; (after a mistake that has been said, what a value is may be anybody's
     ;; guess, and so is what is called on it: rustc says nothing more of it)
     (when (and *tainted*
@@ -1817,7 +1812,9 @@ borrowed to be changed itself, whatever was to be done with the element."
       (let* (             ;; (`impl Tally for &Grid`: the reference is what it takes)
              (self-kind (or lent (fsig-self-kind callee))))
         (when (eq self-kind :mut)
-          (let ((problem (if (and (ref-type-p self-type) (eq self-type (prune recv-type)))
+          (let ((problem (if (or (and (ref-type-p self-type) (eq self-type (prune recv-type)))
+                                 ;; (`cow.to_mut()`, of the Cow and not of what is behind it)
+                                 (and (cow-inner (prune recv-type)) (cow-inner self-type)))
                              ;; `impl Read for &[u8]`: it is the reference itself that
                              ;; changes, so that is what has to be mutable
                              (place-problem recv)
@@ -1892,19 +1889,6 @@ a type parameter that a bound promises a `Deref`, where it is written
                                        (t (or (pointee ty) (promised-target ty))))))
                            (and next (prune next)))))))
 
-(defparameter *range-types*
-  '("Range" "RangeInclusive" "RangeFrom" "RangeTo" "RangeToInclusive" "RangeFull")
-  "The structs of the library that a range is, by which of its ends are
-written and how.")
-
-(defun range-type-p (ty)
-  "Is TY one of the library's range types?"
-  (let ((ty (prune ty)))
-    (and (eq (type-head ty) :adt)
-         (loop for name in *range-types*
-                 thereis (let ((definition (gethash name *builtin-types*)))
-                           (and definition (eq (second ty) (adt-sym definition))))))))
-
 (defun written-index-type (index &optional hint)
   "The type of INDEX, what is written between the brackets of `base[..]`,
 which is checked here. A range that is written there is of the type that its
@@ -1914,10 +1898,7 @@ where that is known."
   (if (eq (car index) :range)
       (destructuring-bind (lo hi inclusive) (cdr index)
         (let* ((of (fresh))
-               (name (cond ((and lo hi) (if inclusive "RangeInclusive" "Range"))
-                           (lo "RangeFrom")
-                           (hi (if inclusive "RangeToInclusive" "RangeTo"))
-                           (t "RangeFull")))
+               (name (written-range-name lo hi inclusive))
                (sym (adt-sym (gethash name *builtin-types*))))
           (when lo (check-expr lo of))
           (when hi (check-expr hi of))
@@ -1952,14 +1933,11 @@ and a queue have their own ways; anything else is an element of a row."
           ((deque-type-p subject) (setf (info node :deque-index) t))
           ;; (an index that is no range is a place in a row: of text, it is
           ;; what REQUIRE-INDEX refuses)
-          ((range-type-p index-type)
+          ((or (range-type-p index-type) (bounds-item index-type))
            (setf (info node :slice) (if text :str :vec))
            (unless (eq (car index) :range)
-             ;; by a range that is a value of its own, which has both its ends here
-             (unless (range-kind index-type)
-               (rust-error index "a range that is kept as a value has both its ends here: ~
-                                  write this one between the brackets"))
-             (note-range-struct index-type)
+             ;; by a range that is a value of its own
+             (when (range-type-p index-type) (note-range-struct index-type))
              (setf (info node :sliced-by) index-type))))))
 
 (defun require-index (node subject index-type)
@@ -2439,7 +2417,16 @@ kind, and nothing comes of it."
                                 ;; (looking for a method has settled which it is)
                                 (by-impl (first again) right))
                                (t
-                                (unless (or shift (unify l r))
+                                ;; (two numbers are of one type, one of them
+                                ;; behind a `&` or not. A `&str` is added to a
+                                ;; String or to a Cow, and to no other `&str`)
+                                (unless (or shift
+                                            (and again
+                                                 (notany (lambda (impl)
+                                                           (or (heading-fits-p impl right (list right))
+                                                               (heading-fits-p impl r (list r))))
+                                                         (trait-impls trait)))
+                                            (unify l r))
                                   (unless (require-operator node op left right assign)
                                     (type-mismatch rhs l r)))
                                 (defer (settle-operator node op left right l assign))

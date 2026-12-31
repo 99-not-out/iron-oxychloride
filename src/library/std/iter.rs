@@ -1,6 +1,7 @@
 // std::iter: what is gone through, and what is made of that.
 
 use crate::cmp::Ordering;
+use crate::ops::{ControlFlow, Deref};
 
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not an iterator",
@@ -161,20 +162,52 @@ pub trait Iterator {
     where
         Self::Item: PartialOrd<I::Item>;
 
-    // (known by their names)
-    #[provided] #[unsupported]
+    // how many are left, at the least, and at the most if that is known
+    #[provided] #[lisp = "iter-size-hint"]
     fn size_hint(&self) -> (usize, Option<usize>);
-    #[provided] #[unsupported]
-    fn try_fold<B, F, R>(&mut self, start: B, each: F) -> R;
-    #[provided] #[unsupported]
-    fn try_for_each<F, R>(&mut self, each: F) -> R;
-    #[provided] #[unsupported]
-    fn is_sorted(self) -> bool;
-    #[provided] #[unsupported]
-    fn is_sorted_by<F>(self, in_order: F) -> bool;
-    #[provided] #[unsupported]
-    fn is_sorted_by_key<F, K>(self, key: F) -> bool;
+
+    // ---- as far as nothing goes wrong
+    #[provided]
+    fn try_fold<B, F: FnMut(B, Self::Item) -> R, R: Try<Output = B>>(&mut self, start: B, each: F) -> R;
+    #[provided]
+    fn try_for_each<F: FnMut(Self::Item) -> R, R: Try<Output = ()>>(&mut self, each: F) -> R;
+
+    // ---- in order, each beside the one before it
+    #[provided]
+    fn is_sorted(self) -> bool
+    where
+        Self::Item: PartialOrd,
+    {
+        self.is_sorted_by(|a, b| a <= b)
+    }
+    #[provided]
+    fn is_sorted_by<F: FnMut(&Self::Item, &Self::Item) -> bool>(mut self, mut in_order: F) -> bool {
+        let mut before = match self.next() {
+            Some(first) => first,
+            None => return true,
+        };
+        while let Some(item) = self.next() {
+            if !in_order(&before, &item) {
+                return false;
+            }
+            before = item;
+        }
+        true
+    }
+    #[provided]
+    fn is_sorted_by_key<F: FnMut(Self::Item) -> K, K: PartialOrd>(self, key: F) -> bool {
+        self.map(key).is_sorted()
+    }
 }
+
+// What may stop short: an Option at a None, a Result at an Err, a ControlFlow
+// at a Break. (Rust's own trait for it is not one that a program may name
+// yet.) How each does is said in Lisp, in src/library/builtins.lisp.
+trait Try { type Output; }
+impl<T> Try for Option<T> { type Output = T; }
+impl<T, E> Try for Result<T, E> { type Output = T; }
+impl<B, C> Try for ControlFlow<B, C> { type Output = C; }
+
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not an iterator",
     label = "`{Self}` is not an iterator"
@@ -196,9 +229,9 @@ pub trait Sum<A = Self> { #[unsupported] fn sum<I: Iterator<Item = A>>(iter: I) 
     label = "value of type `{Self}` cannot be made by multiplying all elements from a `std::iter::Iterator<Item={A}>`"
 )]
 pub trait Product<A = Self> { #[unsupported] fn product<I: Iterator<Item = A>>(iter: I) -> Self; }
-// (Every iterator here can be gone through from its end, and knows how
-// long it is: the compiler knows these two by itself.)
-#[lisp]
+// (An iterator is of one type here, which says what it gives and not whether it
+// can be gone through from its end or knows how long it is: every one is taken
+// to be all three. One of the program's is each that it has an impl of.)
 pub trait DoubleEndedIterator: Iterator {
     #[lisp = "iter-next-back-opt"]
     fn next_back(&mut self) -> Option<Self::Item>;
@@ -208,11 +241,10 @@ pub trait DoubleEndedIterator: Iterator {
     fn rfold<B, F: FnMut(B, Self::Item) -> B>(self, start: B, each: F) -> B;
     #[provided] #[lisp = "iter-rfind"]
     fn rfind<P: FnMut(&Self::Item) -> bool>(&mut self, is_it: P) -> Option<Self::Item>;
-    // (known by its name)
-    #[provided] #[unsupported]
-    fn try_rfold<B, F, R>(&mut self, start: B, each: F) -> R;
+    #[provided]
+    fn try_rfold<B, F: FnMut(B, Self::Item) -> R, R: Try<Output = B>>(&mut self, start: B, each: F) -> R;
 }
-#[lisp]
+pub trait FusedIterator: Iterator {}
 pub trait ExactSizeIterator: Iterator {
     #[provided] #[lisp = "iter-exact-len"]
     fn len(&self) -> usize;
@@ -221,6 +253,23 @@ pub trait ExactSizeIterator: Iterator {
 impl<I: Iterator> Peekable<I> {
     #[lisp = "iter-peek-opt"]
     pub fn peek(&mut self) -> Option<&I::Item>;
+
+    // The next one, if it passes: else it is still the next.
+    pub fn next_if<P: FnOnce(&I::Item) -> bool>(&mut self, passes: P) -> Option<I::Item> {
+        let taken = match self.peek() {
+            Some(next) => passes(next),
+            None => false,
+        };
+        if taken { self.next() } else { None }
+    }
+    pub fn next_if_eq<T>(&mut self, wanted: &T) -> Option<I::Item>
+    where
+        T: ?Sized,
+        I::Item: PartialEq<T>,
+    {
+        self.next_if(|next| next == wanted)
+    }
+    pub fn peek_mut(&mut self) -> Option<&mut I::Item>;
 }
 
 // The iterators by their own names: each is an iterator, as every one is
@@ -269,19 +318,51 @@ pub fn empty<T>() -> impl Iterator<Item = T>;
 pub fn once<T>(value: T) -> impl Iterator<Item = T>;
 pub fn repeat<T: Clone>(value: T) -> impl Iterator<Item = T>;
 pub fn repeat_n<T: Clone>(value: T, count: usize) -> impl Iterator<Item = T>;
-#[lisp = "forward-only"]
+#[lisp = "endless"]
 pub fn repeat_with<T, F: FnMut() -> T>(make: F) -> impl Iterator<Item = T>;
 #[lisp = "iter-from-fn"]
 pub fn from_fn<T, F: FnMut() -> Option<T>>(next: F) -> impl Iterator<Item = T>;
 #[lisp = "iter-successors"]
 pub fn successors<T, F: FnMut(&T) -> Option<T>>(first: Option<T>, next: F) -> impl Iterator<Item = T>;
+#[lisp = "iter-chain"]
+pub fn chain<A: IntoIterator, B: IntoIterator<Item = A::Item>>(a: A, b: B) -> impl Iterator<Item = A::Item>;
+pub fn once_with<T, F: FnOnce() -> T>(make: F) -> impl Iterator<Item = T> {
+    let mut make = Some(make);
+    from_fn(move || make.take().map(|make| make()))
+}
 #[lisp = "iter-zip"]
 pub fn zip<A: IntoIterator, B: IntoIterator>(a: A, b: B) -> impl Iterator<Item = (A::Item, B::Item)>;
 
+#[lisp = "iter"]
+pub struct Map<I, F>;
+#[lisp = "iter"]
+pub struct FilterMap<I, F>;
+#[lisp = "iter"]
+pub struct MapWhile<I, F>;
+#[lisp = "iter"]
+pub struct Scan<I, S, F>;
+#[lisp = "iter"]
+pub struct FromFn<F>;
+#[lisp = "iter"]
+pub struct RepeatWith<F>;
+#[lisp = "iter"]
+pub struct OnceWith<F>;
+iterators! {
+    Filter<I, P> of <I as Iterator>::Item;
+    Inspect<I, F> of <I as Iterator>::Item;
+    SkipWhile<I, P> of <I as Iterator>::Item;
+    TakeWhile<I, P> of <I as Iterator>::Item;
+    Fuse<I> of <I as Iterator>::Item;
+    Cloned<I> of <<I as Iterator>::Item as Deref>::Target;
+    Copied<I> of <<I as Iterator>::Item as Deref>::Target;
+    FlatMap<I, U, F> of <U as IntoIterator>::Item;
+    Flatten<I> of <<I as Iterator>::Item as IntoIterator>::Item;
+    Empty<T> of T;
+    Once<T> of T;
+    Repeat<T> of T;
+    RepeatN<T> of T;
+    Successors<T, F> of T;
+}
+
 unsupported! {
-    trait FusedIterator;
-    type Cloned, Copied, Empty, Filter, FilterMap, FlatMap, Flatten, FromFn, Fuse, Inspect, Map,
-         MapWhile, Once, OnceWith, Repeat, RepeatN, RepeatWith, Scan, SkipWhile, Successors,
-         TakeWhile;
-    fn chain, once_with;
 }

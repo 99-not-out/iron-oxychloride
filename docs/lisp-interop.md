@@ -203,6 +203,7 @@ finds out when it uses an element.
 | `BTreeMap<K, V>`, `BTreeSet<T>` | a row kept in the order of its keys: `(rust:make-btree-map)`, `(rust:sorted-get key map)` and `setf` of it, `rust:sorted-remove`, `rust:sorted-count`, `(rust:do-sorted (key value map) ...)`. A set is one with no values: `(rust:make-btree-set)` |
 | `VecDeque<T>`, `LinkedList<T>`, `BinaryHeap<T>` | vectors, as a `Vec` is: a queue from its front, a heap with the greatest first. A list or a vector that Lisp hands back for one is made into one |
 | `Range<T>`, `RangeInclusive<T>`, `Reverse<T>` | structs of the library's, one for each `T` in use, as a generic struct of yours is, in the package of the module that has it, `RUST.STD.OPS` for `std::ops`: `(rust.std.ops:make-range<usize> :start 2 :end 9)`, `rust.std.ops:range<usize>-start`. A range prints as `#<2..9>` |
+| `Cow<T>` | a struct that says whether what it holds is borrowed: `(clrust.runtime:cow-value name)` is that, and `(clrust.runtime:make-cow-owned "kelp")` makes one. A string that Lisp hands over is not taken for a `Cow<str>` |
 | `Rc<T>` | a cell with the value and the count of its owners: `(rust:make-rc v)`, `rust:rc-value`, `rust:rc-strong-count`. Every clone is that same cell |
 | `RefCell<T>`, `Cell<T>` | a box: `(rust:make-ref-cell v)`, `rust:ref-cell-value`. A `RefCell` also knows who has borrowed it; see [`RefCell`](reference/refcell.md) |
 | `Ref<T>`, `RefMut<T>` | a guard: the borrow lasts until Rust drops it, or Lisp does with `(rust:drop-value guard)` |
@@ -213,6 +214,7 @@ finds out when it uses an element.
 | closures, `impl Fn`, `Box<dyn Fn>` | functions; pass `#'1+` where Rust wants an `impl Fn(i32) -> i32` |
 | `&mut i32`, and a `&mut` to anything else that is put another in the place of, and not changed where it is: an enum, an `Option`, an `Rc`, a `Box<dyn Trait>` | a locative: `(bump (rust:locative x))`. A `&mut Vec<u32>` or a `&mut` to a struct is the vector or the struct |
 | `std::cmp::Ordering` | `:less`, `:equal`, `:greater` |
+| `std::process::ExitCode` | the number |
 | `Duration`, `Instant`, `SystemTime` | integers, counting nanoseconds: `(lingered 1500000000)`. A `SystemTime` counts them from `UNIX_EPOCH`, which is 0 |
 | `File`, `io::stdout()`, `impl Read`, `&mut dyn Write` | Lisp streams; see [files and streams](reference/files-and-streams.md) |
 | `&Path`, `PathBuf` | a path object, `#<Path "a/b.txt">`; a Lisp pathname or string is taken as one |

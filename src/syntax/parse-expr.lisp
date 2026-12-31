@@ -138,6 +138,10 @@ place from its variable, from left to right."
                                                  (parse-type)))))))
     e))
 
+(defun parse-lent ()
+  "What stands after a `&`: where a range without a start does, all of that."
+  (if (or (at-punct "..") (at-punct "..=")) (parse-range) (parse-unary)))
+
 (defun parse-unary ()
   (let ((tok (cur)))
     (cond ((accept-punct "-") (mark tok (list :unary :neg (parse-unary))))
@@ -145,10 +149,10 @@ place from its variable, from left to right."
           ((accept-punct "*") (mark tok (list :unary :deref (parse-unary))))
           ((accept-punct "&")
            (let ((mut (and (accept-kw "mut") t)))
-             (mark tok (list :ref mut (parse-unary)))))
+             (mark tok (list :ref mut (parse-lent)))))
           ((accept-punct "&&")
            (let ((mut (and (accept-kw "mut") t)))
-             (mark tok (list :ref nil (mark tok (list :ref mut (parse-unary)))))))
+             (mark tok (list :ref nil (mark tok (list :ref mut (parse-lent)))))))
           (t (parse-postfix-rest (parse-primary))))))
 
 (defun parse-args ()
@@ -533,7 +537,7 @@ true of one that has `::` in front (see ROOTED)."
              (t (rust-error tok "expected a literal")))))))))
 
 (defparameter *checked-macros*
-  '("println" "print" "eprintln" "eprint" "format" "write" "writeln"
+  '("println" "print" "eprintln" "eprint" "format" "format_args" "write" "writeln"
     "panic" "unreachable" "todo" "unimplemented" "assert" "debug_assert"
     "assert_eq" "assert_ne" "debug_assert_eq" "debug_assert_ne" "dbg" "lisp")
   "The macros that are no business of the parser's but to read what they are

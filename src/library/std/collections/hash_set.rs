@@ -1,6 +1,7 @@
 // std::collections::hash_set
 
 use crate::borrow::Borrow;
+use crate::collections::TryReserveError;
 use crate::fmt::Debug;
 use crate::hash::Hash;
 use crate::ops::{BitAnd, BitOr, BitXor, Sub};
@@ -20,7 +21,10 @@ impl<T> HashSet<T> {
     #[lisp = "hash-set-drain"]
     pub fn drain(&mut self) -> impl Iterator<Item = T> + '_;
     pub fn retain<F: FnMut(&T) -> bool>(&mut self, keep: F);
+    pub fn extract_if<F: FnMut(&T) -> bool>(&mut self, passes: F) -> ExtractIf<'_, T, F>;
     pub fn clear(&mut self);
+    #[lisp = "table-capacity"]
+    pub fn capacity(&self) -> usize;
 }
 
 // and what finds it by its hash.
@@ -63,7 +67,9 @@ impl<T: Eq + Hash> HashSet<T> {
     pub fn is_disjoint(&self, other: &HashSet<T>) -> bool;
 
     pub fn reserve(&mut self, more: usize);
+    pub fn try_reserve(&mut self, more: usize) -> Result<(), TryReserveError>;
     pub fn shrink_to_fit(&mut self);
+    pub fn shrink_to(&mut self, least: usize);
 }
 
 impl<T: Debug> Debug for HashSet<T> {}
@@ -84,7 +90,13 @@ macro_rules! of_hash_sets {
 }
 of_hash_sets!(BitOr, BitAnd, BitXor, Sub);
 
-iterators!(Iter, IntoIter);
-unsupported! {
-    type Difference, Drain, ExtractIf, Intersection, SymmetricDifference, Union;
+iterators! {
+    Iter<'a, T> of &'a T;
+    IntoIter<T> of T;
+    Drain<'a, T> of T;
+    Difference<'a, T, S> of &'a T;
+    Intersection<'a, T, S> of &'a T;
+    SymmetricDifference<'a, T, S> of &'a T;
+    Union<'a, T, S> of &'a T;
+    ExtractIf<'a, T, F> of T;
 }

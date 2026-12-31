@@ -1,0 +1,32 @@
+peg 4 is free
+Ok(3)
+Err("Ida has peg 4")
+peg 7 is free
+Ok(3)
+was Ida's
+filled 1
+Coat { owner: "Kit", pockets: 9 } Coat { owner: "nobody", pockets: 0 }
+Coat { owner: "Joe", pockets: 3 } made way for Coat { owner: "Lee", pockets: 1 }
+7 is free again, 1 pockets
+Some("nobody") 1
+true
+30 5
+Some(Coat { owner: "Moe", pockets: 4 })
+{"it": [1, 4], "so": [0, 3, 5], "was": [2]}
+it [1, 4]
+("it", [1, 4])
+{"so": [0, 3, 5]} Some([])
+tea 1
+true
+Entry(VacantEntry("was")) Entry(VacantEntry(8))
+Some(OccupiedEntry { key: "so", value: [0, 3, 5] }) Entry(
+    OccupiedEntry {
+        key: 30,
+        value: Coat {
+            owner: "Moe",
+            pockets: 4,
+        },
+        ..
+    },
+)
+exit: 0
