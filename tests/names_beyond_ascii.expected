@@ -1,0 +1,28 @@
+link: done
+link again: AlreadyExists true File exists (os error 17)
+link to nothing: NotFound true No such file or directory (os error 2)
+symlink: done
+symlink again: AlreadyExists true File exists (os error 17)
+"журнал.txt"
+première marée
+["журнал.txt", "→", "リンク", "🚢"] []
+list a file: NotADirectory true Not a directory (os error 20)
+list nothing: NotFound true No such file or directory (os error 2)
+cut: done
+to the disk: done
+read: done
+"premièré!"
+cut what is only read: InvalidInput true Invalid argument (os error 22)
+11
+Some("🚢")
+true
+into a file: NotADirectory true Not a directory (os error 20)
+into nothing: NotFound true No such file or directory (os error 2)
+Ok("35 °C")
+Err(NotPresent)
+remove what is not empty: DirectoryNotEmpty true Directory not empty (os error 66)
+remove a file as a directory: NotADirectory true Not a directory (os error 20)
+remove: done
+remove again: NotFound true No such file or directory (os error 2)
+false
+exit: 0

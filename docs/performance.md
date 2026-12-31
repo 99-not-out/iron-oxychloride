@@ -75,7 +75,8 @@ slower with where it comes to lie in the executable. `chains` was built
 eight times with nothing changed but how many functions that are never
 called stood at the end of the file, and its `clrust build --release` took
 from 2.02 to 2.11 seconds; in the two runs of all nine that were made the
-same day, 1.94 and 2.08.
+same day, 1.94 and 2.08. With such functions added to the runtime instead, it
+was from 2.08 to 2.38.
 
 So clrust's code runs about as fast as what rustc makes when it is not asked
 to optimize, and rustc's optimizer is some five times ahead: hardly at all

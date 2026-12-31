@@ -34,6 +34,8 @@ come out, and SBCL's own does something near it.
 | `HashMap` | SBCL's hash tables, with Rust's `==` and hash |
 | files, processes, time | `fd-stream`, `run-program`, `sb-unix` |
 | `TcpStream` | `sb-bsd-sockets` |
+| the calls of the system that `sb-unix` lacks, `chdir` to `unsetenv`; reading a directory; what an error's number is called | `sb-posix`, which knows the numbers of the system that it was built on. It adds half a megabyte to an executable of 70 |
+| UTF-8 | `octets-to-string` and `string-to-octets`. Rust and SBCL judge alike what is UTF-8. Where bytes are not, our own says how far they were right, which Rust tells and SBCL does not |
 | `char`'s questions, upper and lower case | `sb-unicode`: the same answer as rustc for every character |
 | a float as text | `sb-impl::flonum-to-digits`, the shortest digits that read back |
 | wrapping arithmetic, `count_ones`, `leading_zeros` | `ldb`, `logcount`, `integer-length`: machine instructions |
@@ -41,19 +43,12 @@ come out, and SBCL's own does something near it.
 | a closure and a trait object that Lisp can call | `sb-mop` |
 | a profile of a Rust program | `sb-sprof`, [by whoever wants one](../beyond-rust.md) |
 
-### To be changed
-
-| what | found |
-| --- | --- |
-| `str::find`, and all that looks for a text in a text | this is Lisp's `search`, and it is the slow one: 6.7 ms for a megabyte, where a loop over a simple string takes 0.3. A Rust program that looks for a word takes 43 times as long as under rustc |
-| `String::from_utf8`, `read_to_string` | the runtime decodes UTF-8 itself. `octets-to-string` judges eleven awkward cases alike and takes two thirds of the time for ASCII, a third for the rest. Our own is still needed to say where bad text goes wrong |
-| `io::ErrorKind` | two tables of error numbers, written by hand, and the one for Linux has never been run. `sb-posix` has all but one of them by name, for the system that it was built on |
-| nine calls of the C library, `chdir` to `unsetenv`, and four for reading a directory | `sb-posix` has them all. It adds 0.8 MB to an executable of 70 |
-
 ### Looked at, and not used
 
 | what | why not |
 | --- | --- |
+| Lisp's `search`, for `str::find` and all that looks for a text in a text | it is for any two sequences. Ten searches through 940 KB took 95 ms with it, and take 9 with a loop that asks once where the characters are; rustc's take 2.5 |
+| `sb-ext:posix-getenv`, for `env::var` | makes text of what a variable holds, which may be bytes that are none. `getenv` is called by name, as are `confstr` and `gai_strerror`, which no module of SBCL's has |
 | `sb-concurrency`, `sb-queue` | a mailbox has no bound, and does not know that its senders or its receiver have gone, which is half of what `mpsc` is. There is no lock for many readers as `RwLock` is: an `frlock` has the reader try again |
 | `sb-brothertree`, `sb-lockless` | internal, and keyed by numbers, addresses or strings. A `BTreeMap` is in the order of any `Ord` |
 | `sb-rotate-byte` | saves a quarter to half of a nanosecond for each `rotate_left` |
@@ -78,7 +73,8 @@ Neither is decided on.
 
 ## Consequences
 
-- The four changes are made one by one, each with a test, and leave this page's
-  second table for its first.
+- Four things in `src/` were not as this page says when it was written: the
+  search, the reading of UTF-8, two tables of error numbers and thirteen calls
+  of the C library. They were changed at once.
 - A new version of SBCL is a reason to look again. The timings are from an M-series
   Mac.

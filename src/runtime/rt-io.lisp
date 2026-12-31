@@ -74,43 +74,37 @@
   "The variants of io::ErrorKind, in Rust's order: keyword, name, and what
 `{}` prints for it. types.lisp makes the enum of them.")
 
-(defparameter *errno-kinds*
-  ;; On macOS these are what rustc's own programs report, number by number.
-  #+darwin
-  '((1 . :permission-denied) (2 . :not-found) (4 . :interrupted) (5 . :input-output-error)
-    (7 . :argument-list-too-long) (11 . :deadlock) (12 . :out-of-memory) (13 . :permission-denied)
-    (16 . :resource-busy) (17 . :already-exists) (18 . :crosses-devices) (20 . :not-a-directory)
-    (21 . :is-a-directory) (22 . :invalid-input) (23 . :too-many-open-files)
-    (24 . :too-many-open-files) (26 . :executable-file-busy) (27 . :file-too-large)
-    (28 . :storage-full) (29 . :not-seekable) (30 . :read-only-filesystem) (31 . :too-many-links)
-    (32 . :broken-pipe) (35 . :would-block) (36 . :in-progress) (45 . :unsupported)
-    (48 . :addr-in-use) (49 . :addr-not-available) (50 . :network-down)
-    (51 . :network-unreachable) (53 . :connection-aborted) (54 . :connection-reset)
-    (57 . :not-connected) (60 . :timed-out) (61 . :connection-refused) (62 . :filesystem-loop)
-    (63 . :invalid-filename) (65 . :host-unreachable) (66 . :directory-not-empty)
-    (69 . :quota-exceeded) (70 . :stale-network-file-handle) (78 . :unsupported)
-    (102 . :unsupported))
-  ;; Linux numbers the same errors differently. (Worked out from the kernel's
-  ;; numbering; this table has not been run against rustc there.)
-  #+linux
-  '((1 . :permission-denied) (2 . :not-found) (4 . :interrupted) (5 . :input-output-error)
-    (7 . :argument-list-too-long) (11 . :would-block) (12 . :out-of-memory)
-    (13 . :permission-denied) (16 . :resource-busy) (17 . :already-exists)
-    (18 . :crosses-devices) (20 . :not-a-directory) (21 . :is-a-directory) (22 . :invalid-input)
-    (23 . :too-many-open-files) (24 . :too-many-open-files) (26 . :executable-file-busy)
-    (27 . :file-too-large) (28 . :storage-full) (29 . :not-seekable)
-    (30 . :read-only-filesystem) (31 . :too-many-links) (32 . :broken-pipe) (35 . :deadlock)
-    (36 . :invalid-filename) (38 . :unsupported) (39 . :directory-not-empty)
-    (40 . :filesystem-loop) (95 . :unsupported) (98 . :addr-in-use) (99 . :addr-not-available)
-    (100 . :network-down) (101 . :network-unreachable) (103 . :connection-aborted)
-    (104 . :connection-reset) (107 . :not-connected) (110 . :timed-out)
-    (111 . :connection-refused) (113 . :host-unreachable) (115 . :in-progress)
-    (116 . :stale-network-file-handle) (122 . :quota-exceeded))
-  #-(or darwin linux) '()
-  "Error number -> ErrorKind. Any other number is :UNCATEGORIZED.")
+(defun errno-named (name)
+  "The number that this system has for the error NAME, or NIL: every system
+numbers them its own way, and sb-posix was built knowing how this one does."
+  (let ((symbol (find-symbol name :sb-posix)))
+    (cond ((and symbol (boundp symbol)) (symbol-value symbol))
+          ;; (the one that sb-posix lacks; Linux has it under another name)
+          #+darwin ((string= name "ENOTSUP") 45))))
 
-(defconstant +emfile+ 24 "Too many open files: the same number wherever SBCL runs Unix.")
-(defconstant +enfile+ 23)
+(defparameter *errno-kinds*
+  (loop for (kind . names) in
+        '((:permission-denied "EPERM" "EACCES") (:not-found "ENOENT") (:interrupted "EINTR")
+          (:input-output-error "EIO") (:argument-list-too-long "E2BIG") (:deadlock "EDEADLK")
+          (:out-of-memory "ENOMEM") (:resource-busy "EBUSY") (:already-exists "EEXIST")
+          (:crosses-devices "EXDEV") (:not-a-directory "ENOTDIR") (:is-a-directory "EISDIR")
+          (:invalid-input "EINVAL") (:too-many-open-files "ENFILE" "EMFILE")
+          (:executable-file-busy "ETXTBSY") (:file-too-large "EFBIG") (:storage-full "ENOSPC")
+          (:not-seekable "ESPIPE") (:read-only-filesystem "EROFS") (:too-many-links "EMLINK")
+          (:broken-pipe "EPIPE") (:would-block "EAGAIN" "EWOULDBLOCK")
+          (:in-progress "EINPROGRESS") (:addr-in-use "EADDRINUSE")
+          (:addr-not-available "EADDRNOTAVAIL") (:network-down "ENETDOWN")
+          (:network-unreachable "ENETUNREACH") (:connection-aborted "ECONNABORTED")
+          (:connection-reset "ECONNRESET") (:not-connected "ENOTCONN") (:timed-out "ETIMEDOUT")
+          (:connection-refused "ECONNREFUSED") (:filesystem-loop "ELOOP")
+          (:invalid-filename "ENAMETOOLONG") (:host-unreachable "EHOSTUNREACH")
+          (:directory-not-empty "ENOTEMPTY") (:quota-exceeded "EDQUOT")
+          (:stale-network-file-handle "ESTALE") (:unsupported "ENOSYS" "EOPNOTSUPP" "ENOTSUP"))
+        nconc (loop for name in names
+                    for number = (errno-named name)
+                    when number collect (cons number kind)))
+  "Error number -> ErrorKind, as rustc's own programs report it on macOS. Any
+other number is :UNCATEGORIZED.")
 
 (deftype error-kind () `(member ,@(mapcar #'first *error-kinds*)))
 
@@ -241,7 +235,13 @@
 (defun octets-of (bytes &optional (start 0) (end (length bytes)))
   "The Rust bytes BYTES, from START to END, as OCTETS of their own."
   (let ((octets (make-array (- end start) :element-type '(unsigned-byte 8))))
-    (replace octets bytes :start2 start :end2 end)
+    (sb-kernel:with-array-data ((data bytes) (from start) (to end))
+      (if (simple-vector-p data)
+          ;; (REPLACE asks of each element what kind of array it goes into)
+          (loop for i of-type (mod #.array-dimension-limit) from from below to
+                for at of-type (mod #.array-dimension-limit) from 0
+                do (setf (aref octets at) (the (unsigned-byte 8) (svref data i))))
+          (replace octets data :start2 from :end2 to)))
     octets))
 
 (defun utf8-octets (string)
@@ -250,13 +250,22 @@
 (defun utf8-length (string)
   (loop for c across string sum (char-width c)))
 
-(defun utf8-decode (octets &optional (start 0) (end (length octets)))
+(defun utf8-decode (octets)
+  "The text that OCTETS are in UTF-8; or what UTF8-EXAMINE says of them, where
+they are not. SBCL and Rust have one mind about what is UTF-8, but SBCL does
+not say how far it was right."
+  (or (and (typep octets '(simple-array (unsigned-byte 8) (*)))
+           (handler-case (sb-ext:octets-to-string octets :external-format :utf-8)
+             (sb-int:character-decoding-error () nil)))
+      (utf8-examine octets)))
+
+(defun utf8-examine (octets &optional (start 0) (end (length octets)))
   "The text that OCTETS, from START to END, are in UTF-8. Where they are not
 UTF-8, as Rust judges it: (values nil where length), LENGTH being how many
 bytes are wrong there, or NIL if the text simply stops in the middle of a
 character."
   (let ((out (make-string (- end start))) (n 0) (i start))
-    (flet ((bad (length) (return-from utf8-decode (values nil i length))))
+    (flet ((bad (length) (return-from utf8-examine (values nil i length))))
       (loop while (< i end)
             do (let ((lead (aref octets i)))
                  (if (< lead #x80)
@@ -297,11 +306,11 @@ KEEP-TAIL, a character that the end cuts short is not text yet: its bytes
 are the second value."
   (let ((start 0) (end (length octets)) (pieces '()))
     (loop
-      (multiple-value-bind (text where length) (utf8-decode octets start end)
+      (multiple-value-bind (text where length) (utf8-examine octets start end)
         (when text
           (push text pieces)
           (return))
-        (push (utf8-decode octets start where) pieces)
+        (push (utf8-examine octets start where) pieces)
         (cond (length
                (push (string (code-char #xFFFD)) pieces)
                (setf start (+ where length)))
@@ -337,7 +346,7 @@ are the second value."
 (defun string-from-utf8-lossy (bytes)
   "String::from_utf8_lossy => a Cow: lent where all of BYTES is text."
   (let* ((octets (octets-of bytes))
-         (text (utf8-decode octets 0 (length octets))))
+         (text (utf8-decode octets)))
     (if text
         (make-cow-borrowed text)
         (make-cow-owned (to-string (utf8-lossy octets))))))
@@ -372,7 +381,7 @@ are the second value."
                      :braces t)))
 
 ;;; ------------------------------------------------------------------
-;;; The system's calls. sb-unix has most; the C library the rest.
+;;; The system's calls. sb-unix has most, and sb-posix the rest.
 
 (defun native-path (path)
   "The text of PATH -- a Path, a str, a Lisp pathname -- as the system takes it.
@@ -382,16 +391,13 @@ of Linux, where one can be, docs/known-gaps.md does."
     (when (find (code-char 0) text)
       (io-fail (library-error :invalid-input "file name contained an unexpected NUL byte")))
     (when (strange-text-p text)
-      (io-fail (os-error #+darwin 92 #-darwin 84))) ; EILSEQ
+      (io-fail (os-error sb-posix:eilseq)))
     (coerce text 'simple-string)))
 
-(defmacro libc ((name result-type &rest argument-types) &rest arguments)
-  "Call the C function NAME, which says -1 when it fails."
-  `(let ((result (sb-alien:alien-funcall
-                  (sb-alien:extern-alien ,name (function ,result-type ,@argument-types))
-                  ,@arguments)))
-     (when (minusp result) (os-fail))
-     result))
+(defmacro posix-call (form)
+  "The value of FORM, which calls a function of sb-posix's."
+  `(handler-case ,form
+     (sb-posix:syscall-error (failure) (os-fail (sb-posix:syscall-errno failure)))))
 
 (defmacro unix-call ((function &rest arguments))
   "Call FUNCTION of sb-unix, which returns NIL and an error number when it fails."
@@ -413,7 +419,7 @@ finds them, and their finalizers close them."
       (multiple-value-bind (fd errno) (sb-unix:unix-open text flags mode)
         (cond (fd (return fd))
               ((= errno sb-unix:eintr))
-              ((and (member errno (list +emfile+ +enfile+)) (not collected))
+              ((and (member errno (list sb-posix:emfile sb-posix:enfile)) (not collected))
                ;; too many open: some of them may only be waiting to be collected
                (setf collected t)
                (collect-lost-files))
@@ -561,12 +567,12 @@ is told of the end. A File that was shut already is left alone."
 (defun file-metadata (file) (io-result (stat-meta #'sb-unix:unix-fstat (file-fd file))))
 
 (defun file-set-len (file size)
-  (io-result (libc ("ftruncate" sb-alien:int sb-alien:int (sb-alien:signed 64)) (file-fd file) size)
+  (io-result (posix-call (sb-posix:ftruncate (file-fd file) size))
              nil))
 
 (defun file-sync (file)
   (io-result (finish-output file)
-             (libc ("fsync" sb-alien:int sb-alien:int) (file-fd file))
+             (posix-call (sb-posix:fsync (file-fd file)))
              nil))
 
 (setf (get :file 'debug-writer)
@@ -1474,7 +1480,7 @@ spare room of a Vec<u8>, and of anything else here nothing."
               (mode (logand (fs-meta-mode meta) #o777)))
           (with-fd (out to (logior sb-unix:o_wronly sb-unix:o_creat sb-unix:o_trunc) mode)
             (write-fd out octets)
-            (libc ("fchmod" sb-alien:int sb-alien:int sb-alien:unsigned-int) out mode))
+            (posix-call (sb-posix:fchmod out mode)))
           (length octets))))))
 
 (defun make-dir (path)
@@ -1511,7 +1517,7 @@ error for them to be there already."
   (io-result (unix-call (sb-unix:unix-unlink (native-path path))) nil))
 
 (defun remove-dir (path)
-  (libc ("rmdir" sb-alien:int (sb-alien:c-string :external-format :utf-8)) (native-path path))
+  (posix-call (sb-posix:rmdir (native-path path)))
   nil)
 
 (defun fs-remove-dir (path) (io-result (remove-dir path)))
@@ -1521,27 +1527,14 @@ error for them to be there already."
 
 (defun directory-names (path)
   "The names in the directory PATH, in the order the system gives them."
-  (let ((dir (sb-alien:alien-funcall
-              (sb-alien:extern-alien "sb_opendir" (function sb-sys:system-area-pointer
-                                                            (sb-alien:c-string :external-format :utf-8)))
-              (native-path path))))
-    (when (zerop (sb-sys:sap-int dir)) (os-fail))
+  (let ((dir (posix-call (sb-posix:opendir (native-path path)))))
     (unwind-protect
-         (loop for entry = (sb-alien:alien-funcall
-                            (sb-alien:extern-alien "sb_readdir" (function sb-sys:system-area-pointer
-                                                                          sb-sys:system-area-pointer))
-                            dir)
-               until (zerop (sb-sys:sap-int entry))
-               for name = (sb-alien:alien-funcall
-                           (sb-alien:extern-alien "sb_dirent_name"
-                                                  (function (sb-alien:c-string :external-format :utf-8)
-                                                            sb-sys:system-area-pointer))
-                           entry)
+         (loop for entry = (posix-call (sb-posix:readdir dir))
+               until (sb-alien:null-alien entry)
+               for name = (sb-posix:dirent-name entry)
                unless (member name '("." "..") :test #'string=)
                  collect name)
-      (sb-alien:alien-funcall
-       (sb-alien:extern-alien "sb_closedir" (function sb-alien:int sb-sys:system-area-pointer))
-       dir))))
+      (sb-posix:closedir dir))))
 
 (defstruct (dir-entry (:constructor make-dir-entry (dir name)) (:copier nil))
   dir                                   ; the text of the directory's path, as it was asked for
@@ -1603,16 +1596,12 @@ is taken away, not followed."
 (defun fs-symlink (original link)
   "std::os::unix::fs::symlink"
   (io-result
-    (libc ("symlink" sb-alien:int (sb-alien:c-string :external-format :utf-8)
-                     (sb-alien:c-string :external-format :utf-8))
-          (native-path original) (native-path link))
+    (posix-call (sb-posix:symlink (native-path original) (native-path link)))
     nil))
 
 (defun fs-hard-link (original link)
   (io-result
-    (libc ("link" sb-alien:int (sb-alien:c-string :external-format :utf-8)
-                  (sb-alien:c-string :external-format :utf-8))
-          (native-path original) (native-path link))
+    (posix-call (sb-posix:link (native-path original) (native-path link)))
     nil))
 
 (defun current-exe ()
@@ -1628,7 +1617,7 @@ and was not made into an executable, that is SBCL."
   "std::env::set_current_dir. (Lisp has a directory of its own that a file is
 looked for from.)"
   (io-result
-    (libc ("chdir" sb-alien:int (sb-alien:c-string :external-format :utf-8)) (native-path path))
+    (posix-call (sb-posix:chdir (native-path path)))
     (setf *default-pathname-defaults* #p"")
     nil))
 
@@ -1693,9 +1682,7 @@ VarError>. A name with a NUL in it is the name of no variable."
 (defun env-set-var (name value)
   "std::env::set_var, which panics where the system will not have it."
   (handler-case
-      (libc ("setenv" sb-alien:int (sb-alien:c-string :external-format :utf-8)
-                      (sb-alien:c-string :external-format :utf-8) sb-alien:int)
-            (native-path name) (native-path value) 1)
+      (posix-call (sb-posix:setenv (native-path name) (native-path value) 1))
     (io-failure (failure)
       (panic "failed to set environment variable `~A` to `~A`: ~A"
              (debug-string (os-text name) :str) (debug-string (os-text value) :str)
@@ -1705,8 +1692,7 @@ VarError>. A name with a NUL in it is the name of no variable."
 (defun env-remove-var (name)
   "std::env::remove_var: no failure if there was no such variable."
   (handler-case
-      (libc ("unsetenv" sb-alien:int (sb-alien:c-string :external-format :utf-8))
-            (native-path name))
+      (posix-call (sb-posix:unsetenv (native-path name)))
     (io-failure (failure)
       (panic "failed to remove environment variable `~A`: ~A"
              (debug-string (os-text name) :str)

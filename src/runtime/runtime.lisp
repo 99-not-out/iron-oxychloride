@@ -744,23 +744,39 @@ an infinity or a NaN, which the Lisp compiler is not to see as a constant."
   (let ((code (char-code c)))
     (cond ((< code #x80) 1) ((< code #x800) 2) ((< code #x10000) 3) (t 4))))
 
-(defun str-len (s)
-  "Length in UTF-8 bytes, as Rust counts."
+;;; A String is a vector that can grow, and Lisp asks where its characters are
+;;; each time that one is read. What goes through a text from end to end asks
+;;; once: BODY is compiled for each way that SBCL keeps characters.
+(defmacro with-characters ((data start end) (s &optional (from 0) to) &body body)
+  "Run BODY with DATA the simple string that S keeps its characters in, and
+those of S from FROM to TO, or to its end, in it from START to END."
+  `(sb-kernel:with-array-data ((,data ,s) (,start ,from) (,end ,to) :check-fill-pointer t)
+     (declare (type (mod ,(1- array-dimension-limit)) ,start ,end) (ignorable ,start ,end))
+     (etypecase ,data
+       ((simple-array character (*)) ,@body)
+       (simple-base-string ,@body)
+       (string ,@body))))
+
+(defun width-in-utf8 (s from to)
+  "How many bytes the characters of S from FROM to TO take in UTF-8."
   (declare (type string s))
   (let ((n 0))
     (declare (type fixnum n))
-    (loop for c across s do (incf n (char-width c)))
+    (with-characters (data at end) (s from to)
+      (loop for i of-type fixnum from at below end
+            do (incf n (char-width (char data i)))))
     n))
+
+(defun str-len (s)
+  "Length in UTF-8 bytes, as Rust counts."
+  (width-in-utf8 s 0 nil))
 
 ;;; Rust indexes strings by byte; Lisp by character. Positions cross the
 ;;; boundary through these two.
 
 (defun byte-offset (s char-index)
   "The byte offset of the character at CHAR-INDEX."
-  (declare (type string s))
-  (let ((n 0))
-    (dotimes (i char-index n)
-      (incf n (char-width (char s i))))))
+  (width-in-utf8 s 0 char-index))
 
 (defun char-boundary (s offset)
   "The index of the character that starts at byte OFFSET of S, and the length
@@ -768,6 +784,7 @@ of S for the offset just past its end. NIL for an offset that is inside a
 character, or further on than that."
   (declare (type string s))
   (let ((n 0))
+    (declare (type fixnum n))
     (dotimes (i (length s) (and (= n offset) (length s)))
       (when (= n offset) (return i))
       (incf n (char-width (char s i)))
@@ -902,20 +919,59 @@ its characters in, as SLICE makes of a Vec, and for the reason given there."
       (function (one pattern))
       (vector (one (lambda (c) (find c pattern)))))))
 
+;;; Lisp's SEARCH does this too, but it is a function of any two sequences, and
+;;; takes twenty times as long over two strings (docs/adr/0039).
+
+(defun find-text (s wanted from to from-end)
+  "Where WANTED, a text, starts in the characters of S from FROM to TO: the
+first place, or with FROM-END the last. NIL if it is not there."
+  (declare (type string s wanted) (type fixnum from to))
+  (let ((wanted (coerce wanted '(simple-array character (*))))
+        (last (- to (length wanted))))
+    (declare (type fixnum last))
+    (cond ((< last from) nil)
+          ((zerop (length wanted)) (if from-end last from))
+          (t (with-characters (data at end) (s from to)
+               (let ((first (schar wanted 0))
+                     (shift (- at from)))
+                 (declare (type fixnum shift))
+                 (flet ((here-p (i)
+                          (declare (type fixnum i))
+                          (and (char= (char data (+ shift i)) first)
+                               (loop for k of-type fixnum from 1 below (length wanted)
+                                     always (char= (char data (+ shift i k)) (schar wanted k))))))
+                   (declare (inline here-p))
+                   (if from-end
+                       (loop for i of-type fixnum from last downto from when (here-p i) return i)
+                       (loop for i of-type fixnum from from to last when (here-p i) return i)))))))))
+
+(defun find-char (s pattern from to from-end)
+  "Where the character is in S, from FROM to TO, that PATTERN is, or says yes
+to, or has among its own: the first, or with FROM-END the last. Or NIL."
+  (declare (type string s) (type fixnum from to))
+  (with-characters (data at end) (s from to)
+    (let ((place (etypecase pattern
+                   (character (position pattern data :start at :end end :from-end from-end))
+                   (function (position-if pattern data :start at :end end :from-end from-end))
+                   (vector (position-if (lambda (c) (find c pattern)) data
+                                        :start at :end end :from-end from-end)))))
+      (and place (- (+ place from) at)))))
+
 (defun find-match (s pattern &optional (start 0))
   "The first match of PATTERN in S at or after START => (values start end), or NIL."
   (if (stringp pattern)
-      (let ((i (search pattern s :start2 start)))
+      (let ((i (find-text s pattern start (length s) nil)))
         (and i (values i (+ i (length pattern)))))
-      (loop for i from start below (length s)
-            do (let ((end (match-at s pattern i)))
-                 (when end (return (values i end)))))))
+      (let ((i (and (< start (length s)) (find-char s pattern start (length s) nil))))
+        (and i (values i (1+ i))))))
 
 (defun find-last-match (s pattern &optional (past (length s)))
   "The last match of PATTERN in S that ends at PAST or before => (values start end), or NIL."
-  (loop for end from past downto 0
-        do (let ((start (match-before s pattern end)))
-             (when start (return (values start end))))))
+  (if (stringp pattern)
+      (let ((i (find-text s pattern 0 past t)))
+        (and i (values i (+ i (length pattern)))))
+      (let ((i (find-char s pattern 0 past t)))
+        (and i (values i (1+ i))))))
 
 (defun str-contains (s pattern) (and (find-match s pattern) t))
 (defun str-starts-with (s pattern) (and (match-at s pattern 0) t))
@@ -1078,7 +1134,14 @@ that is filled from its start. => the part that was filled, of UTF-8 as text."
 
 (defun str-bytes (s)
   "The UTF-8 encoding of S."
-  (coerce (sb-ext:string-to-octets s :external-format :utf-8) 'simple-vector))
+  (octets-as-row (sb-ext:string-to-octets s :external-format :utf-8)))
+
+(defun octets-as-row (octets)
+  "OCTETS as a slice of Rust's has them. (COERCE asks of each one what it is.)"
+  (declare (type (simple-array (unsigned-byte 8) (*)) octets))
+  (let ((row (make-array (length octets))))
+    (dotimes (i (length octets) row)
+      (setf (svref row i) (aref octets i)))))
 
 (defun str-replace (s from to &optional most)
   "str::replace: S with TO for every match of the pattern FROM, or for the

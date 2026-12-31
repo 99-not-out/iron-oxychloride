@@ -1,0 +1,17 @@
+486
+Some(0) Some(37)
+Some(20) Some(22)
+Some(20) Some(32)
+Some(30) Some(20)
+Some(0) Some(43) Some(0)
+None None None
+Some("hawser: 🚢 hawser")
+[(0, "aa"), (2, "aa")]
+[(3, "aa"), (1, "aa")]
+["", "n", "é", ""]
+line, bowline, café, line: 🚢 hawser
+["", "hawser, bowline, café, hawser: 🚢 "]
+Some(6) Some(30) "hawser,reswah 🚢 :"
+6 39
+43 39 false
+exit: 0

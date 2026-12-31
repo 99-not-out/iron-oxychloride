@@ -612,8 +612,8 @@ programs, which is the most honest list of all.
   `home_dir`, `join_paths` or `split_paths`. And `env::current_exe()` of a
   program that is run and was not built is SBCL.
 - What the system's error numbers mean as `io::ErrorKind`s is checked against
-  rustc on macOS, number by number. The table for Linux is written from the
-  kernel's numbering, and has not been run.
+  rustc on macOS, number by number. SBCL knows the numbers of the system that
+  it runs on, but clrust has not been run on Linux.
 
 ## Errors and messages
 

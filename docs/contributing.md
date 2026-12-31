@@ -238,7 +238,7 @@ at all of the compiler's, and the runtime loads with no compiler there.
 ## The test suite
 
 ```sh
-tests/run.sh             # 762 checks
+tests/run.sh             # 764 checks
 tests/run.sh NAME        # one Rust program, by its name
 tests/run.sh --rustc     # first write the expected output again, with rustc
 tests/run.sh --rustc NAME
@@ -526,8 +526,8 @@ SBCL's profiler names the Rust functions that the time goes to:
   `build/`, and it stays there.
 - **No dependencies.** The compiler needs SBCL and nothing else: no
   Quicklisp, no library. The modules that come with SBCL are SBCL, and
-  `sb-bsd-sockets` is used. The scripts need python3's standard library and no
-  more.
+  `sb-posix` and `sb-bsd-sockets` are used. The scripts need python3's standard
+  library and no more.
 - **A check that passes has been seen to fail.** A new test is run before
   the change that it is for, and fails for the right reason.
 - **A number in the documentation is one that was measured.** The scores in

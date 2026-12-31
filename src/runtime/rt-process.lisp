@@ -193,20 +193,17 @@ given for the program to have was its own: that is shut."
 ;;; Finding the program, as execvp(3) would: so that what cannot be started
 ;;; fails with the error that Rust's program has from it.
 
-(defconstant +enoent+ 2)
-(defconstant +eacces+ 13)
-(defconstant +enotdir+ 20)
 
 (defun runnable-failure (path)
   "Why the file at PATH cannot be run: an error number, or NIL if it can."
   (let ((meta (handler-case (path-meta path t)
                 (io-failure (failure)
                   (return-from runnable-failure
-                    (or (io-error-code (io-failure-error failure)) +enoent+))))))
+                    (or (io-error-code (io-failure-error failure)) sb-posix:enoent))))))
     (if (and (file-type-file-p (fs-meta-file-type meta))
              (sb-unix:unix-access (native-path path) sb-unix:x_ok))
         nil
-        +eacces+)))
+        sb-posix:eacces)))
 
 (defun program-failure (program dir)
   "Why PROGRAM cannot be started: an error number, or NIL if it can. With a
@@ -227,9 +224,9 @@ program's own, whatever the program started is to have for one."
                                            program
                                            (concatenate 'string place "/" program)))))
                         (cond ((null failure) (return-from program-failure nil))
-                              ((= failure +eacces+) (setf denied t))))
+                              ((= failure sb-posix:eacces) (setf denied t))))
                    while end)
-             (if denied +eacces+ +enoent+)))))
+             (if denied sb-posix:eacces sb-posix:enoent)))))
 
 ;;; ------------------------------------------------------------------
 ;;; Child, and Output: structs, with fields a program can take things out of
@@ -309,7 +306,7 @@ standard input. What cannot be started is an IO-FAILURE."
     (let-children-end-at-a-broken-pipe)
     (when dir
       (unless (file-type-dir-p (fs-meta-file-type (path-meta dir t)))
-        (os-fail +enotdir+)))
+        (os-fail sb-posix:enotdir)))
     (let ((failure (program-failure program dir)))
       (when failure (os-fail failure)))
     (flet ((given (what shared input)

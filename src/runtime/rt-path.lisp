@@ -57,11 +57,11 @@ is a str, a String, an OsStr or an OsString. Lisp may hand over a pathname."
   "OsString::from_vec: the text of the system's that BYTES are."
   (let ((octets (octets-of bytes)) (text (new-string (length bytes))) (start 0))
     (loop
-      (multiple-value-bind (rest where length) (utf8-decode octets start (length octets))
+      (multiple-value-bind (rest where length) (utf8-examine octets start (length octets))
         (when rest
           (push-str text rest)
           (return text))
-        (push-str text (utf8-decode octets start where))
+        (push-str text (utf8-examine octets start where))
         ;; (what is cut short by the end is so many bytes that are no character)
         (let ((end (if length (+ where length) (length octets))))
           (loop for i from where below end
