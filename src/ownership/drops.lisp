@@ -56,34 +56,41 @@ for testing the compiler, and tests/interop.lisp uses it.")
                 append (mapcar #'field-type (variant-fields variant)))))
 
 (defun adt-needs-drop-p (ty seen)
-  "SEEN: the types being looked into, of which TY may be a part: structs and
-enums, and trait objects (see DYN-NEEDS-DROP-P)."
-  (let ((ty (resolve ty)) (adt (adt-of ty)))
-    (cond ((or (null adt) (member ty seen :test #'equal)) nil)
+  "SEEN: a table of the types that have been looked into for the type that was
+asked about, structs and enums, and trait objects (see DYN-NEEDS-DROP-P); NIL
+where that is TY. Each is looked into once, however many ways lead to it."
+  (let ((ty (resolve ty)) (adt (adt-of ty)) (gone (or seen (make-hash-table :test 'equal))))
+    (cond ((or (null adt) (gethash ty gone)) nil)
           ((and *drop-memo* (nth-value 1 (gethash ty *drop-memo*)))
            (values (gethash ty *drop-memo*)))
-          (t (let* ((inside (cons ty seen))
-                    (result (and (or (drop-impl-p ty)
-                                     (cl:some (lambda (arg) (needs-drop-p arg inside)) (cddr ty))
-                                     (cl:some (lambda (field) (needs-drop-p field inside))
-                                              (adt-field-types adt)))
-                                 t)))
-               ;; a No found while a type that holds this one was still being
-               ;; looked into may not be the whole answer; nor is one about a
-               ;; type that is not settled yet
-               (when (and *drop-memo* (or result (null seen)) (null (type-vars-in ty)))
-                 (setf (gethash ty *drop-memo*) result))
+          (t (setf (gethash ty gone) t)
+             (let ((result (and (or (drop-impl-p ty)
+                                    (cl:some (lambda (arg) (needs-drop-p arg gone)) (cddr ty))
+                                    (cl:some (lambda (field) (needs-drop-p field gone))
+                                             (adt-field-types adt)))
+                                t)))
+               ;; a No about a part of what was asked about may not be the whole
+               ;; answer, since what was looked into before it was passed over.
+               ;; About the whole it is, and then about each of its parts. None
+               ;; is about a type that is not settled yet
+               (when *drop-memo*
+                 (loop for type in (cond (result (list ty))
+                                         ((null seen)
+                                          (loop for type being the hash-keys of gone collect type)))
+                       unless (or (type-vars-in type) (not (adt-of type)))
+                         do (setf (gethash type *drop-memo*) result)))
                result)))))
 
 (defun dyn-needs-drop-p (ty seen)
   "A trait object: does anything that could be behind it need dropping? Behind
 one of a trait of the standard library there could be anything, the library
 having implemented it for types of its own: a `dyn Display` may be an Rc.
-SEEN: the types being looked into, of which TY may be a part. What is behind
-a trait object may own one of the same trait, as a convoy of vessels is a
-vessel: the trait object is then among them, and is not looked into again."
-  (and (not (member ty seen :test #'equal))
-       (let ((inside (cons ty seen)))
+SEEN: as in ADT-NEEDS-DROP-P. What is behind a trait object may own one of the
+same trait, as a convoy of vessels is a vessel: the trait object is then in the
+table, and is not looked into again."
+  (and (not (and seen (gethash ty seen)))
+       (let ((gone (or seen (make-hash-table :test 'equal))))
+         (setf (gethash ty gone) t)
          (cl:some (lambda (trait)
                     (or (and (trait-std trait) (drops-in-use-p))
                         ;; (the library's own types are spoken for by the line above:
@@ -91,7 +98,7 @@ vessel: the trait object is then among them, and is not looked into again."
                         ;; `dyn Debug` with one behind it)
                         (cl:some (lambda (impl)
                                    (and (not (library-impl-p impl))
-                                        (needs-drop-p (timpl-self-type impl) inside)))
+                                        (needs-drop-p (timpl-self-type impl) gone)))
                                  (trait-impls trait))))
                   (trait-closure (second ty))))))
 

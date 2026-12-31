@@ -133,6 +133,8 @@ BLAMES are the expressions around it that rustc may say hand its value back,
 the outermost first.")
 (defvar *bthis* nil "The same, of the expression that is being gone over.")
 (defvar *lifetime-memo* nil "type -> how many lifetimes it has: see LIFETIMES-IN.")
+(defvar *gone-through* nil
+  "The types that LIFETIME-FREE-P has met on its way, or NIL outside it.")
 
 ;;; ------------------------------------------------------------------
 ;;; What a type can hold
@@ -171,12 +173,13 @@ type that cannot be told of. A value of a type with none holds no loan."
                              ;; (it holds the closure that it is made by)
                              ((member (second ty) '(lazy-lock lazy-cell)) 2)
                              (t (sum (cddr ty)))))
-                 (:adt (let ((known (and *lifetime-memo* (gethash ty *lifetime-memo*))))
-                         (or known
-                             (let ((n (adt-lifetimes ty seen)))
-                               (when (and *lifetime-memo* (null seen))
-                                 (setf (gethash ty *lifetime-memo*) n))
-                               n))))
+                 (:adt (cond (*gone-through* (adt-lifetimes ty seen))
+                             ((and *lifetime-memo* (gethash ty *lifetime-memo*)))
+                             ((lifetime-free-p ty) 0)
+                             (t (let ((n (adt-lifetimes ty seen)))
+                                  (when (and *lifetime-memo* (null seen))
+                                    (setf (gethash ty *lifetime-memo*) n))
+                                  n))))
                  ;; a closure, an iterator, a trait object: whatever went into it
                  (t 2)))))))
 
@@ -185,10 +188,34 @@ type that cannot be told of. A value of a type with none holds no loan."
 them, which is no fewer than it was declared with."
   (let ((adt (adt-of ty)))
     (cond ((null adt) 2)
+          (*gone-through*
+           (cond ((gethash ty *gone-through*) 0)
+                 ;; (`Row<T>` that holds a `Row<(T, T)>` has no end of types)
+                 ((> (count (second ty) seen) 3) 2)
+                 (t (setf (gethash ty *gone-through*) t)
+                    (lifetimes-of-fields adt (cons (second ty) seen)))))
           ((member (second ty) seen) 0)
-          (t (let ((seen (cons (second ty) seen)) (n 0))
-               (dolist (field (adt-field-types adt) (min 2 n))
-                 (incf n (lifetimes-in field seen))))))))
+          (t (lifetimes-of-fields adt (cons (second ty) seen))))))
+
+(defun lifetimes-of-fields (adt seen)
+  "How many the fields of ADT have between them, as far as two."
+  (let ((n 0))
+    (dolist (field (adt-field-types adt) n)
+      (setf n (min 2 (+ n (lifetimes-in field seen))))
+      (when (= n 2) (return n)))))
+
+(defun lifetime-free-p (ty)
+  "Is there no lifetime in TY, a struct or an enum, nor in anything that it is
+made of? Each type is gone through once, however many ways lead to it: the
+kinds of a syntax tree hold one another, and there are more ways among a dozen
+of them than can be gone. Where there is none, there is none in any of those
+either, and that is kept."
+  (let ((*gone-through* (make-hash-table :test 'equal)))
+    (when (zerop (lifetimes-in ty))
+      (when *lifetime-memo*
+        (loop for type being the hash-keys of *gone-through*
+              do (setf (gethash type *lifetime-memo*) 0)))
+      t)))
 
 (defun holds-p (ty) (plusp (lifetimes-in ty)))
 

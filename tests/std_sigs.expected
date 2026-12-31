@@ -970,139 +970,139 @@ E0277	std::io::copy without W: Write	io	no	fn Q<'e1, 'e2, R, W>() where R: Read,
 yes	std::io::read_to_string	io	yes	fn Q<R>() where R: Read { let _: fn(R) -> Result<String> = std::io::read_to_string; }
 E0277	std::io::read_to_string without R: Read	io	no	fn Q<R>() { let _: fn(R) -> Result<String> = std::io::read_to_string; }
 yes	<Own>::next	iter	yes	fn Q<'s, Own>() where Own: Iterator, Own: 's { let _: fn(&'s mut Own) -> Option<<Own>::Item> = <Own>::next; }
-yes	<Own>::map	iter	yes	fn Q<Own, B, F>(a0: Own, a1: F) -> impl Iterator<Item = B> where Own: Iterator, F: FnMut(<Own>::Item) -> B { let _: fn(Own, F) -> _ = <Own>::map::<B, F>; <Own>::map::<B, F>(a0, a1) }
-E0277	<Own>::map without F: FnMut(<Own>::Item) -> B	iter	no	fn Q<Own, B, F>(a0: Own, a1: F) -> impl Iterator<Item = B> where Own: Iterator { let _: fn(Own, F) -> _ = <Own>::map::<B, F>; <Own>::map::<B, F>(a0, a1) }
-yes	<Own>::filter	iter	yes	fn Q<Own, P>(a0: Own, a1: P) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, P: FnMut(&<Own>::Item) -> bool { let _: fn(Own, P) -> _ = <Own>::filter; <Own>::filter(a0, a1) }
-E0277	<Own>::filter without P: FnMut(&<Own>::Item) -> bool	iter	no	fn Q<Own, P>(a0: Own, a1: P) -> impl Iterator<Item = <Own>::Item> where Own: Iterator { let _: fn(Own, P) -> _ = <Own>::filter; <Own>::filter(a0, a1) }
-yes	<Own>::filter_map	iter	yes	fn Q<Own, B, F>(a0: Own, a1: F) -> impl Iterator<Item = B> where Own: Iterator, F: FnMut(<Own>::Item) -> Option<B> { let _: fn(Own, F) -> _ = <Own>::filter_map::<B, F>; <Own>::filter_map::<B, F>(a0, a1) }
-E0277	<Own>::filter_map without F: FnMut(<Own>::Item) -> Option<B>	iter	no	fn Q<Own, B, F>(a0: Own, a1: F) -> impl Iterator<Item = B> where Own: Iterator { let _: fn(Own, F) -> _ = <Own>::filter_map::<B, F>; <Own>::filter_map::<B, F>(a0, a1) }
-yes	<Own>::flat_map	iter	yes	fn Q<Own, U, F>(a0: Own, a1: F) -> impl Iterator<Item = U::Item> where Own: Iterator, U: IntoIterator, F: FnMut(<Own>::Item) -> U { let _: fn(Own, F) -> _ = <Own>::flat_map::<U, F>; <Own>::flat_map::<U, F>(a0, a1) }
-E0220	<Own>::flat_map without U: IntoIterator	iter	no	fn Q<Own, U, F>(a0: Own, a1: F) -> impl Iterator<Item = U::Item> where Own: Iterator, F: FnMut(<Own>::Item) -> U { let _: fn(Own, F) -> _ = <Own>::flat_map::<U, F>; <Own>::flat_map::<U, F>(a0, a1) }
-E0277	<Own>::flat_map without F: FnMut(<Own>::Item) -> U	iter	no	fn Q<Own, U, F>(a0: Own, a1: F) -> impl Iterator<Item = U::Item> where Own: Iterator, U: IntoIterator { let _: fn(Own, F) -> _ = <Own>::flat_map::<U, F>; <Own>::flat_map::<U, F>(a0, a1) }
-yes	<Own>::flatten	iter	yes	fn Q<Own>(a0: Own) -> impl Iterator<Item = <<Own>::Item as IntoIterator>::Item> where Own: Iterator, <Own>::Item: IntoIterator { let _: fn(Own) -> _ = <Own>::flatten; <Own>::flatten(a0) }
-E0277	<Own>::flatten without <Own>::Item: IntoIterator	iter	no	fn Q<Own>(a0: Own) -> impl Iterator<Item = <<Own>::Item as IntoIterator>::Item> where Own: Iterator { let _: fn(Own) -> _ = <Own>::flatten; <Own>::flatten(a0) }
-yes	<Own>::inspect	iter	yes	fn Q<Own, F>(a0: Own, a1: F) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, F: FnMut(&<Own>::Item) -> () { let _: fn(Own, F) -> _ = <Own>::inspect; <Own>::inspect(a0, a1) }
-E0277	<Own>::inspect without F: FnMut(&<Own>::Item) -> ()	iter	no	fn Q<Own, F>(a0: Own, a1: F) -> impl Iterator<Item = <Own>::Item> where Own: Iterator { let _: fn(Own, F) -> _ = <Own>::inspect; <Own>::inspect(a0, a1) }
-yes	<Own>::enumerate	iter	yes	fn Q<Own>(a0: Own) -> impl Iterator<Item = (usize, <Own>::Item)> where Own: Iterator { let _: fn(Own) -> _ = <Own>::enumerate; <Own>::enumerate(a0) }
-yes	<Own>::rev	iter	yes	fn Q<Own>(a0: Own) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, Own: DoubleEndedIterator { let _: fn(Own) -> _ = <Own>::rev; <Own>::rev(a0) }
-E0277	<Own>::rev without Own: DoubleEndedIterator	iter	no	fn Q<Own>(a0: Own) -> impl Iterator<Item = <Own>::Item> where Own: Iterator { let _: fn(Own) -> _ = <Own>::rev; <Own>::rev(a0) }
-yes	<Own>::zip	iter	yes	fn Q<Own, U>(a0: Own, a1: U) -> impl Iterator<Item = (<Own>::Item, U::Item)> where Own: Iterator, U: IntoIterator { let _: fn(Own, U) -> _ = <Own>::zip; <Own>::zip(a0, a1) }
-E0220	<Own>::zip without U: IntoIterator	iter	no	fn Q<Own, U>(a0: Own, a1: U) -> impl Iterator<Item = (<Own>::Item, U::Item)> where Own: Iterator { let _: fn(Own, U) -> _ = <Own>::zip; <Own>::zip(a0, a1) }
-yes	<Own>::chain	iter	yes	fn Q<Own, U>(a0: Own, a1: U) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, U: IntoIterator<Item = <Own>::Item> { let _: fn(Own, U) -> _ = <Own>::chain; <Own>::chain(a0, a1) }
-E0277	<Own>::chain without U: IntoIterator<Item = <Own>::Item>	iter	no	fn Q<Own, U>(a0: Own, a1: U) -> impl Iterator<Item = <Own>::Item> where Own: Iterator { let _: fn(Own, U) -> _ = <Own>::chain; <Own>::chain(a0, a1) }
-yes	<Own>::take	iter	yes	fn Q<Own>(a0: Own, a1: usize) -> impl Iterator<Item = <Own>::Item> where Own: Iterator { let _: fn(Own, usize) -> _ = <Own>::take; <Own>::take(a0, a1) }
-yes	<Own>::skip	iter	yes	fn Q<Own>(a0: Own, a1: usize) -> impl Iterator<Item = <Own>::Item> where Own: Iterator { let _: fn(Own, usize) -> _ = <Own>::skip; <Own>::skip(a0, a1) }
-yes	<Own>::step_by	iter	yes	fn Q<Own>(a0: Own, a1: usize) -> impl Iterator<Item = <Own>::Item> where Own: Iterator { let _: fn(Own, usize) -> _ = <Own>::step_by; <Own>::step_by(a0, a1) }
-yes	<Own>::take_while	iter	yes	fn Q<Own, P>(a0: Own, a1: P) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, P: FnMut(&<Own>::Item) -> bool { let _: fn(Own, P) -> _ = <Own>::take_while; <Own>::take_while(a0, a1) }
-E0277	<Own>::take_while without P: FnMut(&<Own>::Item) -> bool	iter	no	fn Q<Own, P>(a0: Own, a1: P) -> impl Iterator<Item = <Own>::Item> where Own: Iterator { let _: fn(Own, P) -> _ = <Own>::take_while; <Own>::take_while(a0, a1) }
-yes	<Own>::skip_while	iter	yes	fn Q<Own, P>(a0: Own, a1: P) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, P: FnMut(&<Own>::Item) -> bool { let _: fn(Own, P) -> _ = <Own>::skip_while; <Own>::skip_while(a0, a1) }
-E0277	<Own>::skip_while without P: FnMut(&<Own>::Item) -> bool	iter	no	fn Q<Own, P>(a0: Own, a1: P) -> impl Iterator<Item = <Own>::Item> where Own: Iterator { let _: fn(Own, P) -> _ = <Own>::skip_while; <Own>::skip_while(a0, a1) }
-yes	<Own>::map_while	iter	yes	fn Q<Own, B, P>(a0: Own, a1: P) -> impl Iterator<Item = B> where Own: Iterator, P: FnMut(<Own>::Item) -> Option<B> { let _: fn(Own, P) -> _ = <Own>::map_while::<B, P>; <Own>::map_while::<B, P>(a0, a1) }
-E0277	<Own>::map_while without P: FnMut(<Own>::Item) -> Option<B>	iter	no	fn Q<Own, B, P>(a0: Own, a1: P) -> impl Iterator<Item = B> where Own: Iterator { let _: fn(Own, P) -> _ = <Own>::map_while::<B, P>; <Own>::map_while::<B, P>(a0, a1) }
-yes	<Own>::scan	iter	yes	fn Q<Own, S, B, F>(a0: Own, a1: S, a2: F) -> impl Iterator<Item = B> where Own: Iterator, F: FnMut(&mut S, <Own>::Item) -> Option<B> { let _: fn(Own, S, F) -> _ = <Own>::scan::<S, B, F>; <Own>::scan::<S, B, F>(a0, a1, a2) }
-E0277	<Own>::scan without F: FnMut(&mut S, <Own>::Item) -> Option<B>	iter	no	fn Q<Own, S, B, F>(a0: Own, a1: S, a2: F) -> impl Iterator<Item = B> where Own: Iterator { let _: fn(Own, S, F) -> _ = <Own>::scan::<S, B, F>; <Own>::scan::<S, B, F>(a0, a1, a2) }
-yes	<Own>::peekable	iter	yes	fn Q<Own>(a0: Own) -> impl Iterator<Item = <Own>::Item> where Own: Iterator { let _: fn(Own) -> _ = <Own>::peekable; <Own>::peekable(a0) }
-yes	<Own>::fuse	iter	yes	fn Q<Own>(a0: Own) -> impl Iterator<Item = <Own>::Item> where Own: Iterator { let _: fn(Own) -> _ = <Own>::fuse; <Own>::fuse(a0) }
-yes	<Own>::cycle	iter	yes	fn Q<Own>(a0: Own) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, Own: Clone { let _: fn(Own) -> _ = <Own>::cycle; <Own>::cycle(a0) }
-E0277	<Own>::cycle without Own: Clone	iter	no	fn Q<Own>(a0: Own) -> impl Iterator<Item = <Own>::Item> where Own: Iterator { let _: fn(Own) -> _ = <Own>::cycle; <Own>::cycle(a0) }
-yes	<Own>::cloned	iter	yes	fn Q<'a, Own, T>(a0: Own) -> impl Iterator<Item = T> where Own: Iterator, T: Clone, Own: Iterator<Item = &'a T>, T: 'a, Own: 'a, T: 'a { let _: fn(Own) -> _ = <Own>::cloned::<T>; <Own>::cloned::<T>(a0) }
-E0277	<Own>::cloned without T: Clone	iter	no	fn Q<'a, Own, T>(a0: Own) -> impl Iterator<Item = T> where Own: Iterator, Own: Iterator<Item = &'a T>, T: 'a, Own: 'a, T: 'a { let _: fn(Own) -> _ = <Own>::cloned::<T>; <Own>::cloned::<T>(a0) }
-E0271	<Own>::cloned without Own: Iterator<Item = &'a T>	iter	no	fn Q<'a, Own, T>(a0: Own) -> impl Iterator<Item = T> where Own: Iterator, T: Clone, T: 'a, Own: 'a, T: 'a { let _: fn(Own) -> _ = <Own>::cloned::<T>; <Own>::cloned::<T>(a0) }
-yes	<Own>::copied	iter	yes	fn Q<'a, Own, T>(a0: Own) -> impl Iterator<Item = T> where Own: Iterator, T: Copy, Own: Iterator<Item = &'a T>, T: 'a, Own: 'a, T: 'a { let _: fn(Own) -> _ = <Own>::copied::<T>; <Own>::copied::<T>(a0) }
-E0277	<Own>::copied without T: Copy	iter	no	fn Q<'a, Own, T>(a0: Own) -> impl Iterator<Item = T> where Own: Iterator, Own: Iterator<Item = &'a T>, T: 'a, Own: 'a, T: 'a { let _: fn(Own) -> _ = <Own>::copied::<T>; <Own>::copied::<T>(a0) }
-E0271	<Own>::copied without Own: Iterator<Item = &'a T>	iter	no	fn Q<'a, Own, T>(a0: Own) -> impl Iterator<Item = T> where Own: Iterator, T: Copy, T: 'a, Own: 'a, T: 'a { let _: fn(Own) -> _ = <Own>::copied::<T>; <Own>::copied::<T>(a0) }
-yes	<Own>::by_ref	iter	yes	fn Q<'s, Own>(a0: &'s mut Own) -> impl Iterator<Item = <Own>::Item> + 's where Own: Iterator, Own: 's { let _: fn(&'s mut Own) -> _ = <Own>::by_ref; <Own>::by_ref(a0) }
-yes	<Own>::collect	iter	yes	fn Q<Own, B>() where Own: Iterator, B: FromIterator<<Own>::Item> { let _: fn(Own) -> B = <Own>::collect::<B>; }
-E0277	<Own>::collect without B: FromIterator<<Own>::Item>	iter	no	fn Q<Own, B>() where Own: Iterator { let _: fn(Own) -> B = <Own>::collect::<B>; }
-yes	<Own>::partition	iter	yes	fn Q<Own, B, F>() where Own: Iterator, B: Default, B: Extend<<Own>::Item>, F: FnMut(&<Own>::Item) -> bool { let _: fn(Own, F) -> (B, B) = <Own>::partition::<B, F>; }
-E0277	<Own>::partition without B: Default	iter	no	fn Q<Own, B, F>() where Own: Iterator, B: Extend<<Own>::Item>, F: FnMut(&<Own>::Item) -> bool { let _: fn(Own, F) -> (B, B) = <Own>::partition::<B, F>; }
-E0277	<Own>::partition without B: Extend<<Own>::Item>	iter	no	fn Q<Own, B, F>() where Own: Iterator, B: Default, F: FnMut(&<Own>::Item) -> bool { let _: fn(Own, F) -> (B, B) = <Own>::partition::<B, F>; }
-E0277	<Own>::partition without F: FnMut(&<Own>::Item) -> bool	iter	no	fn Q<Own, B, F>() where Own: Iterator, B: Default, B: Extend<<Own>::Item> { let _: fn(Own, F) -> (B, B) = <Own>::partition::<B, F>; }
-yes	<Own>::unzip	iter	yes	fn Q<Own, A, B, FromA, FromB>() where Own: Iterator, FromA: Default, FromA: Extend<A>, FromB: Default, FromB: Extend<B>, Own: Iterator<Item = (A, B)> { let _: fn(Own) -> (FromA, FromB) = <Own>::unzip::<A, B, FromA, FromB>; }
-E0277	<Own>::unzip without FromA: Default	iter	no	fn Q<Own, A, B, FromA, FromB>() where Own: Iterator, FromA: Extend<A>, FromB: Default, FromB: Extend<B>, Own: Iterator<Item = (A, B)> { let _: fn(Own) -> (FromA, FromB) = <Own>::unzip::<A, B, FromA, FromB>; }
-E0277	<Own>::unzip without FromA: Extend<A>	iter	no	fn Q<Own, A, B, FromA, FromB>() where Own: Iterator, FromA: Default, FromB: Default, FromB: Extend<B>, Own: Iterator<Item = (A, B)> { let _: fn(Own) -> (FromA, FromB) = <Own>::unzip::<A, B, FromA, FromB>; }
-E0277	<Own>::unzip without FromB: Default	iter	no	fn Q<Own, A, B, FromA, FromB>() where Own: Iterator, FromA: Default, FromA: Extend<A>, FromB: Extend<B>, Own: Iterator<Item = (A, B)> { let _: fn(Own) -> (FromA, FromB) = <Own>::unzip::<A, B, FromA, FromB>; }
-E0277	<Own>::unzip without FromB: Extend<B>	iter	no	fn Q<Own, A, B, FromA, FromB>() where Own: Iterator, FromA: Default, FromA: Extend<A>, FromB: Default, Own: Iterator<Item = (A, B)> { let _: fn(Own) -> (FromA, FromB) = <Own>::unzip::<A, B, FromA, FromB>; }
-E0271	<Own>::unzip without Own: Iterator<Item = (A, B)>	iter	no	fn Q<Own, A, B, FromA, FromB>() where Own: Iterator, FromA: Default, FromA: Extend<A>, FromB: Default, FromB: Extend<B> { let _: fn(Own) -> (FromA, FromB) = <Own>::unzip::<A, B, FromA, FromB>; }
-yes	<Own>::sum	iter	yes	fn Q<Own, S>() where Own: Iterator, S: Sum<<Own>::Item> { let _: fn(Own) -> S = <Own>::sum::<S>; }
-E0277	<Own>::sum without S: Sum<<Own>::Item>	iter	no	fn Q<Own, S>() where Own: Iterator { let _: fn(Own) -> S = <Own>::sum::<S>; }
-yes	<Own>::product	iter	yes	fn Q<Own, P>() where Own: Iterator, P: Product<<Own>::Item> { let _: fn(Own) -> P = <Own>::product::<P>; }
-E0277	<Own>::product without P: Product<<Own>::Item>	iter	no	fn Q<Own, P>() where Own: Iterator { let _: fn(Own) -> P = <Own>::product::<P>; }
-yes	<Own>::fold	iter	yes	fn Q<Own, B, F>() where Own: Iterator, F: FnMut(B, <Own>::Item) -> B { let _: fn(Own, B, F) -> B = <Own>::fold; }
-E0277	<Own>::fold without F: FnMut(B, <Own>::Item) -> B	iter	no	fn Q<Own, B, F>() where Own: Iterator { let _: fn(Own, B, F) -> B = <Own>::fold; }
-yes	<Own>::reduce	iter	yes	fn Q<Own, F>() where Own: Iterator, F: FnMut(<Own>::Item, <Own>::Item) -> <Own>::Item { let _: fn(Own, F) -> Option<<Own>::Item> = <Own>::reduce; }
-E0277	<Own>::reduce without F: FnMut(<Own>::Item, <Own>::Item) -> <Own>::Item	iter	no	fn Q<Own, F>() where Own: Iterator { let _: fn(Own, F) -> Option<<Own>::Item> = <Own>::reduce; }
-yes	<Own>::for_each	iter	yes	fn Q<Own, F>() where Own: Iterator, F: FnMut(<Own>::Item) -> () { let _: fn(Own, F) = <Own>::for_each; }
-E0277	<Own>::for_each without F: FnMut(<Own>::Item) -> ()	iter	no	fn Q<Own, F>() where Own: Iterator { let _: fn(Own, F) = <Own>::for_each; }
-yes	<Own>::count	iter	yes	fn Q<Own>() where Own: Iterator { let _: fn(Own) -> usize = <Own>::count; }
-yes	<Own>::last	iter	yes	fn Q<Own>() where Own: Iterator { let _: fn(Own) -> Option<<Own>::Item> = <Own>::last; }
+yes	<Own>::map	iter	yes	fn Q<Own, B, F>(a0: Own, a1: F) -> impl Iterator<Item = B> where Own: Iterator, F: FnMut(<Own>::Item) -> B, Own: Sized { let _: fn(Own, F) -> _ = <Own>::map::<B, F>; <Own>::map::<B, F>(a0, a1) }
+E0277	<Own>::map without F: FnMut(<Own>::Item) -> B	iter	no	fn Q<Own, B, F>(a0: Own, a1: F) -> impl Iterator<Item = B> where Own: Iterator, Own: Sized { let _: fn(Own, F) -> _ = <Own>::map::<B, F>; <Own>::map::<B, F>(a0, a1) }
+yes	<Own>::filter	iter	yes	fn Q<Own, P>(a0: Own, a1: P) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, P: FnMut(&<Own>::Item) -> bool, Own: Sized { let _: fn(Own, P) -> _ = <Own>::filter; <Own>::filter(a0, a1) }
+E0277	<Own>::filter without P: FnMut(&<Own>::Item) -> bool	iter	no	fn Q<Own, P>(a0: Own, a1: P) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, Own: Sized { let _: fn(Own, P) -> _ = <Own>::filter; <Own>::filter(a0, a1) }
+yes	<Own>::filter_map	iter	yes	fn Q<Own, B, F>(a0: Own, a1: F) -> impl Iterator<Item = B> where Own: Iterator, F: FnMut(<Own>::Item) -> Option<B>, Own: Sized { let _: fn(Own, F) -> _ = <Own>::filter_map::<B, F>; <Own>::filter_map::<B, F>(a0, a1) }
+E0277	<Own>::filter_map without F: FnMut(<Own>::Item) -> Option<B>	iter	no	fn Q<Own, B, F>(a0: Own, a1: F) -> impl Iterator<Item = B> where Own: Iterator, Own: Sized { let _: fn(Own, F) -> _ = <Own>::filter_map::<B, F>; <Own>::filter_map::<B, F>(a0, a1) }
+yes	<Own>::flat_map	iter	yes	fn Q<Own, U, F>(a0: Own, a1: F) -> impl Iterator<Item = U::Item> where Own: Iterator, U: IntoIterator, F: FnMut(<Own>::Item) -> U, Own: Sized { let _: fn(Own, F) -> _ = <Own>::flat_map::<U, F>; <Own>::flat_map::<U, F>(a0, a1) }
+E0220	<Own>::flat_map without U: IntoIterator	iter	no	fn Q<Own, U, F>(a0: Own, a1: F) -> impl Iterator<Item = U::Item> where Own: Iterator, F: FnMut(<Own>::Item) -> U, Own: Sized { let _: fn(Own, F) -> _ = <Own>::flat_map::<U, F>; <Own>::flat_map::<U, F>(a0, a1) }
+E0277	<Own>::flat_map without F: FnMut(<Own>::Item) -> U	iter	no	fn Q<Own, U, F>(a0: Own, a1: F) -> impl Iterator<Item = U::Item> where Own: Iterator, U: IntoIterator, Own: Sized { let _: fn(Own, F) -> _ = <Own>::flat_map::<U, F>; <Own>::flat_map::<U, F>(a0, a1) }
+yes	<Own>::flatten	iter	yes	fn Q<Own>(a0: Own) -> impl Iterator<Item = <<Own>::Item as IntoIterator>::Item> where Own: Iterator, <Own>::Item: IntoIterator, Own: Sized { let _: fn(Own) -> _ = <Own>::flatten; <Own>::flatten(a0) }
+E0277	<Own>::flatten without <Own>::Item: IntoIterator	iter	no	fn Q<Own>(a0: Own) -> impl Iterator<Item = <<Own>::Item as IntoIterator>::Item> where Own: Iterator, Own: Sized { let _: fn(Own) -> _ = <Own>::flatten; <Own>::flatten(a0) }
+yes	<Own>::inspect	iter	yes	fn Q<Own, F>(a0: Own, a1: F) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, F: FnMut(&<Own>::Item) -> (), Own: Sized { let _: fn(Own, F) -> _ = <Own>::inspect; <Own>::inspect(a0, a1) }
+E0277	<Own>::inspect without F: FnMut(&<Own>::Item) -> ()	iter	no	fn Q<Own, F>(a0: Own, a1: F) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, Own: Sized { let _: fn(Own, F) -> _ = <Own>::inspect; <Own>::inspect(a0, a1) }
+yes	<Own>::enumerate	iter	yes	fn Q<Own>(a0: Own) -> impl Iterator<Item = (usize, <Own>::Item)> where Own: Iterator, Own: Sized { let _: fn(Own) -> _ = <Own>::enumerate; <Own>::enumerate(a0) }
+yes	<Own>::rev	iter	yes	fn Q<Own>(a0: Own) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, Own: DoubleEndedIterator, Own: Sized { let _: fn(Own) -> _ = <Own>::rev; <Own>::rev(a0) }
+E0277	<Own>::rev without Own: DoubleEndedIterator	iter	no	fn Q<Own>(a0: Own) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, Own: Sized { let _: fn(Own) -> _ = <Own>::rev; <Own>::rev(a0) }
+yes	<Own>::zip	iter	yes	fn Q<Own, U>(a0: Own, a1: U) -> impl Iterator<Item = (<Own>::Item, U::Item)> where Own: Iterator, U: IntoIterator, Own: Sized { let _: fn(Own, U) -> _ = <Own>::zip; <Own>::zip(a0, a1) }
+E0220	<Own>::zip without U: IntoIterator	iter	no	fn Q<Own, U>(a0: Own, a1: U) -> impl Iterator<Item = (<Own>::Item, U::Item)> where Own: Iterator, Own: Sized { let _: fn(Own, U) -> _ = <Own>::zip; <Own>::zip(a0, a1) }
+yes	<Own>::chain	iter	yes	fn Q<Own, U>(a0: Own, a1: U) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, U: IntoIterator<Item = <Own>::Item>, Own: Sized { let _: fn(Own, U) -> _ = <Own>::chain; <Own>::chain(a0, a1) }
+E0277	<Own>::chain without U: IntoIterator<Item = <Own>::Item>	iter	no	fn Q<Own, U>(a0: Own, a1: U) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, Own: Sized { let _: fn(Own, U) -> _ = <Own>::chain; <Own>::chain(a0, a1) }
+yes	<Own>::take	iter	yes	fn Q<Own>(a0: Own, a1: usize) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, Own: Sized { let _: fn(Own, usize) -> _ = <Own>::take; <Own>::take(a0, a1) }
+yes	<Own>::skip	iter	yes	fn Q<Own>(a0: Own, a1: usize) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, Own: Sized { let _: fn(Own, usize) -> _ = <Own>::skip; <Own>::skip(a0, a1) }
+yes	<Own>::step_by	iter	yes	fn Q<Own>(a0: Own, a1: usize) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, Own: Sized { let _: fn(Own, usize) -> _ = <Own>::step_by; <Own>::step_by(a0, a1) }
+yes	<Own>::take_while	iter	yes	fn Q<Own, P>(a0: Own, a1: P) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, P: FnMut(&<Own>::Item) -> bool, Own: Sized { let _: fn(Own, P) -> _ = <Own>::take_while; <Own>::take_while(a0, a1) }
+E0277	<Own>::take_while without P: FnMut(&<Own>::Item) -> bool	iter	no	fn Q<Own, P>(a0: Own, a1: P) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, Own: Sized { let _: fn(Own, P) -> _ = <Own>::take_while; <Own>::take_while(a0, a1) }
+yes	<Own>::skip_while	iter	yes	fn Q<Own, P>(a0: Own, a1: P) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, P: FnMut(&<Own>::Item) -> bool, Own: Sized { let _: fn(Own, P) -> _ = <Own>::skip_while; <Own>::skip_while(a0, a1) }
+E0277	<Own>::skip_while without P: FnMut(&<Own>::Item) -> bool	iter	no	fn Q<Own, P>(a0: Own, a1: P) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, Own: Sized { let _: fn(Own, P) -> _ = <Own>::skip_while; <Own>::skip_while(a0, a1) }
+yes	<Own>::map_while	iter	yes	fn Q<Own, B, P>(a0: Own, a1: P) -> impl Iterator<Item = B> where Own: Iterator, P: FnMut(<Own>::Item) -> Option<B>, Own: Sized { let _: fn(Own, P) -> _ = <Own>::map_while::<B, P>; <Own>::map_while::<B, P>(a0, a1) }
+E0277	<Own>::map_while without P: FnMut(<Own>::Item) -> Option<B>	iter	no	fn Q<Own, B, P>(a0: Own, a1: P) -> impl Iterator<Item = B> where Own: Iterator, Own: Sized { let _: fn(Own, P) -> _ = <Own>::map_while::<B, P>; <Own>::map_while::<B, P>(a0, a1) }
+yes	<Own>::scan	iter	yes	fn Q<Own, S, B, F>(a0: Own, a1: S, a2: F) -> impl Iterator<Item = B> where Own: Iterator, F: FnMut(&mut S, <Own>::Item) -> Option<B>, Own: Sized { let _: fn(Own, S, F) -> _ = <Own>::scan::<S, B, F>; <Own>::scan::<S, B, F>(a0, a1, a2) }
+E0277	<Own>::scan without F: FnMut(&mut S, <Own>::Item) -> Option<B>	iter	no	fn Q<Own, S, B, F>(a0: Own, a1: S, a2: F) -> impl Iterator<Item = B> where Own: Iterator, Own: Sized { let _: fn(Own, S, F) -> _ = <Own>::scan::<S, B, F>; <Own>::scan::<S, B, F>(a0, a1, a2) }
+yes	<Own>::peekable	iter	yes	fn Q<Own>(a0: Own) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, Own: Sized { let _: fn(Own) -> _ = <Own>::peekable; <Own>::peekable(a0) }
+yes	<Own>::fuse	iter	yes	fn Q<Own>(a0: Own) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, Own: Sized { let _: fn(Own) -> _ = <Own>::fuse; <Own>::fuse(a0) }
+yes	<Own>::cycle	iter	yes	fn Q<Own>(a0: Own) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, Own: Clone, Own: Sized { let _: fn(Own) -> _ = <Own>::cycle; <Own>::cycle(a0) }
+E0277	<Own>::cycle without Own: Clone	iter	no	fn Q<Own>(a0: Own) -> impl Iterator<Item = <Own>::Item> where Own: Iterator, Own: Sized { let _: fn(Own) -> _ = <Own>::cycle; <Own>::cycle(a0) }
+yes	<Own>::cloned	iter	yes	fn Q<'a, Own, T>(a0: Own) -> impl Iterator<Item = T> where Own: Iterator, T: Clone, Own: Iterator<Item = &'a T>, Own: Sized, T: 'a, Own: 'a, T: 'a { let _: fn(Own) -> _ = <Own>::cloned::<T>; <Own>::cloned::<T>(a0) }
+E0277	<Own>::cloned without T: Clone	iter	no	fn Q<'a, Own, T>(a0: Own) -> impl Iterator<Item = T> where Own: Iterator, Own: Iterator<Item = &'a T>, Own: Sized, T: 'a, Own: 'a, T: 'a { let _: fn(Own) -> _ = <Own>::cloned::<T>; <Own>::cloned::<T>(a0) }
+E0271	<Own>::cloned without Own: Iterator<Item = &'a T>	iter	no	fn Q<'a, Own, T>(a0: Own) -> impl Iterator<Item = T> where Own: Iterator, T: Clone, Own: Sized, T: 'a, Own: 'a, T: 'a { let _: fn(Own) -> _ = <Own>::cloned::<T>; <Own>::cloned::<T>(a0) }
+yes	<Own>::copied	iter	yes	fn Q<'a, Own, T>(a0: Own) -> impl Iterator<Item = T> where Own: Iterator, T: Copy, Own: Iterator<Item = &'a T>, Own: Sized, T: 'a, Own: 'a, T: 'a { let _: fn(Own) -> _ = <Own>::copied::<T>; <Own>::copied::<T>(a0) }
+E0277	<Own>::copied without T: Copy	iter	no	fn Q<'a, Own, T>(a0: Own) -> impl Iterator<Item = T> where Own: Iterator, Own: Iterator<Item = &'a T>, Own: Sized, T: 'a, Own: 'a, T: 'a { let _: fn(Own) -> _ = <Own>::copied::<T>; <Own>::copied::<T>(a0) }
+E0271	<Own>::copied without Own: Iterator<Item = &'a T>	iter	no	fn Q<'a, Own, T>(a0: Own) -> impl Iterator<Item = T> where Own: Iterator, T: Copy, Own: Sized, T: 'a, Own: 'a, T: 'a { let _: fn(Own) -> _ = <Own>::copied::<T>; <Own>::copied::<T>(a0) }
+yes	<Own>::by_ref	iter	yes	fn Q<'s, Own>(a0: &'s mut Own) -> impl Iterator<Item = <Own>::Item> + 's where Own: Iterator, Own: Sized, Own: 's { let _: fn(&'s mut Own) -> _ = <Own>::by_ref; <Own>::by_ref(a0) }
+yes	<Own>::collect	iter	yes	fn Q<Own, B>() where Own: Iterator, B: FromIterator<<Own>::Item>, Own: Sized { let _: fn(Own) -> B = <Own>::collect::<B>; }
+E0277	<Own>::collect without B: FromIterator<<Own>::Item>	iter	no	fn Q<Own, B>() where Own: Iterator, Own: Sized { let _: fn(Own) -> B = <Own>::collect::<B>; }
+yes	<Own>::partition	iter	yes	fn Q<Own, B, F>() where Own: Iterator, B: Default, B: Extend<<Own>::Item>, F: FnMut(&<Own>::Item) -> bool, Own: Sized { let _: fn(Own, F) -> (B, B) = <Own>::partition::<B, F>; }
+E0277	<Own>::partition without B: Default	iter	no	fn Q<Own, B, F>() where Own: Iterator, B: Extend<<Own>::Item>, F: FnMut(&<Own>::Item) -> bool, Own: Sized { let _: fn(Own, F) -> (B, B) = <Own>::partition::<B, F>; }
+E0277	<Own>::partition without B: Extend<<Own>::Item>	iter	no	fn Q<Own, B, F>() where Own: Iterator, B: Default, F: FnMut(&<Own>::Item) -> bool, Own: Sized { let _: fn(Own, F) -> (B, B) = <Own>::partition::<B, F>; }
+E0277	<Own>::partition without F: FnMut(&<Own>::Item) -> bool	iter	no	fn Q<Own, B, F>() where Own: Iterator, B: Default, B: Extend<<Own>::Item>, Own: Sized { let _: fn(Own, F) -> (B, B) = <Own>::partition::<B, F>; }
+yes	<Own>::unzip	iter	yes	fn Q<Own, A, B, FromA, FromB>() where Own: Iterator, FromA: Default, FromA: Extend<A>, FromB: Default, FromB: Extend<B>, Own: Iterator<Item = (A, B)>, Own: Sized { let _: fn(Own) -> (FromA, FromB) = <Own>::unzip::<A, B, FromA, FromB>; }
+E0277	<Own>::unzip without FromA: Default	iter	no	fn Q<Own, A, B, FromA, FromB>() where Own: Iterator, FromA: Extend<A>, FromB: Default, FromB: Extend<B>, Own: Iterator<Item = (A, B)>, Own: Sized { let _: fn(Own) -> (FromA, FromB) = <Own>::unzip::<A, B, FromA, FromB>; }
+E0277	<Own>::unzip without FromA: Extend<A>	iter	no	fn Q<Own, A, B, FromA, FromB>() where Own: Iterator, FromA: Default, FromB: Default, FromB: Extend<B>, Own: Iterator<Item = (A, B)>, Own: Sized { let _: fn(Own) -> (FromA, FromB) = <Own>::unzip::<A, B, FromA, FromB>; }
+E0277	<Own>::unzip without FromB: Default	iter	no	fn Q<Own, A, B, FromA, FromB>() where Own: Iterator, FromA: Default, FromA: Extend<A>, FromB: Extend<B>, Own: Iterator<Item = (A, B)>, Own: Sized { let _: fn(Own) -> (FromA, FromB) = <Own>::unzip::<A, B, FromA, FromB>; }
+E0277	<Own>::unzip without FromB: Extend<B>	iter	no	fn Q<Own, A, B, FromA, FromB>() where Own: Iterator, FromA: Default, FromA: Extend<A>, FromB: Default, Own: Iterator<Item = (A, B)>, Own: Sized { let _: fn(Own) -> (FromA, FromB) = <Own>::unzip::<A, B, FromA, FromB>; }
+E0271	<Own>::unzip without Own: Iterator<Item = (A, B)>	iter	no	fn Q<Own, A, B, FromA, FromB>() where Own: Iterator, FromA: Default, FromA: Extend<A>, FromB: Default, FromB: Extend<B>, Own: Sized { let _: fn(Own) -> (FromA, FromB) = <Own>::unzip::<A, B, FromA, FromB>; }
+yes	<Own>::sum	iter	yes	fn Q<Own, S>() where Own: Iterator, S: Sum<<Own>::Item>, Own: Sized { let _: fn(Own) -> S = <Own>::sum::<S>; }
+E0277	<Own>::sum without S: Sum<<Own>::Item>	iter	no	fn Q<Own, S>() where Own: Iterator, Own: Sized { let _: fn(Own) -> S = <Own>::sum::<S>; }
+yes	<Own>::product	iter	yes	fn Q<Own, P>() where Own: Iterator, P: Product<<Own>::Item>, Own: Sized { let _: fn(Own) -> P = <Own>::product::<P>; }
+E0277	<Own>::product without P: Product<<Own>::Item>	iter	no	fn Q<Own, P>() where Own: Iterator, Own: Sized { let _: fn(Own) -> P = <Own>::product::<P>; }
+yes	<Own>::fold	iter	yes	fn Q<Own, B, F>() where Own: Iterator, F: FnMut(B, <Own>::Item) -> B, Own: Sized { let _: fn(Own, B, F) -> B = <Own>::fold; }
+E0277	<Own>::fold without F: FnMut(B, <Own>::Item) -> B	iter	no	fn Q<Own, B, F>() where Own: Iterator, Own: Sized { let _: fn(Own, B, F) -> B = <Own>::fold; }
+yes	<Own>::reduce	iter	yes	fn Q<Own, F>() where Own: Iterator, F: FnMut(<Own>::Item, <Own>::Item) -> <Own>::Item, Own: Sized { let _: fn(Own, F) -> Option<<Own>::Item> = <Own>::reduce; }
+E0277	<Own>::reduce without F: FnMut(<Own>::Item, <Own>::Item) -> <Own>::Item	iter	no	fn Q<Own, F>() where Own: Iterator, Own: Sized { let _: fn(Own, F) -> Option<<Own>::Item> = <Own>::reduce; }
+yes	<Own>::for_each	iter	yes	fn Q<Own, F>() where Own: Iterator, F: FnMut(<Own>::Item) -> (), Own: Sized { let _: fn(Own, F) = <Own>::for_each; }
+E0277	<Own>::for_each without F: FnMut(<Own>::Item) -> ()	iter	no	fn Q<Own, F>() where Own: Iterator, Own: Sized { let _: fn(Own, F) = <Own>::for_each; }
+yes	<Own>::count	iter	yes	fn Q<Own>() where Own: Iterator, Own: Sized { let _: fn(Own) -> usize = <Own>::count; }
+yes	<Own>::last	iter	yes	fn Q<Own>() where Own: Iterator, Own: Sized { let _: fn(Own) -> Option<<Own>::Item> = <Own>::last; }
 yes	<Own>::nth	iter	yes	fn Q<'s, Own>() where Own: Iterator, Own: 's { let _: fn(&'s mut Own, usize) -> Option<<Own>::Item> = <Own>::nth; }
-yes	<Own>::find	iter	yes	fn Q<'s, Own, P>() where Own: Iterator, P: FnMut(&<Own>::Item) -> bool, Own: 's, P: 's { let _: fn(&'s mut Own, P) -> Option<<Own>::Item> = <Own>::find; }
-E0277	<Own>::find without P: FnMut(&<Own>::Item) -> bool	iter	no	fn Q<'s, Own, P>() where Own: Iterator, Own: 's, P: 's { let _: fn(&'s mut Own, P) -> Option<<Own>::Item> = <Own>::find; }
-yes	<Own>::find_map	iter	yes	fn Q<'s, Own, B, F>() where Own: Iterator, F: FnMut(<Own>::Item) -> Option<B>, Own: 's, B: 's, F: 's { let _: fn(&'s mut Own, F) -> Option<B> = <Own>::find_map::<B, F>; }
-E0277	<Own>::find_map without F: FnMut(<Own>::Item) -> Option<B>	iter	no	fn Q<'s, Own, B, F>() where Own: Iterator, Own: 's, B: 's, F: 's { let _: fn(&'s mut Own, F) -> Option<B> = <Own>::find_map::<B, F>; }
-yes	<Own>::position	iter	yes	fn Q<'s, Own, P>() where Own: Iterator, P: FnMut(<Own>::Item) -> bool, Own: 's, P: 's { let _: fn(&'s mut Own, P) -> Option<usize> = <Own>::position; }
-E0277	<Own>::position without P: FnMut(<Own>::Item) -> bool	iter	no	fn Q<'s, Own, P>() where Own: Iterator, Own: 's, P: 's { let _: fn(&'s mut Own, P) -> Option<usize> = <Own>::position; }
-yes	<Own>::rposition	iter	yes	fn Q<'s, Own, P>() where Own: Iterator, P: FnMut(<Own>::Item) -> bool, Own: ExactSizeIterator, Own: DoubleEndedIterator, Own: 's, P: 's { let _: fn(&'s mut Own, P) -> Option<usize> = <Own>::rposition; }
-E0277	<Own>::rposition without P: FnMut(<Own>::Item) -> bool	iter	no	fn Q<'s, Own, P>() where Own: Iterator, Own: ExactSizeIterator, Own: DoubleEndedIterator, Own: 's, P: 's { let _: fn(&'s mut Own, P) -> Option<usize> = <Own>::rposition; }
-E0277	<Own>::rposition without Own: ExactSizeIterator	iter	no	fn Q<'s, Own, P>() where Own: Iterator, P: FnMut(<Own>::Item) -> bool, Own: DoubleEndedIterator, Own: 's, P: 's { let _: fn(&'s mut Own, P) -> Option<usize> = <Own>::rposition; }
-E0277	<Own>::rposition without Own: DoubleEndedIterator	iter	no	fn Q<'s, Own, P>() where Own: Iterator, P: FnMut(<Own>::Item) -> bool, Own: ExactSizeIterator, Own: 's, P: 's { let _: fn(&'s mut Own, P) -> Option<usize> = <Own>::rposition; }
-yes	<Own>::any	iter	yes	fn Q<'s, Own, F>() where Own: Iterator, F: FnMut(<Own>::Item) -> bool, Own: 's, F: 's { let _: fn(&'s mut Own, F) -> bool = <Own>::any; }
-E0277	<Own>::any without F: FnMut(<Own>::Item) -> bool	iter	no	fn Q<'s, Own, F>() where Own: Iterator, Own: 's, F: 's { let _: fn(&'s mut Own, F) -> bool = <Own>::any; }
-yes	<Own>::all	iter	yes	fn Q<'s, Own, F>() where Own: Iterator, F: FnMut(<Own>::Item) -> bool, Own: 's, F: 's { let _: fn(&'s mut Own, F) -> bool = <Own>::all; }
-E0277	<Own>::all without F: FnMut(<Own>::Item) -> bool	iter	no	fn Q<'s, Own, F>() where Own: Iterator, Own: 's, F: 's { let _: fn(&'s mut Own, F) -> bool = <Own>::all; }
-yes	<Own>::min	iter	yes	fn Q<Own>() where Own: Iterator, <Own>::Item: Ord { let _: fn(Own) -> Option<<Own>::Item> = <Own>::min; }
-E0277	<Own>::min without <Own>::Item: Ord	iter	no	fn Q<Own>() where Own: Iterator { let _: fn(Own) -> Option<<Own>::Item> = <Own>::min; }
-yes	<Own>::max	iter	yes	fn Q<Own>() where Own: Iterator, <Own>::Item: Ord { let _: fn(Own) -> Option<<Own>::Item> = <Own>::max; }
-E0277	<Own>::max without <Own>::Item: Ord	iter	no	fn Q<Own>() where Own: Iterator { let _: fn(Own) -> Option<<Own>::Item> = <Own>::max; }
-yes	<Own>::min_by	iter	yes	fn Q<Own, F>() where Own: Iterator, F: FnMut(&<Own>::Item, &<Own>::Item) -> Ordering { let _: fn(Own, F) -> Option<<Own>::Item> = <Own>::min_by; }
-E0277	<Own>::min_by without F: FnMut(&<Own>::Item, &<Own>::Item) -> Ordering	iter	no	fn Q<Own, F>() where Own: Iterator { let _: fn(Own, F) -> Option<<Own>::Item> = <Own>::min_by; }
-yes	<Own>::max_by	iter	yes	fn Q<Own, F>() where Own: Iterator, F: FnMut(&<Own>::Item, &<Own>::Item) -> Ordering { let _: fn(Own, F) -> Option<<Own>::Item> = <Own>::max_by; }
-E0277	<Own>::max_by without F: FnMut(&<Own>::Item, &<Own>::Item) -> Ordering	iter	no	fn Q<Own, F>() where Own: Iterator { let _: fn(Own, F) -> Option<<Own>::Item> = <Own>::max_by; }
-yes	<Own>::min_by_key	iter	yes	fn Q<Own, B, F>() where Own: Iterator, B: Ord, F: FnMut(&<Own>::Item) -> B { let _: fn(Own, F) -> Option<<Own>::Item> = <Own>::min_by_key::<B, F>; }
-E0277	<Own>::min_by_key without B: Ord	iter	no	fn Q<Own, B, F>() where Own: Iterator, F: FnMut(&<Own>::Item) -> B { let _: fn(Own, F) -> Option<<Own>::Item> = <Own>::min_by_key::<B, F>; }
-E0277	<Own>::min_by_key without F: FnMut(&<Own>::Item) -> B	iter	no	fn Q<Own, B, F>() where Own: Iterator, B: Ord { let _: fn(Own, F) -> Option<<Own>::Item> = <Own>::min_by_key::<B, F>; }
-yes	<Own>::max_by_key	iter	yes	fn Q<Own, B, F>() where Own: Iterator, B: Ord, F: FnMut(&<Own>::Item) -> B { let _: fn(Own, F) -> Option<<Own>::Item> = <Own>::max_by_key::<B, F>; }
-E0277	<Own>::max_by_key without B: Ord	iter	no	fn Q<Own, B, F>() where Own: Iterator, F: FnMut(&<Own>::Item) -> B { let _: fn(Own, F) -> Option<<Own>::Item> = <Own>::max_by_key::<B, F>; }
-E0277	<Own>::max_by_key without F: FnMut(&<Own>::Item) -> B	iter	no	fn Q<Own, B, F>() where Own: Iterator, B: Ord { let _: fn(Own, F) -> Option<<Own>::Item> = <Own>::max_by_key::<B, F>; }
-yes	<Own>::eq	iter	yes	fn Q<Own, I>() where Own: Iterator, I: IntoIterator, <Own>::Item: PartialEq<I::Item> { let _: fn(Own, I) -> bool = <Own>::eq; }
-E0220	<Own>::eq without I: IntoIterator	iter	no	fn Q<Own, I>() where Own: Iterator, <Own>::Item: PartialEq<I::Item> { let _: fn(Own, I) -> bool = <Own>::eq; }
-E0277	<Own>::eq without <Own>::Item: PartialEq<I::Item>	iter	no	fn Q<Own, I>() where Own: Iterator, I: IntoIterator { let _: fn(Own, I) -> bool = <Own>::eq; }
-yes	<Own>::ne	iter	yes	fn Q<Own, I>() where Own: Iterator, I: IntoIterator, <Own>::Item: PartialEq<I::Item> { let _: fn(Own, I) -> bool = <Own>::ne; }
-E0220	<Own>::ne without I: IntoIterator	iter	no	fn Q<Own, I>() where Own: Iterator, <Own>::Item: PartialEq<I::Item> { let _: fn(Own, I) -> bool = <Own>::ne; }
-E0277	<Own>::ne without <Own>::Item: PartialEq<I::Item>	iter	no	fn Q<Own, I>() where Own: Iterator, I: IntoIterator { let _: fn(Own, I) -> bool = <Own>::ne; }
-yes	<Own>::cmp	iter	yes	fn Q<Own, I>() where Own: Iterator, I: IntoIterator<Item = <Own>::Item>, <Own>::Item: Ord { let _: fn(Own, I) -> Ordering = <Own>::cmp; }
-E0277	<Own>::cmp without I: IntoIterator<Item = <Own>::Item>	iter	no	fn Q<Own, I>() where Own: Iterator, <Own>::Item: Ord { let _: fn(Own, I) -> Ordering = <Own>::cmp; }
-E0277	<Own>::cmp without <Own>::Item: Ord	iter	no	fn Q<Own, I>() where Own: Iterator, I: IntoIterator<Item = <Own>::Item> { let _: fn(Own, I) -> Ordering = <Own>::cmp; }
-yes	<Own>::partial_cmp	iter	yes	fn Q<Own, I>() where Own: Iterator, I: IntoIterator, <Own>::Item: PartialOrd<I::Item> { let _: fn(Own, I) -> Option<Ordering> = <Own>::partial_cmp; }
-E0220	<Own>::partial_cmp without I: IntoIterator	iter	no	fn Q<Own, I>() where Own: Iterator, <Own>::Item: PartialOrd<I::Item> { let _: fn(Own, I) -> Option<Ordering> = <Own>::partial_cmp; }
-E0277	<Own>::partial_cmp without <Own>::Item: PartialOrd<I::Item>	iter	no	fn Q<Own, I>() where Own: Iterator, I: IntoIterator { let _: fn(Own, I) -> Option<Ordering> = <Own>::partial_cmp; }
-yes	<Own>::lt	iter	yes	fn Q<Own, I>() where Own: Iterator, I: IntoIterator, <Own>::Item: PartialOrd<I::Item> { let _: fn(Own, I) -> bool = <Own>::lt; }
-E0220	<Own>::lt without I: IntoIterator	iter	no	fn Q<Own, I>() where Own: Iterator, <Own>::Item: PartialOrd<I::Item> { let _: fn(Own, I) -> bool = <Own>::lt; }
-E0277	<Own>::lt without <Own>::Item: PartialOrd<I::Item>	iter	no	fn Q<Own, I>() where Own: Iterator, I: IntoIterator { let _: fn(Own, I) -> bool = <Own>::lt; }
-yes	<Own>::le	iter	yes	fn Q<Own, I>() where Own: Iterator, I: IntoIterator, <Own>::Item: PartialOrd<I::Item> { let _: fn(Own, I) -> bool = <Own>::le; }
-E0220	<Own>::le without I: IntoIterator	iter	no	fn Q<Own, I>() where Own: Iterator, <Own>::Item: PartialOrd<I::Item> { let _: fn(Own, I) -> bool = <Own>::le; }
-E0277	<Own>::le without <Own>::Item: PartialOrd<I::Item>	iter	no	fn Q<Own, I>() where Own: Iterator, I: IntoIterator { let _: fn(Own, I) -> bool = <Own>::le; }
-yes	<Own>::gt	iter	yes	fn Q<Own, I>() where Own: Iterator, I: IntoIterator, <Own>::Item: PartialOrd<I::Item> { let _: fn(Own, I) -> bool = <Own>::gt; }
-E0220	<Own>::gt without I: IntoIterator	iter	no	fn Q<Own, I>() where Own: Iterator, <Own>::Item: PartialOrd<I::Item> { let _: fn(Own, I) -> bool = <Own>::gt; }
-E0277	<Own>::gt without <Own>::Item: PartialOrd<I::Item>	iter	no	fn Q<Own, I>() where Own: Iterator, I: IntoIterator { let _: fn(Own, I) -> bool = <Own>::gt; }
-yes	<Own>::ge	iter	yes	fn Q<Own, I>() where Own: Iterator, I: IntoIterator, <Own>::Item: PartialOrd<I::Item> { let _: fn(Own, I) -> bool = <Own>::ge; }
-E0220	<Own>::ge without I: IntoIterator	iter	no	fn Q<Own, I>() where Own: Iterator, <Own>::Item: PartialOrd<I::Item> { let _: fn(Own, I) -> bool = <Own>::ge; }
-E0277	<Own>::ge without <Own>::Item: PartialOrd<I::Item>	iter	no	fn Q<Own, I>() where Own: Iterator, I: IntoIterator { let _: fn(Own, I) -> bool = <Own>::ge; }
+yes	<Own>::find	iter	yes	fn Q<'s, Own, P>() where Own: Iterator, P: FnMut(&<Own>::Item) -> bool, Own: Sized, Own: 's, P: 's { let _: fn(&'s mut Own, P) -> Option<<Own>::Item> = <Own>::find; }
+E0277	<Own>::find without P: FnMut(&<Own>::Item) -> bool	iter	no	fn Q<'s, Own, P>() where Own: Iterator, Own: Sized, Own: 's, P: 's { let _: fn(&'s mut Own, P) -> Option<<Own>::Item> = <Own>::find; }
+yes	<Own>::find_map	iter	yes	fn Q<'s, Own, B, F>() where Own: Iterator, F: FnMut(<Own>::Item) -> Option<B>, Own: Sized, Own: 's, B: 's, F: 's { let _: fn(&'s mut Own, F) -> Option<B> = <Own>::find_map::<B, F>; }
+E0277	<Own>::find_map without F: FnMut(<Own>::Item) -> Option<B>	iter	no	fn Q<'s, Own, B, F>() where Own: Iterator, Own: Sized, Own: 's, B: 's, F: 's { let _: fn(&'s mut Own, F) -> Option<B> = <Own>::find_map::<B, F>; }
+yes	<Own>::position	iter	yes	fn Q<'s, Own, P>() where Own: Iterator, P: FnMut(<Own>::Item) -> bool, Own: Sized, Own: 's, P: 's { let _: fn(&'s mut Own, P) -> Option<usize> = <Own>::position; }
+E0277	<Own>::position without P: FnMut(<Own>::Item) -> bool	iter	no	fn Q<'s, Own, P>() where Own: Iterator, Own: Sized, Own: 's, P: 's { let _: fn(&'s mut Own, P) -> Option<usize> = <Own>::position; }
+yes	<Own>::rposition	iter	yes	fn Q<'s, Own, P>() where Own: Iterator, P: FnMut(<Own>::Item) -> bool, Own: ExactSizeIterator, Own: DoubleEndedIterator, Own: Sized, Own: 's, P: 's { let _: fn(&'s mut Own, P) -> Option<usize> = <Own>::rposition; }
+E0277	<Own>::rposition without P: FnMut(<Own>::Item) -> bool	iter	no	fn Q<'s, Own, P>() where Own: Iterator, Own: ExactSizeIterator, Own: DoubleEndedIterator, Own: Sized, Own: 's, P: 's { let _: fn(&'s mut Own, P) -> Option<usize> = <Own>::rposition; }
+E0277	<Own>::rposition without Own: ExactSizeIterator	iter	no	fn Q<'s, Own, P>() where Own: Iterator, P: FnMut(<Own>::Item) -> bool, Own: DoubleEndedIterator, Own: Sized, Own: 's, P: 's { let _: fn(&'s mut Own, P) -> Option<usize> = <Own>::rposition; }
+E0277	<Own>::rposition without Own: DoubleEndedIterator	iter	no	fn Q<'s, Own, P>() where Own: Iterator, P: FnMut(<Own>::Item) -> bool, Own: ExactSizeIterator, Own: Sized, Own: 's, P: 's { let _: fn(&'s mut Own, P) -> Option<usize> = <Own>::rposition; }
+yes	<Own>::any	iter	yes	fn Q<'s, Own, F>() where Own: Iterator, F: FnMut(<Own>::Item) -> bool, Own: Sized, Own: 's, F: 's { let _: fn(&'s mut Own, F) -> bool = <Own>::any; }
+E0277	<Own>::any without F: FnMut(<Own>::Item) -> bool	iter	no	fn Q<'s, Own, F>() where Own: Iterator, Own: Sized, Own: 's, F: 's { let _: fn(&'s mut Own, F) -> bool = <Own>::any; }
+yes	<Own>::all	iter	yes	fn Q<'s, Own, F>() where Own: Iterator, F: FnMut(<Own>::Item) -> bool, Own: Sized, Own: 's, F: 's { let _: fn(&'s mut Own, F) -> bool = <Own>::all; }
+E0277	<Own>::all without F: FnMut(<Own>::Item) -> bool	iter	no	fn Q<'s, Own, F>() where Own: Iterator, Own: Sized, Own: 's, F: 's { let _: fn(&'s mut Own, F) -> bool = <Own>::all; }
+yes	<Own>::min	iter	yes	fn Q<Own>() where Own: Iterator, <Own>::Item: Ord, Own: Sized { let _: fn(Own) -> Option<<Own>::Item> = <Own>::min; }
+E0277	<Own>::min without <Own>::Item: Ord	iter	no	fn Q<Own>() where Own: Iterator, Own: Sized { let _: fn(Own) -> Option<<Own>::Item> = <Own>::min; }
+yes	<Own>::max	iter	yes	fn Q<Own>() where Own: Iterator, <Own>::Item: Ord, Own: Sized { let _: fn(Own) -> Option<<Own>::Item> = <Own>::max; }
+E0277	<Own>::max without <Own>::Item: Ord	iter	no	fn Q<Own>() where Own: Iterator, Own: Sized { let _: fn(Own) -> Option<<Own>::Item> = <Own>::max; }
+yes	<Own>::min_by	iter	yes	fn Q<Own, F>() where Own: Iterator, F: FnMut(&<Own>::Item, &<Own>::Item) -> Ordering, Own: Sized { let _: fn(Own, F) -> Option<<Own>::Item> = <Own>::min_by; }
+E0277	<Own>::min_by without F: FnMut(&<Own>::Item, &<Own>::Item) -> Ordering	iter	no	fn Q<Own, F>() where Own: Iterator, Own: Sized { let _: fn(Own, F) -> Option<<Own>::Item> = <Own>::min_by; }
+yes	<Own>::max_by	iter	yes	fn Q<Own, F>() where Own: Iterator, F: FnMut(&<Own>::Item, &<Own>::Item) -> Ordering, Own: Sized { let _: fn(Own, F) -> Option<<Own>::Item> = <Own>::max_by; }
+E0277	<Own>::max_by without F: FnMut(&<Own>::Item, &<Own>::Item) -> Ordering	iter	no	fn Q<Own, F>() where Own: Iterator, Own: Sized { let _: fn(Own, F) -> Option<<Own>::Item> = <Own>::max_by; }
+yes	<Own>::min_by_key	iter	yes	fn Q<Own, B, F>() where Own: Iterator, B: Ord, F: FnMut(&<Own>::Item) -> B, Own: Sized { let _: fn(Own, F) -> Option<<Own>::Item> = <Own>::min_by_key::<B, F>; }
+E0277	<Own>::min_by_key without B: Ord	iter	no	fn Q<Own, B, F>() where Own: Iterator, F: FnMut(&<Own>::Item) -> B, Own: Sized { let _: fn(Own, F) -> Option<<Own>::Item> = <Own>::min_by_key::<B, F>; }
+E0277	<Own>::min_by_key without F: FnMut(&<Own>::Item) -> B	iter	no	fn Q<Own, B, F>() where Own: Iterator, B: Ord, Own: Sized { let _: fn(Own, F) -> Option<<Own>::Item> = <Own>::min_by_key::<B, F>; }
+yes	<Own>::max_by_key	iter	yes	fn Q<Own, B, F>() where Own: Iterator, B: Ord, F: FnMut(&<Own>::Item) -> B, Own: Sized { let _: fn(Own, F) -> Option<<Own>::Item> = <Own>::max_by_key::<B, F>; }
+E0277	<Own>::max_by_key without B: Ord	iter	no	fn Q<Own, B, F>() where Own: Iterator, F: FnMut(&<Own>::Item) -> B, Own: Sized { let _: fn(Own, F) -> Option<<Own>::Item> = <Own>::max_by_key::<B, F>; }
+E0277	<Own>::max_by_key without F: FnMut(&<Own>::Item) -> B	iter	no	fn Q<Own, B, F>() where Own: Iterator, B: Ord, Own: Sized { let _: fn(Own, F) -> Option<<Own>::Item> = <Own>::max_by_key::<B, F>; }
+yes	<Own>::eq	iter	yes	fn Q<Own, I>() where Own: Iterator, I: IntoIterator, <Own>::Item: PartialEq<I::Item>, Own: Sized { let _: fn(Own, I) -> bool = <Own>::eq; }
+E0220	<Own>::eq without I: IntoIterator	iter	no	fn Q<Own, I>() where Own: Iterator, <Own>::Item: PartialEq<I::Item>, Own: Sized { let _: fn(Own, I) -> bool = <Own>::eq; }
+E0277	<Own>::eq without <Own>::Item: PartialEq<I::Item>	iter	no	fn Q<Own, I>() where Own: Iterator, I: IntoIterator, Own: Sized { let _: fn(Own, I) -> bool = <Own>::eq; }
+yes	<Own>::ne	iter	yes	fn Q<Own, I>() where Own: Iterator, I: IntoIterator, <Own>::Item: PartialEq<I::Item>, Own: Sized { let _: fn(Own, I) -> bool = <Own>::ne; }
+E0220	<Own>::ne without I: IntoIterator	iter	no	fn Q<Own, I>() where Own: Iterator, <Own>::Item: PartialEq<I::Item>, Own: Sized { let _: fn(Own, I) -> bool = <Own>::ne; }
+E0277	<Own>::ne without <Own>::Item: PartialEq<I::Item>	iter	no	fn Q<Own, I>() where Own: Iterator, I: IntoIterator, Own: Sized { let _: fn(Own, I) -> bool = <Own>::ne; }
+yes	<Own>::cmp	iter	yes	fn Q<Own, I>() where Own: Iterator, I: IntoIterator<Item = <Own>::Item>, <Own>::Item: Ord, Own: Sized { let _: fn(Own, I) -> Ordering = <Own>::cmp; }
+E0277	<Own>::cmp without I: IntoIterator<Item = <Own>::Item>	iter	no	fn Q<Own, I>() where Own: Iterator, <Own>::Item: Ord, Own: Sized { let _: fn(Own, I) -> Ordering = <Own>::cmp; }
+E0277	<Own>::cmp without <Own>::Item: Ord	iter	no	fn Q<Own, I>() where Own: Iterator, I: IntoIterator<Item = <Own>::Item>, Own: Sized { let _: fn(Own, I) -> Ordering = <Own>::cmp; }
+yes	<Own>::partial_cmp	iter	yes	fn Q<Own, I>() where Own: Iterator, I: IntoIterator, <Own>::Item: PartialOrd<I::Item>, Own: Sized { let _: fn(Own, I) -> Option<Ordering> = <Own>::partial_cmp; }
+E0220	<Own>::partial_cmp without I: IntoIterator	iter	no	fn Q<Own, I>() where Own: Iterator, <Own>::Item: PartialOrd<I::Item>, Own: Sized { let _: fn(Own, I) -> Option<Ordering> = <Own>::partial_cmp; }
+E0277	<Own>::partial_cmp without <Own>::Item: PartialOrd<I::Item>	iter	no	fn Q<Own, I>() where Own: Iterator, I: IntoIterator, Own: Sized { let _: fn(Own, I) -> Option<Ordering> = <Own>::partial_cmp; }
+yes	<Own>::lt	iter	yes	fn Q<Own, I>() where Own: Iterator, I: IntoIterator, <Own>::Item: PartialOrd<I::Item>, Own: Sized { let _: fn(Own, I) -> bool = <Own>::lt; }
+E0220	<Own>::lt without I: IntoIterator	iter	no	fn Q<Own, I>() where Own: Iterator, <Own>::Item: PartialOrd<I::Item>, Own: Sized { let _: fn(Own, I) -> bool = <Own>::lt; }
+E0277	<Own>::lt without <Own>::Item: PartialOrd<I::Item>	iter	no	fn Q<Own, I>() where Own: Iterator, I: IntoIterator, Own: Sized { let _: fn(Own, I) -> bool = <Own>::lt; }
+yes	<Own>::le	iter	yes	fn Q<Own, I>() where Own: Iterator, I: IntoIterator, <Own>::Item: PartialOrd<I::Item>, Own: Sized { let _: fn(Own, I) -> bool = <Own>::le; }
+E0220	<Own>::le without I: IntoIterator	iter	no	fn Q<Own, I>() where Own: Iterator, <Own>::Item: PartialOrd<I::Item>, Own: Sized { let _: fn(Own, I) -> bool = <Own>::le; }
+E0277	<Own>::le without <Own>::Item: PartialOrd<I::Item>	iter	no	fn Q<Own, I>() where Own: Iterator, I: IntoIterator, Own: Sized { let _: fn(Own, I) -> bool = <Own>::le; }
+yes	<Own>::gt	iter	yes	fn Q<Own, I>() where Own: Iterator, I: IntoIterator, <Own>::Item: PartialOrd<I::Item>, Own: Sized { let _: fn(Own, I) -> bool = <Own>::gt; }
+E0220	<Own>::gt without I: IntoIterator	iter	no	fn Q<Own, I>() where Own: Iterator, <Own>::Item: PartialOrd<I::Item>, Own: Sized { let _: fn(Own, I) -> bool = <Own>::gt; }
+E0277	<Own>::gt without <Own>::Item: PartialOrd<I::Item>	iter	no	fn Q<Own, I>() where Own: Iterator, I: IntoIterator, Own: Sized { let _: fn(Own, I) -> bool = <Own>::gt; }
+yes	<Own>::ge	iter	yes	fn Q<Own, I>() where Own: Iterator, I: IntoIterator, <Own>::Item: PartialOrd<I::Item>, Own: Sized { let _: fn(Own, I) -> bool = <Own>::ge; }
+E0220	<Own>::ge without I: IntoIterator	iter	no	fn Q<Own, I>() where Own: Iterator, <Own>::Item: PartialOrd<I::Item>, Own: Sized { let _: fn(Own, I) -> bool = <Own>::ge; }
+E0277	<Own>::ge without <Own>::Item: PartialOrd<I::Item>	iter	no	fn Q<Own, I>() where Own: Iterator, I: IntoIterator, Own: Sized { let _: fn(Own, I) -> bool = <Own>::ge; }
 yes	<Own>::size_hint	iter	yes	fn Q<'s, Own>() where Own: Iterator, Own: 's { let _: fn(&'s Own) -> (usize, Option<usize>) = <Own>::size_hint; }
-yes	<Own>::try_fold	iter	yes	fn Q<'s, Own, F, T>() where Own: Iterator, F: FnMut(T, <Own>::Item) -> Option<T>, Own: 's, F: 's, T: 's { let _: fn(&'s mut Own, T, F) -> Option<T> = <Own>::try_fold::<T, F, Option<T>>; }
-E0277	<Own>::try_fold without F: FnMut(T, <Own>::Item) -> Option<T>	iter	no	fn Q<'s, Own, F, T>() where Own: Iterator, Own: 's, F: 's, T: 's { let _: fn(&'s mut Own, T, F) -> Option<T> = <Own>::try_fold::<T, F, Option<T>>; }
-E0277	<Own>::try_fold without R: Try<Output = T>	iter	no	fn Q<'s, Own, F, T>() where Own: Iterator, F: FnMut(bool, <Own>::Item) -> bool, Own: 's, F: 's, T: 's { let _: fn(&'s mut Own, bool, F) -> bool = <Own>::try_fold; }
-yes	<Own>::try_for_each	iter	yes	fn Q<'s, Own, F, T>() where Own: Iterator, F: FnMut(<Own>::Item) -> Option<()>, Own: 's, F: 's, T: 's { let _: fn(&'s mut Own, F) -> Option<()> = <Own>::try_for_each::<F, Option<()>>; }
-E0277	<Own>::try_for_each without F: FnMut(<Own>::Item) -> Option<()>	iter	no	fn Q<'s, Own, F, T>() where Own: Iterator, Own: 's, F: 's, T: 's { let _: fn(&'s mut Own, F) -> Option<()> = <Own>::try_for_each::<F, Option<()>>; }
-E0277	<Own>::try_for_each without R: Try<Output = ()>	iter	no	fn Q<'s, Own, F, T>() where Own: Iterator, F: FnMut(<Own>::Item) -> bool, Own: 's, F: 's, T: 's { let _: fn(&'s mut Own, F) -> bool = <Own>::try_for_each::<F, bool>; }
-yes	<Own>::is_sorted	iter	yes	fn Q<Own>() where Own: Iterator, <Own>::Item: PartialOrd { let _: fn(Own) -> bool = <Own>::is_sorted; }
-E0277	<Own>::is_sorted without <Own>::Item: PartialOrd	iter	no	fn Q<Own>() where Own: Iterator { let _: fn(Own) -> bool = <Own>::is_sorted; }
-yes	<Own>::is_sorted_by	iter	yes	fn Q<Own, F>() where Own: Iterator, F: FnMut(&<Own>::Item, &<Own>::Item) -> bool { let _: fn(Own, F) -> bool = <Own>::is_sorted_by; }
-E0277	<Own>::is_sorted_by without F: FnMut(&<Own>::Item, &<Own>::Item) -> bool	iter	no	fn Q<Own, F>() where Own: Iterator { let _: fn(Own, F) -> bool = <Own>::is_sorted_by; }
-yes	<Own>::is_sorted_by_key	iter	yes	fn Q<Own, F, K>() where Own: Iterator, F: FnMut(<Own>::Item) -> K, K: PartialOrd { let _: fn(Own, F) -> bool = <Own>::is_sorted_by_key::<F, K>; }
-E0277	<Own>::is_sorted_by_key without F: FnMut(<Own>::Item) -> K	iter	no	fn Q<Own, F, K>() where Own: Iterator, K: PartialOrd { let _: fn(Own, F) -> bool = <Own>::is_sorted_by_key::<F, K>; }
-E0277	<Own>::is_sorted_by_key without K: PartialOrd	iter	no	fn Q<Own, F, K>() where Own: Iterator, F: FnMut(<Own>::Item) -> K { let _: fn(Own, F) -> bool = <Own>::is_sorted_by_key::<F, K>; }
+yes	<Own>::try_fold	iter	yes	fn Q<'s, Own, F, T>() where Own: Iterator, F: FnMut(T, <Own>::Item) -> Option<T>, Own: Sized, Own: 's, F: 's, T: 's { let _: fn(&'s mut Own, T, F) -> Option<T> = <Own>::try_fold::<T, F, Option<T>>; }
+E0277	<Own>::try_fold without F: FnMut(T, <Own>::Item) -> Option<T>	iter	no	fn Q<'s, Own, F, T>() where Own: Iterator, Own: Sized, Own: 's, F: 's, T: 's { let _: fn(&'s mut Own, T, F) -> Option<T> = <Own>::try_fold::<T, F, Option<T>>; }
+E0277	<Own>::try_fold without R: Try<Output = T>	iter	no	fn Q<'s, Own, F, T>() where Own: Iterator, F: FnMut(bool, <Own>::Item) -> bool, Own: Sized, Own: 's, F: 's, T: 's { let _: fn(&'s mut Own, bool, F) -> bool = <Own>::try_fold; }
+yes	<Own>::try_for_each	iter	yes	fn Q<'s, Own, F, T>() where Own: Iterator, F: FnMut(<Own>::Item) -> Option<()>, Own: Sized, Own: 's, F: 's, T: 's { let _: fn(&'s mut Own, F) -> Option<()> = <Own>::try_for_each::<F, Option<()>>; }
+E0277	<Own>::try_for_each without F: FnMut(<Own>::Item) -> Option<()>	iter	no	fn Q<'s, Own, F, T>() where Own: Iterator, Own: Sized, Own: 's, F: 's, T: 's { let _: fn(&'s mut Own, F) -> Option<()> = <Own>::try_for_each::<F, Option<()>>; }
+E0277	<Own>::try_for_each without R: Try<Output = ()>	iter	no	fn Q<'s, Own, F, T>() where Own: Iterator, F: FnMut(<Own>::Item) -> bool, Own: Sized, Own: 's, F: 's, T: 's { let _: fn(&'s mut Own, F) -> bool = <Own>::try_for_each::<F, bool>; }
+yes	<Own>::is_sorted	iter	yes	fn Q<Own>() where Own: Iterator, <Own>::Item: PartialOrd, Own: Sized { let _: fn(Own) -> bool = <Own>::is_sorted; }
+E0277	<Own>::is_sorted without <Own>::Item: PartialOrd	iter	no	fn Q<Own>() where Own: Iterator, Own: Sized { let _: fn(Own) -> bool = <Own>::is_sorted; }
+yes	<Own>::is_sorted_by	iter	yes	fn Q<Own, F>() where Own: Iterator, F: FnMut(&<Own>::Item, &<Own>::Item) -> bool, Own: Sized { let _: fn(Own, F) -> bool = <Own>::is_sorted_by; }
+E0277	<Own>::is_sorted_by without F: FnMut(&<Own>::Item, &<Own>::Item) -> bool	iter	no	fn Q<Own, F>() where Own: Iterator, Own: Sized { let _: fn(Own, F) -> bool = <Own>::is_sorted_by; }
+yes	<Own>::is_sorted_by_key	iter	yes	fn Q<Own, F, K>() where Own: Iterator, F: FnMut(<Own>::Item) -> K, K: PartialOrd, Own: Sized { let _: fn(Own, F) -> bool = <Own>::is_sorted_by_key::<F, K>; }
+E0277	<Own>::is_sorted_by_key without F: FnMut(<Own>::Item) -> K	iter	no	fn Q<Own, F, K>() where Own: Iterator, K: PartialOrd, Own: Sized { let _: fn(Own, F) -> bool = <Own>::is_sorted_by_key::<F, K>; }
+E0277	<Own>::is_sorted_by_key without K: PartialOrd	iter	no	fn Q<Own, F, K>() where Own: Iterator, F: FnMut(<Own>::Item) -> K, Own: Sized { let _: fn(Own, F) -> bool = <Own>::is_sorted_by_key::<F, K>; }
 yes	<Own>::into_iter	iter	yes	fn Q<Own>() where Own: IntoIterator { let _: fn(Own) -> <Own>::IntoIter = <Own>::into_iter; }
 yes	<Own>::from_iter	iter	yes	fn Q<Own, A, I>() where Own: FromIterator<A>, I: IntoIterator<Item = A> { let _: fn(I) -> Own = <Own>::from_iter; }
 E0277	<Own>::from_iter without I: IntoIterator<Item = A>	iter	no	fn Q<Own, A, I>() where Own: FromIterator<A> { let _: fn(I) -> Own = <Own>::from_iter; }
@@ -1110,13 +1110,13 @@ yes	<Own>::extend	iter	yes	fn Q<'s, Own, A, I>() where Own: Extend<A>, I: IntoIt
 E0277	<Own>::extend without I: IntoIterator<Item = A>	iter	no	fn Q<'s, Own, A, I>() where Own: Extend<A>, Own: 's, A: 's, I: 's { let _: fn(&'s mut Own, I) = <Own>::extend; }
 yes	<Own>::next_back	iter	yes	fn Q<'s, Own>() where Own: DoubleEndedIterator, Own: 's { let _: fn(&'s mut Own) -> Option<<Own>::Item> = <Own>::next_back; }
 yes	<Own>::nth_back	iter	yes	fn Q<'s, Own>() where Own: DoubleEndedIterator, Own: 's { let _: fn(&'s mut Own, usize) -> Option<<Own>::Item> = <Own>::nth_back; }
-yes	<Own>::rfold	iter	yes	fn Q<Own, B, F>() where Own: DoubleEndedIterator, F: FnMut(B, <Own>::Item) -> B { let _: fn(Own, B, F) -> B = <Own>::rfold; }
-E0277	<Own>::rfold without F: FnMut(B, <Own>::Item) -> B	iter	no	fn Q<Own, B, F>() where Own: DoubleEndedIterator { let _: fn(Own, B, F) -> B = <Own>::rfold; }
-yes	<Own>::rfind	iter	yes	fn Q<'s, Own, P>() where Own: DoubleEndedIterator, P: FnMut(&<Own>::Item) -> bool, Own: 's, P: 's { let _: fn(&'s mut Own, P) -> Option<<Own>::Item> = <Own>::rfind; }
-E0277	<Own>::rfind without P: FnMut(&<Own>::Item) -> bool	iter	no	fn Q<'s, Own, P>() where Own: DoubleEndedIterator, Own: 's, P: 's { let _: fn(&'s mut Own, P) -> Option<<Own>::Item> = <Own>::rfind; }
-yes	<Own>::try_rfold	iter	yes	fn Q<'s, Own, F, T>() where Own: DoubleEndedIterator, F: FnMut(T, <Own>::Item) -> Option<T>, Own: 's, F: 's, T: 's { let _: fn(&'s mut Own, T, F) -> Option<T> = <Own>::try_rfold::<T, F, Option<T>>; }
-E0277	<Own>::try_rfold without F: FnMut(T, <Own>::Item) -> Option<T>	iter	no	fn Q<'s, Own, F, T>() where Own: DoubleEndedIterator, Own: 's, F: 's, T: 's { let _: fn(&'s mut Own, T, F) -> Option<T> = <Own>::try_rfold::<T, F, Option<T>>; }
-E0277	<Own>::try_rfold without R: Try<Output = T>	iter	no	fn Q<'s, Own, F, T>() where Own: DoubleEndedIterator, F: FnMut(bool, <Own>::Item) -> bool, Own: 's, F: 's, T: 's { let _: fn(&'s mut Own, bool, F) -> bool = <Own>::try_rfold; }
+yes	<Own>::rfold	iter	yes	fn Q<Own, B, F>() where Own: DoubleEndedIterator, F: FnMut(B, <Own>::Item) -> B, Own: Sized { let _: fn(Own, B, F) -> B = <Own>::rfold; }
+E0277	<Own>::rfold without F: FnMut(B, <Own>::Item) -> B	iter	no	fn Q<Own, B, F>() where Own: DoubleEndedIterator, Own: Sized { let _: fn(Own, B, F) -> B = <Own>::rfold; }
+yes	<Own>::rfind	iter	yes	fn Q<'s, Own, P>() where Own: DoubleEndedIterator, P: FnMut(&<Own>::Item) -> bool, Own: Sized, Own: 's, P: 's { let _: fn(&'s mut Own, P) -> Option<<Own>::Item> = <Own>::rfind; }
+E0277	<Own>::rfind without P: FnMut(&<Own>::Item) -> bool	iter	no	fn Q<'s, Own, P>() where Own: DoubleEndedIterator, Own: Sized, Own: 's, P: 's { let _: fn(&'s mut Own, P) -> Option<<Own>::Item> = <Own>::rfind; }
+yes	<Own>::try_rfold	iter	yes	fn Q<'s, Own, F, T>() where Own: DoubleEndedIterator, F: FnMut(T, <Own>::Item) -> Option<T>, Own: Sized, Own: 's, F: 's, T: 's { let _: fn(&'s mut Own, T, F) -> Option<T> = <Own>::try_rfold::<T, F, Option<T>>; }
+E0277	<Own>::try_rfold without F: FnMut(T, <Own>::Item) -> Option<T>	iter	no	fn Q<'s, Own, F, T>() where Own: DoubleEndedIterator, Own: Sized, Own: 's, F: 's, T: 's { let _: fn(&'s mut Own, T, F) -> Option<T> = <Own>::try_rfold::<T, F, Option<T>>; }
+E0277	<Own>::try_rfold without R: Try<Output = T>	iter	no	fn Q<'s, Own, F, T>() where Own: DoubleEndedIterator, F: FnMut(bool, <Own>::Item) -> bool, Own: Sized, Own: 's, F: 's, T: 's { let _: fn(&'s mut Own, bool, F) -> bool = <Own>::try_rfold; }
 yes	<Own>::len	iter	yes	fn Q<'s, Own>() where Own: ExactSizeIterator, Own: 's { let _: fn(&'s Own) -> usize = <Own>::len; }
 yes	<Peekable<I>>::peek	iter	yes	fn Q<'s, I>() where I: Iterator, I: 's { let _: fn(&'s mut Peekable<I>) -> Option<&'s I::Item> = <Peekable<I>>::peek; }
 E0220	<Peekable<I>>::peek without I: Iterator	iter	no	fn Q<'s, I>() where I: 's { let _: fn(&'s mut Peekable<I>) -> Option<&'s I::Item> = <Peekable<I>>::peek; }
@@ -3782,9 +3782,9 @@ yes	std::u128::MIN	u128	yes	fn Q() { const HELD: u128 = std::u128::MIN; const _:
 yes	std::u128::MAX	u128	yes	fn Q() { const HELD: u128 = std::u128::MAX; const _: () = assert!(HELD == 340282366920938463463374607431768211455); }
 yes	std::usize::MIN	usize	yes	fn Q() { const HELD: usize = std::usize::MIN; const _: () = assert!(HELD == 0); }
 yes	std::usize::MAX	usize	yes	fn Q() { const HELD: usize = std::usize::MAX; const _: () = assert!(HELD == 18446744073709551615); }
-yes	impl Try for Option<T>	iter	yes	fn Q<'s, Own, F, T>() where Own: Iterator, F: FnMut(T, <Own>::Item) -> Option<T>, Own: 's, F: 's, T: 's { let _: fn(&'s mut Own, T, F) -> Option<T> = <Own>::try_fold::<T, F, Option<T>>; }
-yes	impl Try for Result<T, E>	iter	yes	fn Q<'s, Own, F, T, E>() where Own: Iterator, F: FnMut(T, <Own>::Item) -> Result<T, E>, Own: 's, F: 's, T: 's, E: 's { let _: fn(&'s mut Own, T, F) -> Result<T, E> = <Own>::try_fold::<T, F, Result<T, E>>; }
-yes	impl Try for ControlFlow<B, C>	iter	yes	fn Q<'s, Own, F, B, C>() where Own: Iterator, F: FnMut(C, <Own>::Item) -> ControlFlow<B, C>, Own: 's, F: 's, B: 's, C: 's { let _: fn(&'s mut Own, C, F) -> ControlFlow<B, C> = <Own>::try_fold::<C, F, ControlFlow<B, C>>; }
+yes	impl Try for Option<T>	iter	yes	fn Q<'s, Own, F, T>() where Own: Iterator, F: FnMut(T, <Own>::Item) -> Option<T>, Own: Sized, Own: 's, F: 's, T: 's { let _: fn(&'s mut Own, T, F) -> Option<T> = <Own>::try_fold::<T, F, Option<T>>; }
+yes	impl Try for Result<T, E>	iter	yes	fn Q<'s, Own, F, T, E>() where Own: Iterator, F: FnMut(T, <Own>::Item) -> Result<T, E>, Own: Sized, Own: 's, F: 's, T: 's, E: 's { let _: fn(&'s mut Own, T, F) -> Result<T, E> = <Own>::try_fold::<T, F, Result<T, E>>; }
+yes	impl Try for ControlFlow<B, C>	iter	yes	fn Q<'s, Own, F, B, C>() where Own: Iterator, F: FnMut(C, <Own>::Item) -> ControlFlow<B, C>, Own: Sized, Own: 's, F: 's, B: 's, C: 's { let _: fn(&'s mut Own, C, F) -> ControlFlow<B, C> = <Own>::try_fold::<C, F, ControlFlow<B, C>>; }
 yes	impl FloatToInt<i8> for f32	num	yes	fn Q() { let _: unsafe fn(f32) -> i8 = <f32>::to_int_unchecked::<i8>; }
 yes	impl FloatToInt<i16> for f32	num	yes	fn Q() { let _: unsafe fn(f32) -> i16 = <f32>::to_int_unchecked::<i16>; }
 yes	impl FloatToInt<i32> for f32	num	yes	fn Q() { let _: unsafe fn(f32) -> i32 = <f32>::to_int_unchecked::<i32>; }

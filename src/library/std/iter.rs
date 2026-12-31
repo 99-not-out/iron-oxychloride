@@ -14,153 +14,242 @@ pub trait Iterator {
 
     // ---- another iterator, made of this one
     #[provided] #[lisp = "iter-map"]
-    fn map<B, F: FnMut(Self::Item) -> B>(self, each: F) -> impl Iterator<Item = B>;
+    fn map<B, F: FnMut(Self::Item) -> B>(self, each: F) -> impl Iterator<Item = B>
+    where
+        Self: Sized;
     #[provided] #[lisp = "iter-filter"]
-    fn filter<P: FnMut(&Self::Item) -> bool>(self, keep: P) -> impl Iterator<Item = Self::Item>;
+    fn filter<P: FnMut(&Self::Item) -> bool>(self, keep: P) -> impl Iterator<Item = Self::Item>
+    where
+        Self: Sized;
     #[provided] #[lisp = "iter-filter-map"]
-    fn filter_map<B, F: FnMut(Self::Item) -> Option<B>>(self, each: F) -> impl Iterator<Item = B>;
+    fn filter_map<B, F: FnMut(Self::Item) -> Option<B>>(self, each: F) -> impl Iterator<Item = B>
+    where
+        Self: Sized;
     #[provided]
-    fn flat_map<U: IntoIterator, F: FnMut(Self::Item) -> U>(self, each: F) -> impl Iterator<Item = U::Item>;
+    fn flat_map<U: IntoIterator, F: FnMut(Self::Item) -> U>(self, each: F) -> impl Iterator<Item = U::Item>
+    where
+        Self: Sized;
     #[provided]
     fn flatten(self) -> impl Iterator<Item = <Self::Item as IntoIterator>::Item>
     where
-        Self::Item: IntoIterator;
+        Self::Item: IntoIterator,
+        Self: Sized;
     #[provided] #[lisp = "iter-inspect"]
-    fn inspect<F: FnMut(&Self::Item)>(self, look: F) -> impl Iterator<Item = Self::Item>;
+    fn inspect<F: FnMut(&Self::Item)>(self, look: F) -> impl Iterator<Item = Self::Item>
+    where
+        Self: Sized;
     #[provided] #[lisp = "iter-enumerate"]
-    fn enumerate(self) -> impl Iterator<Item = (usize, Self::Item)>;
+    fn enumerate(self) -> impl Iterator<Item = (usize, Self::Item)>
+    where
+        Self: Sized;
     #[provided] #[lisp = "iter-rev"]
     fn rev(self) -> impl Iterator<Item = Self::Item>
     where
-        Self: DoubleEndedIterator;
+        Self: DoubleEndedIterator,
+        Self: Sized;
     #[provided] #[lisp = "iter-zip"]
-    fn zip<U: IntoIterator>(self, other: U) -> impl Iterator<Item = (Self::Item, U::Item)>;
+    fn zip<U: IntoIterator>(self, other: U) -> impl Iterator<Item = (Self::Item, U::Item)>
+    where
+        Self: Sized;
     #[provided] #[lisp = "iter-chain"]
-    fn chain<U: IntoIterator<Item = Self::Item>>(self, other: U) -> impl Iterator<Item = Self::Item>;
+    fn chain<U: IntoIterator<Item = Self::Item>>(self, other: U) -> impl Iterator<Item = Self::Item>
+    where
+        Self: Sized;
     #[provided] #[lisp = "iter-take"]
-    fn take(self, count: usize) -> impl Iterator<Item = Self::Item>;
+    fn take(self, count: usize) -> impl Iterator<Item = Self::Item>
+    where
+        Self: Sized;
     #[provided] #[lisp = "iter-skip"]
-    fn skip(self, count: usize) -> impl Iterator<Item = Self::Item>;
+    fn skip(self, count: usize) -> impl Iterator<Item = Self::Item>
+    where
+        Self: Sized;
     #[provided] #[lisp = "iter-step-by"]
-    fn step_by(self, step: usize) -> impl Iterator<Item = Self::Item>;
+    fn step_by(self, step: usize) -> impl Iterator<Item = Self::Item>
+    where
+        Self: Sized;
     #[provided] #[lisp = "iter-take-while"]
-    fn take_while<P: FnMut(&Self::Item) -> bool>(self, holds: P) -> impl Iterator<Item = Self::Item>;
+    fn take_while<P: FnMut(&Self::Item) -> bool>(self, holds: P) -> impl Iterator<Item = Self::Item>
+    where
+        Self: Sized;
     #[provided] #[lisp = "iter-skip-while"]
-    fn skip_while<P: FnMut(&Self::Item) -> bool>(self, holds: P) -> impl Iterator<Item = Self::Item>;
+    fn skip_while<P: FnMut(&Self::Item) -> bool>(self, holds: P) -> impl Iterator<Item = Self::Item>
+    where
+        Self: Sized;
     #[provided] #[lisp = "iter-map-while"]
-    fn map_while<B, P: FnMut(Self::Item) -> Option<B>>(self, each: P) -> impl Iterator<Item = B>;
+    fn map_while<B, P: FnMut(Self::Item) -> Option<B>>(self, each: P) -> impl Iterator<Item = B>
+    where
+        Self: Sized;
     #[provided]
-    fn scan<S, B, F: FnMut(&mut S, Self::Item) -> Option<B>>(self, state: S, each: F) -> impl Iterator<Item = B>;
+    fn scan<S, B, F: FnMut(&mut S, Self::Item) -> Option<B>>(self, state: S, each: F) -> impl Iterator<Item = B>
+    where
+        Self: Sized;
     #[provided] #[lisp = "iter-peekable"]
-    fn peekable(self) -> impl Iterator<Item = Self::Item>;
+    fn peekable(self) -> impl Iterator<Item = Self::Item>
+    where
+        Self: Sized;
     #[provided]
-    fn fuse(self) -> impl Iterator<Item = Self::Item>;
+    fn fuse(self) -> impl Iterator<Item = Self::Item>
+    where
+        Self: Sized;
     #[provided] #[lisp = "iter-cycle"]
     fn cycle(self) -> impl Iterator<Item = Self::Item>
     where
-        Self: Clone;
+        Self: Clone,
+        Self: Sized;
     #[provided]
     fn cloned<'a, T: Clone + 'a>(self) -> impl Iterator<Item = T>
     where
-        Self: Iterator<Item = &'a T>;
+        Self: Iterator<Item = &'a T>,
+        Self: Sized;
     #[provided]
     fn copied<'a, T: Copy + 'a>(self) -> impl Iterator<Item = T>
     where
-        Self: Iterator<Item = &'a T>;
+        Self: Iterator<Item = &'a T>,
+        Self: Sized;
     #[provided]
-    fn by_ref(&mut self) -> impl Iterator<Item = Self::Item> + '_;
+    fn by_ref(&mut self) -> impl Iterator<Item = Self::Item> + '_
+    where
+        Self: Sized;
 
     // ---- what is made of all that it gives
     #[provided]
-    fn collect<B: FromIterator<Self::Item>>(self) -> B;
+    fn collect<B: FromIterator<Self::Item>>(self) -> B
+    where
+        Self: Sized;
     #[provided]
-    fn partition<B: Default + Extend<Self::Item>, F: FnMut(&Self::Item) -> bool>(self, goes_first: F) -> (B, B);
+    fn partition<B: Default + Extend<Self::Item>, F: FnMut(&Self::Item) -> bool>(self, goes_first: F) -> (B, B)
+    where
+        Self: Sized;
     #[provided]
     fn unzip<A, B, FromA: Default + Extend<A>, FromB: Default + Extend<B>>(self) -> (FromA, FromB)
     where
-        Self: Iterator<Item = (A, B)>;
+        Self: Iterator<Item = (A, B)>,
+        Self: Sized;
     #[provided]
-    fn sum<S: Sum<Self::Item>>(self) -> S;
+    fn sum<S: Sum<Self::Item>>(self) -> S
+    where
+        Self: Sized;
     #[provided]
-    fn product<P: Product<Self::Item>>(self) -> P;
+    fn product<P: Product<Self::Item>>(self) -> P
+    where
+        Self: Sized;
     #[provided] #[lisp = "iter-fold"]
-    fn fold<B, F: FnMut(B, Self::Item) -> B>(self, start: B, each: F) -> B;
+    fn fold<B, F: FnMut(B, Self::Item) -> B>(self, start: B, each: F) -> B
+    where
+        Self: Sized;
     #[provided] #[lisp = "iter-reduce"]
-    fn reduce<F: FnMut(Self::Item, Self::Item) -> Self::Item>(self, each: F) -> Option<Self::Item>;
+    fn reduce<F: FnMut(Self::Item, Self::Item) -> Self::Item>(self, each: F) -> Option<Self::Item>
+    where
+        Self: Sized;
     #[provided] #[lisp = "iter-for-each"]
-    fn for_each<F: FnMut(Self::Item)>(self, each: F);
+    fn for_each<F: FnMut(Self::Item)>(self, each: F)
+    where
+        Self: Sized;
     #[provided] #[lisp = "iter-count"]
-    fn count(self) -> usize;
+    fn count(self) -> usize
+    where
+        Self: Sized;
 
     // ---- one of the things that it gives, or where one is
     #[provided] #[lisp = "iter-last"]
-    fn last(self) -> Option<Self::Item>;
+    fn last(self) -> Option<Self::Item>
+    where
+        Self: Sized;
     #[provided] #[lisp = "iter-nth"]
     fn nth(&mut self, index: usize) -> Option<Self::Item>;
     #[provided] #[lisp = "iter-find"]
-    fn find<P: FnMut(&Self::Item) -> bool>(&mut self, is_it: P) -> Option<Self::Item>;
+    fn find<P: FnMut(&Self::Item) -> bool>(&mut self, is_it: P) -> Option<Self::Item>
+    where
+        Self: Sized;
     #[provided] #[lisp = "iter-find-map"]
-    fn find_map<B, F: FnMut(Self::Item) -> Option<B>>(&mut self, each: F) -> Option<B>;
+    fn find_map<B, F: FnMut(Self::Item) -> Option<B>>(&mut self, each: F) -> Option<B>
+    where
+        Self: Sized;
     #[provided] #[lisp = "iter-position"]
-    fn position<P: FnMut(Self::Item) -> bool>(&mut self, is_it: P) -> Option<usize>;
+    fn position<P: FnMut(Self::Item) -> bool>(&mut self, is_it: P) -> Option<usize>
+    where
+        Self: Sized;
     #[provided] #[lisp = "iter-rposition"]
     fn rposition<P: FnMut(Self::Item) -> bool>(&mut self, is_it: P) -> Option<usize>
     where
-        Self: ExactSizeIterator + DoubleEndedIterator;
+        Self: ExactSizeIterator + DoubleEndedIterator,
+        Self: Sized;
     #[provided] #[lisp = "iter-any"]
-    fn any<F: FnMut(Self::Item) -> bool>(&mut self, holds: F) -> bool;
+    fn any<F: FnMut(Self::Item) -> bool>(&mut self, holds: F) -> bool
+    where
+        Self: Sized;
     #[provided] #[lisp = "iter-all"]
-    fn all<F: FnMut(Self::Item) -> bool>(&mut self, holds: F) -> bool;
+    fn all<F: FnMut(Self::Item) -> bool>(&mut self, holds: F) -> bool
+    where
+        Self: Sized;
     #[provided]
     fn min(self) -> Option<Self::Item>
     where
-        Self::Item: Ord;
+        Self::Item: Ord,
+        Self: Sized;
     #[provided]
     fn max(self) -> Option<Self::Item>
     where
-        Self::Item: Ord;
+        Self::Item: Ord,
+        Self: Sized;
     #[provided] #[lisp = "iter-min-by"]
-    fn min_by<F: FnMut(&Self::Item, &Self::Item) -> Ordering>(self, order: F) -> Option<Self::Item>;
+    fn min_by<F: FnMut(&Self::Item, &Self::Item) -> Ordering>(self, order: F) -> Option<Self::Item>
+    where
+        Self: Sized;
     #[provided] #[lisp = "iter-max-by"]
-    fn max_by<F: FnMut(&Self::Item, &Self::Item) -> Ordering>(self, order: F) -> Option<Self::Item>;
+    fn max_by<F: FnMut(&Self::Item, &Self::Item) -> Ordering>(self, order: F) -> Option<Self::Item>
+    where
+        Self: Sized;
     #[provided]
-    fn min_by_key<B: Ord, F: FnMut(&Self::Item) -> B>(self, key: F) -> Option<Self::Item>;
+    fn min_by_key<B: Ord, F: FnMut(&Self::Item) -> B>(self, key: F) -> Option<Self::Item>
+    where
+        Self: Sized;
     #[provided]
-    fn max_by_key<B: Ord, F: FnMut(&Self::Item) -> B>(self, key: F) -> Option<Self::Item>;
+    fn max_by_key<B: Ord, F: FnMut(&Self::Item) -> B>(self, key: F) -> Option<Self::Item>
+    where
+        Self: Sized;
 
     // ---- beside another
     #[provided]
     fn eq<I: IntoIterator>(self, other: I) -> bool
     where
-        Self::Item: PartialEq<I::Item>;
+        Self::Item: PartialEq<I::Item>,
+        Self: Sized;
     #[provided]
     fn ne<I: IntoIterator>(self, other: I) -> bool
     where
-        Self::Item: PartialEq<I::Item>;
+        Self::Item: PartialEq<I::Item>,
+        Self: Sized;
     #[provided]
     fn cmp<I: IntoIterator<Item = Self::Item>>(self, other: I) -> Ordering
     where
-        Self::Item: Ord;
+        Self::Item: Ord,
+        Self: Sized;
     #[provided]
     fn partial_cmp<I: IntoIterator>(self, other: I) -> Option<Ordering>
     where
-        Self::Item: PartialOrd<I::Item>;
+        Self::Item: PartialOrd<I::Item>,
+        Self: Sized;
     #[provided]
     fn lt<I: IntoIterator>(self, other: I) -> bool
     where
-        Self::Item: PartialOrd<I::Item>;
+        Self::Item: PartialOrd<I::Item>,
+        Self: Sized;
     #[provided]
     fn le<I: IntoIterator>(self, other: I) -> bool
     where
-        Self::Item: PartialOrd<I::Item>;
+        Self::Item: PartialOrd<I::Item>,
+        Self: Sized;
     #[provided]
     fn gt<I: IntoIterator>(self, other: I) -> bool
     where
-        Self::Item: PartialOrd<I::Item>;
+        Self::Item: PartialOrd<I::Item>,
+        Self: Sized;
     #[provided]
     fn ge<I: IntoIterator>(self, other: I) -> bool
     where
-        Self::Item: PartialOrd<I::Item>;
+        Self::Item: PartialOrd<I::Item>,
+        Self: Sized;
 
     // how many are left, at the least, and at the most if that is known
     #[provided] #[lisp = "iter-size-hint"]
@@ -168,20 +257,28 @@ pub trait Iterator {
 
     // ---- as far as nothing goes wrong
     #[provided]
-    fn try_fold<B, F: FnMut(B, Self::Item) -> R, R: Try<Output = B>>(&mut self, start: B, each: F) -> R;
+    fn try_fold<B, F: FnMut(B, Self::Item) -> R, R: Try<Output = B>>(&mut self, start: B, each: F) -> R
+    where
+        Self: Sized;
     #[provided]
-    fn try_for_each<F: FnMut(Self::Item) -> R, R: Try<Output = ()>>(&mut self, each: F) -> R;
+    fn try_for_each<F: FnMut(Self::Item) -> R, R: Try<Output = ()>>(&mut self, each: F) -> R
+    where
+        Self: Sized;
 
     // ---- in order, each beside the one before it
     #[provided]
     fn is_sorted(self) -> bool
     where
         Self::Item: PartialOrd,
+        Self: Sized,
     {
         self.is_sorted_by(|a, b| a <= b)
     }
     #[provided]
-    fn is_sorted_by<F: FnMut(&Self::Item, &Self::Item) -> bool>(mut self, mut in_order: F) -> bool {
+    fn is_sorted_by<F: FnMut(&Self::Item, &Self::Item) -> bool>(mut self, mut in_order: F) -> bool
+    where
+        Self: Sized,
+    {
         let mut before = match self.next() {
             Some(first) => first,
             None => return true,
@@ -195,7 +292,10 @@ pub trait Iterator {
         true
     }
     #[provided]
-    fn is_sorted_by_key<F: FnMut(Self::Item) -> K, K: PartialOrd>(self, key: F) -> bool {
+    fn is_sorted_by_key<F: FnMut(Self::Item) -> K, K: PartialOrd>(self, key: F) -> bool
+    where
+        Self: Sized,
+    {
         self.map(key).is_sorted()
     }
 }
@@ -238,11 +338,17 @@ pub trait DoubleEndedIterator: Iterator {
     #[provided] #[lisp = "iter-nth-back"]
     fn nth_back(&mut self, index: usize) -> Option<Self::Item>;
     #[provided] #[lisp = "iter-rfold"]
-    fn rfold<B, F: FnMut(B, Self::Item) -> B>(self, start: B, each: F) -> B;
+    fn rfold<B, F: FnMut(B, Self::Item) -> B>(self, start: B, each: F) -> B
+    where
+        Self: Sized;
     #[provided] #[lisp = "iter-rfind"]
-    fn rfind<P: FnMut(&Self::Item) -> bool>(&mut self, is_it: P) -> Option<Self::Item>;
+    fn rfind<P: FnMut(&Self::Item) -> bool>(&mut self, is_it: P) -> Option<Self::Item>
+    where
+        Self: Sized;
     #[provided]
-    fn try_rfold<B, F: FnMut(B, Self::Item) -> R, R: Try<Output = B>>(&mut self, start: B, each: F) -> R;
+    fn try_rfold<B, F: FnMut(B, Self::Item) -> R, R: Try<Output = B>>(&mut self, start: B, each: F) -> R
+    where
+        Self: Sized;
 }
 pub trait FusedIterator: Iterator {}
 pub trait ExactSizeIterator: Iterator {

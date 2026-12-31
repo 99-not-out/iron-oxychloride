@@ -202,7 +202,10 @@ programs, which is the most honest list of all.
   is in the cell has to be a struct: a number, a tuple or an enum there is
   refused by name. So it is with a `Weak<dyn Trait>`.
   `Iterator`, `fmt::Write` and the `Read` and `Write` of `std::io` can be
-  implemented by structs only. Where a value [derefs to](reference/traits.md#a-deref-of-the-programs)
+  implemented by structs only. An object of a trait of yours that has
+  `Iterator` above it, `Box<dyn Queue>`, has what `Queue` itself has and is not
+  gone through: `next` is not found on it. One of a trait that has `Write` above
+  it cannot be written to, which is said when it runs. Where a value [derefs to](reference/traits.md#a-deref-of-the-programs)
   a `dyn FnMut` and is called, it is its `deref` that is, and not its
   `deref_mut`. Of [a function that is named by a
   path](reference/traits.md#by-a-path), a few things differ. `Named::made()`,
