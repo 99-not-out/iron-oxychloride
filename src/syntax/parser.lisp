@@ -1866,7 +1866,7 @@ MACRO-CALL-AHEAD. One by any other path cannot be made here.)"
                                                :unsafe unsafe))
              ((at-kw "struct") (parse-struct attrs pub))
              ((at-kw "enum") (parse-enum attrs pub))
-             ((at-kw "impl") (prog1 (parse-impl unsafe) (visibility-not-permitted start reach)))
+             ((at-kw "impl") (prog1 (parse-impl attrs unsafe) (visibility-not-permitted start reach)))
              ((nameless-const-fn-ahead-p) (next) (nameless-item))
              ((at-kw "const")
               (next)
@@ -2041,7 +2041,7 @@ type with what it is bound by."
                (unless (accept-punct ",") (return)))
       (nreverse clauses))))
 
-(defun unnamed-parameters (params)
+(defun unnamed-parameters (params &optional (open-p (constantly nil)))
   "PARAMS, the parameters of a fn as they are read, ((pattern type) ...), each
 that is an `impl Trait<..>`, or a reference to one, or has one in it being a
 type parameter with no name in Rust: => (values params generics), the first
@@ -2049,7 +2049,9 @@ with one named where the `impl` stood, and what the fn declares more: its name
 is what is written, as rustc has it.
 
 A parameter that is an `impl Trait` of a trait that is given no types is left
-as it is, and so are those that stand for something of another kind: what is
+as it is, for an object to be handed over for it, unless OPEN-P says of its
+bounds that they leave a type open (see NAME-OPEN-PARAMETERS, which asks when
+the traits are known). And so are those that stand for something of another kind: what is
 gone through, and an `impl Into<T>`, for which the function is handed a T. An
 `impl Fn(..)` is left wherever it stands, being the type of a function."
   (let ((generics '()))
@@ -2061,7 +2063,7 @@ gone through, and an `impl Into<T>`, for which the function is handed a T. An
                  (if (plusp again) (format nil "~A#~D" written (1+ again)) written)))
              (type-parameter-p (bounds inside)
                (and (every (lambda (bound) (eq (car bound) :t-path)) bounds)
-                    (or inside (cl:some #'third bounds))
+                    (or inside (cl:some #'third bounds) (funcall open-p bounds))
                     (or inside (notany (lambda (bound)
                               (member (car (last (second bound)))
                                       '("Into" "Iterator" "IntoIterator" "DoubleEndedIterator"
@@ -2242,7 +2244,7 @@ is left out (see lifetimes.lisp)."
     (expect-punct ";")
     (list :assoc-type :name name :type ty :bounds bounds)))
 
-(defun parse-impl (&optional unsafe)
+(defun parse-impl (attrs &optional unsafe)
   "impl Type { ... }, or impl Trait for Type { ... }"
   (expect-kw "impl")
   (let* ((generics (parse-generics))
@@ -2262,7 +2264,8 @@ is left out (see lifetimes.lisp)."
       (next)
       (let ((impl (list* :impl :type ty :trait trait :items items
                                :generics generics :where where
-                               (append (and unsized (list :unsized unsized))
+                               (append (and attrs (list :attrs attrs))
+                                       (and unsized (list :unsized unsized))
                                        (and unsafe (list :unsafe t))))))
         (dolist (item (getf (cdr impl) :items))
           (when (eq (car item) :fn) (setf (gethash item *item-home*) impl)))

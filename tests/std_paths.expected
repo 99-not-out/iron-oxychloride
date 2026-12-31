@@ -1956,6 +1956,77 @@ no	use alloc::mem::zeroed
 yes	type 0 1 std::mem::Discriminant
 yes	type 0 1 std::mem::ManuallyDrop
 yes	type 0 1 std::mem::MaybeUninit
+yes	use std::net::AddrParseError
+yes	use core::net::AddrParseError
+no	use alloc::net::AddrParseError
+yes	use std::net::Incoming
+no	use core::net::Incoming
+no	use alloc::net::Incoming
+yes	use std::net::IpAddr
+yes	use core::net::IpAddr
+no	use alloc::net::IpAddr
+yes	use std::net::Ipv4Addr
+yes	use core::net::Ipv4Addr
+no	use alloc::net::Ipv4Addr
+yes	use std::net::Ipv6Addr
+yes	use core::net::Ipv6Addr
+no	use alloc::net::Ipv6Addr
+yes	use std::net::Shutdown
+no	use core::net::Shutdown
+no	use alloc::net::Shutdown
+yes	use std::net::SocketAddr
+yes	use core::net::SocketAddr
+no	use alloc::net::SocketAddr
+yes	use std::net::SocketAddrV4
+yes	use core::net::SocketAddrV4
+no	use alloc::net::SocketAddrV4
+yes	use std::net::SocketAddrV6
+yes	use core::net::SocketAddrV6
+no	use alloc::net::SocketAddrV6
+yes	use std::net::TcpListener
+no	use core::net::TcpListener
+no	use alloc::net::TcpListener
+yes	use std::net::TcpStream
+no	use core::net::TcpStream
+no	use alloc::net::TcpStream
+yes	use std::net::ToSocketAddrs
+no	use core::net::ToSocketAddrs
+no	use alloc::net::ToSocketAddrs
+yes	use std::net::UdpSocket
+no	use core::net::UdpSocket
+no	use alloc::net::UdpSocket
+yes	type 0 0 std::net::AddrParseError
+yes	use std::net::IpAddr::V4
+yes	use core::net::IpAddr::V4
+no	use alloc::net::IpAddr::V4
+yes	use std::net::IpAddr::V6
+yes	use core::net::IpAddr::V6
+no	use alloc::net::IpAddr::V6
+yes	type 0 0 std::net::IpAddr
+yes	type 0 0 std::net::Ipv4Addr
+yes	type 0 0 std::net::Ipv6Addr
+yes	use std::net::Shutdown::Read
+no	use core::net::Shutdown::Read
+no	use alloc::net::Shutdown::Read
+yes	use std::net::Shutdown::Write
+no	use core::net::Shutdown::Write
+no	use alloc::net::Shutdown::Write
+yes	use std::net::Shutdown::Both
+no	use core::net::Shutdown::Both
+no	use alloc::net::Shutdown::Both
+yes	type 0 0 std::net::Shutdown
+yes	use std::net::SocketAddr::V4
+yes	use core::net::SocketAddr::V4
+no	use alloc::net::SocketAddr::V4
+yes	use std::net::SocketAddr::V6
+yes	use core::net::SocketAddr::V6
+no	use alloc::net::SocketAddr::V6
+yes	type 0 0 std::net::SocketAddr
+yes	type 0 0 std::net::SocketAddrV4
+yes	type 0 0 std::net::SocketAddrV6
+yes	type 0 0 std::net::TcpListener
+yes	type 0 0 std::net::TcpStream
+yes	trait 0 std::net::ToSocketAddrs
 yes	use std::num::FpCategory
 yes	use core::num::FpCategory
 no	use alloc::num::FpCategory
@@ -3915,6 +3986,7 @@ no	use Add
 no	use AddAssign
 no	use AddrInUse
 no	use AddrNotAvailable
+no	use AddrParseError
 no	use Alignment
 no	use AlreadyExists
 no	use Ancestors
@@ -3960,6 +4032,7 @@ no	use BorrowError
 no	use BorrowMut
 no	use BorrowMutError
 no	use Borrowed
+no	use Both
 no	use Bound
 yes	use Box
 no	use BoxedArrayIntoIter
@@ -4116,6 +4189,7 @@ no	use HostUnreachable
 no	use INFINITY
 no	use InProgress
 no	use Included
+no	use Incoming
 no	use Index
 no	use IndexMut
 no	use Infallible
@@ -4139,6 +4213,9 @@ no	use InvalidFilename
 no	use InvalidInput
 no	use IoSlice
 no	use IoSliceMut
+no	use IpAddr
+no	use Ipv4Addr
+no	use Ipv6Addr
 no	use IsADirectory
 no	use IsTerminal
 no	use Iter
@@ -4333,12 +4410,16 @@ no	use Shl
 no	use ShlAssign
 no	use Shr
 no	use ShrAssign
+no	use Shutdown
 no	use Sink
 no	use SipHasher
 yes	use Sized
 no	use Skip
 no	use SkipWhile
 no	use SliceIndex
+no	use SocketAddr
+no	use SocketAddrV4
+no	use SocketAddrV6
 yes	use Some
 no	use Split
 no	use SplitAsciiWhitespace
@@ -4375,6 +4456,8 @@ no	use SystemTimeError
 no	use TAU
 no	use Take
 no	use TakeWhile
+no	use TcpListener
+no	use TcpStream
 no	use Termination
 no	use Thread
 no	use ThreadId
@@ -4382,6 +4465,7 @@ no	use TimedOut
 no	use Timeout
 no	use ToLowercase
 yes	use ToOwned
+no	use ToSocketAddrs
 yes	use ToString
 no	use ToUppercase
 no	use TooManyLinks
@@ -4401,6 +4485,7 @@ no	use TrySendError
 no	use TypeId
 no	use UNICODE_VERSION
 no	use UNIX_EPOCH
+no	use UdpSocket
 no	use Unbounded
 no	use Uncategorized
 no	use UnexpectedEof
@@ -4414,6 +4499,8 @@ no	use UpperHex
 no	use Utf8Chunk
 no	use Utf8Chunks
 no	use Utf8Error
+no	use V4
+no	use V6
 no	use VaList
 no	use Vacant
 no	use VacantEntry

@@ -218,6 +218,7 @@ finds out when it uses an element.
 | `std::process::ExitCode` | the number |
 | `Duration`, `Instant`, `SystemTime` | integers, counting nanoseconds: `(lingered 1500000000)`. A `SystemTime` counts them from `UNIX_EPOCH`, which is 0 |
 | `File`, `io::stdout()`, `impl Read`, `&mut dyn Write` | Lisp streams; see [files and streams](reference/files-and-streams.md) |
+| `TcpStream`, `TcpListener` | sockets of `sb-bsd-sockets`; see [the network](reference/network.md) |
 | `&Path`, `PathBuf` | a path object, `#<Path "a/b.txt">`; a Lisp pathname or string is taken as one |
 | `Command`, `Child`, `ChildStdin`, `ChildStdout` | a program to start, one that was started, and the ends of its pipes, which are Lisp streams; see [processes](reference/processes.md) |
 | `#[cfg(unix)]`, `cfg!(...)` | asked of the list `rust:*cfg*` when the Rust is compiled; see [`#[cfg]`](reference/cfg.md) |
@@ -525,6 +526,7 @@ should know.
 | [A macro writes Rust as the program is read](reference/macros.md) | `rust:macroexpand-1` on a `macro_rules!` call |
 | [A test is a function](reference/tests.md) | `(rust:run-tests)`, and what it returns |
 | [Files and streams are Lisp streams](reference/files-and-streams.md) | any Lisp stream as a Rust reader or writer, and a Rust `File` as a Lisp stream |
+| [A TCP stream is an SBCL socket](reference/network.md) | a socket that Lisp made as a `TcpStream`, and the other way round |
 | [A `HashMap` is a Lisp hash table](reference/hashmap.md) | `gethash` on a map that Rust filled |
 | [A value is dropped when its owner is done with it](reference/drop.md) | Lisp as an owner |
 | [A RefCell counts its borrows](reference/refcell.md) | guards, from Lisp |

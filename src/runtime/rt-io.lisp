@@ -754,10 +754,10 @@ that was lent is read as the one it stands for is."
 
 (defun own-io (object key)
   "OBJECT's own function for KEY -- :io-read, :io-write or :io-flush -- if it
-is a struct of the program's that implements Read or Write."
-  (and (typep object 'structure-object)
-       (not (streamp object))
-       (impl-of object key)))
+is a struct of the program's that implements Read or Write; or a socket, which
+rt-net.lisp reads from and writes to as such a struct does."
+  (cond ((typep object 'structure-object) (and (not (streamp object)) (impl-of object key)))
+        ((typep object 'sb-bsd-sockets:socket) (case key (:io-read 'tcp-read) (:io-write 'tcp-write)))))
 
 (defun own-reader (reader)
   (or (own-io reader :io-read)
@@ -816,9 +816,10 @@ ErrorKind::Interrupted. The standard library does that wherever it calls a
 (defun lend (object)
   "OBJECT, a reader or a writer, as a trait object that has only borrowed
 it. A struct of the program's own, a BufReader or a Take of one, a File that
-Rust opened and the end of a pipe to another program have something done to
-them when they are dropped: anything else is lent as it is."
+Rust opened, a socket and the end of a pipe to another program have something
+done to them when they are dropped: anything else is lent as it is."
   (if (or (typep object 'rust-object) (buffered-p object) (limited-p object)
+          (typep object 'sb-bsd-sockets:socket)
           (and (typep object 'sb-sys:fd-stream)
                (or (opened-file-p object) (child-pipe-p object))))
       (make-lent object)

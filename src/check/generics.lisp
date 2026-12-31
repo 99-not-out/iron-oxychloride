@@ -2660,11 +2660,15 @@ types, as far as they say it yet."
 (defun member-package (self &optional gfn)
   "The package for the name of a function of the type SELF: the one that the
 type's own name is in, for a struct or an enum, and of a trait object the
-one that its trait is in. One that belongs to an impl
-of a trait (GFN says) or to no type at all is named where it is written."
+one that its trait is in. One that belongs to an impl of a trait (GFN says) or
+to no type at all is named where it is written, and so is a method of an enum
+that the runtime has, as an IpAddr is: no function that is compiled from Rust
+goes into the runtime's package."
   (let ((self (and self (prune self))))
     (cond ((or (atom self) (and gfn (gfn-impl gfn))) (here-package))
-          ((eq (car self) :adt) (symbol-package (second self)))
+          ((eq (car self) :adt)
+           (let ((home (symbol-package (second self))))
+             (if (member home *own-packages*) (here-package) home)))
           ((eq (car self) :dyn) (symbol-package (first (second self))))
           (t (here-package)))))
 

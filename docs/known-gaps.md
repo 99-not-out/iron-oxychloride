@@ -109,7 +109,7 @@ programs, which is the most honest list of all.
   impls are declared in that table, beside the program's own and those that a
   `#[derive]` writes, and [a check of the
   suite](contributing.md#the-test-suite) holds it to rustc's answer for more
-  than 82,000 pairs of a type and a bound of the library's. A bound that is not
+  than 93,000 pairs of a type and a bound of the library's. A bound that is not
   met is rustc's E0277, with its first line and at its place. Iterators and
   closures are outside the table: a parameter that is bounded by `Iterator`,
   `IntoIterator` or one of the `Fn` traits [stands for the iterator or the
@@ -584,6 +584,9 @@ programs, which is the most honest list of all.
   `write!` gives a writer of your own its text in one piece, where Rust gives
   it part by part, and gives it to the writer's `write` even where its impl has
   a `write_all` of its own.
+- **Of the network there is TCP.** `UdpSocket` is refused by name, and so are
+  sockets that are files. [The page about it](reference/network.md#what-is-left-out)
+  has what is left out of the addresses.
 - **Nothing is held back in a buffer**, since a `BufWriter` is not flushed
   when it goes out of scope. It passes every write straight on, and a
   `BufReader` around a file, a Lisp stream or bytes reads nothing ahead:
@@ -592,7 +595,10 @@ programs, which is the most honest list of all.
   `BufWriter::into_inner` has nothing left to write, and gives a
   `Result<W, io::Error>`. A writer of the program's own gets the same bytes
   as under rustc, in other portions: `write!` hands it the whole text in one
-  `write_all`, where rustc's makes a call for each piece of the format.
+  `write_all`, where rustc's makes a call for each piece of the format. Around a
+  `TcpStream` it is felt: 104 bytes written in 12 pieces, and answered, take 126
+  µs on one machine where rustc's take 77, and between two machines small
+  writes may wait for one another.
 - **An `OsString` that is not UTF-8 is kept, but the system is not given it.**
   `OsString::from_vec`, `as_bytes` and `env::var_os` have the bytes as they
   are. A file cannot be opened by such a name: on macOS there is none, and on

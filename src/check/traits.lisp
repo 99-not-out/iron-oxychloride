@@ -578,6 +578,16 @@ ASKED being what is asked for it of each type argument in its turn: a list with
         (when adt
           (push (cons name (mapcar #'asked (cddr self))) (adt-promised adt)))))))
 
+(defun impl-function-named (item)
+  "The function of the runtime's that ITEM, an impl block of the library's,
+says does what the one function of its trait does: `#[lisp =
+\"ipv4-from-octets\"] impl From<[u8; 4]> for Ipv4Addr {}`. It is IDENTITY
+where nothing is to be done, and NIL where the impl says none."
+  (let ((named (second (attr-named (getf (cdr item) :attrs) "lisp"))))
+    (cond ((null named) nil)
+          ((string= named "identity") 'identity)
+          (t (runtime-function named item)))))
+
 (defun declare-trait-impl-shell (item)
   "Phase 3a, for `impl Trait<Args> for Type`: who implements what, and the
 associated types. Signatures come later, when every impl is known this far.
@@ -646,6 +656,7 @@ here (the item then says which template it comes from)."
                                 :explicit-args explicit :item item
                                 :params type-params :bounds bounds :env env :crate *crate*
                                 :unsized (getf plist :unsized)
+                                :function (and library (impl-function-named item))
                                 :source (source-context) :template template))
               ;; (what the impl says of an associated type is in its own
               ;; words, as in ENV: see IMPL-ENV)
@@ -2144,6 +2155,18 @@ Rc, a Cell, a Mutex?"
     (and (eq (type-head ty) :adt)
          (eq (second ty) (adt-sym (gethash "NonNull" *builtin-types*))))))
 
+(defun named-conversion (from to)
+  "How a value of the type FROM becomes one of the type TO, where the impl of
+the library's that says so names the function that does it (TIMPL-FUNCTION)."
+  (let ((impls (remove-if-not (lambda (impl)
+                                (and (timpl-function impl)
+                                     (could-unify (timpl-self-type impl) to)
+                                     (could-unify (timpl-first-arg impl) from)))
+                              (trait-impls (std-trait "From")))))
+    (when (and impls (null (cdr impls)))
+      (unify (timpl-first-arg (first impls)) from)
+      (list :call (timpl-function (first impls))))))
+
 (defun find-conversion (from to)
   "How a value of the type FROM becomes one of the type TO by `From`: a list such as
 \(:fn fsig), (:to-string) or (:identity), which CONVERSION-FORM makes the code of. NIL
@@ -2191,6 +2214,13 @@ CONVERSION-OF). Settles what the answer depends on."
              (list :fn (note-chosen (gethash "into" (timpl-methods impl)))))))
         ;; every type is made From itself
         ((could-unify exact to) (unify exact to) (list :identity))
+        ((named-conversion exact to))
+        ;; (an address, a port): what the address is made an IpAddr by
+        ((and (equal to '(:adt socket-addr)) (eq (type-head exact) :tuple) (= (length exact) 3))
+         (let ((host (find-conversion (second exact) '(:adt ip-addr))))
+           (when host
+             (unify (third exact) :u16)
+             (list :socket-addr host))))
         ;; what is lent to a Cow, what one owns, and what is made of what is
         ;; in one
         ((cow-inner to)
@@ -2792,7 +2822,8 @@ it out."
          (theirs (and (not yours) (first (candidate-impls to (std-trait "FromStr"))))))
     (cond (yours (values (list :fn yours) (third (fsig-ret yours))))
           ((null theirs) nil)
-          (t (let ((how (cond ((int-type-p to) (list :int))
+          (t (let ((how (cond ((timpl-function theirs) (list :call (timpl-function theirs)))
+                              ((int-type-p to) (list :int))
                               ((float-type-p to) (list :float))
                               ((eq to :bool) (list :bool))
                               ((eq to :char) (list :char))

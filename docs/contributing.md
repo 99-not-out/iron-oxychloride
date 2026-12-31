@@ -119,7 +119,8 @@ above as code. A few things are worth knowing before reading any one part:
   it lends. What such a function has not is a body. What a call of it
   becomes is said beside it, `#[lisp = "vec-push"]`, or by a `defemit` in
   `src/library/builtins*.lisp`; a few have a body, in Rust, and are compiled
-  as a generic function of a program's is. Decisions
+  as a generic function of a program's is. An impl of `From` or of `FromStr`
+  names in the same way the function that carries it out. Decisions
   [0024](adr/0024-the-library-is-a-crate-with-rusts-modules.md),
   [0025](adr/0025-a-function-of-the-library-is-declared-in-rust.md) and
   [0026](adr/0026-what-the-library-can-say-in-rust-it-says-in-rust.md) say
@@ -236,7 +237,7 @@ at all of the compiler's, and the runtime loads with no compiler there.
 ## The test suite
 
 ```sh
-tests/run.sh             # 759 checks
+tests/run.sh             # 762 checks
 tests/run.sh NAME        # one Rust program, by its name
 tests/run.sh --rustc     # first write the expected output again, with rustc
 tests/run.sh --rustc NAME
@@ -523,7 +524,8 @@ SBCL's profiler names the Rust functions that the time goes to:
 - **Nothing is vendored.** The scorers fetch what they measure against into
   `build/`, and it stays there.
 - **No dependencies.** The compiler needs SBCL and nothing else: no
-  Quicklisp, no library. The scripts need python3's standard library and no
+  Quicklisp, no library. The modules that come with SBCL are SBCL, and
+  `sb-bsd-sockets` is used. The scripts need python3's standard library and no
   more.
 - **A check that passes has been seen to fail.** A new test is run before
   the change that it is for, and fails for the right reason.

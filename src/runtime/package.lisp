@@ -291,6 +291,19 @@
    #:command-stderr #:command-stdin #:command-stdout #:exit-status-code #:new-command
    #:output-status #:output-stderr #:output-stdout #:process-child #:process-exit
    #:process-output
+   ;; --- rt-net.lisp: std::net
+   #:hash-address #:host-socket-addrs #:ip-addr #:ip-addr-v4 #:ip-addr-v4-0 #:ip-addr-v6 #:ip-addr-v6-0
+   #:ip-from-octets #:ip-from-segments #:ip-from-str #:ipv4-from-octets #:ipv4-from-str #:ipv4-octets
+   #:ipv6-from-octets #:ipv6-from-segments #:ipv6-from-str #:ipv6-octets #:ipv6-segments
+   #:make-ip-addr-v4 #:make-ip-addr-v6 #:make-socket-addr-v4 #:make-socket-addr-v6
+   #:socket-addr #:socket-addr-from-str #:socket-addr-new #:socket-addr-v4 #:socket-addr-v4-0
+   #:socket-addr-v6 #:socket-addr-v6-0 #:socket-v4-from-str #:socket-v4-ip #:socket-v4-new
+   #:socket-v4-port #:socket-v6-flow-info #:socket-v6-from-str #:socket-v6-ip #:socket-v6-new
+   #:socket-v6-port #:socket-v6-scope-id #:tcp-accept #:tcp-bind #:tcp-connect #:tcp-connect-timeout
+   #:tcp-incoming #:tcp-local-addr #:tcp-nodelay #:tcp-peek #:tcp-peer-addr #:tcp-read-timeout
+   #:tcp-set-nodelay #:tcp-set-nonblocking #:tcp-set-read-timeout #:tcp-set-ttl
+   #:tcp-set-write-timeout #:tcp-shutdown #:tcp-take-error #:tcp-try-clone #:tcp-ttl
+   #:tcp-write-timeout #:text-socket-addrs
    ;; --- rt-test.lisp: the functions that #[test] marks
    #:register-test
    ;; --- what compiled code holds as data, and the runtime knows by its name:

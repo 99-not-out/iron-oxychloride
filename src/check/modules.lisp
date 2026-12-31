@@ -183,12 +183,21 @@ what a name means is known."
   "The name in the crate's tables of the item called NAME in MODULE."
   (format nil "~{~A::~}~A" (module-path module) name))
 
+(defun unnamed-parameter-p (name)
+  "Is NAME that of a type parameter that Rust has no name for: what was
+written where it stands, `impl super::Shape`? See UNNAMED-PARAMETERS. It may
+have a path in it, and is no key."
+  (let ((start "impl "))
+    (and (stringp name) (> (length name) (length start))
+         (string= name start :end1 (length start)))))
+
 (defun key-name (key)
   "The name that the key KEY ends with: what the item is called in its
 module, which is what Lisp calls it after. For an item that a block declares
 that is the name it was written with, a `#`, and what the block is in: see
 OWN-NAME."
-  (let ((cut (and (stringp key) (search "::" key :from-end t))))
+  (let ((cut (and (stringp key) (not (unnamed-parameter-p key))
+                  (search "::" key :from-end t))))
     (if cut (subseq key (+ cut 2)) key)))
 
 (defun shown-name (key)
@@ -200,7 +209,7 @@ written."
 
 (defun folded-p (name)
   "Is NAME, the first name of a path, a key that FOLD-PATH put there?"
-  (and (stringp name) (search "::" name) t))
+  (and (stringp name) (search "::" name) (not (unnamed-parameter-p name))))
 
 (defun marked (key &optional (crate *crate*))
   "KEY as the first name of a folded path. An item of the crate itself has a

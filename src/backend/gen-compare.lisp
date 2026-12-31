@@ -135,6 +135,15 @@ last, without those at the end that it has anyway: RUST-EQUAL."
   (let ((last (position '(function rust-equal) tests :test-not #'equal :from-end t)))
     (subseq tests 0 (if last (1+ last) 0))))
 
+(defun beside-an-ip (a ta b tb)
+  "A of the type TA and B of TB, forms of two values that are compared: where
+one is an IpAddr and the other an address of one kind only, which the library
+compares with it, that one is made the IpAddr that it is."
+  (flet ((either-p (ty) (equal ty '(:adt ip-addr))))
+    (if (either-p ta)
+        (values a ta (ip-form b tb) ta)
+        (if (either-p tb) (values (ip-form a ta) tb b tb) (values a ta b tb)))))
+
 ;;; ------------------------------------------------------------------
 ;;; `==`
 
@@ -159,7 +168,7 @@ the `==` of their types has it: A is of the type TA and B of TB, each with
 its references, boxes and Rcs taken off already (HELD-EQUAL-FORM takes them
 off). The two are one type, or two that the library compares with each
 other: text of two kinds, or rows of two kinds."
-  (let ((ta (prune ta)) (tb (prune tb)))
+  (multiple-value-bind (a ta b tb) (beside-an-ip a (prune ta) b (prune tb))
     (if (and (plain-type-p ta :eq) (plain-type-p tb :eq))
         (plain-equal-form a b ta)
         (flet ((held (part) (held-equal-fn (funcall part ta) (funcall part tb)))
@@ -286,7 +295,7 @@ of what is in it, turned round?"
 have it under MODE: A is of the type TA and B of TB, each with its
 references, boxes and Rcs taken off already (HELD-ORDER-FORM takes them
 off)."
-  (let ((ta (prune ta)) (tb (prune tb)))
+  (multiple-value-bind (a ta b tb) (beside-an-ip a (prune ta) b (prune tb))
     (flet ((held (part) (held-order-fn mode (funcall part ta) (funcall part tb)))
            (by-value () `(ordering-of (rust-compare ,a ,b)))
            (same-kind-p ()

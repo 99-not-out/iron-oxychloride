@@ -508,14 +508,17 @@ tokens they were)."
 ;; the program is refused where it makes something of it: in this compiler's
 ;; words, since rustc has nothing to say against it.
 (check "a `use` of something in a module that is not made here is no mistake by itself"
-       (compile-errors "use std::net::{self, TcpStream}; use std::arch::asm; fn idle() -> u8 { 3 }")
+       (compile-errors "use std::pin::{self, Pin}; use std::arch::asm; fn idle() -> u8 { 3 }")
        '())
 (check "what is made of it is refused, and not as unknown to Rust"
-       (compile-error "use std::net::TcpStream; fn dialled() { let _line = TcpStream::connect(\"quay\"); }")
-       "error: the standard library's `std::net` is not supported")
+       (compile-error "use std::pin::Pin; fn pinned() { let _held = Pin::new(\"quay\"); }")
+       "error: the standard library's `std::pin` is not supported")
 (check "and so is something in such a module that is named by its path, as a type"
-       (compile-error "fn dialled(line: std::net::TcpStream) {}")
-       "error: the standard library's `std::net` is not supported")
+       (compile-error "fn pinned(held: std::pin::Pin<&u8>) {}")
+       "error: the standard library's `std::pin` is not supported")
+(check "one type of a module that is made here, by its path"
+       (compile-error "fn dialled(line: std::net::UdpSocket) {}")
+       "error: the standard library's `std::net::UdpSocket` is not supported")
 (check "and by the path of a module in it that a `use` brought in"
        (compile-error "use std::os::unix::net; fn dialled(line: net::UnixStream) {}")
        "error: the standard library's `std::os::unix::net` is not supported")
@@ -1408,6 +1411,94 @@ fn temp() -> String { std::env::temp_dir().display().to_string() }
                        }")
        "error: `BufRead` cannot be implemented here: implement `Read`, and wrap the reader in a `BufReader`")
 (uiop:delete-directory-tree *scratch* :validate (lambda (dir) (search "clrust-interop-" (namestring dir))))
+
+;;; ------------------------------------------------------------------
+;;; Sockets: a Rust TcpStream is a socket of SBCL's, and one that Lisp made
+;;; is a TcpStream (docs/adr/0038)
+
+(rust:rust "
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+
+fn quay() -> io::Result<TcpListener> { TcpListener::bind((\"127.0.0.1\", 0)) }
+fn berth(quay: &TcpListener) -> u16 { quay.local_addr().unwrap().port() }
+fn hail_port(port: u16) -> io::Result<TcpStream> { TcpStream::connect((\"127.0.0.1\", port)) }
+fn next_ship(quay: &TcpListener) -> io::Result<TcpStream> { Ok(quay.accept()?.0) }
+fn signal(mut ship: &TcpStream, flags: &str) -> io::Result<()> { ship.write_all(flags.as_bytes()) }
+fn answer(ship: &TcpStream) -> io::Result<String> {
+    let mut line = String::new();
+    BufReader::new(ship).read_line(&mut line)?;
+    Ok(line)
+}
+fn far_end(ship: &TcpStream) -> io::Result<SocketAddr> { ship.peer_addr() }
+fn let_go(ship: TcpStream) { drop(ship); }
+fn home() -> IpAddr { IpAddr::from([127, 0, 0, 1]) }
+fn sum_of(mut input: impl Read) -> u32 { let mut all = Vec::new(); input.read_to_end(&mut all).unwrap(); all.iter().map(|b| *b as u32).sum() }
+")
+
+(defmacro with-ships ((near far) &body body)
+  "BODY with two ends of one connection: NEAR a socket that Lisp made, and FAR
+what Rust's listener accepted."
+  (let ((quay (gensym "QUAY")))
+    `(let ((,quay (rust:ok-value (quay)))
+           (,near (make-instance 'sb-bsd-sockets:inet-socket :type :stream :protocol :tcp)))
+       (unwind-protect
+            (progn
+              (sb-bsd-sockets:socket-connect ,near #(127 0 0 1) (berth ,quay))
+              (let ((,far (rust:ok-value (next-ship ,quay))))
+                (unwind-protect (progn ,@body)
+                  (sb-bsd-sockets:socket-close ,far))))
+         (sb-bsd-sockets:socket-close ,near)
+         (sb-bsd-sockets:socket-close ,quay)))))
+
+(check "a TcpStream and a TcpListener are sockets of SBCL's"
+       (with-ships (near far)
+         (list (typep far 'sb-bsd-sockets:inet-socket)
+               (= (nth-value 1 (sb-bsd-sockets:socket-peername far))
+                  (nth-value 1 (sb-bsd-sockets:socket-name near)))))
+       '(t t))
+(check "a socket that Lisp made is read and written by Rust"
+       (with-ships (near far)
+         (list (rust:ok-p (signal near (format nil "flag é~%")))
+               (rust:ok-value (answer far))
+               (rust:ok-p (signal far (format nil "seen~%")))
+               (rust:ok-value (answer near))))
+       (list t (format nil "flag é~%") t (format nil "seen~%")))
+(check "Lisp reads and writes a TcpStream through a stream that it makes of it"
+       (with-ships (near far)
+         (let ((lines (sb-bsd-sockets:socket-make-stream far :input t :output t :element-type 'character
+                                                             :external-format :utf-8 :buffering :line)))
+           (signal near (format nil "two~%"))
+           (list (read-line lines)
+                 (progn (write-line "three" lines) (finish-output lines) (rust:ok-value (answer near))))))
+       (list "two" (format nil "three~%")))
+(check "such a stream is something that Rust reads from as well"
+       (with-ships (near far)
+         (signal near "ab")
+         (sb-bsd-sockets:socket-shutdown near :direction :output)
+         (sum-of (sb-bsd-sockets:socket-make-stream far :input t :element-type '(unsigned-byte 8))))
+       (+ 97 98))
+(check "a TcpStream that Rust drops is closed, whoever made it"
+       (with-ships (near far)
+         (let-go near)
+         (list (sb-bsd-sockets:socket-open-p near) (rust:ok-value (answer far))))
+       '(nil ""))
+(check "one that Lisp has closed fails as a bad descriptor does"
+       (with-ships (near far)
+         (sb-bsd-sockets:socket-close near)
+         (let ((result (signal near "x")))
+           (list (rust:err-p result) (princ-to-string (rust:err-value result)))))
+       '(t "Bad file descriptor (os error 9)"))
+(check "an address is shown to Lisp as Rust shows it"
+       (with-ships (near far)
+         (list (princ-to-string (home))
+               (string= (princ-to-string (rust:ok-value (far-end far)))
+                        (format nil "127.0.0.1:~D" (nth-value 1 (sb-bsd-sockets:socket-name near))))))
+       '("127.0.0.1" t))
+(check "nobody there is an Err that says so"
+       (let ((result (hail-port 1)))
+         (list (rust:err-p result) (kind-of (rust:err-value result))))
+       '(t :connection-refused))
 
 ;;; ------------------------------------------------------------------
 ;;; The API

@@ -7,6 +7,7 @@
   :description "What compiled Rust calls while it runs."
   :version "0.1.0"
   :license "Unlicense"
+  :depends-on ("sb-bsd-sockets")        ; (SBCL's own, which comes with it)
   :serial t
   :pathname "src/runtime/"
   :components ((:file "package")
@@ -26,6 +27,7 @@
                (:file "rt-time")
                (:file "rt-once")
                (:file "rt-process")
+               (:file "rt-net")
                (:file "rt-test")))
 
 ;;; The compiler, the prompt, the command line and the editor's entry points.
@@ -62,6 +64,7 @@
                (:file "library/builtins-threads")
                (:file "library/builtins-once")
                (:file "library/builtins-process")
+               (:file "library/builtins-net")
                (:file "library/builtins-pointers")
                (:file "check/typeck")
                (:file "check/traits")

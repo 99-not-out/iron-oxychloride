@@ -10,6 +10,10 @@
 (require :asdf)
 (asdf:load-asd (merge-pathnames "../clrust.asd" (or *load-truename* *default-pathname-defaults*)))
 
+;; (the modules of SBCL's that it asks for)
+(dolist (module (asdf:system-depends-on (asdf:find-system "clrust/runtime")))
+  (asdf:load-system module))
+
 (defpackage :clrust-runtime-alone-test (:use :cl))
 (in-package :clrust-runtime-alone-test)
 

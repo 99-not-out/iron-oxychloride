@@ -126,6 +126,12 @@ of these: rustc writes that `'static` of its own accord.)"
   '(("Read" "VecDeque<u8>" "a queue of bytes is not read from here: the library has not that yet")
     ("BufRead" "VecDeque<u8>" "the same")
     ("Write" "VecDeque<u8>" "nor written to")
+    ("BitAnd" "Ipv4Addr" "an address is masked as the number that it is, `ip.to_bits() & mask`")
+    ("BitAnd" "Ipv6Addr" "the same")
+    ("BitOr" "Ipv4Addr" "the same") ("BitOr" "Ipv6Addr" "the same")
+    ("Not" "Ipv4Addr" "the same") ("Not" "Ipv6Addr" "the same")
+    ("BitAndAssign" "Ipv4Addr" "the same") ("BitAndAssign" "Ipv6Addr" "the same")
+    ("BitOrAssign" "Ipv4Addr" "the same") ("BitOrAssign" "Ipv6Addr" "the same")
     ("Into<Box<dyn Error>>" "Box<dyn Error + Send + Sync>"
      "Send and Sync are read and not kept, so the two types are one"))
   "The pairs of which the compiler does not answer as rustc does, and why:

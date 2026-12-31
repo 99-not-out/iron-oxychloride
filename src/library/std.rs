@@ -353,6 +353,7 @@ pub mod io;
 #[core] pub mod mem;
 #[core] pub mod num;
 #[core] pub mod ops;
+#[core] pub mod net;
 #[core] pub mod option;
 pub mod os;
 #[core] pub mod panic;
@@ -378,7 +379,6 @@ pub mod thread;
 #[core] #[unsupported] pub mod assert_matches {}
 #[unsupported] pub mod backtrace {}
 #[core] #[unsupported] pub mod future {}
-#[core] #[unsupported] pub mod net {}
 #[core] #[unsupported] pub mod pin {}
 #[core] #[unsupported] pub mod range {}
 #[core] #[alloc] #[unsupported] pub mod task {}

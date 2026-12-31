@@ -75,6 +75,9 @@
     ("core::iter::traits::marker" "iter" "FusedIterator")
     ("core::marker" "marker" "PhantomData" "Send" "Sync" "Unpin")
     ("core::mem" "mem" "Discriminant")
+    ("core::net::ip_addr" "net" "IpAddr" "Ipv4Addr" "Ipv6Addr")
+    ("core::net::parser" "net" "AddrParseError")
+    ("core::net::socket_addr" "net" "SocketAddr" "SocketAddrV4" "SocketAddrV6")
     ("core::num" "num" "FpCategory")
     ("core::num::error" "num" "ParseIntError" "TryFromIntError")
     ("core::num::float_parse" "num" "ParseFloatError")
@@ -105,6 +108,8 @@
     ("std::fs" "fs" "DirEntry" "File" "FileType" "Metadata" "OpenOptions" "ReadDir")
     ("std::hash::random" "hash" "DefaultHasher" "RandomState")
     ("std::io::stdio" "io" "Stderr" "StderrLock" "Stdin" "StdinLock" "Stdout" "StdoutLock")
+    ("std::net::socket_addr" "net" "ToSocketAddrs")
+    ("std::net::tcp" "net" "TcpListener" "TcpStream")
     ("std::panic" "panic" "PanicHookInfo")
     ("std::path" "path" "Display" "Path" "PathBuf" "StripPrefixError")
     ("std::process" "process" "Child" "ChildStderr" "ChildStdin" "ChildStdout" "Command"

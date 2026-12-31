@@ -35,6 +35,7 @@ what explains how it behaves.
 | --- | --- |
 | [A `HashMap` is a Lisp hash table](hashmap.md) | `HashMap`, `HashSet`, and what counts as the same key |
 | [Files and streams are Lisp streams](files-and-streams.md) | `std::fs`, `std::io`, `std::path` |
+| [A TCP stream is an SBCL socket](network.md) | `std::net` |
 | [A thread is a Lisp thread](threads.md) | `std::thread`, `Arc`, `Mutex`, channels, atomics, and what a thread may not be given |
 | [A `Command` is started by `run-program`](processes.md) | `std::process` |
 

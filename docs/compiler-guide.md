@@ -476,6 +476,7 @@ Each of these has a page that says what is supported and what is not:
 | `RefCell`, `Cell` | [A RefCell counts its borrows](reference/refcell.md) |
 | `HashMap`, `HashSet` | [A `HashMap` is a Lisp hash table](reference/hashmap.md) |
 | `std::fs`, `std::io`, `std::path` | [Files and streams are Lisp streams](reference/files-and-streams.md) |
+| `std::net` | [A TCP stream is an SBCL socket](reference/network.md) |
 | `std::thread`, `std::sync` | [A thread is a Lisp thread](reference/threads.md) |
 | `std::process` | [A `Command` is started by `run-program`](reference/processes.md) |
 

@@ -322,10 +322,11 @@ The kinds of item:
   - `generics`: `(list generic)`
   - `where`: `(list where-clause)`
   - `lifetimes`: `integer`
-- **`(:impl &key type trait items generics where unsized unsafe)`**: `impl Type { ... }`, or `impl Trait for Type { ... }`. `unsized` names those of its type parameters that are `?Sized`. `unsafe` is true of an `unsafe impl`.
+- **`(:impl &key type trait items attrs generics where unsized unsafe)`**: `impl Type { ... }`, or `impl Trait for Type { ... }`. `unsized` names those of its type parameters that are `?Sized`. `unsafe` is true of an `unsafe impl`.
   - `type`: `type`
   - `trait`: `(optional type)`
   - `items`: `(list (or :fn :const :assoc-type))`
+  - `attrs`: `(list attribute)`
   - `generics`: `(list generic)`
   - `where`: `(list where-clause)`
   - `unsized`: `(list string)`

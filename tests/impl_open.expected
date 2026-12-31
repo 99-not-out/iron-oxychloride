@@ -1,0 +1,13 @@
+4 3
+hold: [0, 1] / mail of 3: ["a", "b"]
+grain 303 7 101
+Some(2) Some("word")
+Some("one") None
+'m' 0 hold
+[127.0.0.1:80, 127.0.0.1:81]
+2 lifts ["two", "bags"]
+[0, 1][0, 1]
+2 144
+6
+invalid socket address
+exit: 0

@@ -62,6 +62,8 @@ the two they are, as an enum does. The form gives nothing."
         ;; (a SystemTime counts from the epoch, and feeds what the time
         ;; since then would: seconds that may be below nothing, and the rest)
         ((member ty '(:duration :system-time)) `(hasher-write-duration ,state ,x))
+        ((member ty '(:ipv4-addr :ipv6-addr :socket-addr-v4 :socket-addr-v6))
+         `(hash-address ,x ,ty ,state))
         ;; (a path says it itself: see FS-PATH-HASH-INTO)
         ((atom ty) `(hash-into ,x ,state))
         ;; (items that are side by side are for the `hash_slice` of their type,

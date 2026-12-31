@@ -61,7 +61,8 @@ of each.
 | a trait's method with type parameters, `fn accept<T>(&mut self, item: T)` | functions `LINES.SINK.ACCEPT<I32>`, one for each impl and type. It is no generic function, so it cannot be called on a `dyn Sink`, which Rust does not allow either |
 | `struct Pairs<I: Iterator>`, used with `1..6` | struct `PAIRS<RANGE<I32>>`; with any iterator of the library's, by what it yields: `PAIRS<ITER<CHAR>>` |
 | `struct Coil<T, const TURNS: usize>`, used with `char` and `3` | struct `COIL<CHAR*3>`; a `Hatch<true>` is `HATCH<TRUE>`: [values among the types](#values-among-the-types) |
-| `rows: &[impl Display]` | a type parameter that has no name, as in Rust: `SHOWN<I32>`. Not so the `impl Fn` and the `impl Iterator` of the next line |
+| `rows: &[impl Display]`, or `at: impl ToSocketAddrs`, whose trait has an associated type that is not said | a type parameter that has no name, as in Rust: `SHOWN<I32>`. Not so the `impl Fn` and the `impl Iterator` of the next line |
+| `out: impl Write`, whose trait leaves nothing open | no type parameter: one function, `REPORT`, that Lisp can hand anything of the trait |
 | `F: Fn(i32) -> i32`, or `I: Iterator<Item = u32>` of a function | not a type parameter at all. To Lisp every closure is a function and every iterator an iterator, so `fn twice<F: Fn(i32) -> i32>` is the one function `TWICE` |
 
 What follows from this:

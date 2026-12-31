@@ -2048,6 +2048,38 @@ is in a module's to be surprised by it."
                                  :home (constant-home))))))
       ((:struct :enum :use :type-alias :trait) nil))))
 
+(defun leave-open-p (bounds)
+  "Do BOUNDS, those of an `impl Trait`, leave a type open: has one of their
+traits an associated type that is not said, as `impl ToSocketAddrs` does not
+say its `Iter`?"
+  (flet ((open-p (bound)
+           (and (not (marker-bound-p bound))
+                (set-difference (mapcar #'car (open-types (trait-named bound)))
+                                (mapcar #'second (bindings-of bound))
+                                :test #'string=))))
+    ;; (a trait that there is not is spoken of where the bound is looked at)
+    (handler-case (cl:some #'open-p bounds)
+      (rust-compile-error () nil))))
+
+(defun name-open-parameters (item)
+  "Make each parameter of the functions of ITEM that is an `impl Trait`, and
+that leaves a type of the trait open, the type parameter with no name that it
+is in Rust. An object of the trait would do for one that leaves nothing open,
+and takes one Lisp function for all; but what a method of this one gives
+depends on what was handed over. The parser cannot tell the two apart, since
+it knows no traits: the rest of what UNNAMED-PARAMETERS does is done there."
+  (flet ((name-in (fn)
+           (multiple-value-bind (params more)
+               (unnamed-parameters (getf (cdr fn) :params) #'leave-open-p)
+             (when more
+               (setf (getf (cdr fn) :params) params
+                     (getf (cdr fn) :generics) (append (getf (cdr fn) :generics) more))))))
+    (case (car item)
+      (:fn (name-in item))
+      ((:impl :trait)
+       (dolist (member (getf (cdr item) :items))
+         (when (eq (car member) :fn) (name-in member)))))))
+
 (defun declare-items (items)
   "Run the declaration phases over ITEMS, the items of a program; returns the
 full item list: those of its modules too, and those that are inside its
@@ -2081,6 +2113,7 @@ functions (see FLATTEN-MODULES)."
           (check-use use)))
       (dolist (item items)
         (when (eq (car item) :type-alias) (declare-alias item)))
+      (do-items (item items) (name-open-parameters item))
       ;; What the program wrote is named before what is made for it is: so a
       ;; `fn point_x` is POINT-X, and it is the accessor of `Point.x` that
       ;; moves aside (names.lisp). The types and the traits have their names.

@@ -847,7 +847,7 @@ declared with.")
 
 (defnode :impl item
     (&key (type type) (trait (optional type)) (items (list (or :fn :const :assoc-type)))
-          (generics (list generic)) (where (list where-clause))
+          (attrs (list attribute)) (generics (list generic)) (where (list where-clause))
           (unsized (list string)) (unsafe boolean))
   "`impl Type { ... }`, or `impl Trait for Type { ... }`. UNSIZED names those
 of its type parameters that are `?Sized`. UNSAFE is true of an `unsafe impl`.")

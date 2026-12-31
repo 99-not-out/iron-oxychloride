@@ -68,6 +68,8 @@ use std::iter::{Product, Sum};
 use std::mem::{ManuallyDrop, MaybeUninit};
 use std::ptr::NonNull;
 use std::marker::PhantomData;
+use std::net::{AddrParseError, IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, SocketAddrV4};
+use std::net::{SocketAddrV6, TcpListener, TcpStream, ToSocketAddrs};
 use std::num::{ParseFloatError, ParseIntError, TryFromIntError};
 use std::ops::{Add, AddAssign, BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign};
 use std::ops::{Deref, DerefMut};
@@ -269,6 +271,28 @@ Instant
 SystemTime
 SystemTimeError
 TryFromFloatSecsError
+Ipv4Addr
+Ipv6Addr
+IpAddr
+SocketAddrV4
+SocketAddrV6
+SocketAddr
+AddrParseError
+&'static SocketAddr
+&'static [SocketAddr]
+(IpAddr, u16)
+(Ipv4Addr, u16)
+(&'static str, u16)
+(String, u16)
+([u8; 4], u16)
+([u16; 8], u16)
+TcpStream
+TcpListener
+&'static TcpStream
+Arc<TcpStream>
+Shutdown
+[u8; 16]
+[u16; 8]
 Discriminant<Option<f64>>
 PeekMut<'static, i32>
 Path
@@ -568,10 +592,25 @@ From<&'static Path>
 From<&'static OsStr>
 From<io::ErrorKind>
 From<File>
+From<Ipv4Addr>
+From<Ipv6Addr>
+From<SocketAddrV4>
+From<[u8; 16]>
+From<[u16; 8]>
+From<(IpAddr, u16)>
+From<([u8; 4], u16)>
 From<ChildStdin>
 From<ChildStdout>
 From<ChildStderr>
+ToSocketAddrs
+PartialEq<IpAddr>
+PartialEq<Ipv4Addr>
+PartialOrd<IpAddr>
+PartialOrd<Ipv6Addr>
+Into<IpAddr>
+Into<SocketAddr>
 FromStr
+FromStr<Err = AddrParseError>
 FromStr<Err = ParseIntError>
 FromStr<Err = ParseBoolError>
 AsRef<str>

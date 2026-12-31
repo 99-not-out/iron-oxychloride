@@ -23,6 +23,8 @@ use
 	use std::mem::{ManuallyDrop, MaybeUninit};
 	use std::ptr::NonNull;
 	use std::marker::PhantomData;
+	use std::net::{AddrParseError, IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, SocketAddrV4};
+	use std::net::{SocketAddrV6, TcpListener, TcpStream, ToSocketAddrs};
 	use std::num::{ParseFloatError, ParseIntError, TryFromIntError};
 	use std::ops::{Add, AddAssign, BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign};
 	use std::ops::{Deref, DerefMut};
@@ -235,6 +237,28 @@ types
 	SystemTime
 	SystemTimeError
 	TryFromFloatSecsError
+	Ipv4Addr
+	Ipv6Addr
+	IpAddr
+	SocketAddrV4
+	SocketAddrV6
+	SocketAddr
+	AddrParseError
+	&'static SocketAddr
+	&'static [SocketAddr]
+	(IpAddr, u16)
+	(Ipv4Addr, u16)
+	(&'static str, u16)
+	(String, u16)
+	([u8; 4], u16)
+	([u16; 8], u16)
+	TcpStream
+	TcpListener
+	&'static TcpStream
+	Arc<TcpStream>
+	Shutdown
+	[u8; 16]
+	[u16; 8]
 	Discriminant<Option<f64>>
 	PeekMut<'static, i32>
 	Path
@@ -382,6 +406,14 @@ Display
 	RecvTimeoutError
 	SystemTimeError
 	TryFromFloatSecsError
+	Ipv4Addr
+	Ipv6Addr
+	IpAddr
+	SocketAddrV4
+	SocketAddrV6
+	SocketAddr
+	AddrParseError
+	&'static SocketAddr
 	std::path::Display<'static>
 	fmt::Arguments<'static>
 	&'static mut String
@@ -557,6 +589,10 @@ fmt::Pointer
 	&HashSet<i32>
 	&HashSet<f64>
 	&BTreeSet<i32>
+	&'static SocketAddr
+	&'static [SocketAddr]
+	&'static TcpStream
+	Arc<TcpStream>
 	&Path
 	&PathBuf
 	&'static mut fmt::Formatter<'static>
@@ -751,6 +787,28 @@ Debug
 	SystemTime
 	SystemTimeError
 	TryFromFloatSecsError
+	Ipv4Addr
+	Ipv6Addr
+	IpAddr
+	SocketAddrV4
+	SocketAddrV6
+	SocketAddr
+	AddrParseError
+	&'static SocketAddr
+	&'static [SocketAddr]
+	(IpAddr, u16)
+	(Ipv4Addr, u16)
+	(&'static str, u16)
+	(String, u16)
+	([u8; 4], u16)
+	([u16; 8], u16)
+	TcpStream
+	TcpListener
+	&'static TcpStream
+	Arc<TcpStream>
+	Shutdown
+	[u8; 16]
+	[u16; 8]
 	Discriminant<Option<f64>>
 	PeekMut<'static, i32>
 	Path
@@ -974,6 +1032,26 @@ Clone
 	SystemTime
 	SystemTimeError
 	TryFromFloatSecsError
+	Ipv4Addr
+	Ipv6Addr
+	IpAddr
+	SocketAddrV4
+	SocketAddrV6
+	SocketAddr
+	AddrParseError
+	&'static SocketAddr
+	&'static [SocketAddr]
+	(IpAddr, u16)
+	(Ipv4Addr, u16)
+	(&'static str, u16)
+	(String, u16)
+	([u8; 4], u16)
+	([u16; 8], u16)
+	&'static TcpStream
+	Arc<TcpStream>
+	Shutdown
+	[u8; 16]
+	[u16; 8]
 	Discriminant<Option<f64>>
 	&Path
 	PathBuf
@@ -1098,6 +1176,23 @@ Copy
 	Duration
 	Instant
 	SystemTime
+	Ipv4Addr
+	Ipv6Addr
+	IpAddr
+	SocketAddrV4
+	SocketAddrV6
+	SocketAddr
+	&'static SocketAddr
+	&'static [SocketAddr]
+	(IpAddr, u16)
+	(Ipv4Addr, u16)
+	(&'static str, u16)
+	([u8; 4], u16)
+	([u16; 8], u16)
+	&'static TcpStream
+	Shutdown
+	[u8; 16]
+	[u16; 8]
 	Discriminant<Option<f64>>
 	&Path
 	&PathBuf
@@ -1243,6 +1338,13 @@ Default
 	HashMap<i32, i32, BuildHasherDefault<DefaultHasher>>
 	HashSet<i32, BuildHasherDefault<DefaultHasher>>
 	Duration
+	&'static [SocketAddr]
+	(&'static str, u16)
+	(String, u16)
+	([u8; 4], u16)
+	([u16; 8], u16)
+	[u8; 16]
+	[u16; 8]
 	PathBuf
 	&OsStr
 	OsString
@@ -1388,6 +1490,24 @@ PartialEq
 	Instant
 	SystemTime
 	TryFromFloatSecsError
+	Ipv4Addr
+	Ipv6Addr
+	IpAddr
+	SocketAddrV4
+	SocketAddrV6
+	SocketAddr
+	AddrParseError
+	&'static SocketAddr
+	&'static [SocketAddr]
+	(IpAddr, u16)
+	(Ipv4Addr, u16)
+	(&'static str, u16)
+	(String, u16)
+	([u8; 4], u16)
+	([u16; 8], u16)
+	Shutdown
+	[u8; 16]
+	[u16; 8]
 	Discriminant<Option<f64>>
 	Path
 	&Path
@@ -1548,6 +1668,24 @@ Eq
 	Instant
 	SystemTime
 	TryFromFloatSecsError
+	Ipv4Addr
+	Ipv6Addr
+	IpAddr
+	SocketAddrV4
+	SocketAddrV6
+	SocketAddr
+	AddrParseError
+	&'static SocketAddr
+	&'static [SocketAddr]
+	(IpAddr, u16)
+	(Ipv4Addr, u16)
+	(&'static str, u16)
+	(String, u16)
+	([u8; 4], u16)
+	([u16; 8], u16)
+	Shutdown
+	[u8; 16]
+	[u16; 8]
 	Discriminant<Option<f64>>
 	Path
 	&Path
@@ -1693,6 +1831,22 @@ PartialOrd
 	Duration
 	Instant
 	SystemTime
+	Ipv4Addr
+	Ipv6Addr
+	IpAddr
+	SocketAddrV4
+	SocketAddrV6
+	SocketAddr
+	&'static SocketAddr
+	&'static [SocketAddr]
+	(IpAddr, u16)
+	(Ipv4Addr, u16)
+	(&'static str, u16)
+	(String, u16)
+	([u8; 4], u16)
+	([u16; 8], u16)
+	[u8; 16]
+	[u16; 8]
 	Path
 	&Path
 	PathBuf
@@ -1799,6 +1953,22 @@ Ord
 	Duration
 	Instant
 	SystemTime
+	Ipv4Addr
+	Ipv6Addr
+	IpAddr
+	SocketAddrV4
+	SocketAddrV6
+	SocketAddr
+	&'static SocketAddr
+	&'static [SocketAddr]
+	(IpAddr, u16)
+	(Ipv4Addr, u16)
+	(&'static str, u16)
+	(String, u16)
+	([u8; 4], u16)
+	([u16; 8], u16)
+	[u8; 16]
+	[u16; 8]
 	Path
 	&Path
 	PathBuf
@@ -1909,6 +2079,22 @@ Hash
 	Duration
 	Instant
 	SystemTime
+	Ipv4Addr
+	Ipv6Addr
+	IpAddr
+	SocketAddrV4
+	SocketAddrV6
+	SocketAddr
+	&'static SocketAddr
+	&'static [SocketAddr]
+	(IpAddr, u16)
+	(Ipv4Addr, u16)
+	(&'static str, u16)
+	(String, u16)
+	([u8; 4], u16)
+	([u16; 8], u16)
+	[u8; 16]
+	[u16; 8]
 	Discriminant<Option<f64>>
 	Path
 	&Path
@@ -1959,6 +2145,7 @@ Error
 	RecvTimeoutError
 	SystemTimeError
 	TryFromFloatSecsError
+	AddrParseError
 	StripPrefixError
 	io::Error
 	fmt::Error
@@ -1980,6 +2167,8 @@ Error
 Read
 	&[u8]
 	VecDeque<u8>
+	TcpStream
+	&'static TcpStream
 	File
 	BufReader<File>
 	Cursor<Vec<u8>>
@@ -2001,6 +2190,8 @@ Write
 	&mut [u8]
 	Vec<u8>
 	VecDeque<u8>
+	TcpStream
+	&'static TcpStream
 	File
 	BufWriter<File>
 	Cursor<Vec<u8>>
@@ -2119,6 +2310,8 @@ BitAnd
 	&i32
 	&HashSet<i32>
 	&BTreeSet<i32>
+	Ipv4Addr
+	Ipv6Addr
 BitOr
 	i8
 	i16
@@ -2136,6 +2329,8 @@ BitOr
 	&i32
 	&HashSet<i32>
 	&BTreeSet<i32>
+	Ipv4Addr
+	Ipv6Addr
 BitXor
 	i8
 	i16
@@ -2207,6 +2402,8 @@ Not
 	usize
 	bool
 	&i32
+	Ipv4Addr
+	Ipv6Addr
 AddAssign
 	i8
 	i16
@@ -2299,6 +2496,8 @@ BitAndAssign
 	u128
 	usize
 	bool
+	Ipv4Addr
+	Ipv6Addr
 BitOrAssign
 	i8
 	i16
@@ -2313,6 +2512,8 @@ BitOrAssign
 	u128
 	usize
 	bool
+	Ipv4Addr
+	Ipv6Addr
 BitXorAssign
 	i8
 	i16
@@ -2488,12 +2689,15 @@ Index<usize>
 	Vec<Rc<i32>>
 	VecDeque<i32>
 	VecDeque<u8>
+	[u8; 16]
+	[u16; 8]
 	Vec<Cow<'static, str>>
 Index<usize, Output = u8>
 	[u8]
 	[u8; 4]
 	Vec<u8>
 	VecDeque<u8>
+	[u8; 16]
 Index<Range<usize>>
 	str
 	String
@@ -2511,6 +2715,8 @@ Index<Range<usize>>
 	Vec<Option<f64>>
 	Vec<(String, f64)>
 	Vec<Rc<i32>>
+	[u8; 16]
+	[u16; 8]
 	Vec<Cow<'static, str>>
 Index<&'static str>
 	HashMap<String, i32>
@@ -2539,6 +2745,8 @@ Index<RangeFull>
 	Vec<Option<f64>>
 	Vec<(String, f64)>
 	Vec<Rc<i32>>
+	[u8; 16]
+	[u16; 8]
 	OsString
 	Vec<Cow<'static, str>>
 RangeBounds<usize>
@@ -2572,6 +2780,8 @@ Index<RangeFrom<usize>>
 	Vec<Option<f64>>
 	Vec<(String, f64)>
 	Vec<Rc<i32>>
+	[u8; 16]
+	[u16; 8]
 	Vec<Cow<'static, str>>
 Index<RangeFrom<usize>, Output = str>
 	str
@@ -2580,6 +2790,7 @@ Index<Range<usize>, Output = [u8]>
 	[u8]
 	[u8; 4]
 	Vec<u8>
+	[u8; 16]
 IndexMut<usize>
 	[u8]
 	[u8; 4]
@@ -2597,6 +2808,8 @@ IndexMut<usize>
 	Vec<Rc<i32>>
 	VecDeque<i32>
 	VecDeque<u8>
+	[u8; 16]
+	[u16; 8]
 	Vec<Cow<'static, str>>
 IndexMut<Range<usize>>
 	str
@@ -2615,6 +2828,8 @@ IndexMut<Range<usize>>
 	Vec<Option<f64>>
 	Vec<(String, f64)>
 	Vec<Rc<i32>>
+	[u8; 16]
+	[u16; 8]
 	Vec<Cow<'static, str>>
 SliceIndex<[u8]>
 	usize
@@ -2691,6 +2906,7 @@ PartialEq<[u8]>
 	[u8]
 	[u8; 4]
 	Vec<u8>
+	[u8; 16]
 PartialEq<&'static [u8]>
 	&mut Vec<u8>
 	&[u8]
@@ -2700,6 +2916,7 @@ PartialEq<&'static [u8]>
 	Vec<u8>
 	&Vec<u8>
 	VecDeque<u8>
+	[u8; 16]
 	Cow<'static, [u8]>
 PartialEq<&'static mut [u8]>
 	&mut Vec<u8>
@@ -2710,6 +2927,7 @@ PartialEq<&'static mut [u8]>
 	Vec<u8>
 	&Vec<u8>
 	VecDeque<u8>
+	[u8; 16]
 	Cow<'static, [u8]>
 PartialEq<Vec<u8>>
 	[u8]
@@ -2992,6 +3210,7 @@ From<u32>
 	u128
 	f64
 	AtomicU32
+	Ipv4Addr
 From<i64>
 	i64
 	i128
@@ -3061,6 +3280,8 @@ From<[u8; 4]>
 	Box<[u8]>
 	Rc<[u8]>
 	VecDeque<u8>
+	Ipv4Addr
+	IpAddr
 From<io::Error>
 	Box<dyn Error>
 	Box<dyn Error + Send + Sync>
@@ -3117,6 +3338,7 @@ Into<Vec<u8>>
 	Vec<u8>
 	Box<[u8]>
 	VecDeque<u8>
+	[u8; 16]
 	Cow<'static, [u8]>
 Into<PathBuf>
 	String
@@ -3144,6 +3366,7 @@ Into<Box<dyn Error>>
 	RecvTimeoutError
 	SystemTimeError
 	TryFromFloatSecsError
+	AddrParseError
 	StripPrefixError
 	io::Error
 	fmt::Error
@@ -3243,6 +3466,7 @@ TryFrom<u32>
 	bool
 	char
 	AtomicU32
+	Ipv4Addr
 TryFrom<char>
 	u8
 	u16
@@ -3259,6 +3483,7 @@ TryFrom<&'static [u8]>
 	Vec<u8>
 	Box<[u8]>
 	Rc<[u8]>
+	[u8; 16]
 	Cow<'static, [u8]>
 TryFrom<Vec<u8>>
 	String
@@ -3267,6 +3492,7 @@ TryFrom<Vec<u8>>
 	Box<[u8]>
 	Rc<[u8]>
 	VecDeque<u8>
+	[u8; 16]
 	Cow<'static, [u8]>
 TryInto<u8>
 	i8
@@ -3436,6 +3662,35 @@ From<io::ErrorKind>
 From<File>
 	File
 	Stdio
+From<Ipv4Addr>
+	u32
+	Ipv4Addr
+	IpAddr
+From<Ipv6Addr>
+	u128
+	Ipv6Addr
+	IpAddr
+From<SocketAddrV4>
+	SocketAddrV4
+	SocketAddr
+From<[u8; 16]>
+	Vec<u8>
+	Box<[u8]>
+	Rc<[u8]>
+	VecDeque<u8>
+	Ipv6Addr
+	IpAddr
+	[u8; 16]
+From<[u16; 8]>
+	Ipv6Addr
+	IpAddr
+	[u16; 8]
+From<(IpAddr, u16)>
+	SocketAddr
+	(IpAddr, u16)
+From<([u8; 4], u16)>
+	SocketAddr
+	([u8; 4], u16)
 From<ChildStdin>
 	Stdio
 	ChildStdin
@@ -3445,6 +3700,50 @@ From<ChildStdout>
 From<ChildStderr>
 	Stdio
 	ChildStderr
+ToSocketAddrs
+	str
+	String
+	&str
+	&&str
+	&String
+	SocketAddrV4
+	SocketAddrV6
+	SocketAddr
+	&'static SocketAddr
+	&'static [SocketAddr]
+	(IpAddr, u16)
+	(Ipv4Addr, u16)
+	(&'static str, u16)
+	(String, u16)
+PartialEq<IpAddr>
+	Ipv4Addr
+	Ipv6Addr
+	IpAddr
+PartialEq<Ipv4Addr>
+	Ipv4Addr
+	IpAddr
+PartialOrd<IpAddr>
+	Ipv4Addr
+	Ipv6Addr
+	IpAddr
+PartialOrd<Ipv6Addr>
+	Ipv6Addr
+	IpAddr
+Into<IpAddr>
+	[u8; 4]
+	Ipv4Addr
+	Ipv6Addr
+	IpAddr
+	[u8; 16]
+	[u16; 8]
+Into<SocketAddr>
+	SocketAddrV4
+	SocketAddrV6
+	SocketAddr
+	(IpAddr, u16)
+	(Ipv4Addr, u16)
+	([u8; 4], u16)
+	([u16; 8], u16)
 FromStr
 	i8
 	i16
@@ -3463,8 +3762,21 @@ FromStr
 	bool
 	char
 	String
+	Ipv4Addr
+	Ipv6Addr
+	IpAddr
+	SocketAddrV4
+	SocketAddrV6
+	SocketAddr
 	PathBuf
 	OsString
+FromStr<Err = AddrParseError>
+	Ipv4Addr
+	Ipv6Addr
+	IpAddr
+	SocketAddrV4
+	SocketAddrV6
+	SocketAddr
 FromStr<Err = ParseIntError>
 	i8
 	i16
@@ -3507,6 +3819,7 @@ AsRef<[u8]>
 	&Vec<u8>
 	Box<[u8]>
 	Rc<[u8]>
+	[u8; 16]
 	&'static mut String
 	Cow<'static, [u8]>
 AsRef<Path>
@@ -3559,6 +3872,7 @@ AsMut<[u8]>
 	[u8; 4]
 	Vec<u8>
 	Box<[u8]>
+	[u8; 16]
 AsMut<str>
 	str
 	String
@@ -3708,6 +4022,26 @@ ToOwned
 	SystemTime
 	SystemTimeError
 	TryFromFloatSecsError
+	Ipv4Addr
+	Ipv6Addr
+	IpAddr
+	SocketAddrV4
+	SocketAddrV6
+	SocketAddr
+	AddrParseError
+	&'static SocketAddr
+	&'static [SocketAddr]
+	(IpAddr, u16)
+	(Ipv4Addr, u16)
+	(&'static str, u16)
+	(String, u16)
+	([u8; 4], u16)
+	([u16; 8], u16)
+	&'static TcpStream
+	Arc<TcpStream>
+	Shutdown
+	[u8; 16]
+	[u16; 8]
 	Discriminant<Option<f64>>
 	Path
 	&Path
@@ -3824,6 +4158,14 @@ ToString
 	RecvTimeoutError
 	SystemTimeError
 	TryFromFloatSecsError
+	Ipv4Addr
+	Ipv6Addr
+	IpAddr
+	SocketAddrV4
+	SocketAddrV6
+	SocketAddr
+	AddrParseError
+	&'static SocketAddr
 	std::path::Display<'static>
 	fmt::Arguments<'static>
 	&'static mut String
@@ -3868,6 +4210,7 @@ Borrow<[u8]>
 	Vec<u8>
 	Box<[u8]>
 	Rc<[u8]>
+	[u8; 16]
 	Cow<'static, [u8]>
 Borrow<i32>
 	i32
@@ -3903,6 +4246,7 @@ BorrowMut<[u8]>
 	[u8; 4]
 	Vec<u8>
 	Box<[u8]>
+	[u8; 16]
 BorrowMut<i32>
 	i32
 	&mut i32
@@ -3970,6 +4314,10 @@ Deref
 	&HashSet<i32>
 	&HashSet<f64>
 	&BTreeSet<i32>
+	&'static SocketAddr
+	&'static [SocketAddr]
+	&'static TcpStream
+	Arc<TcpStream>
 	PeekMut<'static, i32>
 	&Path
 	PathBuf
@@ -4254,6 +4602,28 @@ Any
 	SystemTime
 	SystemTimeError
 	TryFromFloatSecsError
+	Ipv4Addr
+	Ipv6Addr
+	IpAddr
+	SocketAddrV4
+	SocketAddrV6
+	SocketAddr
+	AddrParseError
+	&'static SocketAddr
+	&'static [SocketAddr]
+	(IpAddr, u16)
+	(Ipv4Addr, u16)
+	(&'static str, u16)
+	(String, u16)
+	([u8; 4], u16)
+	([u16; 8], u16)
+	TcpStream
+	TcpListener
+	&'static TcpStream
+	Arc<TcpStream>
+	Shutdown
+	[u8; 16]
+	[u16; 8]
 	Discriminant<Option<f64>>
 	PeekMut<'static, i32>
 	Path
@@ -4707,6 +5077,28 @@ said
 	Never	SystemTime	E0277	the trait bound `SystemTime: Never` is not satisfied
 	Never	SystemTimeError	E0277	the trait bound `SystemTimeError: Never` is not satisfied
 	Never	TryFromFloatSecsError	E0277	the trait bound `TryFromFloatSecsError: Never` is not satisfied
+	Never	Ipv4Addr	E0277	the trait bound `Ipv4Addr: Never` is not satisfied
+	Never	Ipv6Addr	E0277	the trait bound `Ipv6Addr: Never` is not satisfied
+	Never	IpAddr	E0277	the trait bound `IpAddr: Never` is not satisfied
+	Never	SocketAddrV4	E0277	the trait bound `SocketAddrV4: Never` is not satisfied
+	Never	SocketAddrV6	E0277	the trait bound `SocketAddrV6: Never` is not satisfied
+	Never	SocketAddr	E0277	the trait bound `std::net::SocketAddr: Never` is not satisfied
+	Never	AddrParseError	E0277	the trait bound `AddrParseError: Never` is not satisfied
+	Never	&'static SocketAddr	E0277	the trait bound `&'static std::net::SocketAddr: Never` is not satisfied
+	Never	&'static [SocketAddr]	E0277	the trait bound `&'static [std::net::SocketAddr]: Never` is not satisfied
+	Never	(IpAddr, u16)	E0277	the trait bound `(IpAddr, u16): Never` is not satisfied
+	Never	(Ipv4Addr, u16)	E0277	the trait bound `(Ipv4Addr, u16): Never` is not satisfied
+	Never	(&'static str, u16)	E0277	the trait bound `(&'static str, u16): Never` is not satisfied
+	Never	(String, u16)	E0277	the trait bound `(String, u16): Never` is not satisfied
+	Never	([u8; 4], u16)	E0277	the trait bound `([u8; 4], u16): Never` is not satisfied
+	Never	([u16; 8], u16)	E0277	the trait bound `([u16; 8], u16): Never` is not satisfied
+	Never	TcpStream	E0277	the trait bound `TcpStream: Never` is not satisfied
+	Never	TcpListener	E0277	the trait bound `TcpListener: Never` is not satisfied
+	Never	&'static TcpStream	E0277	the trait bound `&'static TcpStream: Never` is not satisfied
+	Never	Arc<TcpStream>	E0277	the trait bound `Arc<TcpStream>: Never` is not satisfied
+	Never	Shutdown	E0277	the trait bound `Shutdown: Never` is not satisfied
+	Never	[u8; 16]	E0277	the trait bound `[u8; 16]: Never` is not satisfied
+	Never	[u16; 8]	E0277	the trait bound `[u16; 8]: Never` is not satisfied
 	Never	Discriminant<Option<f64>>	E0277	the trait bound `Discriminant<Option<f64>>: Never` is not satisfied
 	Never	PeekMut<'static, i32>	E0277	the trait bound `std::collections::binary_heap::PeekMut<'static, i32>: Never` is not satisfied
 	Never	Path	E0277	the trait bound `Path: Never` is not satisfied
@@ -5002,10 +5394,25 @@ said
 	From<&'static OsStr>	Flint	E0277	the trait bound `Flint: From<&'static OsStr>` is not satisfied
 	From<io::ErrorKind>	Flint	E0277	the trait bound `Flint: From<ErrorKind>` is not satisfied
 	From<File>	Flint	E0277	the trait bound `Flint: From<File>` is not satisfied
+	From<Ipv4Addr>	Flint	E0277	the trait bound `Flint: From<Ipv4Addr>` is not satisfied
+	From<Ipv6Addr>	Flint	E0277	the trait bound `Flint: From<Ipv6Addr>` is not satisfied
+	From<SocketAddrV4>	Flint	E0277	the trait bound `Flint: From<SocketAddrV4>` is not satisfied
+	From<[u8; 16]>	Flint	E0277	the trait bound `Flint: From<[u8; 16]>` is not satisfied
+	From<[u16; 8]>	Flint	E0277	the trait bound `Flint: From<[u16; 8]>` is not satisfied
+	From<(IpAddr, u16)>	Flint	E0277	the trait bound `Flint: From<(IpAddr, u16)>` is not satisfied
+	From<([u8; 4], u16)>	Flint	E0277	the trait bound `Flint: From<([u8; 4], u16)>` is not satisfied
 	From<ChildStdin>	Flint	E0277	the trait bound `Flint: From<ChildStdin>` is not satisfied
 	From<ChildStdout>	Flint	E0277	the trait bound `Flint: From<ChildStdout>` is not satisfied
 	From<ChildStderr>	Flint	E0277	the trait bound `Flint: From<ChildStderr>` is not satisfied
+	ToSocketAddrs	Flint	E0277	the trait bound `Flint: ToSocketAddrs` is not satisfied
+	PartialEq<IpAddr>	Flint	E0277	can't compare `Flint` with `IpAddr`
+	PartialEq<Ipv4Addr>	Flint	E0277	can't compare `Flint` with `Ipv4Addr`
+	PartialOrd<IpAddr>	Flint	E0277	can't compare `Flint` with `IpAddr`
+	PartialOrd<Ipv6Addr>	Flint	E0277	can't compare `Flint` with `Ipv6Addr`
+	Into<IpAddr>	Flint	E0277	the trait bound `IpAddr: From<Flint>` is not satisfied
+	Into<SocketAddr>	Flint	E0277	the trait bound `std::net::SocketAddr: From<Flint>` is not satisfied
 	FromStr	Flint	E0277	the trait bound `Flint: FromStr` is not satisfied
+	FromStr<Err = AddrParseError>	Flint	E0277	the trait bound `Flint: FromStr` is not satisfied
 	FromStr<Err = ParseIntError>	Flint	E0277	the trait bound `Flint: FromStr` is not satisfied
 	FromStr<Err = ParseBoolError>	Flint	E0277	the trait bound `Flint: FromStr` is not satisfied
 	AsRef<str>	Flint	E0277	the trait bound `Flint: AsRef<str>` is not satisfied

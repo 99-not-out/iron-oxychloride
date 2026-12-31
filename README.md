@@ -129,6 +129,7 @@ share.
 | `RefCell` | counts its borrows as the program runs | [RefCell](docs/reference/refcell.md) |
 | `HashMap` | a Lisp hash table | [hash tables](docs/reference/hashmap.md) |
 | `File`, `Read`, `Write` | Lisp streams, and a Lisp stream is something Rust can read and write | [files and streams](docs/reference/files-and-streams.md) |
+| `TcpStream`, `TcpListener` | sockets of SBCL's, and a socket that Lisp made is one to Rust | [the network](docs/reference/network.md) |
 | `thread::spawn`, `Arc`, `Mutex`, channels | Lisp threads, and what Rust will not let a thread have is refused here too | [threads](docs/reference/threads.md) |
 | `Command` | started by `run-program`, with Lisp streams at the ends of its pipes | [processes](docs/reference/processes.md) |
 | a panic | a Lisp condition, with restarts | [beyond Rust](docs/beyond-rust.md) |

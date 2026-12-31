@@ -254,6 +254,7 @@ a const parameter stands for? It is a Lisp integer, a Lisp character, or
   defaults                              ; names of the methods and consts taken from the trait's defaults
   item
   derived                               ; true of one that a `#[derive]` wrote: see DERIVE-IMPLS
+  function                              ; of one of the library's: see IMPL-FUNCTION-NAMED
   ;; `impl<T> Trait for Wrapper<T>`: a template. See generics.lisp.
   params                                ; names of its type parameters
   unsized                               ; those of them that are `?Sized`: T of one that is derived
@@ -299,7 +300,10 @@ a const parameter stands for? It is a Lisp integer, a Lisp character, or
     (:exit-code . "ExitCode") (:empty . "Empty") (:sink . "Sink")
     (:fmt-arguments . "Arguments")
     (:debug-struct . "DebugStruct") (:debug-tuple . "DebugTuple") (:debug-list . "DebugList")
-    (:debug-set . "DebugSet") (:debug-map . "DebugMap"))
+    (:debug-set . "DebugSet") (:debug-map . "DebugMap")
+    (:ipv4-addr . "Ipv4Addr") (:ipv6-addr . "Ipv6Addr") (:socket-addr-v4 . "SocketAddrV4")
+    (:socket-addr-v6 . "SocketAddrV6") (:addr-parse-error . "AddrParseError")
+    (:tcp-stream . "TcpStream") (:tcp-listener . "TcpListener"))
   "The types of the standard library that are a thing of their own at run
 time, with nothing for a program to see inside: keyword . Rust name. A name
 with `::` in it is one that only means the type after its module. See
@@ -309,15 +313,17 @@ builtins-io.lisp for what can be done with each.")
   '(:file-type :utf8-error :try-from-int-error :try-from-slice-error
     :char-try-from-error :try-from-char-error
     :duration :instant :system-time :thread-id :type-id
-    :wait-timeout-result :recv-error :exit-status :exit-code :empty :sink :fmt-arguments)
+    :wait-timeout-result :recv-error :exit-status :exit-code :empty :sink :fmt-arguments
+    :ipv4-addr :ipv6-addr :socket-addr-v4 :socket-addr-v6)
   "Those of *OPAQUE-TYPES* that are Copy. The suite holds the list to rustc
 \(tests/impls.lisp): a type of the library is Copy here if it is for rustc, and
 a value of one that is not is gone once it has been handed over.")
 
-(defparameter *dropped-opaque-types* '(:file :command :child-stdin :child-stdout :child-stderr)
+(defparameter *dropped-opaque-types*
+  '(:file :command :child-stdin :child-stdout :child-stderr :tcp-stream :tcp-listener)
   "Those of *OPAQUE-TYPES* that have something done to them when their owner
-is done with them: a File is shut, and the end of a pipe to another program,
-and a Command shuts what it was given to hand on. See drops.lisp.")
+is done with them: a File is shut, a socket and the end of a pipe to another
+program, and a Command shuts what it was given to hand on. See drops.lisp.")
 
 (defparameter *std-generics*
   '((buf-reader "BufReader" 1) (buf-writer "BufWriter" 1) (cursor "Cursor" 1) (take "Take" 1 "io")
@@ -410,6 +416,7 @@ what it says: the library has another type of the same name somewhere.")
     (:debug-set . "DebugSet<'_, '_>") (:debug-map . "DebugMap<'_, '_>")
     ("Alignment" . "std::fmt::Alignment")
     (ordering . "std::cmp::Ordering") (atomic-ordering . "std::sync::atomic::Ordering")
+    (socket-addr . "std::net::SocketAddr")
     (try-recv-error . "std::sync::mpmc::TryRecvError")
     (recv-timeout-error . "std::sync::mpmc::RecvTimeoutError")
     ("Range" . "std::ops::Range") ("RangeInclusive" . "std::ops::RangeInclusive")
@@ -785,13 +792,13 @@ generic definition with them filled in as far as they are known."
                     adt))))))
 
 (defun shared-handle-p (ty)
-  "Is TY a `&File`, or a `&` to Stdin, Stdout or Stderr? Rust reads from one
+  "Is TY a `&File`, a `&TcpStream`, or a `&` to Stdin, Stdout or Stderr? Rust reads from one
 and writes to one as it does the thing itself (`impl Write for &File`), and
 here it is the thing itself: the stream."
   (let ((ty (prune ty)))
     (and (ref-type-p ty)
          (not (second ty))
-         (member (prune (third ty)) '(:file :stdin :stdout :stderr))
+         (member (prune (third ty)) '(:file :stdin :stdout :stderr :tcp-stream))
          t)))
 
 (defun container-type-p (ty)
@@ -1129,6 +1136,21 @@ modules. See src/library/declare.lisp.")
                                  (:name "NotUnicode" :style :tuple
                                   :sym var-error-not-unicode :ctor %make-var-error-not-unicode :disc 1
                                   :fields (("0" :os-string var-error-not-unicode-0)))))))
+
+;;; net::IpAddr and SocketAddr, each one of two kinds of address. (What each
+;;; prints as and hashes as is said in rt-net.lisp.)
+(setf (gethash "IpAddr" *builtin-types*)
+      (register-adt '(:name "IpAddr" :sym ip-addr :kind :enum :copy t
+                      :variants ((:name "V4" :style :tuple :sym ip-addr-v4 :ctor make-ip-addr-v4 :disc 0
+                                  :fields (("0" :ipv4-addr ip-addr-v4-0)))
+                                 (:name "V6" :style :tuple :sym ip-addr-v6 :ctor make-ip-addr-v6 :disc 1
+                                  :fields (("0" :ipv6-addr ip-addr-v6-0))))))
+      (gethash "SocketAddr" *builtin-types*)
+      (register-adt '(:name "SocketAddr" :sym socket-addr :kind :enum :copy t
+                      :variants ((:name "V4" :style :tuple :sym socket-addr-v4 :ctor make-socket-addr-v4
+                                  :disc 0 :fields (("0" :socket-addr-v4 socket-addr-v4-0)))
+                                 (:name "V6" :style :tuple :sym socket-addr-v6 :ctor make-socket-addr-v6
+                                  :disc 1 :fields (("0" :socket-addr-v6 socket-addr-v6-0)))))))
 
 ;;; mpsc::TryRecvError and RecvTimeoutError: why nothing was received. (What
 ;;; each prints as is said in rt-sync.lisp.)

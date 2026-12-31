@@ -49,6 +49,13 @@ CONVERSION is how, as FIND-CONVERSION found it."
   (ecase (first conversion)
     (:fn (setf *calls-functions* t) `(,(fsig-sym (second conversion)) ,form))
     (:identity form)
+    ;; what the impl says does it
+    (:call (if (eq (second conversion) 'identity) form `(,(second conversion) ,form)))
+    (:socket-addr (let ((pair (gensym "PAIR")))
+                    `(let ((,pair ,form))
+                       (socket-addr-new ,(conversion-form (second conversion) `(svref ,pair 0)
+                                                          '(:adt ip-addr))
+                                        (svref ,pair 1)))))
     ;; a str or a row of its own, in a Box: the String or the Vec that is made
     ;; of it is what is held; and in an Rc or an Arc, which then holds that
     (:as (conversion-form (second conversion) form (third conversion)))
@@ -121,6 +128,7 @@ the type TO, by `TryFrom`: a Result. HOW is as FIND-TRY-CONVERSION found it."
 `FromStr`: a Result. HOW is as FIND-TEXT-READING found it."
   (ecase (first how)
     (:fn (call-form (second how) form))
+    (:call `(,(second how) ,form))
     (:int `(parse-int ,form ,(int-bits to) ,(int-signed-p to)))
     (:float `(parse-float ,form ,(float-zero to)))
     (:bool `(parse-bool ,form))
