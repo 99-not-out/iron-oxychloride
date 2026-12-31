@@ -430,8 +430,10 @@ said it was, and SBCL compiles that to machine code.
   types are there. One that is missing is a compile error that names it:
   nothing is quietly different. [Known gaps](known-gaps.md#the-standard-library)
   lists what there is.
-- **No `async`, no raw pointers, no procedural macros.** `macro_rules!` is
-  there, and `#[derive]` for the standard traits.
+- **No `async`, no procedural macros.** `macro_rules!` is
+  there, and `#[derive]` for the standard traits. A [raw
+  pointer](reference/pointers.md) is a place and not an address, and code that
+  uses one to be quick is slower for it.
 - **What something generic moves is checked when it is used**, for each set
   of types it is used with. What it asks of its type parameters is checked
   where it is written, against its bounds, as rustc checks it:

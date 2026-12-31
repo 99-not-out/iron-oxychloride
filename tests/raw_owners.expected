@@ -1,0 +1,45 @@
+a queue
+Some("one") Some("two")
+Some("three") Some("four") None
+Some("five") true
+a chain
+[Bell("blue"), Bell("green"), Bell("red")]
+Some(Bell("red"))
+  red is gone
+2 left
+  green is gone
+  blue is gone
+a box
+Bell("bronze")
+  bronze is gone
+42
+an Rc
+2 true
+Bell("tin") true
+1
+  tin is gone
+kept from being dropped
+Bell("iron") 4
+  iron is gone
+Bell("copper")
+  copper is gone
+no value yet
+filled
+7
+no room for Bell("e")
+  e is gone
+  d is gone
+Some("d")
+[Bell("a"), Bell("b"), Bell("c")]
+done
+to another thread
+4
+a wrapper is shown as one
+ManuallyDrop { value: Some(4) } Some(4) true
+[ManuallyDrop { value: 'k' }]
+MaybeUninit<u8>
+[1, 2] [9, 2]
+  c is gone
+  b is gone
+  a is gone
+exit: 0

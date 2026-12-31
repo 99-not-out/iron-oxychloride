@@ -26,8 +26,14 @@ programs, which is the most honest list of all.
 
 ## The language
 
-- **No `async`**, and of `unsafe` Rust no raw pointers (so no `NonNull`), no
-  unions and no functions of C's.
+- **No `async`**, and of `unsafe` Rust no unions, no functions of C's and no
+  memory that a program allocates itself. [Raw pointers](reference/pointers.md)
+  are there, and each is a place and not an address: what is undefined in Rust
+  is a panic, and a few things that Rust defines are one as well.
+- **A `const { .. }` block is run where it stands**, each time that the program
+  gets there, and not once when it is compiled. What it gives is the same. But
+  `const { assert!(..) }` that fails is a panic when it runs, where rustc
+  refuses the program (E0080).
 - **A few things are taken that rustc refuses.** `let x = y.into();` compiles
   where nothing says what `x` is to be: it is what `y` is. (So a `bool` that a
   closure turns `into()` a number, with nothing to say which number, stays a
@@ -103,7 +109,7 @@ programs, which is the most honest list of all.
   impls are declared in that table, beside the program's own and those that a
   `#[derive]` writes, and [a check of the
   suite](contributing.md#the-test-suite) holds it to rustc's answer for more
-  than 78,000 pairs of a type and a bound of the library's. A bound that is not
+  than 82,000 pairs of a type and a bound of the library's. A bound that is not
   met is rustc's E0277, with its first line and at its place. Iterators and
   closures are outside the table: a parameter that is bounded by `Iterator`,
   `IntoIterator` or one of the `Fn` traits [stands for the iterator or the
@@ -174,9 +180,8 @@ programs, which is the most honest list of all.
   here (`div_ceil`, `next_multiple_of`, `next_power_of_two`), what goes by way
   of an `Option` or an array (`checked_sub(3).unwrap()`, `from_be_bytes`), an
   element of a constant array, `[0u8; SIZES[1]]`, and a `match`. In the value
-  of a constant that no type depends on all of them may stand. A block
-  `const { .. }` is not read at all. The other way about, `[0u8;
-  1_usize.max(3)]` is taken, where `max` is not `const` in Rust, and so is
+  of a constant that no type depends on all of them may stand. The other way
+  about, `[0u8; 1_usize.max(3)]` is taken, where `max` is not `const` in Rust, and so is
   `[u8; Self::SIZE]` in an impl with parameters.
 - **The number that a variant is given is worked out as far as that**, from
   literals, constants, arithmetic and the library: `Ebb = 1 << 4`. A `const fn`
@@ -446,8 +451,8 @@ programs, which is the most honest list of all.
   Rust, in [`src/library/std.rs`](../src/library/std.rs) and a file for each of
   its modules under `src/library/std/`: that is the list. Of the 1,535 stable
   functions that Rust's library has on the types and in the modules that
-  programs use most, 1,314 are there, 86 in a hundred; and of the 221 that are
-  not, 101 are unsafe or about raw pointers. What is most missed of the rest:
+  programs use most, 1,346 are there, 88 in a hundred; and of the 189 that are
+  not, 71 are unsafe or about raw pointers. What is most missed of the rest:
   `Wrapping`, `Saturating` and the `NonZero` types of `std::num` (the numbers
   have `wrapping_add` and its kin), the `kind()` of a `ParseIntError`,
   `Box::pin` and `std::pin`, `Path::components`,

@@ -97,6 +97,9 @@ SHOWN-ITERATOR."
 (defun format-argument (expr)
   "(expr form type) for EXPR, an argument of a formatting macro: the form
 for what is printed, and its type."
+  (when (info expr :shown-place)
+    (return-from format-argument
+      (list expr (pointer-shown-form (gen expr) (ty-of expr) expr) :string)))
   ;; (a LazyLock is shown as one, whether or not it has made anything yet)
   (multiple-value-bind (form ty) (deref-all (gen expr) (ty-of expr) nil nil nil t)
     ;; (an iterator that `{:?}` prints is printed by its items, which are taken
@@ -460,6 +463,7 @@ file is loaded into a fresh image."
         (dolist (wrap wrappers) (setf forms (funcall wrap forms)))
         (when (fsig-self-kind sig)
           (setf forms (own-self-forms sig (first vars) forms)))
+        (setf forms (in-frame forms))
         ;; Rust has nothing to say about a method that never looks at `self`
         (when (and (fsig-self-kind sig) (not (mentions-symbol-p (first vars) forms)))
           (push (first vars) ignored))
@@ -485,7 +489,7 @@ file is loaded into a fresh image."
           (setf value `(make-local-key (lambda () ,value)
                                        ,@(and (needs-drop-p inner)
                                               (list `',(drop-descriptor inner)))))))
-      (values `(defparameter ,(gvar-sym gvar) ,(progn-form (float-safe (list value)))
+      (values `(defparameter ,(gvar-sym gvar) ,(progn-form (float-safe (in-frame (list value))))
                  ,(format nil "~A ~A: ~A" (if (eq (gvar-kind gvar) :const) "const" "static")
                           (gvar-name gvar) (type-string (gvar-type gvar))))
               *referenced-globals*

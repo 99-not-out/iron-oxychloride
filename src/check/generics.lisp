@@ -279,6 +279,7 @@ type said."
       (:t-path (format nil "~{~A~^::~}~@[<~{~A~^, ~}>~]" (second syn) (each (third syn))))
       (:t-binding (format nil "~A = ~A" (second syn) (type-syntax-string (third syn))))
       (:t-ref (format nil "&~:[~;mut ~]~A" (second syn) (type-syntax-string (third syn))))
+      (:t-ptr (format nil "*~:[const~;mut~] ~A" (second syn) (type-syntax-string (third syn))))
       (:t-tuple (format nil "(~{~A~^, ~}~:[~;,~])" (each (second syn)) (= (length (second syn)) 1)))
       (:t-slice (format nil "[~A]" (type-syntax-string (second syn))))
       (:t-array (format nil "[~A; ~A]" (type-syntax-string (second syn))
@@ -2330,6 +2331,7 @@ exists for it: a struct, an enum, a reference."
   (let ((ty (prune ty)))
     (case (type-head ty)
       (:ref (if (second ty) "mutable reference" "reference"))
+      (:ptr "raw pointer")
       ;; (the items of a parameter that is an iterator are a parameter here,
       ;; `T::Item`: see STANDING-TYPE)
       (:param (if (search "::" (second ty)) "associated type" "type parameter"))

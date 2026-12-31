@@ -130,6 +130,9 @@ PAYLOAD is as RUST-PANIC has it."
   (getter nil :type function)
   (setter nil :type function))
 
+;;; What every raw pointer is, `*const T` or `*mut T`: see rt-pointers.lisp.
+(defstruct (pointer (:constructor nil) (:copier nil)))
+
 (defmethod print-object ((l loc) stream)
   (print-unreadable-object (l stream)
     (format stream "&mut ~S" (ignore-errors (funcall (loc-getter l))))))
@@ -1490,6 +1493,14 @@ they are in no simple vector."
 (defun vec-last (v) (if (zerop (length v)) :none (some (aref v (1- (length v))))))
 (defun vec-clear (v) (setf (fill-pointer v) 0) nil)
 (defun vec-truncate (v n) (when (< n (length v)) (setf (fill-pointer v) n)) nil)
+
+(defun vec-set-len (v n)
+  "`set_len`: V has N items from now on, and what is in them is whatever is
+there: what was put there through a pointer, as a rule."
+  (unless (<= 0 n (array-dimension v 0))
+    (panic (format nil "`set_len` was asked for ~D of a Vec that has room for ~D" n (array-dimension v 0))))
+  (setf (fill-pointer v) n)
+  nil)
 
 (defun vec-insert (v i x)
   (let ((n (length v)))

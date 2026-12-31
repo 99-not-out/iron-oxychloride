@@ -1,0 +1,18 @@
+108 0
+['e', 'd', 'c', 'b', 'a']
+["Ada", "Cy", "Bo"]
+[6, 4] [30, 2, 5]
+[6, 4, 30, 2, 5]
+Crate { mark: "tea", weight: 103 }
+[Crate { mark: "rope", weight: 5 }, Crate { mark: "salt!", weight: 9 }, Crate { mark: "tar", weight: 1 }]
+true 20
+2 -2
+40
+true true
+[2, 3, 4, 0, 0, 0]
+[2, 2, 3, 4, 0, 9]
+Some(5) None
+high ebb
+6 [6, 3]
+[] 0
+exit: 0

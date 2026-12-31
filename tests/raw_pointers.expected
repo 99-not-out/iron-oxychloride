@@ -1,0 +1,21 @@
+18 18 true
+18
+fairway one 10 11
+Buoy { name: "fairway one", depth: 10, lit: true }
+Buoy { name: "outer", depth: 40, lit: true }
+41 true
+82
+true false
+true true
+41
+true true false
+None Some(true)
+3 true
+false true
+true
+(true, true) 2
+Flash { every: 5 } false
+Flash { every: 5 }
+18 5 5
+11 (-1, [2, -9])
+exit: 0

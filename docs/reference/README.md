@@ -27,6 +27,7 @@ what explains how it behaves.
 | [What is lent is left alone](borrows.md) | what is refused of borrows, within a function, and what is left out |
 | [A value is dropped when its owner is done with it](drop.md) | `Drop`, `Rc`, `Weak`, the order of drops, and Lisp as an owner |
 | [A RefCell counts its borrows](refcell.md) | `RefCell`, `Cell`, and the guards that hold a borrow |
+| [A raw pointer is a place](pointers.md) | `*const T`, `NonNull`, `unsafe`, `transmute`, `ManuallyDrop`, and what is checked of them |
 
 ## The library
 

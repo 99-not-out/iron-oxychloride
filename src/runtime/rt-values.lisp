@@ -35,7 +35,9 @@
   params                                ; a generic definition: its type parameters
   instance-of                           ; one made from a definition: (pair :i32), the
                                         ; definition's symbol and the type arguments
-  view)                                 ; true while the type arguments are being inferred
+  view                                  ; true while the type arguments are being inferred
+  promised)                             ; what `unsafe impl Send` and `Sync` say of it: a list of
+                                        ; (name . asked), see DECLARE-MARKER-IMPL
 
 (defstruct field name type accessor index
   view)                                 ; in a view: (adt) or (adt variant), whose it is
@@ -1259,7 +1261,7 @@ pointer. A struct in it that is not of a `Copy` type is there by reference --
 at the same thing."
   (typecase x
     (simple-vector (map 'simple-vector #'copy-value x))
-    ((or loc iter stream hash-table) x)
+    ((or loc iter stream hash-table pointer) x)
     ((or some ok err) (map-struct x #'copy-value))
     (structure-object (if (copy-struct-p x) (map-struct x #'copy-value) x))
     (t x)))
@@ -1272,7 +1274,7 @@ at the same thing."
     (vector (let ((v (make-vec (length x))))
               (loop for e across x do (vector-push-extend (clone-value e) v))
               v))
-    ((or loc stream) x)
+    ((or loc stream pointer) x)
     (iter (clone-iter x))
     (function (clone-closure x))        ; see rt-rc.lisp
     (hash-table (clone-hash-table x))   ; a HashMap or a HashSet: see rt-hash.lisp
@@ -1333,6 +1335,7 @@ keyword, which is equal to itself and to nothing else."
     (vector (and (vectorp b) (= (length a) (length b)) (every #'rust-equal a b)))
     (loc (rust-equal (loc-value a) (if (loc-p b) (loc-value b) b)))
     (hash-table (and (hash-table-p b) (hash-tables-equal a b)))
+    (pointer (and (pointer-p b) (pointer-same-p a b)))
     (structure-object
      (let ((own (impl-of a :eq)))
        (cond ((null own)
@@ -1465,6 +1468,7 @@ has both keywords: the compiler, which knows the enum, does not ask here."
     (err (cond ((err-p b) (rust-compare (err-value a) (err-value b)))
                ((ok-p b) 1)
                (t 0)))
+    (pointer (if (pointer-p b) (pointer-compare a b) 0))
     (structure-object
      ;; (a function of a program's type is written for two of that type)
      (let* ((asked (or (not (typep a 'rust-object)) (of-one-type-p a b)))
@@ -1531,7 +1535,7 @@ given back is this. Nothing in it is cloned."
     (hash-table (let ((table (make-table-like object)))
                   (assign-hash-table table object)
                   table))
-    (stream object)
+    ((or stream loc pointer) object)
     (structure-object (copy-structure object))
     (t object)))
 

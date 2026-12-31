@@ -408,7 +408,7 @@ SYN itself, and not of `Self`."
                                            (dotimes (i count) (lifetime nil syn sure where)))
                                          (setf unsure t)))))
                              (mapc #'walk args))))))
-                 (:t-binding (walk (third syn)))
+                 ((:t-binding :t-ptr) (walk (third syn)))
                  (:t-tuple (mapc #'walk (second syn)))
                  ((:t-array :t-slice) (walk (second syn)))
                  (:t-dyn

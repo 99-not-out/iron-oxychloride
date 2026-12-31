@@ -166,6 +166,8 @@ type that cannot be told of. A value of a type with none holds no loan."
                               (lifetimes-in (second ty) seen)
                               (sum (list (second ty) (third ty)))))
                  (:tuple (sum (cdr ty)))
+                 ;; (a raw pointer has borrowed nothing)
+                 (:ptr 0)
                  ;; a guard, or the entry of a map, has borrowed what it came from
                  (:std (cond ((or (member (second ty) *guard-kinds*)
                                   (map-entry-type-p ty))
@@ -550,6 +552,14 @@ SPOT that the place is."
                  (:deref
                   (case (leg-what leg)
                     ((:shared :mut) (through leg (leg-what leg)))
+                    ;; (what a raw pointer is to is nobody's that is known of:
+                    ;; the pointer is read, and from there on there is nothing
+                    ;; to keep track of)
+                    (:raw
+                     (when root
+                       (note :use root expr)
+                       (note :access root (reverse legs) :read expr (so-far leg)))
+                     (setf root nil legs '() way '() behind nil lent '()))
                     (:box (unless behind (push leg legs))
                      (push leg way))
                     (t (called leg nil)))))
@@ -1019,7 +1029,11 @@ that is noted: (:return temp node blames)."
     (let ((coerce (info node :coerce)))
       (when (and (consp coerce) (eq (first coerce) :steps))
         (setf value (through-steps value (cddr coerce) (second coerce))
-              ty (second coerce))))
+              ty (second coerce)))
+      ;; (a raw pointer is lent nothing: whoever has one sees to that)
+      (when (and (consp coerce) (eq (first coerce) :pointer))
+        (setf value nil
+              ty (third coerce))))
     (cond ((null ty) nil)
           ((eq (prune ty) :never) (nowhere) nil)
           ((and (first back) (not passes-on))
@@ -1120,7 +1134,7 @@ all. => what a value made of them holds."
   (let ((value (lower operand)))
     (rehomed (all-held value) (ty-of operand) (ty-of node))))
 
-(deflower (:ref mut operand)
+(deflower (:ref mut operand &optional raw)
   (cond ((place-expr-p operand) (lower-borrow operand mut node))
         ((certain-temporary-p operand)
          ;; a value in no variable that has a place of its own, which is lent.
@@ -1218,7 +1232,7 @@ compared by a method, which is lent it."
              (note :access root (spot-legs spot) :update node spot)))))
   nil)
 
-(deflower (:block stmts tail)
+(deflower (:block stmts tail &optional unsafe)
   (let* ((back *bthis*)
          (scope (make-bscope node))
          (value (let ((*bscopes* (cons scope *bscopes*)))
@@ -2791,16 +2805,28 @@ code gives a type, and writes such a type as `{integer}`."
                    (case (car ty)
                      ;; a `&T` is sent by sharing the T; a `&mut T`, by sending it
                      (:ref (walk (third ty) (if (second ty) want :sync)))
+                     ;; (what a raw pointer is to, nobody sees to)
+                     (:ptr (fault (type-string ty) want))
                      ((:box :vec :option :array :slice) (walk (second ty) want))
                      (:result (walk (second ty) want) (walk (third ty) want))
                      (:tuple (dolist (part (cdr ty)) (walk part want)))
-                     (:adt (let ((adt (adt-of ty)))
-                             (when adt
-                               (dolist (field (adt-fields adt))
-                                 (walk (field-type field) want))
-                               (dolist (variant (adt-variants adt))
-                                 (dolist (field (variant-fields variant))
-                                   (walk (field-type field) want))))))
+                     (:adt (let* ((adt (adt-of ty))
+                                  (name (if (eq want :send) "Send" "Sync"))
+                                  (definition (and adt (adt-definition ty)))
+                                  (promise (and definition
+                                                (assoc name (adt-promised definition) :test #'equal))))
+                             (cond
+                               ;; (`unsafe impl Send`: what is in it is not asked)
+                               (promise
+                                (loop for arg in (cddr ty)
+                                      for asked in (rest promise)
+                                      do (dolist (each asked) (walk arg each))))
+                               (adt
+                                (dolist (field (adt-fields adt))
+                                  (walk (field-type field) want))
+                                (dolist (variant (adt-variants adt))
+                                  (dolist (field (variant-fields variant))
+                                    (walk (field-type field) want)))))))
                      (:std
                       (let ((inner (third ty))
                             (*unsettled-literals* early))
@@ -2812,7 +2838,7 @@ code gives a type, and writes such a type as `{integer}`."
                           ((cell-ref cell-mut)
                            (fault (format nil "NonNull<~A>" (type-string inner)) want)
                            (fault "Cell<isize>" :sync))
-                          ((ref-cell cell)
+                          ((ref-cell cell unsafe-cell)
                            (if (eq want :sync)
                                (fault (type-string ty) :sync)
                                (walk inner :send)))

@@ -116,7 +116,7 @@
    #:str-truncate #:string-capacity #:to-string #:to-vec #:unwrap #:unwrap-err #:unwrap-or
    #:unwrap-result #:vec #:vec-binary-search #:vec-chunks #:vec-clear #:vec-concat #:vec-dedup
    #:vec-drain #:vec-first #:vec-from #:vec-get #:vec-get-mut #:vec-insert #:vec-join #:vec-last
-   #:vec-pop #:vec-push #:vec-remove #:vec-repeat #:vec-reserve #:vec-resize #:vec-sort
+   #:vec-pop #:vec-push #:vec-remove #:vec-repeat #:vec-reserve #:vec-resize #:vec-set-len #:vec-sort
    #:vec-sort-by #:vec-split-first #:vec-split-last #:vec-split-off #:vec-swap #:vec-swap-remove
    #:vec-truncate #:chunks-left-over #:vec-try-into-array #:vec-windows #:vref #:whitespace-p #:with-rust-floats
    #:wrap-int #:wrap-signed
@@ -235,7 +235,7 @@
    #:call-borrowing #:call-borrowing-mut #:cell-borrow #:cell-borrow-mut #:cell-try-borrow
    #:cell-try-borrow-mut #:clone-as #:drop-all #:drop-as #:dropping-unless #:guard-value
    #:cell-guard-cell #:guard-part #:guard-part-if #:guard-part-mut #:guard-part-mut-if #:guard-parts
-   #:guard-parts-mut #:discriminant
+   #:guard-parts-mut #:discriminant #:manually-drop #:maybe-uninit #:unsafe-cell
    #:hash-map-clear-dropping #:hash-map-insert-dropping #:hash-map-remove-dropping
    #:hash-set-insert-dropping #:hash-set-remove-dropping #:held-error-value #:make-lock-cell
    #:cow-add #:cow-borrowed #:cow-borrowed-p #:cow-clone #:cow-owned #:cow-owned-p #:cow-value
@@ -246,6 +246,15 @@
    #:take-if-owning #:unwrap-or-dropping #:vec-clear-dropping #:vec-dedup-dropping
    #:vec-truncate-dropping #:weak-clone #:weak-ptr-eq #:weak-strong-count #:weak-upgrade
    #:weak-weak-count
+   ;; --- rt-pointers.lisp: `*const T` and `*mut T`
+   #:bare-pointer #:element-pointer #:hash-pointer #:initialized #:kept-pointer #:loc-pointer #:no-zeroed-value #:not-initialized #:null-pointer
+   #:numbers-seen-as #:object-pointer #:place-pointer #:pointed #:pointer #:pointer-add
+   #:pointer-address #:pointer-compare #:pointer-copy #:pointer-distance #:pointer-equal
+   #:pointer-fill #:pointer-loc #:some-address
+   #:vec-of-pointer #:vec-spare #:pointer-ref-to-change #:pointer-seen-as #:raw-decode #:raw-encode #:no-such-view
+   #:pointer-null-p #:pointer-put #:pointer-ref #:pointer-replace #:pointer-row #:pointer-same-p
+   #:pointer-string #:pointer-swap #:pointer-take #:rc-of-pointer #:row-start #:slice-pointer
+   #:slice-pointer-row #:slice-seen-as #:text-start #:value-pointer #:write-non-null-debug
    ;; --- rt-threads.lisp: std::thread, channels and thread-locals
    #:call-with-thread-scope #:catch-unwind #:current-thread #:join-handle #:join-handle-thread
    #:local-key #:local-key-set #:make-local-key #:make-thread-builder #:rust-thread-id

@@ -152,6 +152,7 @@ NIL where it stays left out."
                             (or (cdr (second referent)) (clrust::lifetimes-of referent)))))
          (when lifetime (outlasts lifetime))
          (format nil "&~@[~A ~]~:[~;mut ~]~:[~A~;(~A)~]" lifetime mut several inside))))
+    (:t-ptr (format nil "*~:[const~;mut~] ~A" (second syn) (type-text (third syn))))
     (:t-tuple (format nil "(~{~A~^, ~}~:[~;,~])" (mapcar #'type-text (second syn))
                       (= (length (second syn)) 1)))
     (:t-slice (format nil "[~A]" (type-text (second syn))))
@@ -464,7 +465,7 @@ after which come those of BY."
          (asked-for (format nil "~A~:[~;::<~{~A~^, ~}>~]" called
                             (find-if-not (lambda (name) (mentioned-p name taken)) own)
                             own))
-         (pointer (if (clrust::attr-named (getf fn-plist :attrs) "unsafe") "unsafe fn" "fn"))
+         (pointer (if (getf fn-plist :unsafe) "unsafe fn" "fn"))
          (parameters
            (append (sort (copy-list *named*) #'string<)
                    (loop for name in names
@@ -762,6 +763,15 @@ each by what it is called, with the reason: docs/known-gaps.md has them.")
 ;; An `IntoInnerError<BufWriter<W>>` in Rust, with the writer in it.
 (differing "the error is an `io::Error` here, and has no writer in it"
            "<BufWriter<W>>::into_inner")
+
+;; What the compiler of Rust puts in where it is called, and no function that
+;; a variable could hold: so rustc is not to be asked what type it has.
+(differing "`transmute` is an intrinsic, and has no `fn(..)` type that it could be asked by"
+           "std::mem::transmute")
+
+;; Its two are to be `FnPtr`, a trait that a program may not name yet.
+(differing "`FnPtr` is not there: anything may be given to `fn_addr_eq`"
+           "std::ptr::fn_addr_eq")
 
 ;; A `LazyLock<T, F>` in Rust, where F is the type of the closure, and is
 ;; `fn() -> T` where it is not written. Here a `LazyLock<T>` has any closure.

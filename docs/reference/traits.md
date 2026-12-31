@@ -131,7 +131,7 @@ error[E0277]: the trait bound `{float}: Ord` is not satisfied
 
 [A check of the suite](../contributing.md#the-test-suite) asks the compiler
 about every pair of a type and a bound of the library's that rustc was asked
-about, more than 78,000 of them, and the two have to agree, but for four pairs
+about, more than 82,000 of them, and the two have to agree, but for four pairs
 that the check lists. [Known gaps](../known-gaps.md#generics-and-traits) says
 what is outside the table: closures, much of what is asked of an iterator,
 `Sized`, and `Send` and `Sync`.

@@ -3,6 +3,7 @@
 use crate::borrow::Borrow;
 use crate::fmt::{Debug, Display};
 use crate::hash::Hash;
+use crate::mem;
 use crate::ops::Deref;
 
 #[lisp = "rc"]

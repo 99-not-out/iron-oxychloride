@@ -15,6 +15,8 @@ pub trait Binary { fn fmt(&self, f: &mut Formatter<'_>) -> Result; }
 pub trait Octal { fn fmt(&self, f: &mut Formatter<'_>) -> Result; }
 pub trait LowerExp { fn fmt(&self, f: &mut Formatter<'_>) -> Result; }
 pub trait UpperExp { fn fmt(&self, f: &mut Formatter<'_>) -> Result; }
+// `{:p}`: where what a pointer is to is
+pub trait Pointer { fn fmt(&self, f: &mut Formatter<'_>) -> Result; }
 // What `write!` writes to that is text. (The compiler knows it by this name:
 // std::io has a `Write` too.)
 #[known_as = "fmt::Write"]
@@ -152,6 +154,12 @@ macro_rules! through_references {
     };
 }
 through_references!(LowerHex, UpperHex, Binary, Octal, LowerExp, UpperExp);
+impl<T: ?Sized> Pointer for &T {}
+impl<T: ?Sized> Pointer for &mut T {}
+impl<T: ?Sized> Pointer for Box<T> {}
+impl<T: ?Sized> Pointer for crate::rc::Rc<T> {}
+impl<T: ?Sized> Pointer for crate::sync::Arc<T> {}
+functions!(Pointer);
 
 // ---- what is written to
 
@@ -167,7 +175,6 @@ pub fn format(args: Arguments<'_>) -> String;
 pub fn write(output: &mut dyn Write, args: Arguments<'_>) -> Result;
 
 unsupported! {
-    trait Pointer;
     type FromFn, NumBuffer;
     fn from_fn;
 }

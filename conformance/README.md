@@ -1,6 +1,6 @@
 # Conformance
 
-**Rust by Example: 253 of 257 programs run identically (98%).**
+**Rust by Example: 255 of 257 programs run identically (99%).**
 
 A program is a Rust code block of [Rust by Example](https://github.com/rust-lang/rust-by-example) at commit `dcc14f9`; a block with no
 `fn main` gets one, as rustdoc would give it. It counts when rustc (1.100.1) compiles it and it
@@ -14,7 +14,7 @@ Where rustc points at a line and the book has FIXME, TODO or Error beside it, th
 commented out first; 14 programs count that way.
 
 75 of the 257 print nothing. For those, passing only means that clrust accepts the program
-and it ends quietly; 73 of them do.
+and it ends quietly; 75 of them do.
 
 5 of the 257 do not print in one order: 4 start threads and 1 printed in another order from one
 of rustc's runs to the next. The order is then no part of the answer: the same lines in any
@@ -36,7 +36,7 @@ Each failing program is listed once, under the first thing clrust complains abou
 
 | Programs | Stopped by |
 |---:|---|
-| 4 | Unsafe Rust: raw pointers, unions, C functions |
+| 2 | Unsafe Rust: unions, C functions |
 
 ## By chapter
 
@@ -63,7 +63,7 @@ Each failing program is listed once, under the first thing clrust complains abou
 | testing | 8 | 8 | 100% |
 | trait | 15 | 15 | 100% |
 | types | 4 | 4 | 100% |
-| unsafe | 16 | 19 | 84% |
+| unsafe | 18 | 19 | 95% |
 | variable_bindings | 6 | 6 | 100% |
 
 ## History
@@ -85,6 +85,7 @@ changes that were not yet committed.
 | 2026-12-25 | `4d6d522+` | 237 | 257 | 92% | std::process: Command, Stdio and Child, with pipes that are Lisp streams; iterators taken from the back; OnceLock, LazyLock and thread_local!. A program that prints where it is itself no longer counts |
 | 2026-12-26 | `4d6d522+` | 246 | 257 | 96% | Modules, each a Lisp package: mod, use, pub and its kinds, a module in a file of its own; privacy and unresolved names refused as rustc refuses them; #[test] functions, and clrust test to run them |
 | 2026-12-26 | `a6c2ebe+` | 253 | 257 | 98% | macro_rules!: every kind of fragment, repetitions inside repetitions, names kept apart as rustc keeps them; macros that write items, statements, types and patterns; #[macro_export] and crate::name!, the library's macros by their paths; what is wrong with a macro or a call of one refused in rustc's words |
+| 2026-12-31 | `d361ef9+` | 255 | 257 | 99% | raw pointers, each a place and not an address; transmute; what a struct of numbers is as bytes |
 
 ## Left out
 

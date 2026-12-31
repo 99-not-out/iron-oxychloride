@@ -4,9 +4,9 @@ pub trait Copy: Clone {}
 // (These four say nothing that a garbage-collected Rust needs to know: the
 // compiler reads them and keeps nothing.)
 #[lisp]
-pub trait Send {}
+pub unsafe trait Send {}
 #[lisp]
-pub trait Sync {}
+pub unsafe trait Sync {}
 #[lisp]
 pub trait Sized {}
 #[lisp]

@@ -264,8 +264,8 @@ types/alias#1	pass
 types/cast#1	pass	
 types/inference#1	pass	
 types/literals#1	pass	
-unsafe#1	fail	error: raw pointers are not supported; this is a garbage-collected Rust
-unsafe#2	fail	error: no method named `as_ptr` found for type `Vec<{integer}>`
+unsafe#1	pass	
+unsafe#2	pass	
 unsafe#3	fail	error: unions are not supported: a value here is of the type that it was made with
 unsafe/asm#1	pass	
 unsafe/asm#10	pass	

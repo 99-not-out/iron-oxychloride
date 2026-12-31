@@ -95,9 +95,10 @@ any order, and one that is not written is `nil`.
   - `op`: `(member :add :sub :mul :div :rem :bit-and :bit-or :bit-xor :shl :shr)`
   - `lhs`: `expression`
   - `rhs`: `expression`
-- **`(:ref mut operand)`**: `&x`, or `&mut x` where `mut` is true.
+- **`(:ref mut operand &optional raw)`**: `&x`, or `&mut x` where `mut` is true. `raw`: it is what a `&raw const x` or a `&raw mut x` makes its pointer of, the :CAST around it, and lends nothing.
   - `mut`: `boolean`
   - `operand`: `expression`
+  - `raw`: `boolean`
 - **`(:cast operand syn)`**: `x as u8`.
   - `operand`: `expression`
   - `syn`: `type`
@@ -146,9 +147,10 @@ any order, and one that is not written is `nil`.
   - `ret`: `(optional type)`
   - `body`: `expression`
   - `move`: `boolean`
-- **`(:block stmts tail)`**: `{ statements; tail }`: `tail` is the expression that the block ends with, which is its value.
+- **`(:block stmts tail &optional unsafe)`**: `{ statements; tail }`: `tail` is the expression that the block ends with, which is its value. `unsafe` is T for an `unsafe { .. }`, and :CONST for a `const { .. }`, which is no more unsafe than a plain one.
   - `stmts`: `(list statement)`
   - `tail`: `(optional expression)`
+  - `unsafe`: `(member nil t :const)`
 - **`(:labeled-block label body)`**: `'outer: { ... }`, a block that a `break 'outer` leaves. `label` is the name without its quote, "outer", as it is in a loop and in a `break`.
   - `label`: `string`
   - `body`: `expression`
@@ -236,6 +238,9 @@ any order, and one that is not written is `nil`.
 - **`(:t-ref mut referent)`**: `&T`, or `&mut T`.
   - `mut`: `boolean`
   - `referent`: `type`
+- **`(:t-ptr mut referent)`**: `*const T`, or `*mut T`: a raw pointer.
+  - `mut`: `boolean`
+  - `referent`: `type`
 - **`(:t-tuple elements)`**: `(A, B)`. `()` is a tuple of nothing.
   - `elements`: `(list type)`
 - **`(:t-array element length)`**: `[T; 4]`.
@@ -243,10 +248,11 @@ any order, and one that is not written is `nil`.
   - `length`: `expression`
 - **`(:t-slice element)`**: `[T]`.
   - `element`: `type`
-- **`(:t-fn params ret trait)`**: `fn(u8) -> u8`; and `Fn(u8) -> u8`, where `trait` is "Fn", "FnMut" or "FnOnce". A function type with nothing after it returns `()`.
+- **`(:t-fn params ret trait &optional unsafe)`**: `fn(u8) -> u8`; and `Fn(u8) -> u8`, where `trait` is "Fn", "FnMut" or "FnOnce". A function type with nothing after it returns `()`. `unsafe` is true of `unsafe fn(u8)`.
   - `params`: `(list type)`
   - `ret`: `type`
   - `trait`: `(optional string)`
+  - `unsafe`: `boolean`
 - **`(:t-dyn bounds impl)`**: `dyn Shape + Send`; or `impl Shape`, where `impl` is true.
   - `bounds`: `(list type)`
   - `impl`: `boolean`
@@ -283,7 +289,7 @@ The compiler places every item of a program in its module before it checks anyth
 
 The kinds of item:
 
-- **`(:fn &key name params ret body self pub attrs at generics where lifetimes self-lifetime outlives self-hygiene)`**: A function. `body` is NIL for one that a trait or an `extern` block only declares. `self` says how a method takes `self`: `:value`, `:ref` for `&self`, `:mut` for `&mut self`. `at` is where its name is written. `lifetimes` are those it is declared with, each with the ones that it outlives; `self-lifetime` is the one in `&'a self`; `outlives` has each type parameter that is bound by lifetimes, with them. `self-hygiene` is there when a macro wrote the `self`.
+- **`(:fn &key name params ret body self pub attrs at generics where lifetimes self-lifetime outlives self-hygiene unsafe)`**: A function. `body` is NIL for one that a trait or an `extern` block only declares. `self` says how a method takes `self`: `:value`, `:ref` for `&self`, `:mut` for `&mut self`. `at` is where its name is written. `lifetimes` are those it is declared with, each with the ones that it outlives; `self-lifetime` is the one in `&'a self`; `outlives` has each type parameter that is bound by lifetimes, with them. `self-hygiene` is there when a macro wrote the `self`. `unsafe` is true of an `unsafe fn`.
   - `name`: `string`
   - `params`: `(list parameter)`
   - `ret`: `(optional type)`
@@ -298,6 +304,7 @@ The kinds of item:
   - `self-lifetime`: `(optional string)`
   - `outlives`: `(list (list string))`
   - `self-hygiene`: `anything`
+  - `unsafe`: `boolean`
 - **`(:struct &key name style fields pub attrs generics where lifetimes)`**: A struct. `style` is how it is written: `struct Mark;`, `struct Mark(u8);` or `struct Mark { depth: u8 }`. `lifetimes` is how many lifetimes it is declared with.
   - `name`: `string`
   - `style`: `(member :unit :tuple :named)`
@@ -315,14 +322,15 @@ The kinds of item:
   - `generics`: `(list generic)`
   - `where`: `(list where-clause)`
   - `lifetimes`: `integer`
-- **`(:impl &key type trait items generics where unsized)`**: `impl Type { ... }`, or `impl Trait for Type { ... }`. `unsized` names those of its type parameters that are `?Sized`.
+- **`(:impl &key type trait items generics where unsized unsafe)`**: `impl Type { ... }`, or `impl Trait for Type { ... }`. `unsized` names those of its type parameters that are `?Sized`. `unsafe` is true of an `unsafe impl`.
   - `type`: `type`
   - `trait`: `(optional type)`
   - `items`: `(list (or :fn :const :assoc-type))`
   - `generics`: `(list generic)`
   - `where`: `(list where-clause)`
   - `unsized`: `(list string)`
-- **`(:trait &key name params supers where items pub attrs)`**: A trait. `supers` are the traits after its `:`, and `where` is what it asks of its implementors beside, as in `where u64: From<Self>`: with what it asks of its own parameters where it names them, `trait Store<K: Hash>`, as the clause `K: Hash`.
+  - `unsafe`: `boolean`
+- **`(:trait &key name params supers where items pub attrs unsafe)`**: A trait. `supers` are the traits after its `:`, and `where` is what it asks of its implementors beside, as in `where u64: From<Self>`: with what it asks of its own parameters where it names them, `trait Store<K: Hash>`, as the clause `K: Hash`. `unsafe` is true of an `unsafe trait`.
   - `name`: `string`
   - `params`: `(list alias-parameter)`
   - `supers`: `(list type)`
@@ -330,6 +338,7 @@ The kinds of item:
   - `items`: `(list (or :fn :const :assoc-type))`
   - `pub`: `visibility`
   - `attrs`: `(list attribute)`
+  - `unsafe`: `boolean`
 - **`(:assoc-type &key name type bounds)`**: `type Item = u32;` in an impl, or `type Item;` in a trait. `bounds` is what a trait asks of it, as in `type Item: Display + Clone;`.
   - `name`: `string`
   - `type`: `(optional type)`

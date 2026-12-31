@@ -549,7 +549,7 @@ struct comes after the structs its fields are declared to hold.
 on the way to its value, and gave to no variable, is dropped once it has that
 value: the line is a statement."
   (with-codegen-state
-    (let ((forms (call-with-temps (lambda () (gen-body stmts tail t)))))
+    (let ((forms (in-frame (call-with-temps (lambda () (gen-body stmts tail t))))))
       (when *uses-lisp*
         ;; lisp!(...) may mention the prompt's variables by name
         (let ((names (remove-duplicates

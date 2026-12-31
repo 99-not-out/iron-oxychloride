@@ -5,6 +5,7 @@ use crate::collections::{BinaryHeap, TryReserveError, VecDeque};
 use crate::fmt::Debug;
 use crate::hash::Hash;
 use crate::io::Write;
+use crate::mem::{ManuallyDrop, MaybeUninit};
 use crate::ops::{Deref, DerefMut, Index, IndexMut, RangeBounds};
 use crate::slice::SliceIndex;
 
@@ -66,6 +67,20 @@ impl<T> Vec<T> {
 
     // the room that it has
     pub fn capacity(&self) -> usize;
+    #[lisp = "row-start"]
+    pub fn as_ptr(&self) -> *const T;
+    #[lisp = "row-start"]
+    pub fn as_mut_ptr(&mut self) -> *mut T;
+    #[lisp = "vec-of-pointer"]
+    pub unsafe fn from_raw_parts(start: *mut T, len: usize, capacity: usize) -> Vec<T>;
+    pub fn into_raw_parts(self) -> (*mut T, usize, usize) {
+        let mut parts = ManuallyDrop::new(self);
+        (parts.as_mut_ptr(), parts.len(), parts.capacity())
+    }
+    #[lisp = "vec-spare"]
+    pub fn spare_capacity_mut(&mut self) -> &mut [MaybeUninit<T>];
+    #[lisp = "vec-set-len"]
+    pub unsafe fn set_len(&mut self, len: usize);
     #[lisp = "vec-reserve"]
     pub fn reserve(&mut self, more: usize);
     #[lisp = "vec-reserve"]

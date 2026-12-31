@@ -176,11 +176,12 @@ src/check/                      type inference and checking:
   modules                         what a path names from where it is written, who may name it, and the package of each module
   traits                          traits, impls, trait objects, conversions
   generics                        type parameters: a function, struct or impl for each set of types
+  unsafety                        what only unsafe code may do: what rustc refuses as E0133
 src/library/                    the standard library:
   std.rs, std/                    what it has, declared in Rust, a file for each module: traits, types, impls, functions
   functions                       where a function of the library's is kept, and what a call of it becomes: defemit
   type-names                      std::any::type_name: where Rust's library has each type
-  builtins, builtins-*            the calls that are more than a call of one function: files and std::io; HashMap; the other collections; ranges; Rc and RefCell; std::time; threads and std::sync; OnceLock and LazyLock; std::process
+  builtins, builtins-*            the calls that are more than a call of one function: files and std::io; HashMap; the other collections; ranges; Rc and RefCell; std::time; threads and std::sync; OnceLock and LazyLock; std::process; std::ptr and what goes with it
   declare                         reads std.rs, when the compiler is built, and says what is wrong in it
 src/ownership/                  what is refused, and where a value is dropped:
   moves                           a value used after it was moved: what rustc refuses as E0382 and its kin
@@ -190,6 +191,7 @@ src/ownership/                  what is refused, and where a value is dropped:
 src/backend/                    s-expressions to Lisp:
   codegen, gen-*                  the forms for expressions, items and traits
   gen-compare, gen-clone, gen-hash  what `==`, the order, `clone` and `hash` are for a type, and what a derive of them writes
+  gen-pointers                    what a raw pointer is made of, and how a value of one type is seen as one of another
 src/tools/                      what a person or a program starts the compiler with:
   driver                          loading, and the files of modules
   toml, cargo, crates             a package's Cargo.toml: reading it, choosing crates, versions and features, compiling each in its order
@@ -234,7 +236,7 @@ at all of the compiler's, and the runtime loads with no compiler there.
 ## The test suite
 
 ```sh
-tests/run.sh             # 745 checks
+tests/run.sh             # 757 checks
 tests/run.sh NAME        # one Rust program, by its name
 tests/run.sh --rustc     # first write the expected output again, with rustc
 tests/run.sh --rustc NAME

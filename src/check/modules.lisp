@@ -967,11 +967,18 @@ whatever is being compiled is given up."
     (when failed (quiet-failure))
     folded))
 
+(defvar *scope-around-constant* '()
+  "In a `const { .. }`, the variables that are in scope around it, none of
+which it may name.")
+
 (defun unresolved-name (where segs use)
   "The path SEGS, which is one name or the standard library's, names nothing
 that there is: an error, as rustc words it for a path used as USE."
   (let ((loc (or (segment-loc segs (1- (length segs))) (node-loc where)))
         (*path-use* use))
+    (when (and (null (cdr segs))
+               (find (car segs) *scope-around-constant* :key #'var-name :test #'equal))
+      (error (loc-error loc "attempt to use a non-constant value in a constant" :code "E0435")))
     (multiple-value-bind (code message)
         (unresolved-words (car (last segs)) "in this scope")
       (error (loc-error loc message :code code)))))
@@ -1189,6 +1196,9 @@ tells it from what another says. Nothing reads it but Lisp: see OWN-NAME."
                                     (write-char #\> out)))
                                  ((eq (car x) :t-ref)
                                   (write-string (if (second x) "&mut-" "&") out)
+                                  (say (third x)))
+                                 ((eq (car x) :t-ptr)
+                                  (write-string (if (second x) "*mut-" "*const-") out)
                                   (say (third x)))
                                  (t
                                   (write-char #\[ out)
@@ -1440,6 +1450,7 @@ not be named from where it is."
                         (or (library-macro-p (second segs) (first segs))
                             (and (string= (second segs) "thread_local")
                                  (string= (first segs) "std")))))
+                  ((module-macro-p (butlast segs) (car (last segs))))
                   ((and (= n 1) (null (cddr segs)) (library-root-p (first segs))
                         (member (second segs) *macros-not-here* :test #'string=))
                    (coded-error (segment-loc segs n) nil

@@ -103,14 +103,14 @@ data_structures/graph	pass
 data_structures/hash_table	pass	
 data_structures/heap	pass	
 data_structures/lazy_segment_tree	skip	rustc does not compile it on its own
-data_structures/linked_list	fail	error: the standard library's `std::ptr` is not supported
+data_structures/linked_list	pass	
 data_structures/mod	skip	rustc does not compile it on its own
 data_structures/probabilistic/bloom_filter	skip	rustc does not compile it on its own
 data_structures/probabilistic/count_min_sketch	skip	rustc does not compile it on its own
 data_structures/probabilistic/mod	skip	rustc does not compile it on its own
 data_structures/queue	pass	
 data_structures/range_minimum_query	pass	
-data_structures/rb_tree	fail	error: raw pointers are not supported; this is a garbage-collected Rust
+data_structures/rb_tree	pass	
 data_structures/segment_tree	pass	
 data_structures/segment_tree_recursive	pass	
 data_structures/skip_list	skip	rustc does not compile it on its own

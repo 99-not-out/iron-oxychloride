@@ -18,6 +18,8 @@ implement!(Error for ParseCharError, CharTryFromError, TryFromCharError);
 pub const MAX: char;
 pub const REPLACEMENT_CHARACTER: char;
 pub fn from_u32(number: u32) -> Option<char>;
+// (checked all the same)
+pub unsafe fn from_u32_unchecked(number: u32) -> char { from_u32(number).unwrap() }
 #[lisp = "char-from-digit"]
 pub fn from_digit(digit: u32, radix: u32) -> Option<char>;
 
@@ -28,6 +30,7 @@ impl char {
 
     // a char from its number, and from a digit in a base
     pub fn from_u32(number: u32) -> Option<char>;
+    pub unsafe fn from_u32_unchecked(number: u32) -> char { from_u32(number).unwrap() }
     #[lisp = "char-from-digit"]
     pub fn from_digit(digit: u32, radix: u32) -> Option<char>;
 
@@ -93,6 +96,6 @@ iterators! {
 }
 unsupported! {
     type DecodeUtf16, DecodeUtf16Error;
-    fn decode_utf16, from_u32_unchecked;
+    fn decode_utf16;
     const UNICODE_VERSION;
 }

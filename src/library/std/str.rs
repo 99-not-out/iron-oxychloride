@@ -78,6 +78,8 @@ impl<F: FnMut(char) -> bool> FromBothEnds for &mut Box<F> {}
 
 #[lisp = "str-from-utf8"]
 pub fn from_utf8(bytes: &[u8]) -> Result<&str, Utf8Error>;
+// (checked all the same)
+pub unsafe fn from_utf8_unchecked(bytes: &[u8]) -> &str { from_utf8(bytes).unwrap() }
 
 impl Utf8Error {
     #[lisp = "utf8-error-valid-up-to"]
@@ -88,6 +90,7 @@ impl Utf8Error {
 impl str {
     #[lisp = "str-from-utf8"]
     pub fn from_utf8(bytes: &[u8]) -> Result<&str, Utf8Error>;
+    pub unsafe fn from_utf8_unchecked(bytes: &[u8]) -> &str { from_utf8(bytes).unwrap() }
 
     #[lisp = "str-len"]
     pub fn len(&self) -> usize;
@@ -132,6 +135,12 @@ impl str {
     // a part of it, if it has one there
     pub fn get<I: SliceIndex<str>>(&self, part: I) -> Option<&I::Output>;
     pub fn get_mut<I: SliceIndex<str>>(&mut self, part: I) -> Option<&mut I::Output>;
+    pub unsafe fn get_unchecked<I: SliceIndex<str>>(&self, part: I) -> &I::Output {
+        self.get(part).unwrap()
+    }
+    // (to the bytes that the text is made of, which are there to be read)
+    #[lisp = "text-start"]
+    pub fn as_ptr(&self) -> *const u8;
 
     // where a char of it starts, or it ends: at a byte, and the nearest to one
     pub fn is_char_boundary(&self, at: usize) -> bool;
@@ -237,6 +246,6 @@ iterators! {
 }
 unsupported! {
     type LinesAny, Utf8Chunk, Utf8Chunks;
-    fn from_utf8_mut, from_utf8_unchecked, from_utf8_unchecked_mut;
+    fn from_utf8_mut, from_utf8_unchecked_mut;
 }
 #[alloc] #[unsupported] pub fn from_boxed_utf8_unchecked();

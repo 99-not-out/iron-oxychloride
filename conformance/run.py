@@ -488,7 +488,7 @@ BLOCKERS = [
     (r"`Drop` is not supported", "`Drop`: nothing here knows when a value goes out of scope", None),
     (r"modules are not supported|`adder::add`", "Modules and other crates", None),
     (r"`macro_rules!`", "`macro_rules!`", None),
-    (r"raw pointers|unions are not supported|extern \"Lisp\"|`as_ptr`", "Unsafe Rust: raw pointers, unions, C functions", None),
+    (r"raw pointers|unions are not supported|extern \"Lisp\"|`as_ptr`", "Unsafe Rust: unions, C functions", None),
     (r"expected an item .*found `\{`|found keyword `in`",
      "An attribute on a block, `#[cfg(...)] { ... }` (the book guards its inline assembly this way)", None),
     (r"cannot find (?:function |type |macro |trait )?(`[^`]+`)|no method named (`[^`]+`)",
@@ -516,7 +516,10 @@ def read_history():
 
 
 def percent(n, m):
-    return "%d%%" % round(100.0 * n / m) if m else "-"
+    """N of M out of a hundred, to the nearest one; but 100% is all of them, and not nearly all."""
+    if not m:
+        return "-"
+    return "%d%%" % (100 if n == m else min(99, round(100.0 * n / m)))
 
 
 def assembly_note(counted, host):

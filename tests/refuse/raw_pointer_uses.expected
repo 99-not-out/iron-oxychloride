@@ -1,0 +1,7 @@
+E0133 14:16 call to unsafe function `std::ptr::const_ptr::<impl *const T>::add` is unsafe and requires unsafe function or block
+E0133 15:5 dereference of raw pointer is unsafe and requires unsafe function or block
+E0594 21:9 cannot assign to `at.lit`, which is behind a `*const` pointer
+E0596 22:20 cannot borrow `at.name` as mutable, as it is behind a `*const` pointer
+E0507 29:14 cannot move out of `at.name` which is behind a raw pointer
+E0606 33:14 casting `&u8` as `*mut u8` is invalid
+E0277 39:31 `*mut Lamp` cannot be sent between threads safely

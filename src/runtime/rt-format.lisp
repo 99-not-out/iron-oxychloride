@@ -587,6 +587,8 @@ that the impl goes on to is set in as far as its first."
                    (t (format stream "~D" value))))))
       (ecase (car type)
         (:ref (write-debug value (third type) stream indent))
+        (:ptr (write-string (debug-padded (pointer-string value (or (raw-size (third type)) 8)))
+                            stream))
         (:box (write-debug value (second type) stream indent))
         (:tuple
          (write-items stream indent "(" ")"

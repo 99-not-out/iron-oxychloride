@@ -365,7 +365,8 @@ type arguments of a generic struct or enum are otherwise left to inference."
            ty))
         ((opaque-type-named name))))
 
-(defun fn-value-type (sig) (list :fn (fsig-all-params sig) (fsig-ret sig)))
+(defun fn-value-type (sig)
+  (list* :fn (fsig-all-params sig) (fsig-ret sig) (fn-trait-mark nil (fsig-unsafe-p sig))))
 
 (defun trait-before-last (segs)
   "The trait that SEGS names before its last name, where it names one:
@@ -1142,7 +1143,7 @@ what is wanted: `Box::new(|n| ..)`, where that is a `Box<dyn Fn(u8) -> u8>`."
         (:box (setf ty (prune (second ty))))
         (t (cond
              ;; what a RefMut has borrowed is changed by whoever may change the RefMut
-             ((mut-guard-p ty) (setf ty (prune (third ty))))
+             ((or (mut-guard-p ty) (kept-inner ty)) (setf ty (prune (third ty))))
              ;; what an Rc holds has other owners, who do not expect it to
              ;; change; and what a Ref has borrowed was lent to be read
              (t (return (if (pointee ty) :shared :owned)))))))))
@@ -1165,6 +1166,23 @@ what is wanted: `Box::new(|n| ..)`, where that is a `Box<dyn Fn(u8) -> u8>`."
   "The place that CALL, a DEREF-CALL, lends."
   (third (first (third call))))
 
+(defun not-to-be-changed (node place problem how)
+  "Refuse what NODE does to PLACE: HOW is :ASSIGN or :BORROW, and PROBLEM says
+why it may not be done, as PLACE-PROBLEM does."
+  (if (search "`*const` pointer" problem)
+      (let ((text (let ((found (expr-place place))) (and found (describe-place found nil)))))
+        (ecase how
+          (:assign (coded-error (expr-start place) "E0594"
+                                "cannot assign to `~A`, which is behind a `*const` pointer"
+                                (or text "_")))
+          (:borrow (coded-error (expr-start node) "E0596"
+                                "cannot borrow `~A` as mutable, as it is behind a `*const` pointer"
+                                (or text "_")))))
+      (rust-error node (ecase how
+                         (:assign "cannot assign to this: ~A")
+                         (:borrow "cannot borrow as mutable: ~A"))
+                  problem)))
+
 (defun deref-problem (expr)
   "NIL if what EXPR points at may be mutated: what `*EXPR` names, one step on
 and no further. (`*slot = Rc::clone(&b)` puts another Rc where `slot` points,
@@ -1175,9 +1193,10 @@ whatever may be done through an Rc.)"
            ;; what it gives: and if there is none, that is said further on)
            (and (own-deref own t) (place-problem (lent-to-deref expr))))
           ((eq (type-head ty) :ref) (and (not (second ty)) "it is behind a `&` reference"))
+          ((eq (type-head ty) :ptr) (and (not (second ty)) "it is behind a `*const` pointer"))
           ;; what an Rc holds has other owners, and what a Ref has borrowed
           ;; was lent to be read
-          ((and (pointee ty) (not (mut-guard-p ty))) "it is behind a `&` reference")
+          ((and (pointee ty) (not (mut-guard-p ty)) (not (kept-inner ty))) "it is behind a `&` reference")
           ;; a Box owns what it points at, and a RefMut may change what it has
           ;; borrowed: for whoever may change the Box, or the RefMut
           (t (place-problem expr)))))
@@ -2432,7 +2451,7 @@ once the type is known. => the type of what comes of it."
     (:deref
      (let ((ty (prune (check-expr (as-it-was-written node 2)))))
        (case (type-head ty)
-         (:ref (third ty))
+         ((:ref :ptr) (third ty))
          (:box (second ty))
          (t (cond
               ((pointee ty))
@@ -2455,12 +2474,12 @@ once the type is known. => the type of what comes of it."
                             (type-said ty))
                (unknown-after-fault)))))))))
 
-(defcheck (:ref mut operand)
+(defcheck (:ref mut operand &optional raw)
   (let* ((x (and expected (prune expected)))
          (inner (check-expr operand nil (and (ref-type-p x) (third x)))))
     (when mut
       (let ((problem (and (place-expr-p operand) (place-problem operand))))
-        (when problem (rust-error node "cannot borrow as mutable: ~A" problem)))
+        (when problem (not-to-be-changed node operand problem :borrow)))
       (require-index-mut-through operand :borrow (expr-start node)))
     (list :ref mut inner)))
 
@@ -2728,7 +2747,7 @@ HOW: see REQUIRE-INDEX-MUT-THROUGH."
   (unless (place-expr-p lhs)
     (rust-error node "invalid left-hand side of assignment"))
   (let ((problem (place-problem lhs)))
-    (when problem (rust-error node "cannot assign to this: ~A" problem)))
+    (when problem (not-to-be-changed node lhs problem :assign)))
   (require-index-mut-through lhs how (expr-start node)))
 
 (defcheck (:assign lhs rhs)

@@ -148,6 +148,7 @@ their type TY is all the library's (PLAIN-TYPE-P)."
         ((eq ty :char) `(char= ,a ,b))
         ((member ty '(:str :string)) `(string= ,a ,b))
         ((eq ty :bool) `(eq ,a ,b))
+        ((eq (type-head ty) :ptr) `(pointer-equal ,a ,b))
         ;; (an enum of the library's that is keywords and nothing else: an Ordering)
         ((and (adt-of ty) (unit-only-p (adt-of ty))) `(eq ,a ,b))
         (t `(rust-equal ,a ,b))))

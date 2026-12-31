@@ -493,8 +493,8 @@ tokens they were)."
        (compile-error "use std::panic::*; fn trimmed<T: RefUnwindSafe>(lamp: T) -> T { lamp }")
        "error: the standard library's `std::panic::RefUnwindSafe` is not supported")
 (check "nor one that is named by its path"
-       (compile-error "fn carried(lamp: &dyn std::fmt::Pointer) {}")
-       "error: the standard library's `std::fmt::Pointer` is not supported")
+       (compile-error "fn carried(lamp: &dyn std::process::Termination) {}")
+       "error: the standard library's `std::process::Termination` is not supported")
 (check "an impl that is refused for a reason of this compiler's own is all that is said"
        (compile-errors "struct Lamp; impl Unpin for Lamp {} fn trimmed() -> u32 { no_such_wick }")
        '("error: the standard library's `std::marker::Unpin` is not supported"))
@@ -579,8 +579,8 @@ tokens they were)."
 fn drawn() -> i32 { locker::spare!() }")
        "error: `locker::spare!` is not supported: a macro is called by its name, or as `crate::spare!` if it is exported")
 (check "and one of the standard library's, by a path through one of its modules"
-       (compile-error "fn berth(n: &u8) -> bool { std::ptr::addr_of!(*n).is_null() }")
-       "error: the standard library's `std::ptr::addr_of!` is not supported")
+       (compile-error "fn berth(n: &u8) -> bool { std::pin::pin!(*n); true }")
+       "error: the standard library's `std::pin::pin!` is not supported")
 (check "a `use` of what is no macro is an import that names nothing, as it was"
        (compile-error "mod locker { macro_rules! spare { () => { 1 }; } pub(crate) use spar; }")
        "error[E0432]: unresolved import `spar`")
@@ -3417,7 +3417,7 @@ mod south { pub struct Gate; impl crate::Swing for Gate { fn creak(&self) -> u32
 (check "a macro called by a longer path where an item was to begin is refused, and the reading goes on"
        (list (compile-errors "mod hold { deck::heave!(); fn kedge() {} fleet::deck::heave! { 7 } fn warp() -> u8 { no_such_warp } }")
              (compile-errors "struct Deck; impl Deck { deck::heave!(); fn kedge(&self) -> u8 { no_such_kedge } }")
-             (compile-errors "trait Deck { std::ptr::addr_of![7]; fn kedge(&self); deck::heave!(); }")
+             (compile-errors "trait Deck { std::pin::pin![7]; fn kedge(&self); deck::heave!(); }")
              (compile-errors "macro_rules! stowed { ($i:item) => { $i }; } mod hold { stowed!(deck::heave!();); }")
              ;; (and not at all, if the rule that tried it as an item is not
              ;; the one that the call matches)
@@ -3431,7 +3431,7 @@ mod south { pub struct Gate; impl crate::Swing for Gate { fn creak(&self) -> u32
           "error[E0425]: cannot find value `no_such_warp` in this scope")
          ("error[E0433]: cannot find `heave` in `deck`"
           "error[E0425]: cannot find value `no_such_kedge` in this scope")
-         ("error: the standard library's `std::ptr::addr_of!` is not supported"
+         ("error: the standard library's `std::pin::pin!` is not supported"
           "error[E0433]: cannot find `heave` in `deck`")
          ("error[E0433]: cannot find `heave` in `deck`")
          2))
@@ -6734,6 +6734,102 @@ pub fn left() -> (usize, i32) { let mut it: Box<dyn Source<Item = i32>> = Box::n
        #(7 6))
 
 (in-package :clrust-interop-test)
+
+;;; ------------------------------------------------------------------
+;;; Raw pointers. What Rust leaves undefined is a panic here, at the place
+;;; where it is done, and says which it is: rustc has nothing to compare.
+
+(defpackage :pointing (:use :cl))
+(rust:eval "
+pub fn at_null() -> i32 { let p: *const i32 = std::ptr::null(); unsafe { *p } }
+pub fn write_null() { let p: *mut i32 = std::ptr::null_mut(); unsafe { *p = 1 } }
+pub fn at_number() -> u8 { let p = 4096 as *const u8; unsafe { *p } }
+pub fn past_end(n: usize) -> i32 { let v = [1, 2, 3]; let p = v.as_ptr(); unsafe { *p.add(n) } }
+pub fn before() -> i32 { let v = [1, 2, 3]; unsafe { *v.as_ptr().sub(1) } }
+pub fn from_no_row() -> i32 { let n = 5; let p = &n as *const i32; unsafe { *p.add(1) } }
+pub fn slice_too_long() -> usize { let v = [1u8, 2]; unsafe { std::slice::from_raw_parts(v.as_ptr(), 3).len() } }
+pub fn two_rows() -> isize { let (a, b) = ([1, 2], [1, 2]); unsafe { a.as_ptr().offset_from(b.as_ptr()) } }
+pub struct Cat { pub lives: u8 }
+pub struct Dog { pub name: String }
+pub fn wrong_type() -> usize { let c = Cat { lives: 9 }; let p = &c as *const Cat as *const Dog; unsafe { (*p).name.len() } }
+pub fn through_shared() { let n = 1; let r = &n; let p = r as *const i32 as *mut i32; unsafe { *p = 2 } }
+pub fn same_place(a: &i32, b: &i32) -> bool { std::ptr::eq(a, b) }
+pub fn seen_and_changed() { let mut n = 7u32; let p = &mut n as *mut u32 as *mut [u8; 4]; unsafe { (*p)[0] = 1 } }
+pub fn never_given() -> String { let s = std::mem::MaybeUninit::<String>::uninit(); unsafe { s.assume_init() } }
+pub fn no_variant() -> u8 { #[repr(u8)] #[derive(Clone, Copy)] enum E { A = 1, B = 2 } let e: E = unsafe { std::mem::transmute(3u8) }; e as u8 }
+pub fn no_bool() -> bool { unsafe { std::mem::transmute(2u8) } }
+pub fn no_rc() -> i32 { let n = 5; let r = unsafe { std::rc::Rc::from_raw(&n as *const i32) }; *r }
+pub fn too_much_room() -> usize { let mut v = std::mem::ManuallyDrop::new(vec![1, 2]); let v = unsafe { Vec::from_raw_parts(v.as_mut_ptr(), 2, 4000) }; v.len() }
+pub fn not_a_zero() -> String { unsafe { std::mem::zeroed() } }
+" :package :pointing)
+
+(check "a null pointer is not looked behind, nor written through"
+       (cl:list (panic-message (pointing::at-null)) (panic-message (pointing::write-null)))
+       '("null pointer dereference: a null pointer cannot be read"
+         "null pointer dereference: a null pointer cannot be written"))
+(check "nor is one that was made of a number"
+       (panic-message (pointing::at-number))
+       "a pointer that was made of the number 4096 is to nothing: it cannot be read")
+(check "a pointer into a row stays in the row"
+       (cl:list (pointing::past-end 2) (panic-message (pointing::past-end 3)) (panic-message (pointing::before))
+             (panic-message (pointing::slice-too-long)))
+       '(3 "pointer out of bounds: it is to place 3 of a row that has 3, and cannot be read"
+         "pointer out of bounds: it is to place -1 of a row that has 3, and cannot be read"
+         "a slice of 3 items was made from place 0 of a row that has 2"))
+(check "nothing is beside what is in no row, and two rows are no distance apart"
+       (cl:list (panic-message (pointing::from-no-row)) (panic-message (pointing::two-rows)))
+       '("a pointer was stepped that is to no row: it is to one value, and nothing is beside it"
+         "the distance was asked between two pointers that are not to one row"))
+(check "what a pointer was cast to has to be there when it is looked behind"
+       (panic-message (pointing::wrong-type))
+       "the pointer says that a `Dog` is there, and something else is")
+(check "a pointer that was made from a `&` to a number is not written through"
+       (panic-message (pointing::through-shared))
+       "a pointer that was made from a `&` cannot be written through")
+(check "and where such a number is, nobody can tell; but two that differ are in two places"
+       (cl:list (pointing::same-place 1 2) (subseq (panic-message (pointing::same-place 1 1)) 0 32))
+       '(nil "clrust cannot tell where a value"))
+(rust:eval "
+pub fn start_of(whole: &str, from: usize) -> usize { let base = whole.as_ptr() as usize; whole[from..].as_ptr() as usize - base }
+pub fn begins(whole: &str, n: usize) -> bool { whole[..n].as_ptr() == whole.as_ptr() }
+pub fn elsewhere(whole: &str, from: usize) -> bool { whole[from..].as_ptr() == whole.as_ptr() }
+pub fn later(whole: &str, from: usize) -> bool { whole[from..].as_ptr() > whole.as_ptr() }
+pub fn within(whole: &str, from: usize) -> bool { whole.as_bytes().as_ptr_range().contains(&whole[from..].as_ptr()) }
+pub fn handed_on() -> bool { let s = String::from(\"ebb\"); let p = s.as_ptr(); p == s.into_bytes().as_ptr() }
+pub fn two_texts() -> (bool, bool, bool) { let (s, t) = (String::from(\"ebb\"), String::from(\"ebb\")); (s.as_ptr() == s.as_ptr(), s.as_ptr() == t.as_ptr(), s.as_ptr() as usize == t.as_ptr() as usize) }
+pub fn shown(s: &str) -> bool { format!(\"{:p}\", s.as_ptr()).starts_with(\"0x\") }
+pub fn lined_up(s: &str) -> bool { s[1..].as_ptr().align_offset(1) == 0 }
+" :package :pointing)
+(check "where a part of a text is cannot be told, however it is asked"
+       (let ((whole (rust:eval "String::from(\"north by east\")")))
+         (mapcar (lambda (said) (if (stringp said) (subseq said 0 (min 41 (length said))) said))
+                 (cl:list (panic-message (pointing::start-of whole 6))
+                          (panic-message (pointing::start-of "north by east" 6))
+                          (panic-message (pointing::begins whole 5))
+                          (panic-message (pointing::later whole 6))
+                          (panic-message (pointing::within whole 6))
+                          (panic-message (pointing::handed-on)))))
+       (make-list 6 :initial-element "clrust cannot tell where a text's bytes a"))
+(check "but two that begin otherwise are in two places, and so are two Strings"
+       (cl:list (pointing::elsewhere "north by east" 6) (pointing::two-texts)
+                (pointing::shown "ebb") (pointing::lined-up "ebb"))
+       '(nil #(t nil nil) t t))
+(check "what is only seen as another type is not changed as one"
+       (panic-message (pointing::seen-and-changed))
+       "what a pointer is to is seen as another type here, and cannot be changed through it")
+(check "a value is not taken for there before it is"
+       (panic-message (pointing::never-given))
+       "a `String` was taken for there that is not: its `MaybeUninit` was never given one")
+(check "bytes that are no value of a type do not make one"
+       (cl:list (panic-message (pointing::no-variant)) (panic-message (pointing::no-bool))
+             (panic-message (pointing::not-a-zero)))
+       '("an enum was made of the number 3, which none of its variants is"
+         "a `bool` was made of a byte that is 2"
+         "`mem::zeroed` was asked for a `String`: no value of that type is all nought, or none that clrust knows of"))
+(check "an Rc is made again only of what one was made into, and a Vec only of the room there is"
+       (cl:list (panic-message (pointing::no-rc)) (panic-message (pointing::too-much-room)))
+       '("`from_raw` was given a pointer that no `into_raw` made"
+         "a Vec of 2 items, with room for 4000, was made from place 0 of a row that has 4"))
 
 (format t "~:[FAIL~;ok  ~] interop (~D checks~@[, ~D failed~])~%"
         (zerop *failures*) *checks* (and (plusp *failures*) *failures*))

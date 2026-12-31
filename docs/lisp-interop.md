@@ -507,9 +507,10 @@ in the sense that Rust gives the word:
   with another shape leaves its old instances obsolete, and the compiler
   warns.
 
-None of this is a memory error of the kind that `unsafe` Rust can make: the
-Lisp underneath checks types and bounds, and frees nothing that is still
-referred to. What is lost is Rust's promise that such mistakes cannot be
+None of this is a memory error of the kind that `unsafe` Rust can make, nor
+is [a mistake with a raw pointer](reference/pointers.md) here: the Lisp
+underneath checks types and bounds, and frees nothing that is still referred
+to. What is lost is Rust's promise that such mistakes cannot be
 written. [Known gaps](known-gaps.md#from-lisp) has the rest of what Lisp
 should know.
 

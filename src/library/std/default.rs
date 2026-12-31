@@ -7,6 +7,8 @@ implement!(Default for i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, 
 impl Default for &str {}
 impl<T> Default for &[T] {}
 impl<T> Default for &mut [T] {}
+impl<T> Default for *const T {}
+impl<T> Default for *mut T {}
 
 // (an array has a Default up to 32 long, and an empty one whatever it is of)
 macro_rules! array_default {

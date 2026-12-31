@@ -558,6 +558,21 @@ the last."
              (incf k 2))
     (and names (eq (tok-kind (la k)) :ident) (values (1+ k) (nreverse names)))))
 
+(defparameter *macros-of-modules* '(("ptr" "addr_of" "addr_of_mut"))
+  "The macros that a module of the standard library has, and not its root:
+the module's name, and theirs.")
+
+(defun module-macro-p (path name)
+  "Is NAME! by the path PATH, the names before its own, one of those: by the
+whole of it, `std::ptr`, or by the module's name?"
+  (let ((path (if (and (cdr path) (member (first path) '("std" "core") :test #'string=))
+                  (rest path)
+                  path)))
+    (and path (null (cdr path))
+         (member name (cdr (assoc (first path) *macros-of-modules* :test #'string=))
+                 :test #'string=)
+         t)))
+
 (defun macro-call-ahead (&optional reading)
   "If a call of a macro comes next, `name!(...)` with brackets of any kind,
 or `crate::name!(...)`, or `std::name!(...)` => (values k name-token from):
@@ -591,7 +606,8 @@ that is cut short, and that is signalled (see NO-MACRO-BRACKETS)."
              (values 3 (la 2) t))
             (t (multiple-value-bind (n path) (path-ahead)
                  (let ((k (and n (bang-at n))))
-                   (and k (values k (la (1- n)) path)))))))))
+                   (and k (values k (la (1- n))
+                                  (and (not (module-macro-p path (tok-val (la (1- n))))) path))))))))))
 
 (defun braced-macro-ahead-p ()
   "Does a call of a macro with braces come next, `name! { ... }`?"
@@ -687,14 +703,12 @@ where a macro's tokens are measured.)")
                      (t (expect-punct "]") (list :t-slice elt)))))
             ((accept-punct "!") (list :t-never))
             ((at-ident "_") (next) (list :t-infer))
-            ;; Where a macro only matches a type, to say it again or to leave
-            ;; it out, it may be one that cannot be used here; and one that
-            ;; could be used nowhere, which rustc takes as it takes the rest.
-            ((and *skim* (at-punct "*")
-                  (or (tok-is (la) :kw "const") (tok-is (la) :kw "mut")))
-             (next) (next)
-             (parse-type)
-             (list :t-infer))
+            ((accept-punct "*")
+             (let ((mut (and (accept-kw "mut") t)))
+               (unless (or mut (accept-kw "const"))
+                 (rust-error (cur) "expected `mut` or `const` keyword in raw pointer type"))
+               (list :t-ptr mut (let ((*type-ends-at-plus* ends-at-plus))
+                                  (parse-type)))))
             ;; for<'a> fn(&'a u8) -> &'a u8: the lifetimes say nothing here
             ((and (not *skim*) (at-kw "for") (tok-is (la) :punct "<"))
              (skip-for-lifetimes)
@@ -702,11 +716,14 @@ where a macro's tokens are measured.)")
                (rust-error (cur) "expected a function pointer type, found ~A" (token-descr (cur))))
              (parse-type))
             ((or (at-kw "unsafe") (at-kw "extern")) ; unsafe extern "C" fn(u8)
-             (accept-kw "unsafe")
-             (when (accept-kw "extern")
-               (when (tok-is (cur) :str) (next)))
-             (expect-kw "fn")
-             (parse-fn-type-tail))
+             (let ((unsafe (and (accept-kw "unsafe") t)))
+               (when (accept-kw "extern")
+                 (when (tok-is (cur) :str) (next)))
+               (expect-kw "fn")
+               (parse-fn-type-tail nil unsafe)))
+            ;; Where a macro only matches a type, to say it again or to leave
+            ;; it out, it may be one that cannot be used here; and one that
+            ;; could be used nowhere, which rustc takes as it takes the rest.
             ((and *skim* (or (at-punct "?") (tok-is (cur) :lifetime)
                              (and (at-kw "for") (tok-is (la) :punct "<"))))
              ;; bounds with no `dyn` before them: 'a + Shape, ?Sized, for<'a> fn(&'a u8)
@@ -715,7 +732,6 @@ where a macro's tokens are measured.)")
                           (not (tok-is (la -1) :punct "+")))
                  (rust-error tok "lifetime in trait object type must be followed by `+`")))
              (list :t-infer))
-            ((accept-punct "*") (rust-error tok "raw pointers are not supported; this is a garbage-collected Rust"))
             ((or (at-kw "dyn") (at-kw "impl"))
              ;; dyn Shape + Send, impl Fn(i32) -> i32, impl Iterator<Item = u32>
              (let ((impl (string= (tok-val (next)) "impl")))
@@ -808,8 +824,9 @@ checker. The third is true where `?Sized` is among them (see
         (at-group "ty" "path")
         (path-word-p tok))))
 
-(defun parse-fn-type-tail (&optional trait)
-  "TRAIT: \"Fn\", \"FnMut\" or \"FnOnce\", for a closure type; NIL for `fn(..)`."
+(defun parse-fn-type-tail (&optional trait unsafe)
+  "TRAIT: \"Fn\", \"FnMut\" or \"FnOnce\", for a closure type; NIL for `fn(..)`.
+UNSAFE is true of an `unsafe fn(..)`."
   (unless (at-punct "(")
     ;; (which rustc says just after the `fn`)
     (rust-error (after-token (la -1)) "missing parameters for function definition"))
@@ -822,7 +839,7 @@ checker. The third is true where `?Sized` is among them (see
                              (next))
                            (parse-type)))))
         (ret (if (accept-punct "->") (parse-type) (list :t-tuple nil))))
-    (list :t-fn params ret trait)))
+    (list* :t-fn params ret trait (and unsafe (list t)))))
 
 ;;; ------------------------------------------------------------------
 ;;; Patterns
@@ -1470,11 +1487,17 @@ module that it is public in, as it was written."
 like any other, as it is for rustc.)"
   (and (at-ident "union") (eq (tok-kind (la)) :ident)))
 
+(defun const-block-ahead-p ()
+  "Is the cursor at a `const { .. }`, which is an expression?"
+  (and (at-kw "const") (tok-is (la) :punct "{")))
+
 (defun item-word-ahead-p ()
   "Is the cursor at a word that an item begins with, once it is said who may
 name the item?"
-  (or (some-kw '("fn" "struct" "enum" "impl" "const" "static" "extern" "use" "mod" "trait" "type"))
-      (and (at-kw "unsafe") (or (tok-is (la) :kw "fn") (tok-is (la) :kw "impl") (tok-is (la) :kw "extern")))
+  (or (some-kw '("fn" "struct" "enum" "impl" "static" "extern" "use" "mod" "trait" "type"))
+      (and (at-kw "const") (not (const-block-ahead-p)))
+      (and (at-kw "unsafe") (member (tok-val (la)) '("fn" "impl" "trait" "extern") :test #'equal)
+           (eq (tok-kind (la)) :kw))
       (union-ahead-p)))
 
 (defun item-start-p ()
@@ -1833,67 +1856,65 @@ MACRO-CALL-AHEAD. One by any other path cannot be made here.)"
          (start *pos*)
          (pub (parse-visibility))
          (reach *pos*))
-    ;; (that a function of the library's is `unsafe` is part of what rustc
-    ;; is asked about it: tests/std_sigs.lisp)
-    (when (and (accept-fn-qualifiers) *library-text*)
-      (setf attrs (append attrs (list (list "unsafe")))))
     (stray-derive
      (mark tok
-          (cond
-            ;; (in the library's own text a function is declared, and what
-            ;; a call of it becomes is said elsewhere: docs/adr/0025)
-            ((at-kw "fn") (parse-fn attrs pub :signature-only (and *library-text* :maybe)))
-            ((at-kw "struct") (parse-struct attrs pub))
-            ((at-kw "enum") (parse-enum attrs pub))
-            ((at-kw "impl") (prog1 (parse-impl) (visibility-not-permitted start reach)))
-            ((nameless-const-fn-ahead-p) (next) (nameless-item))
-            ((at-kw "const")
-             (next)
-             (parse-const-tail :const attrs pub nil :value-optional *library-text*))
-            ((at-kw "static")
-             (next)
-             (parse-const-tail :static attrs pub (and (accept-kw "mut") t)))
-            ((at-kw "extern") (parse-extern pub attrs))
-            ((at-kw "use")
-             (next)
-             (let* ((outside (accept-punct "::")) ; use ::std::fmt;
-                    (imports (parse-use-tree '())))
-               (when outside
-                 (dolist (import imports) (rooted (first import))))
-               (expect-punct ";")
-               (unless *skim* (bring-macros-in imports pub))
-               (list :use :imports imports :pub pub)))
-            ((at-kw "type")
-             (next)
-             (let* ((name (expect-ident))
-                    (params (parse-alias-params)))
-               (expect-punct "=")
-               (let ((ty (parse-type)))
-                 (expect-punct ";")
-                 (list :type-alias :name name :params params :type ty :pub pub :attrs attrs))))
-            ((at-kw "mod") (parse-module attrs pub tok))
-            ((at-kw "trait") (parse-trait attrs pub))
-            ((union-ahead-p)
-             (rust-error (cur) "unions are not supported: a value here is of the type that it was made with"))
-            ((and (at-ident "macro_rules") (tok-is (la) :punct "!"))
-             (unqualified start reach t)
-             (parse-macro-rules attrs)
-             nil)
-            ((and (at-ident "thread_local") (not (find-macro "thread_local")))
-             (parse-thread-locals))
-            ((library-thread-local-ahead) ; the library's own, whatever the program has
-             (dotimes (i (library-thread-local-ahead)) (next))
-             (parse-thread-locals))
-            ((macro-call-ahead t)
-             (unqualified start reach)
-             (parse-macro-elsewhere :items))
-            ((and (= *pos* reach) (at-group "path")) (matched-path-item))
-            ((and (= *pos* reach) (stray-path-ahead-p))
-             (no-item-begins start reach pub))
-            ((> reach start) (visibility-without-item start reach))
-            (*skim* (rust-error tok "expected an item keyword")) ; (as rustc has it, of what a macro is given)
-            (t (rust-error tok "expected an item (fn, struct, enum, impl, ...), found ~A"
-                           (describe-tok tok)))))
+         (let ((unsafe (and (accept-fn-qualifiers) t)))
+           (cond
+             ;; (in the library's own text a function is declared, and what
+             ;; a call of it becomes is said elsewhere: docs/adr/0025)
+             ((at-kw "fn") (parse-fn attrs pub :signature-only (and *library-text* :maybe)
+                                               :unsafe unsafe))
+             ((at-kw "struct") (parse-struct attrs pub))
+             ((at-kw "enum") (parse-enum attrs pub))
+             ((at-kw "impl") (prog1 (parse-impl unsafe) (visibility-not-permitted start reach)))
+             ((nameless-const-fn-ahead-p) (next) (nameless-item))
+             ((at-kw "const")
+              (next)
+              (parse-const-tail :const attrs pub nil :value-optional *library-text*))
+             ((at-kw "static")
+              (next)
+              (parse-const-tail :static attrs pub (and (accept-kw "mut") t)))
+             ((at-kw "extern") (parse-extern pub attrs))
+             ((at-kw "use")
+              (next)
+              (let* ((outside (accept-punct "::")) ; use ::std::fmt;
+                     (imports (parse-use-tree '())))
+                (when outside
+                  (dolist (import imports) (rooted (first import))))
+                (expect-punct ";")
+                (unless *skim* (bring-macros-in imports pub))
+                (list :use :imports imports :pub pub)))
+             ((at-kw "type")
+              (next)
+              (let* ((name (expect-ident))
+                     (params (parse-alias-params)))
+                (expect-punct "=")
+                (let ((ty (parse-type)))
+                  (expect-punct ";")
+                  (list :type-alias :name name :params params :type ty :pub pub :attrs attrs))))
+             ((at-kw "mod") (parse-module attrs pub tok))
+             ((at-kw "trait") (parse-trait attrs pub unsafe))
+             ((union-ahead-p)
+              (rust-error (cur) "unions are not supported: a value here is of the type that it was made with"))
+             ((and (at-ident "macro_rules") (tok-is (la) :punct "!"))
+              (unqualified start reach t)
+              (parse-macro-rules attrs)
+              nil)
+             ((and (at-ident "thread_local") (not (find-macro "thread_local")))
+              (parse-thread-locals))
+             ((library-thread-local-ahead) ; the library's own, whatever the program has
+              (dotimes (i (library-thread-local-ahead)) (next))
+              (parse-thread-locals))
+             ((macro-call-ahead t)
+              (unqualified start reach)
+              (parse-macro-elsewhere :items))
+             ((and (= *pos* reach) (at-group "path")) (matched-path-item))
+             ((and (= *pos* reach) (stray-path-ahead-p))
+              (no-item-begins start reach pub))
+             ((> reach start) (visibility-without-item start reach))
+             (*skim* (rust-error tok "expected an item keyword")) ; (as rustc has it, of what a macro is given)
+             (t (rust-error tok "expected an item (fn, struct, enum, impl, ...), found ~A"
+                            (describe-tok tok))))))
      attrs)))
 
 (defvar *self-written* nil
@@ -2057,7 +2078,7 @@ gone through, and an `impl Into<T>`, for which the function is handed a T. An
                                                (append parts (nthcdr (1+ (length parts)) syn))))))
              (named (syn &optional inside)
                (case (car syn)
-                 (:t-ref (with syn (second syn) (named (third syn) inside)))
+                 ((:t-ref :t-ptr) (with syn (second syn) (named (third syn) inside)))
                  (:t-dyn (let ((name (and (third syn) (type-parameter-p (second syn) inside)
                                           (name-of syn)))
                                (bounds (each (second syn))))
@@ -2074,10 +2095,11 @@ gone through, and an `impl Into<T>`, for which the function is handed a T. An
                       params)
               generics))))
 
-(defun parse-fn (attrs pub &key signature-only associated)
+(defun parse-fn (attrs pub &key signature-only associated unsafe)
   "SIGNATURE-ONLY is true for a declaration that ends in `;`, and :MAYBE inside
 a trait, where the body is optional. ASSOCIATED is true of a function that an
-`impl` or a trait holds, which may have a `self`."
+`impl` or a trait holds, which may have a `self`. UNSAFE is true where there
+was an `unsafe` before the `fn`."
   (expect-kw "fn")
   (let* ((*lint-levels* (lint-levels-with attrs)) ; (one of an impl has not come through PARSE-ITEM)
          (name-tok (cur))
@@ -2111,7 +2133,8 @@ a trait, where the body is optional. ASSOCIATED is true of a function that an
                    :lifetimes lifetimes :self-lifetime self-lifetime
                    :outlives outlives
                    ;; (a `self` that a macro wrote is the macro's: see *HYGIENE*)
-                   (and self-hygiene (list :self-hygiene self-hygiene)))))))
+                   (append (and self-hygiene (list :self-hygiene self-hygiene))
+                           (and unsafe (list :unsafe t))))))))
 
 (defun parse-field-list ()
   "After `{`: name: Type, ...  => ((name type pub) ...), less any field that
@@ -2219,7 +2242,7 @@ is left out (see lifetimes.lisp)."
     (expect-punct ";")
     (list :assoc-type :name name :type ty :bounds bounds)))
 
-(defun parse-impl ()
+(defun parse-impl (&optional unsafe)
   "impl Type { ... }, or impl Trait for Type { ... }"
   (expect-kw "impl")
   (let* ((generics (parse-generics))
@@ -2239,7 +2262,8 @@ is left out (see lifetimes.lisp)."
       (next)
       (let ((impl (list* :impl :type ty :trait trait :items items
                                :generics generics :where where
-                               (and unsized (list :unsized unsized)))))
+                               (append (and unsized (list :unsized unsized))
+                                       (and unsafe (list :unsafe t))))))
         (dolist (item (getf (cdr impl) :items))
           (when (eq (car item) :fn) (setf (gethash item *item-home*) impl)))
         impl))))
@@ -2281,21 +2305,20 @@ may write some of them, and may have matched some as items."
                                                        items)))
                                ((at-group "path") (matched-path-item))
                                ((stray-path-ahead-p) (no-item-begins start reach pub))
-                               (t (when (and (accept-fn-qualifiers) *library-text*)
-                                    (setf attrs (append attrs (list (list "unsafe")))))
-                                  (push (mark itok
-                                              (cond ((at-kw "fn")
-                                                     (parse-fn attrs pub :associated t
-                                                               :signature-only (and *library-text* :maybe)))
-                                                    ((nameless-const-fn-ahead-p) (next) (nameless-item))
-                                                    ((accept-kw "const")
-                                                     (parse-const-tail :const attrs pub nil
-                                                                       :value-optional *library-text*))
-                                                    ((and trait (accept-kw "type")) (parse-associated-type))
-                                                    ((first-written start reach)
-                                                     (visibility-without-item start reach))
-                                                    (t (rust-error itok "expected `fn`~:[ or `const`~;, `const` or `type`~] in impl block, found ~A"
-                                                                   trait (describe-tok itok)))))
+                               (t (push (mark itok
+                                             (let ((unsafe (and (accept-fn-qualifiers) t)))
+                                               (cond ((at-kw "fn")
+                                                      (parse-fn attrs pub :associated t :unsafe unsafe
+                                                                :signature-only (and *library-text* :maybe)))
+                                                     ((nameless-const-fn-ahead-p) (next) (nameless-item))
+                                                     ((accept-kw "const")
+                                                      (parse-const-tail :const attrs pub nil
+                                                                        :value-optional *library-text*))
+                                                     ((and trait (accept-kw "type")) (parse-associated-type))
+                                                     ((first-written start reach)
+                                                      (visibility-without-item start reach))
+                                                     (t (rust-error itok "expected `fn`~:[ or `const`~;, `const` or `type`~] in impl block, found ~A"
+                                                                    trait (describe-tok itok))))))
                                         items)
                                   ;; (said of a member that was read)
                                   (when trait (visibility-not-permitted start reach)))))))))
@@ -2320,7 +2343,7 @@ says the same: `where K: Hash + Eq`."
       (expect-close-angle)
       (values (nreverse params) (nreverse asked)))))
 
-(defun parse-trait (attrs pub)
+(defun parse-trait (attrs pub &optional unsafe)
   "trait Name<Params>: Supertraits { fn ...; fn ... { default } const X: T; type Y; }"
   (expect-kw "trait")
   (let* ((name (expect-ident))
@@ -2337,8 +2360,9 @@ says the same: `where K: Hash + Eq`."
     (setf items (let ((*said-there* t) (*self-written* nil))
                   (parse-trait-members (lambda () (at-punct "}")))))
     (next)
-    (let ((trait (list :trait :name name :params params :supers supers :where where
-                              :items items :pub pub :attrs attrs)))
+    (let ((trait (list* :trait :name name :params params :supers supers :where where
+                               :items items :pub pub :attrs attrs
+                               (and unsafe (list :unsafe t)))))
       (dolist (item (getf (cdr trait) :items))
         (when (eq (car item) :fn) (setf (gethash item *item-home*) trait)))
       trait)))
@@ -2369,18 +2393,18 @@ says the same: `where K: Hash + Eq`."
                                                        items)))
                                ((at-group "path") (matched-path-item))
                                ((stray-path-ahead-p) (no-item-begins start reach pub))
-                               (t (when (and (accept-fn-qualifiers) *library-text*)
-                                    (setf member-attrs (append member-attrs (list (list "unsafe")))))
-                                  (push (mark itok
-                                              (cond ((at-kw "fn") (parse-fn member-attrs nil :signature-only :maybe :associated t))
-                                                    ((nameless-const-fn-ahead-p) (next) (nameless-item))
-                                                    ((accept-kw "const")
-                                                     (parse-const-tail :const member-attrs nil nil :value-optional t))
-                                                    ((accept-kw "type") (parse-associated-type))
-                                                    ((first-written start reach)
-                                                     (visibility-without-item start reach))
-                                                    (t (rust-error itok "expected `fn`, `const` or `type` in a trait, found ~A"
-                                                                   (describe-tok itok)))))
+                               (t (push (mark itok
+                                             (let ((unsafe (and (accept-fn-qualifiers) t)))
+                                               (cond ((at-kw "fn") (parse-fn member-attrs nil :signature-only :maybe
+                                                                             :associated t :unsafe unsafe))
+                                                     ((nameless-const-fn-ahead-p) (next) (nameless-item))
+                                                     ((accept-kw "const")
+                                                      (parse-const-tail :const member-attrs nil nil :value-optional t))
+                                                     ((accept-kw "type") (parse-associated-type))
+                                                     ((first-written start reach)
+                                                      (visibility-without-item start reach))
+                                                     (t (rust-error itok "expected `fn`, `const` or `type` in a trait, found ~A"
+                                                                    (describe-tok itok))))))
                                         items)
                                   (visibility-not-permitted start reach))))))))
     (nreverse items)))

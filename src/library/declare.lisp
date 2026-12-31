@@ -724,6 +724,8 @@ the reading needed."
 ;;; (a range shows itself as it is written)
 (dolist (name *range-types*)
   (setf (get (adt-sym (gethash name *builtin-types*)) 'debug-writer) 'write-range-debug))
+;;; (a NonNull as the pointer that it is)
+(setf (get (adt-sym (gethash "NonNull" *builtin-types*)) 'debug-writer) 'write-non-null-debug)
 ;;; (the entry of a map as what the map has there)
 (dolist (name '("Entry" "hash_map::Entry"))
   (setf (get (adt-sym (gethash name *builtin-types*)) 'debug-writer) 'write-entry-debug))

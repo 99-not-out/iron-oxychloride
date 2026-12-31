@@ -88,8 +88,11 @@ iterators! {
 }
 unsupported! {
     type ArrayWindows, EscapeAscii, GetDisjointMutError;
-    fn from_mut, from_raw_parts, from_raw_parts_mut;
+    fn from_mut;
 }
+
+pub unsafe fn from_raw_parts<'a, T>(start: *const T, len: usize) -> &'a [T];
+pub unsafe fn from_raw_parts_mut<'a, T>(start: *mut T, len: usize) -> &'a mut [T];
 
 // (a row that has the one value in it: nothing can change what a `&` is to)
 pub fn from_ref<T>(value: &T) -> &[T];
@@ -119,6 +122,22 @@ impl<T> [T] {
     pub fn last_mut(&mut self) -> Option<&mut T>;
     pub fn get<I: SliceIndex<[T]>>(&self, at: I) -> Option<&I::Output>;
     pub fn get_mut<I: SliceIndex<[T]>>(&mut self, at: I) -> Option<&mut I::Output>;
+    // (checked all the same)
+    pub unsafe fn get_unchecked<I: SliceIndex<[T]>>(&self, at: I) -> &I::Output;
+    pub unsafe fn get_unchecked_mut<I: SliceIndex<[T]>>(&mut self, at: I) -> &mut I::Output;
+
+    #[lisp = "row-start"]
+    pub fn as_ptr(&self) -> *const T;
+    #[lisp = "row-start"]
+    pub fn as_mut_ptr(&mut self) -> *mut T;
+    pub fn as_ptr_range(&self) -> Range<*const T> {
+        let start = self.as_ptr();
+        start..start.wrapping_add(self.len())
+    }
+    pub fn as_mut_ptr_range(&mut self) -> Range<*mut T> {
+        let start = self.as_mut_ptr();
+        start..start.wrapping_add(self.len())
+    }
     #[lisp = "vec-split-first"]
     pub fn split_first(&self) -> Option<(&T, &[T])>;
     #[lisp = "vec-split-last"]

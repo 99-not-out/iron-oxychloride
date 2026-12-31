@@ -361,6 +361,7 @@ a value does not say how wide its type is. Anything else feeds its RUST-HASH."
                  (hasher-feed state x :i128)))
     (loc (hash-into (loc-value x) state))
     (dyn-box (hash-as (dyn-value x) (dyn-box-type x) state))
+    (pointer (hash-pointer x state))
     (t (let ((own (and (typep x 'structure-object) (impl-of x :hash))))
          (if own
              (funcall own x state)

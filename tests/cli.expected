@@ -169,6 +169,9 @@ exit: 1
 $ clrust run turned-away/asks
 error: `asks` depends on `scripted` with the feature `fast`, which it does not have
 exit: 1
+$ clrust run turned-away/careless
+error[E0133]: call to unsafe function `std::env::set_var` is unsafe and requires unsafe function or block
+exit: 1
 $ clrust run turned-away/whirl
 error: `whirl` needs itself: `whirl` -> `back` -> `whirl`
 exit: 1

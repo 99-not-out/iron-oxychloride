@@ -19,7 +19,7 @@ same line in the [README](../README.md).
 
 ## Rust by Example
 
-<!-- conformance -->Rust by Example: 253 of 257 programs run identically (98%)<!-- /conformance -->.
+<!-- conformance -->Rust by Example: 255 of 257 programs run identically (99%)<!-- /conformance -->.
 
 ```sh
 conformance/run.py          # score the whole book, rewrite conformance/README.md
@@ -54,7 +54,7 @@ and python3, and fetches the book into `build/` on its first run.
 
 ## TheAlgorithms/Rust
 
-<!-- algorithms -->TheAlgorithms/Rust: the tests of 307 of 310 files run identically (99%)<!-- /algorithms -->.
+<!-- algorithms -->TheAlgorithms/Rust: the tests of 309 of 310 files run identically (99%)<!-- /algorithms -->.
 
 ```sh
 conformance/algorithms.py            # run every file's tests, rewrite conformance/algorithms.md
@@ -78,8 +78,8 @@ each one that fails, and the same exit status. The 310 files that count have
 directory, what stops each failing file, and the history of the score. It
 began at 217: `BTreeMap`, `VecDeque` and the other collections, ranges that
 are values, items that a block declares, and impls for references each came
-of reading what stopped a file. What stops the last three is under
-[known gaps](known-gaps.md): raw pointers and `Wrapping`. The script needs
+of reading what stopped a file. What stops the last one is under
+[known gaps](known-gaps.md#the-standard-library): `Wrapping`. The script needs
 rustc, git and python3, and fetches the repository into `build/` on its
 first run.
 

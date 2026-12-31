@@ -534,6 +534,50 @@ one, less whatever it had taken from the old trait's defaults."
       (mapc #'place members)
       (nreverse placed))))
 
+(defun check-impl-safety (item trait unsafe)
+  "ITEM is an impl of the trait called TRAIT: is it an `unsafe impl` where the
+trait is UNSAFE to implement, and only there?"
+  (cond ((and unsafe (not (getf (cdr item) :unsafe)))
+         (coded-error (node-loc item) "E0200" "the trait `~A` requires an `unsafe impl` declaration"
+                      trait))
+        ((and (getf (cdr item) :unsafe) (not unsafe))
+         (coded-error (node-loc item) "E0199" "implementing the trait `~A` is not unsafe" trait))))
+
+(defun marker-impl (item)
+  "\"Send\" or \"Sync\", where ITEM is an impl of that trait of the library's;
+or NIL. There is nothing for the impl to hold."
+  (let ((syn (getf (cdr item) :trait)))
+    (when (and syn (eq (car syn) :t-path) (marker-bound-p syn))
+      (multiple-value-bind (own name) (trait-path (second syn))
+        (and (null own) (car (member name '("Send" "Sync") :test #'equal)))))))
+
+(defun declare-marker-impl (item name)
+  "`unsafe impl<T: Send> Send for Slot<T> {}`: note of the type what the impl
+of the trait NAME promises, for THREAD-FAULTS to go by. That is (NAME . asked),
+ASKED being what is asked for it of each type argument in its turn: a list with
+:SEND and :SYNC in it, or neither."
+  (check-impl-safety item name t)
+  (multiple-value-bind (env type-params bounds) (generic-scope item)
+    (declare (ignore type-params bounds))
+    (let* ((*type-env* env)
+           (plist (cdr item))
+           (self (let ((*self-type* nil)) (resolve (resolve-type (getf plist :type)))))
+           (adt (adt-definition self)))
+      (flet ((asked (arg)
+               (let ((clauses
+                       (append (loop for (param bounds) in (getf plist :generics)
+                                     when (equal arg (list :param param)) append bounds)
+                               (loop for (subject bounds) in (getf plist :where)
+                                     when (equal (second subject) (rest arg)) append bounds))))
+                 (loop for (marker . said) in '(("Send" . :send) ("Sync" . :sync))
+                       when (cl:some (lambda (bound)
+                                       (and (eq (car bound) :t-path)
+                                            (string= (car (last (second bound))) marker)))
+                                     clauses)
+                         collect said))))
+        (when adt
+          (push (cons name (mapcar #'asked (cddr self))) (adt-promised adt)))))))
+
 (defun declare-trait-impl-shell (item)
   "Phase 3a, for `impl Trait<Args> for Type`: who implements what, and the
 associated types. Signatures come later, when every impl is known this far.
@@ -553,6 +597,8 @@ here (the item then says which template it comes from)."
            (*scope-bounds* bounds)
            (self-type (let ((*self-type* nil))
                         (resolve (resolve-type (getf plist :type))))))
+      (unless (or template library)
+        (check-impl-safety item (trait-name trait) (getf (cdr (trait-item trait)) :unsafe)))
       (when (type-vars-in self-type)
         (rust-error item "cannot implement a trait for `~A`: say which types, or make it generic ~
                           with a type parameter, as in `impl<T> ~A for Wrapper<T>`"
@@ -687,6 +733,7 @@ FULL, nothing is left out that tells it from another type, in any part."
                  (:tuple (apply #'of "TUPLE" (cdr ty)))
                  (:box (of "BOX" (second ty)))
                  (:ref (format nil "&~:[~;MUT.~]~A" (and full (second ty)) (part (third ty))))
+                 (:ptr (format nil "*~:[CONST~;MUT~].~A" (second ty) (part (third ty))))
                  (t (if (and full (eq (car ty) :std))
                         ;; (as TYPE-STRING writes it, but for its parts)
                         (format nil "~A<~:[~;'_,~]~{~A~^,~}>"
@@ -795,7 +842,11 @@ only says what the method looks like: see TENTATIVE-IMPL.)"
                (every #'could-unify (fsig-params sig) (fsig-params wanted))
                (could-unify (fsig-ret sig) (fsig-ret wanted)))
     (rust-error member "method `~A` has an incompatible type for the trait~%  the trait says: ~A~%   the impl says: ~A"
-                (getf (cdr member) :name) (fsig-string wanted) (fsig-string sig))))
+                (getf (cdr member) :name) (fsig-string wanted) (fsig-string sig)))
+  ;; (whoever calls it knows it by the trait, and goes by what that says)
+  (unless (eq (fsig-unsafe sig) (fsig-unsafe wanted))
+    (coded-error (node-loc member) "E0053" "method `~A` has an incompatible type for trait"
+                 (getf (cdr member) :name))))
 
 (defun impl-const (impl name type-syn value where)
   "The constant NAME of IMPL, an impl of a trait. WHERE: what declares it."
@@ -2085,8 +2136,13 @@ String or the Vec that owns it: the type of that, or NIL if HELD is neither."
   "Is TY one of the library's types that hold one thing and are made From it: an
 Rc, a Cell, a Mutex?"
   (and (eq (type-head ty) :std)
-       (member (second ty) '(rc arc cell ref-cell mutex rw-lock once-cell once-lock))
+       (member (second ty) '(rc arc cell ref-cell unsafe-cell mutex rw-lock once-cell once-lock))
        t))
+
+(defun non-null-type-p (ty)
+  (let ((ty (prune ty)))
+    (and (eq (type-head ty) :adt)
+         (eq (second ty) (adt-sym (gethash "NonNull" *builtin-types*))))))
 
 (defun find-conversion (from to)
   "How a value of the type FROM becomes one of the type TO by `From`: a list such as
@@ -2250,6 +2306,9 @@ CONVERSION-OF). Settles what the answer depends on."
         ;; an Rc, a Cell, a Mutex, From what it is to hold; an atomic number too
         ((and (holder-of-one-p to) (unify (third to) exact)) (list :holder))
         ((and (assoc to *atomic-types*) (unify (atomic-inner to) exact)) (list :holder))
+        ;; a NonNull, From a reference
+        ((and (non-null-type-p to) (ref-type-p exact) (unify (third to) (third exact)))
+         (list :non-null exact))
         (t nil)))))
 
 (defun conversion-signature (name params ret emit &key self-kind settle flow)
@@ -3148,7 +3207,7 @@ a function has. THEN is what is noted last."
   (let ((whole (prune whole)))
     (or (eq part whole)
         (and (consp whole)
-             (member (car whole) '(:ref :box :vec :slice :array :option :result :tuple :adt :std))
+             (member (car whole) '(:ref :ptr :box :vec :slice :array :option :result :tuple :adt :std))
              (find-if (lambda (inner)
                         (and (or (consp inner) (tv-p inner)) (type-within-p part inner)))
                       (cdr whole))

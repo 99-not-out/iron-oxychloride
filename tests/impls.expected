@@ -3,6 +3,7 @@ use
 	use std::array::TryFromSliceError;
 	use std::borrow::{Borrow, BorrowMut, Cow};
 	use std::cell::{BorrowError, BorrowMutError, Cell, LazyCell, OnceCell, Ref, RefCell, RefMut};
+	use std::cell::UnsafeCell;
 	use std::cmp::{Ordering, Reverse};
 	use std::collections::hash_map::{Entry, OccupiedEntry, VacantEntry};
 	use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, LinkedList};
@@ -19,6 +20,8 @@ use
 	use std::io::{self, BufRead, BufReader, BufWriter, Cursor, Read, Write};
 	use std::io::{Stderr, StderrLock, Stdin, StdinLock, Stdout, StdoutLock};
 	use std::iter::{Product, Sum};
+	use std::mem::{ManuallyDrop, MaybeUninit};
+	use std::ptr::NonNull;
 	use std::marker::PhantomData;
 	use std::num::{ParseFloatError, ParseIntError, TryFromIntError};
 	use std::ops::{Add, AddAssign, BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign};
@@ -70,6 +73,18 @@ types
 	&mut i32
 	&f64
 	&mut Vec<u8>
+	*const i32
+	*mut String
+	*const [u8]
+	Box<*mut u8>
+	NonNull<i32>
+	Option<NonNull<String>>
+	ManuallyDrop<String>
+	ManuallyDrop<f64>
+	MaybeUninit<u8>
+	MaybeUninit<String>
+	UnsafeCell<i32>
+	UnsafeCell<String>
 	[u8]
 	&[u8]
 	&mut [u8]
@@ -501,6 +516,55 @@ fmt::Write
 	&'static mut fmt::Formatter<'static>
 	&'static mut String
 	OsString
+fmt::Pointer
+	&str
+	&&str
+	&String
+	&i32
+	&mut i32
+	&f64
+	&mut Vec<u8>
+	*const i32
+	*mut String
+	*const [u8]
+	Box<*mut u8>
+	NonNull<i32>
+	&[u8]
+	&mut [u8]
+	&[u8; 4]
+	&Vec<u8>
+	Box<i32>
+	Box<str>
+	Box<[u8]>
+	Box<f64>
+	Box<dyn Error>
+	Box<dyn Error + Send + Sync>
+	Box<dyn Display>
+	Box<dyn Any + Send>
+	&dyn Any
+	&dyn Error
+	Rc<i32>
+	Rc<str>
+	Rc<[u8]>
+	Rc<f64>
+	Rc<RefCell<i32>>
+	Rc<RefCell<Vec<String>>>
+	Arc<i32>
+	Arc<str>
+	Arc<Mutex<i32>>
+	Arc<Mutex<HashMap<String, i32>>>
+	&HashSet<i32>
+	&HashSet<f64>
+	&BTreeSet<i32>
+	&Path
+	&PathBuf
+	&'static mut fmt::Formatter<'static>
+	&'static mut String
+	&'static mut i32
+	&OsStr
+	fn() -> u8
+	fn(i32) -> i32
+	fn(i32, i32) -> bool
 Debug
 	i8
 	i16
@@ -528,6 +592,18 @@ Debug
 	&mut i32
 	&f64
 	&mut Vec<u8>
+	*const i32
+	*mut String
+	*const [u8]
+	Box<*mut u8>
+	NonNull<i32>
+	Option<NonNull<String>>
+	ManuallyDrop<String>
+	ManuallyDrop<f64>
+	MaybeUninit<u8>
+	MaybeUninit<String>
+	UnsafeCell<i32>
+	UnsafeCell<String>
 	[u8]
 	&[u8]
 	&mut [u8]
@@ -783,6 +859,15 @@ Clone
 	&String
 	&i32
 	&f64
+	*const i32
+	*mut String
+	*const [u8]
+	Box<*mut u8>
+	NonNull<i32>
+	Option<NonNull<String>>
+	ManuallyDrop<String>
+	ManuallyDrop<f64>
+	MaybeUninit<u8>
 	&[u8]
 	[u8; 4]
 	&[u8; 4]
@@ -963,6 +1048,13 @@ Copy
 	&String
 	&i32
 	&f64
+	*const i32
+	*mut String
+	*const [u8]
+	NonNull<i32>
+	Option<NonNull<String>>
+	ManuallyDrop<f64>
+	MaybeUninit<u8>
 	&[u8]
 	[u8; 4]
 	&[u8; 4]
@@ -1050,6 +1142,14 @@ Default
 	()
 	String
 	&str
+	*const i32
+	*mut String
+	Box<*mut u8>
+	Option<NonNull<String>>
+	ManuallyDrop<String>
+	ManuallyDrop<f64>
+	UnsafeCell<i32>
+	UnsafeCell<String>
 	&[u8]
 	&mut [u8]
 	[u8; 4]
@@ -1186,6 +1286,14 @@ PartialEq
 	&mut i32
 	&f64
 	&mut Vec<u8>
+	*const i32
+	*mut String
+	*const [u8]
+	Box<*mut u8>
+	NonNull<i32>
+	Option<NonNull<String>>
+	ManuallyDrop<String>
+	ManuallyDrop<f64>
 	[u8]
 	&[u8]
 	&mut [u8]
@@ -1352,6 +1460,13 @@ Eq
 	&i32
 	&mut i32
 	&mut Vec<u8>
+	*const i32
+	*mut String
+	*const [u8]
+	Box<*mut u8>
+	NonNull<i32>
+	Option<NonNull<String>>
+	ManuallyDrop<String>
 	[u8]
 	&[u8]
 	&mut [u8]
@@ -1506,6 +1621,14 @@ PartialOrd
 	&mut i32
 	&f64
 	&mut Vec<u8>
+	*const i32
+	*mut String
+	*const [u8]
+	Box<*mut u8>
+	NonNull<i32>
+	Option<NonNull<String>>
+	ManuallyDrop<String>
+	ManuallyDrop<f64>
 	[u8]
 	&[u8]
 	&mut [u8]
@@ -1615,6 +1738,13 @@ Ord
 	&i32
 	&mut i32
 	&mut Vec<u8>
+	*const i32
+	*mut String
+	*const [u8]
+	Box<*mut u8>
+	NonNull<i32>
+	Option<NonNull<String>>
+	ManuallyDrop<String>
 	[u8]
 	&[u8]
 	&mut [u8]
@@ -1713,6 +1843,13 @@ Hash
 	&i32
 	&mut i32
 	&mut Vec<u8>
+	*const i32
+	*mut String
+	*const [u8]
+	Box<*mut u8>
+	NonNull<i32>
+	Option<NonNull<String>>
+	ManuallyDrop<String>
 	[u8]
 	&[u8]
 	&mut [u8]
@@ -2830,6 +2967,7 @@ From<i32>
 	i64
 	i128
 	f64
+	UnsafeCell<i32>
 	Option<i32>
 	Box<i32>
 	Rc<i32>
@@ -2896,6 +3034,7 @@ From<&'static str>
 	Cow<'static, str>
 From<String>
 	String
+	UnsafeCell<String>
 	Vec<u8>
 	Option<String>
 	Box<str>
@@ -3452,6 +3591,15 @@ ToOwned
 	&String
 	&i32
 	&f64
+	*const i32
+	*mut String
+	*const [u8]
+	Box<*mut u8>
+	NonNull<i32>
+	Option<NonNull<String>>
+	ManuallyDrop<String>
+	ManuallyDrop<f64>
+	MaybeUninit<u8>
 	[u8]
 	&[u8]
 	[u8; 4]
@@ -3772,6 +3920,9 @@ Deref
 	&mut i32
 	&f64
 	&mut Vec<u8>
+	Box<*mut u8>
+	ManuallyDrop<String>
+	ManuallyDrop<f64>
 	&[u8]
 	&mut [u8]
 	&[u8; 4]
@@ -3879,6 +4030,9 @@ DerefMut
 	String
 	&mut i32
 	&mut Vec<u8>
+	Box<*mut u8>
+	ManuallyDrop<String>
+	ManuallyDrop<f64>
 	&mut [u8]
 	Vec<u8>
 	Vec<String>
@@ -3935,6 +4089,18 @@ Any
 	&mut i32
 	&f64
 	&mut Vec<u8>
+	*const i32
+	*mut String
+	*const [u8]
+	Box<*mut u8>
+	NonNull<i32>
+	Option<NonNull<String>>
+	ManuallyDrop<String>
+	ManuallyDrop<f64>
+	MaybeUninit<u8>
+	MaybeUninit<String>
+	UnsafeCell<i32>
+	UnsafeCell<String>
 	[u8]
 	&[u8]
 	&mut [u8]
@@ -4375,6 +4541,18 @@ said
 	Never	&mut i32	E0277	the trait bound `&mut i32: Never` is not satisfied
 	Never	&f64	E0277	the trait bound `&f64: Never` is not satisfied
 	Never	&mut Vec<u8>	E0277	the trait bound `&mut Vec<u8>: Never` is not satisfied
+	Never	*const i32	E0277	the trait bound `*const i32: Never` is not satisfied
+	Never	*mut String	E0277	the trait bound `*mut String: Never` is not satisfied
+	Never	*const [u8]	E0277	the trait bound `*const [u8]: Never` is not satisfied
+	Never	Box<*mut u8>	E0277	the trait bound `Box<*mut u8>: Never` is not satisfied
+	Never	NonNull<i32>	E0277	the trait bound `NonNull<i32>: Never` is not satisfied
+	Never	Option<NonNull<String>>	E0277	the trait bound `Option<NonNull<String>>: Never` is not satisfied
+	Never	ManuallyDrop<String>	E0277	the trait bound `ManuallyDrop<String>: Never` is not satisfied
+	Never	ManuallyDrop<f64>	E0277	the trait bound `ManuallyDrop<f64>: Never` is not satisfied
+	Never	MaybeUninit<u8>	E0277	the trait bound `MaybeUninit<u8>: Never` is not satisfied
+	Never	MaybeUninit<String>	E0277	the trait bound `MaybeUninit<String>: Never` is not satisfied
+	Never	UnsafeCell<i32>	E0277	the trait bound `UnsafeCell<i32>: Never` is not satisfied
+	Never	UnsafeCell<String>	E0277	the trait bound `UnsafeCell<String>: Never` is not satisfied
 	Never	[u8]	E0277	the trait bound `[u8]: Never` is not satisfied
 	Never	&[u8]	E0277	the trait bound `&[u8]: Never` is not satisfied
 	Never	&mut [u8]	E0277	the trait bound `&mut [u8]: Never` is not satisfied
@@ -4624,6 +4802,7 @@ said
 	LowerExp	Flint	E0277	the trait bound `Flint: LowerExp` is not satisfied
 	UpperExp	Flint	E0277	the trait bound `Flint: UpperExp` is not satisfied
 	fmt::Write	Flint	E0277	the trait bound `Flint: std::fmt::Write` is not satisfied
+	fmt::Pointer	Flint	E0277	the trait bound `Flint: std::fmt::Pointer` is not satisfied
 	Debug	Flint	E0277	`Flint` doesn't implement `Debug`
 	Clone	Flint	E0277	the trait bound `Flint: Clone` is not satisfied
 	Copy	Flint	E0277	the trait bound `Flint: Copy` is not satisfied

@@ -37,7 +37,8 @@ pub struct OsString;
 #[core] #[unsupported] pub struct c_ulong;
 #[core] #[unsupported] pub struct c_ulonglong;
 #[core] #[unsupported] pub struct c_ushort;
-#[core] #[unsupported] pub struct c_void;
+// (what a pointer to is to what C has no name for)
+#[core] pub enum c_void {}
 #[alloc] #[unsupported] pub struct CString;
 #[alloc] #[unsupported] pub struct FromVecWithNulError;
 #[alloc] #[unsupported] pub struct IntoStringError;

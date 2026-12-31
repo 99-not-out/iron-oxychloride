@@ -132,6 +132,7 @@ asked for more: a trait object, an iterator, another type by way of Into."
 the value where it is. A value made here that will need dropping is a
 temporary of the statement: see drops.lisp."
   (taken-check node nil)
+  (when (pointer-coercion node) (return-from gen (pointer-form node)))
   (let ((form (convert-form node (gen-plain node))))
     (if (temporary-p node) (temp-form form (ty-of node) node) form)))
 
@@ -166,7 +167,9 @@ owner's to do, and the place it came from is left with nothing to drop."
   "Like GEN, for a value about to be stored or passed along: see GEN-TAKEN.
 Who owns the value is settled first, and what the checker asked to be made of
 it comes after."
-  (convert-form node (gen-taken node)))
+  (if (pointer-coercion node)
+      (gen node)
+      (convert-form node (gen-taken node))))
 
 (defun own-self-forms (sig self forms)
   "FORMS, the body of a function with the signature SIG, in which the
@@ -179,7 +182,8 @@ variable SELF is the receiver. Taken by value, it is the function's to drop."
   "FORM computes a value of type TY. Returns a form for what lies behind all
 its references, boxes, Rcs and guards, and that inner type. With TO-RC, an Rc
 is as far as it goes: the pointer, not what it points at. With TO-GUARD, a
-Ref or a RefMut is; with TO-LAZY, a LazyLock. With LAYERS, what that many Rcs
+Ref or a RefMut is; with TO-LAZY, a LazyLock or a ManuallyDrop, which are
+shown as what they are. With LAYERS, what that many Rcs
 and guards point at is. With TO, a type that is come to on the way, that is
 as far as it goes."
   (let ((ty (prune ty))
@@ -203,6 +207,7 @@ as far as it goes."
                  ((cow-inner ty)
                   (setf form `(cow-value ,form)
                         ty (prune (cow-inner ty))))
+                 ((and (kept-inner ty) (not to-lazy)) (setf ty (prune (kept-inner ty))))
                  (t (return)))
            (when (and layers (zerop (decf layers))) (return)))))
     (values form ty)))
@@ -337,6 +342,10 @@ as it was."
 ;;; ------------------------------------------------------------------
 ;;; Places
 
+(defvar *to-change* nil
+  "True while a place is written that something is about to be changed in: what
+a raw pointer is to has to be there, then, and not only seen as what it is.")
+
 (defun gen-place (expr &optional freeze)
   "A SETF-able form for the place EXPR. With FREEZE, sub-expressions are
 evaluated once into temporaries; returns (values bindings place). FREEZE is
@@ -369,7 +378,7 @@ too, and what it is given afterwards does not move the place."
                                 `(svref ,obj ,(info e :tuple-index))))))))
                  (:index
                   (let* ((obj (object (second e)))
-                         (index (frozen (gen-value (third e))))
+                         (index (frozen (let ((*to-change* nil)) (gen-value (third e)))))
                          (reader (info e :index-impl))
                          (writer (info e :index-mut-impl)))
                     (cond ((info e :map-index) `(hash-map-index ,obj ,index))
@@ -383,11 +392,16 @@ too, and what it is given afterwards does not move the place."
                  (:unary
                   (let* ((inner (third e)) (inner-type (prune (ty-of inner))))
                     (cond ((locative-ref-p inner-type) (through-form (frozen (gen inner))))
+                          ((ptr-type-p inner-type)
+                           (pointed-form (frozen (gen inner)) (third inner-type)
+                                         (and *to-change* (second inner-type))))
                           ((rc-inner inner-type) `(rc-cell-value ,(frozen (gen inner))))
                           ((guard-inner inner-type) `(guard-value ,(frozen (gen inner))))
                           ((lazy-inner inner-type) `(lazy-value ,(frozen (gen inner))))
                           ((cow-inner inner-type) `(cow-value ,(frozen (gen inner))))
-                          ((and (eq (type-head inner-type) :box) (place-expr-p inner)) (place inner))
+                          ((and (or (eq (type-head inner-type) :box) (kept-inner inner-type))
+                                (place-expr-p inner))
+                           (place inner))
                           ;; (what a Box that was just made holds is nowhere yet:
                           ;; a place that is to be kept is made for it)
                           ((eq freeze :for-good)
@@ -400,6 +414,8 @@ too, and what it is given afterwards does not move the place."
 
 (defun place-form (expr) (nth-value 1 (gen-place expr)))
 
+(defun place-to-change-form (expr) (let ((*to-change* t)) (place-form expr)))
+
 (defun gen-locative (expr)
   "A form making a first-class `&mut` to the place EXPR: to the place that
 it is now. `&mut row[i]` is a reference to one element, and goes on being one
@@ -409,7 +425,8 @@ what `at` points at now, wherever `at` is made to point later."
               (locative-ref-p (ty-of (third expr))))
          (gen (third expr)))            ; &mut *r is r
         ((place-expr-p expr)
-         (multiple-value-bind (bindings place) (gen-place expr :for-good)
+         (multiple-value-bind (bindings place)
+             (let ((*to-change* t)) (gen-place expr :for-good))
            (if bindings
                `(let* ,bindings (locative ,place))
                `(locative ,place))))
@@ -750,11 +767,13 @@ WRAPPER turns body forms into body forms that destructure the variable."
       `((with-rust-floats ,@forms))
       forms))
 
+(defvar *frame*)                        ; see gen-pointers.lisp
+
 (defmacro with-codegen-state (&body body)
   `(let ((*fn-block* nil) (*fn-block-used* nil) (*uses-floats* nil) (*uses-lisp* nil)
          (*gen-loops* nil) (*lp-names* nil) (*referenced-globals* nil) (*calls-functions* nil)
          (*temp-frame* nil) (*kept-frame* nil) (*kept-nodes* '())
-         (*closure-frames* nil) (*captures* nil) (*in-place* nil))
+         (*closure-frames* nil) (*captures* nil) (*in-place* nil) (*frame* nil))
      ,@body))
 
 (defun contains-closure-p (tree)

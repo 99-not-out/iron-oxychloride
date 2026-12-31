@@ -280,16 +280,17 @@ Vec or a part of a Vec is the thing itself whatever it is wanted for. A part
 of a String is not, being a copy for whoever only reads it: here it is the
 String's own text, and so is the part that it is a part of in turn
 (`&mut text[2..][..3]`)."
-  (if (text-slice-p node)
-      (slice-form node t)
-      (gen node)))
+  (let ((*to-change* t))
+    (if (text-slice-p node)
+        (slice-form node t)
+        (gen node))))
 
 (defgen (:index base index)
   (if (info node :slice)
       (slice-form node)
       (place-form node)))
 
-(defgen (:ref mut operand)
+(defgen (:ref mut operand &optional raw)
   (cond ((and mut (locative-ref-p (ty-of node))) (gen-locative operand))
         (mut (gen-to-change operand))
         (t (gen operand))))
@@ -448,19 +449,25 @@ assignment, and then the place that the value goes to."
          ;; *r = value, where r refers to a heap object: overwrite it in place
          (value-first (gen-value rhs)
                       (lambda (new) (assign-into-form (gen (third lhs)) new (ty-of lhs)))))
+        ((and (eq (car lhs) :unary) (eq (second lhs) :deref) (ptr-type-p (ty-of (third lhs))))
+         ;; *p = value: what is there is dropped, and VALUE is put there
+         (let ((ty (ty-of lhs)) (new (gensym "NEW")) (at (gensym "AT")))
+           `(let* ((,new ,(gen-value rhs)) (,at ,(gen (third lhs))))
+              ,@(when (needs-drop-p ty) (list (drop-form (pointed-form at ty) ty)))
+              ,(pointer-put-form at new ty))))
         ((and (eq (car lhs) :index) (info lhs :index-mut-impl) (container-type-p (ty-of lhs)))
          ;; x[i] = value, where `index_mut` hands back a heap object
          (value-first (gen-value rhs)
-                      (lambda (new) (assign-into-form (place-form lhs) new (ty-of lhs)))))
+                      (lambda (new) (assign-into-form (place-to-change-form lhs) new (ty-of lhs)))))
         ((needs-drop-p (ty-of lhs))
          ;; what was there is dropped. (The new value first: `x = f(x)` moves
          ;; out of the place, and then there is nothing in it to drop.)
          (let ((new (gensym "NEW")))
            `(let ((,new ,(gen-value rhs)))
-              ,(drop-form `(shiftf ,(place-form lhs) ,new) (ty-of lhs)))))
+              ,(drop-form `(shiftf ,(place-to-change-form lhs) ,new) (ty-of lhs)))))
         (t (value-first (gen-value rhs)
                         (lambda (new)
-                          (let ((place (place-form lhs)))
+                          (let ((place (place-to-change-form lhs)))
                             (if (symbolp place) `(setq ,place ,new) `(setf ,place ,new))))))))
 
 (defun assign-into-form (target value type)
@@ -479,12 +486,12 @@ TYPE, with VALUE. What it held is dropped first, if it has to be."
            (call-form method (values (gen-receiver lhs :mut (fsig-self-type method)))
                       (first (operator-operand rhs (first (fsig-params method))))))
           ((info node :cow)             ; `cow += "text"`
-           (multiple-value-bind (bindings place) (gen-place lhs t)
+           (multiple-value-bind (bindings place) (let ((*to-change* t)) (gen-place lhs t))
              (with-bindings bindings
                `(,(if (symbolp place) 'setq 'setf) ,place (cow-add ,place ,(gen-value rhs))))))
           ((or (eq (info node :op) :concat) (info node :library-op))
            ;; `+=` that the library gives a meaning to: the place, then what is added
-           (multiple-value-bind (bindings place) (gen-place lhs t)
+           (multiple-value-bind (bindings place) (let ((*to-change* t)) (gen-place lhs t))
              (with-bindings bindings
                (if (eq (info node :op) :concat)
                    `(push-str ,place ,(operand rhs))
@@ -493,7 +500,7 @@ TYPE, with VALUE. What it held is dropped first, if it has to be."
           (t                            ; on numbers: what is added, then the place
            (value-first (operand rhs)
                         (lambda (by)
-                          (multiple-value-bind (bindings place) (gen-place lhs t)
+                          (multiple-value-bind (bindings place) (let ((*to-change* t)) (gen-place lhs t))
                             (with-bindings bindings
                               `(,(if (symbolp place) 'setq 'setf) ,place
                                 ,(arith-form op (ty-of lhs) place by))))))))))
@@ -504,6 +511,14 @@ TYPE, with VALUE. What it held is dropped first, if it has to be."
     ;; was already. (Passed on, and so no temporary of the statement: who has
     ;; the value of the cast has this one.)
     ((:coercion :same) (gen-value operand))
+    (:pointer (pointer-cast-form (gen-value operand) (third (prune (ty-of operand)))
+                                 (third (prune (ty-of node)))))
+    (:first-item `(row-start ,(gen-value operand)))
+    (:address (wrap-form (ty-of node) (pointer-address-form (gen-value operand)
+                                                            (third (prune (ty-of operand))))))
+    (:function `(object-pointer ,(gen-value operand)))
+    (:function-address (wrap-form (ty-of node) `(pointer-address (object-pointer ,(gen-value operand)) 1)))
+    (:from-address `(bare-pointer ,(wrap-form :usize (gen-value operand))))
     (:conversion
      (let ((from (prune (ty-of operand))) (to (prune (ty-of node))) (x (gen operand)))
        (flet ((fit (form lo hi)
@@ -645,7 +660,7 @@ it was made from, if it is one that is worked out when the program runs."
 ;;; ------------------------------------------------------------------
 ;;; Control flow
 
-(defgen (:block stmts tail) (progn-form (gen-body stmts tail)))
+(defgen (:block stmts tail &optional unsafe) (progn-form (gen-body stmts tail)))
 
 (defun clause-forms (node) (or (body-forms node) (list nil)))
 

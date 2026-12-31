@@ -4,4 +4,14 @@
 pub fn black_box<T>(value: T) -> T;
 pub fn spin_loop();
 
-unsupported! { fn assert_unchecked, cold_path, select_unpredictable, unreachable_unchecked; }
+// (what must not be is looked for all the same, and is a panic)
+pub unsafe fn unreachable_unchecked() -> ! {
+    panic!("`unreachable_unchecked` was come to")
+}
+pub unsafe fn assert_unchecked(holds: bool) {
+    if !holds {
+        panic!("what `assert_unchecked` was told does not hold")
+    }
+}
+
+unsupported! { fn cold_path, select_unpredictable; }

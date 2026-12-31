@@ -1,6 +1,6 @@
 # TheAlgorithms/Rust
 
-**TheAlgorithms/Rust: the tests of 307 of 310 files run identically (99%).**
+**TheAlgorithms/Rust: the tests of 309 of 310 files run identically (99%).**
 
 [TheAlgorithms/Rust](https://github.com/TheAlgorithms/Rust) at commit `976f1cd` is a collection of algorithms by many hands: each
 in a file of its own, with its unit tests in the same file. A file counts when rustc (1.100.1)
@@ -23,9 +23,7 @@ under what became of its tests.
 
 | Files | Stopped by |
 |---:|---|
-| 1 | raw pointers are not supported; this is a garbage-collected Rust |
 | 1 | the standard library's `std::num::Wrapping` is not supported |
-| 1 | the standard library's `std::ptr` is not supported |
 
 ## By directory
 
@@ -37,7 +35,7 @@ under what became of its tests.
 | ciphers | 24 | 25 | 96% |
 | compression | 6 | 6 | 100% |
 | conversions | 24 | 24 | 100% |
-| data_structures | 15 | 17 | 88% |
+| data_structures | 17 | 17 | 100% |
 | dynamic_programming | 25 | 25 | 100% |
 | financial | 10 | 10 | 100% |
 | general | 8 | 8 | 100% |
@@ -65,6 +63,7 @@ changes that were not yet committed.
 | 2026-12-27 | `80a93cf+` | 305 | 310 | 98% | The other collections, ranges that are values, what a block declares, impls for references, and the library's smaller corners |
 | 2026-12-31 | `512c80d+` | 306 | 310 | 99% | More of the standard library, and a length in angle brackets: `as_chunks::<64>()` |
 | 2026-12-31 | `3e75eb3+` | 307 | 310 | 99% | const generics; lengths made with calls of the library |
+| 2026-12-31 | `d361ef9+` | 309 | 310 | 99% | raw pointers, each a place and not an address; transmute; what a struct of numbers is as bytes |
 
 ## Left out
 

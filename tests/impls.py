@@ -48,6 +48,7 @@ use std::any::{Any, TypeId};
 use std::array::TryFromSliceError;
 use std::borrow::{Borrow, BorrowMut, Cow};
 use std::cell::{BorrowError, BorrowMutError, Cell, LazyCell, OnceCell, Ref, RefCell, RefMut};
+use std::cell::UnsafeCell;
 use std::cmp::{Ordering, Reverse};
 use std::collections::hash_map::{Entry, OccupiedEntry, VacantEntry};
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, LinkedList};
@@ -64,6 +65,8 @@ use std::hash::{BuildHasher, BuildHasherDefault, Hash, Hasher, RandomState};
 use std::io::{self, BufRead, BufReader, BufWriter, Cursor, Read, Write};
 use std::io::{Stderr, StderrLock, Stdin, StdinLock, Stdout, StdoutLock};
 use std::iter::{Product, Sum};
+use std::mem::{ManuallyDrop, MaybeUninit};
+use std::ptr::NonNull;
 use std::marker::PhantomData;
 use std::num::{ParseFloatError, ParseIntError, TryFromIntError};
 use std::ops::{Add, AddAssign, BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign};
@@ -104,6 +107,18 @@ String
 &mut i32
 &f64
 &mut Vec<u8>
+*const i32
+*mut String
+*const [u8]
+Box<*mut u8>
+NonNull<i32>
+Option<NonNull<String>>
+ManuallyDrop<String>
+ManuallyDrop<f64>
+MaybeUninit<u8>
+MaybeUninit<String>
+UnsafeCell<i32>
+UnsafeCell<String>
 [u8]
 &[u8]
 &mut [u8]
@@ -357,6 +372,7 @@ Octal
 LowerExp
 UpperExp
 fmt::Write
+fmt::Pointer
 Debug
 Clone
 Copy

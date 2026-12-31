@@ -359,7 +359,7 @@ NODE's info under :COERCE, for GEN to carry out."
                                 ((pointee ai)
                                  (when (and (pointee xi) (eq (second xi) (second ai)))
                                    (return))
-                                 (when (and xm (not (mut-guard-p ai)))
+                                 (when (and xm (not (mut-guard-p ai)) (not (kept-inner ai)))
                                    (type-mismatch node x a))
                                  (setf ai (prune (pointee ai))
                                        looked-through t)
@@ -406,6 +406,13 @@ NODE's info under :COERCE, for GEN to carry out."
              ;; them reads what the `&mut` refers to first, as this would.)
              (when (and am (not xm) (not looked-through))
                (setf (info node :coerce) :shared))))
+          ((and (ref-type-p a) (ptr-type-p x)) ; &T -> *const T, &mut T -> *mut T
+           (when (and (second x) (not (second a))) (type-mismatch node x a))
+           (let ((lent (list :ref (second x) (third x))))
+             (coerce-to node a lent)
+             (setf (info node :coerce) (list :pointer lent x (info node :coerce)))))
+          ((and (ptr-type-p a) (ptr-type-p x) (second a) (not (second x)) ; *mut T -> *const T
+                (unify (third a) (third x))))
           ((and (ref-type-p a)          ; &F is callable where F is: apply(&f), feed(&mut f)
                 (eq (type-head x) :fn)
                 (eq (type-head (peel a)) :fn)
@@ -977,11 +984,12 @@ it is made of, and NODE names it with SYNS: `Wrapper::<i32>(5)`. => TY."
 (defun resolve-type (syn)
   (ecase (car syn)
     (:t-ref (list :ref (second syn) (resolve-type (third syn))))
+    (:t-ptr (list :ptr (second syn) (resolve-type (third syn))))
     (:t-tuple (tuple-type (mapcar #'resolve-type (second syn))))
     (:t-array (list :array (resolve-type (second syn)) (const-usize (third syn))))
     (:t-slice (list :slice (resolve-type (second syn))))
     (:t-fn (list* :fn (mapcar #'resolve-type (second syn)) (resolve-type (third syn))
-                  (fn-trait-mark (fourth syn))))
+                  (fn-trait-mark (fourth syn) (fifth syn))))
     (:t-never :never)
     (:t-infer (fresh))
     ;; (where a constant may stand, RESOLVE-TYPE-ARGUMENT is asked)
@@ -1564,7 +1572,10 @@ has: see TYPE-IN-FULL."
     (when (eq (car item) :enum)
       (check-discriminants item (getf description :variants)
                            (or (repr-integer (getf description :repr)) :isize)))
-    (let ((adt (register-adt description)))
+    (let ((promised (adt-promised (gethash (getf (cdr item) :name) (crate-types *crate*))))
+          (adt (register-adt description)))
+      ;; (as an `unsafe impl Send` of the program's was)
+      (when promised (setf (adt-promised adt) promised))
       (when (and old (not (eq old adt)))
         (rust-warn item "`~A` was redefined with a different shape; values made from the old ~
 definition are now obsolete, and its methods must be compiled again" (adt-name adt)))
@@ -1594,7 +1605,8 @@ definition are now obsolete, and its methods must be compiled again" (adt-name a
   '((buf-reader 0) (buf-writer 0) (cursor 0) (ref-cell 0) (cell 0)
     (mutex 0) (rw-lock 0) (poison-error 0) (try-lock-error 0)
     (send-error 0) (try-send-error 0)
-    (once-lock 0) (once-cell 0) (lazy-lock 0) (lazy-cell 0))
+    (once-lock 0) (once-cell 0) (lazy-lock 0) (lazy-cell 0)
+    (manually-drop 0) (maybe-uninit 0) (unsafe-cell 0))
   "Those of *STD-GENERICS* whose values have a value of a type argument in
 them, each with which of its arguments: a `Cell<T>` has a T in it, where an
 `Rc<T>` and a `HashMap<K, V>` have pointers to what they hold.")
@@ -1863,6 +1875,8 @@ then over (:param ...) types."
                  :self-kind (getf plist :self)
                  :self-type self-type
                  :kind kind
+                 :unsafe (and (getf plist :unsafe)
+                              (if (attr-named (getf plist :attrs) "safe_before_2024") :since-2024 t))
                  :env *type-env*
                  :flow (signature-flow item :library (eq *crate* *std-crate*))))))
 
@@ -2087,7 +2101,11 @@ functions (see FLATTEN-MODULES)."
       (let ((without '()))
         (do-items (item items)
           (when (and (eq (car item) :impl) (getf (cdr item) :trait))
-            (handler-case (declare-trait-impl-shell item)
+            (handler-case
+                (let ((marker (marker-impl item)))
+                  ;; (which there is nothing more to do with)
+                  (cond (marker (declare-marker-impl item marker) (push item without))
+                        (t (declare-trait-impl-shell item))))
               (rust-compile-error (e)
                 (unless (no-trait-error-p e) (error e))
                 (keep-move-errors (list e))

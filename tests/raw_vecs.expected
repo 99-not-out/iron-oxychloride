@@ -1,0 +1,25 @@
+a Vec in parts
+4 Reel(3)
+  reel 1 is gone
+  reel 2 is gone
+  reel 3 is gone
+  reel 4 is gone
+as rows of another type
+[Tag("a"), Tag("b")]
+"ab"
+the room that is left
+abcde
+a row by hand
+[Reel(8), Reel(6)]
+  reel 8 is gone
+  reel 6 is gone
+steps of a byte
+0x403
+0x201
+0x2
+4
+true 0
+functions
+true false
+15
+exit: 0

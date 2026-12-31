@@ -23,6 +23,18 @@ def ran(stdout, code=0, stderr=b"", timed_out=False):
     return scorer.Ran(None if timed_out else code, stdout, stderr, timed_out)
 
 
+class Percent(unittest.TestCase):
+    """percent(n, m): what a score is out of a hundred, to the nearest one."""
+
+    def test_nearest(self):
+        self.assertEqual(scorer.percent(253, 257), "98%")
+        self.assertEqual(scorer.percent(0, 0), "-")
+
+    def test_all_is_all(self):
+        self.assertEqual(scorer.percent(309, 310), "99%")
+        self.assertEqual(scorer.percent(310, 310), "100%")
+
+
 class Same(unittest.TestCase):
     """same(a, b, order): did two runs print the same, where ORDER says what may differ?"""
 

@@ -290,6 +290,7 @@ yes	type 0 1 std::cell::OnceCell
 yes	type 1 1 std::cell::Ref
 yes	type 0 1 std::cell::RefCell
 yes	type 1 1 std::cell::RefMut
+yes	type 0 1 std::cell::UnsafeCell
 yes	use std::char::CharTryFromError
 yes	use core::char::CharTryFromError
 no	use alloc::char::CharTryFromError
@@ -1101,6 +1102,7 @@ no	use core::ffi::os_str
 no	use alloc::ffi::os_str
 yes	type 0 0 std::ffi::OsStr
 yes	type 0 0 std::ffi::OsString
+yes	type 0 0 std::ffi::c_void
 yes	use std::fmt::Alignment
 yes	use core::fmt::Alignment
 yes	use alloc::fmt::Alignment
@@ -1200,6 +1202,7 @@ yes	type 1 0 std::fmt::Formatter
 yes	trait 0 std::fmt::LowerExp
 yes	trait 0 std::fmt::LowerHex
 yes	trait 0 std::fmt::Octal
+yes	trait 0 std::fmt::Pointer
 yes	trait 0 std::fmt::UpperExp
 yes	trait 0 std::fmt::UpperHex
 yes	trait 0 std::fmt::Write
@@ -1950,6 +1953,8 @@ yes	use std::mem::zeroed
 yes	use core::mem::zeroed
 no	use alloc::mem::zeroed
 yes	type 0 1 std::mem::Discriminant
+yes	type 0 1 std::mem::ManuallyDrop
+yes	type 0 1 std::mem::MaybeUninit
 yes	use std::num::FpCategory
 yes	use core::num::FpCategory
 no	use alloc::num::FpCategory
@@ -3194,6 +3199,97 @@ yes	type 0 0 std::process::ExitCode
 yes	type 0 0 std::process::ExitStatus
 yes	type 0 0 std::process::Output
 yes	type 0 0 std::process::Stdio
+yes	use std::ptr::NonNull
+yes	use core::ptr::NonNull
+no	use alloc::ptr::NonNull
+yes	use std::ptr::addr_eq
+yes	use core::ptr::addr_eq
+no	use alloc::ptr::addr_eq
+yes	use std::ptr::copy
+yes	use core::ptr::copy
+no	use alloc::ptr::copy
+yes	use std::ptr::copy_nonoverlapping
+yes	use core::ptr::copy_nonoverlapping
+no	use alloc::ptr::copy_nonoverlapping
+yes	use std::ptr::dangling
+yes	use core::ptr::dangling
+no	use alloc::ptr::dangling
+yes	use std::ptr::dangling_mut
+yes	use core::ptr::dangling_mut
+no	use alloc::ptr::dangling_mut
+yes	use std::ptr::drop_in_place
+yes	use core::ptr::drop_in_place
+no	use alloc::ptr::drop_in_place
+yes	use std::ptr::eq
+yes	use core::ptr::eq
+no	use alloc::ptr::eq
+yes	use std::ptr::fn_addr_eq
+yes	use core::ptr::fn_addr_eq
+no	use alloc::ptr::fn_addr_eq
+yes	use std::ptr::from_mut
+yes	use core::ptr::from_mut
+no	use alloc::ptr::from_mut
+yes	use std::ptr::from_ref
+yes	use core::ptr::from_ref
+no	use alloc::ptr::from_ref
+yes	use std::ptr::hash
+yes	use core::ptr::hash
+no	use alloc::ptr::hash
+yes	use std::ptr::null
+yes	use core::ptr::null
+no	use alloc::ptr::null
+yes	use std::ptr::null_mut
+yes	use core::ptr::null_mut
+no	use alloc::ptr::null_mut
+yes	use std::ptr::read
+yes	use core::ptr::read
+no	use alloc::ptr::read
+yes	use std::ptr::read_unaligned
+yes	use core::ptr::read_unaligned
+no	use alloc::ptr::read_unaligned
+yes	use std::ptr::read_volatile
+yes	use core::ptr::read_volatile
+no	use alloc::ptr::read_volatile
+yes	use std::ptr::replace
+yes	use core::ptr::replace
+no	use alloc::ptr::replace
+yes	use std::ptr::slice_from_raw_parts
+yes	use core::ptr::slice_from_raw_parts
+no	use alloc::ptr::slice_from_raw_parts
+yes	use std::ptr::slice_from_raw_parts_mut
+yes	use core::ptr::slice_from_raw_parts_mut
+no	use alloc::ptr::slice_from_raw_parts_mut
+yes	use std::ptr::swap
+yes	use core::ptr::swap
+no	use alloc::ptr::swap
+yes	use std::ptr::swap_nonoverlapping
+yes	use core::ptr::swap_nonoverlapping
+no	use alloc::ptr::swap_nonoverlapping
+yes	use std::ptr::with_exposed_provenance
+yes	use core::ptr::with_exposed_provenance
+no	use alloc::ptr::with_exposed_provenance
+yes	use std::ptr::with_exposed_provenance_mut
+yes	use core::ptr::with_exposed_provenance_mut
+no	use alloc::ptr::with_exposed_provenance_mut
+yes	use std::ptr::without_provenance
+yes	use core::ptr::without_provenance
+no	use alloc::ptr::without_provenance
+yes	use std::ptr::without_provenance_mut
+yes	use core::ptr::without_provenance_mut
+no	use alloc::ptr::without_provenance_mut
+yes	use std::ptr::write
+yes	use core::ptr::write
+no	use alloc::ptr::write
+yes	use std::ptr::write_bytes
+yes	use core::ptr::write_bytes
+no	use alloc::ptr::write_bytes
+yes	use std::ptr::write_unaligned
+yes	use core::ptr::write_unaligned
+no	use alloc::ptr::write_unaligned
+yes	use std::ptr::write_volatile
+yes	use core::ptr::write_volatile
+no	use alloc::ptr::write_volatile
+yes	type 0 1 std::ptr::NonNull
 yes	use std::rc::Rc
 no	use core::rc::Rc
 yes	use alloc::rc::Rc
@@ -4097,6 +4193,7 @@ no	use Nan
 no	use Neg
 no	use NetworkDown
 no	use NetworkUnreachable
+no	use NonNull
 no	use NonZero
 no	use NonZeroI128
 no	use NonZeroI16
@@ -4338,6 +4435,7 @@ no	use Zero
 no	use Zip
 no	use abort
 no	use absolute
+no	use addr_eq
 yes	use align_of
 yes	use align_of_val
 no	use align_of_val_raw
@@ -4392,18 +4490,23 @@ no	use conjure_zst
 no	use consts
 no	use convert
 no	use copy
+no	use copy_nonoverlapping
 no	use create_dir
 no	use create_dir_all
 no	use current
 no	use current_dir
 no	use current_exe
+no	use dangling
+no	use dangling_mut
 no	use darwin
 no	use decode_utf16
 no	use default
 no	use discriminant
 yes	use drop
+no	use drop_in_place
 no	use empty
 yes	use env
+no	use eq
 no	use error
 no	use exists
 no	use exit
@@ -4414,6 +4517,7 @@ no	use fd
 no	use fence
 no	use ffi
 no	use fmt
+no	use fn_addr_eq
 no	use forget
 yes	use format
 no	use from_boxed_utf8_unchecked
@@ -4466,6 +4570,8 @@ no	use min_by_key
 no	use mpsc
 no	use needs_drop
 no	use net
+no	use null
+no	use null_mut
 no	use num
 no	use offset_of
 no	use once
@@ -4494,6 +4600,8 @@ no	use read
 no	use read_dir
 no	use read_link
 no	use read_to_string
+no	use read_unaligned
+no	use read_volatile
 no	use remove_dir
 no	use remove_dir_all
 no	use remove_file
@@ -4524,6 +4632,8 @@ no	use size_of_val_raw
 no	use sleep
 no	use sleep_ms
 no	use slice
+no	use slice_from_raw_parts
+no	use slice_from_raw_parts_mut
 no	use soft_link
 no	use spawn
 no	use spin_loop
@@ -4536,6 +4646,7 @@ yes	use str
 no	use string
 no	use successors
 no	use swap
+no	use swap_nonoverlapping
 no	use symlink
 no	use symlink_metadata
 no	use sync
@@ -4566,7 +4677,14 @@ no	use vars
 no	use vars_os
 yes	use vec
 no	use vec_deque
+no	use with_exposed_provenance
+no	use with_exposed_provenance_mut
+no	use without_provenance
+no	use without_provenance_mut
 yes	use write
+no	use write_bytes
+no	use write_unaligned
+no	use write_volatile
 no	use yield_now
 no	use zeroed
 no	use zip

@@ -1,0 +1,16 @@
+E0133 58:5 call to unsafe function `Stage::twice` is unsafe and requires unsafe function or block
+E0133 62:5 call to unsafe function `Stage::drop_off` is unsafe and requires unsafe function or block
+E0133 66:5 use of mutable static is unsafe and requires unsafe function or block
+E0133 70:5 use of mutable static is unsafe and requires unsafe function or block
+E0133 71:5 use of mutable static is unsafe and requires unsafe function or block
+E0133 75:5 use of mutable static is unsafe and requires unsafe function or block
+E0133 79:5 call to unsafe function is unsafe and requires unsafe function or block
+E0133 79:13 call to unsafe function is unsafe and requires unsafe function or block
+E0133 83:5 call to unsafe function `Rocket::ignite` is unsafe and requires unsafe function or block
+E0133 83:23 call to unsafe function `count_down` is unsafe and requires unsafe function or block
+E0133 87:23 call to unsafe function `count_down` is unsafe and requires unsafe function or block
+E0133 96:13 call to unsafe function `count_down` is unsafe and requires unsafe function or block
+E0133 105:22 call to unsafe function `Rocket::on_the_pad` is unsafe and requires unsafe function or block
+E0133 106:27 call to unsafe function `largest` is unsafe and requires unsafe function or block
+E0133 109:40 call to unsafe function `Rocket::ignite` is unsafe and requires unsafe function or block
+E0133 110:65 use of mutable static is unsafe and requires unsafe function or block

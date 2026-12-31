@@ -1,7 +1,7 @@
 ;;;; types.lisp -- Rust types as s-expressions, unification, and the crate registry
 ;;;;
 ;;;; Types:  :i32 :u8 ... :f64 :bool :char :str :string :unit :never
-;;;;         (:ref mut-p T) (:box T) (:vec T) (:slice T) (:array T n)
+;;;;         (:ref mut-p T) (:ptr mut-p T) (:box T) (:vec T) (:slice T) (:array T n)
 ;;;;         (:option T) (:result T E) (:tuple T...) (:adt lisp-symbol T...)
 ;;;;         (:fn (T...) R) (:iter T) (:dyn (trait-symbol...) impl-p T...)
 ;;;;         :formatter :fmt-error, the keywords of *OPAQUE-TYPES*,
@@ -110,7 +110,7 @@ the trait provides and `Self` stands for itself: NIL elsewhere.")
 (defun map-type (fn ty)
   "TY, which is not atomic, with FN applied to each type it is made of."
   (ecase (car ty)
-    (:ref (list :ref (second ty) (funcall fn (third ty))))
+    ((:ref :ptr) (list (car ty) (second ty) (funcall fn (third ty))))
     ((:vec :option :box :slice :iter) (list (car ty) (funcall fn (second ty))))
     (:result (list :result (funcall fn (second ty)) (funcall fn (third ty))))
     (:tuple (cons :tuple (mapcar fn (cdr ty))))
@@ -133,14 +133,26 @@ the trait provides and `Self` stands for itself: NIL elsewhere.")
     ;; (what follows the result says how it may be called: see FN-TRAIT-MARK)
     (:fn (list* :fn (mapcar fn (second ty)) (funcall fn (third ty)) (cdddr ty)))))
 
-(defun fn-trait-mark (trait)
+(defun fn-trait-mark (trait &optional unsafe)
   "What follows the result in the type of something that is said to be an
-`Fn(..)`, an `FnMut(..)` or an `FnOnce(..)`: a list of :SHARED, :MUT or :ONCE.
-Nothing follows it in the type of a closure as it is written, or of a
-`fn(..)`; and two types that differ in this alone are the same type."
-  (cond ((equal trait "FnOnce") '(:once))
+`Fn(..)`, an `FnMut(..)` or an `FnOnce(..)`: a list of :SHARED, :MUT or :ONCE;
+and of an `unsafe fn(..)`, with UNSAFE, a list of :UNSAFE. Nothing follows it
+in the type of a closure as it is written, or of a `fn(..)`; and two types
+that differ in this alone are the same type."
+  (cond (unsafe '(:unsafe))
+        ((equal trait "FnOnce") '(:once))
         ((equal trait "FnMut") '(:mut))
         ((equal trait "Fn") '(:shared))))
+
+(defun unsafe-fn-type-p (ty)
+  "Is TY an `unsafe fn(..)`?"
+  (let ((ty (prune ty)))
+    (and (eq (type-head ty) :fn) (eq (fourth ty) :unsafe))))
+
+(defun fn-pointer-type-p (ty)
+  "Is TY a function, and no closure that a trait is known of: `fn(u8) -> u8`?"
+  (let ((ty (prune ty)))
+    (and (eq (type-head ty) :fn) (member (fourth ty) '(nil :unsafe)) t)))
 
 (defun fn-once-type-p (ty)
   "Is TY an `FnOnce`, boxed or not: a closure that calling uses up?"
@@ -151,7 +163,7 @@ Nothing follows it in the type of a closure as it is written, or of a
 (defun type-parts (ty)
   "The types that TY, which is not atomic, is made of."
   (ecase (car ty)
-    (:ref (list (third ty)))
+    ((:ref :ptr) (list (third ty)))
     ((:vec :option :box :slice :iter) (list (second ty)))
     (:proj (cons (second ty) (fifth ty)))
     (:array (if (integerp (third ty)) (list (second ty)) (list (second ty) (third ty))))
@@ -326,7 +338,8 @@ and a Command shuts what it was given to hand on. See drops.lisp.")
     (send-error "SendError" 1) (try-send-error "TrySendError" 1)
     (once-lock "OnceLock" 1) (once-cell "OnceCell" 1)
     (lazy-lock "LazyLock" 1) (lazy-cell "LazyCell" 1) (local-key "LocalKey" 1)
-    (discriminant "Discriminant" 1) (peek-mut "PeekMut" 1))
+    (discriminant "Discriminant" 1) (peek-mut "PeekMut" 1)
+    (manually-drop "ManuallyDrop" 1) (maybe-uninit "MaybeUninit" 1) (unsafe-cell "UnsafeCell" 1))
   "The types of the standard library that are a thing of their own at run
 time and take type arguments: symbol, Rust name, how many; and the module
 whose type it is, where another module has one of the same name. `BufReader<File>`
@@ -419,7 +432,7 @@ holds this list to what rustc writes.)")
 
 (defparameter *traits-written-with-path*
   '(("Display" . "std::fmt::Display") ("Error" . "std::error::Error")
-    ("Read" . "std::io::Read") ("Write" . "std::io::Write") ("fmt::Write" . "std::fmt::Write"))
+    ("Pointer" . "std::fmt::Pointer") ("Read" . "std::io::Read") ("Write" . "std::io::Write") ("fmt::Write" . "std::fmt::Write"))
   "The traits of the library that rustc writes with their path in what it
 says, for the same reason.")
 
@@ -462,6 +475,7 @@ it was until then."
           ((characterp ty) (format nil "'~A'" (char-escape-debug ty)))
           (t (ecase (car ty)
                (:ref (format nil "&~:[~;mut ~]~A" (second ty) (type-string (third ty))))
+               (:ptr (format nil "*~:[const~;mut~] ~A" (second ty) (type-string (third ty))))
                (:box (format nil "Box<~A>" (type-string (second ty))))
                (:vec (format nil "Vec<~A>" (type-string (second ty))))
                (:slice (format nil "[~A]" (type-string (second ty))))
@@ -517,7 +531,8 @@ it was until then."
                             (format nil "<~A as ~A~@[<~{~A~^, ~}>~]>::~A" (type-string (second ty))
                                     (if trait (trait-name trait) "_")
                                     (mapcar #'type-string (fifth ty)) (fourth ty)))))
-               (:fn (format nil "fn(~{~A~^, ~})~:[ -> ~A~;~]" (mapcar #'type-string (second ty))
+               (:fn (format nil "~:[~;unsafe ~]fn(~{~A~^, ~})~:[ -> ~A~;~]" (eq (fourth ty) :unsafe)
+                            (mapcar #'type-string (second ty))
                             (eq (prune (third ty)) :unit) (type-string (third ty))))
                (:iter (format nil "impl Iterator<Item = ~A>" (type-string (second ty))))
                (:dyn (format nil "~:[dyn~;impl~] ~{~A~^ + ~}" (third ty)
@@ -607,7 +622,7 @@ struct or enum whose type arguments were not known yet.")
           ((tv-p b) (bind-tv b a))
           ((and (consp a) (consp b) (eq (car a) (car b)))
            (ecase (car a)
-             (:ref (and (eq (second a) (second b)) (unify (third a) (third b))))
+             ((:ref :ptr) (and (eq (second a) (second b)) (unify (third a) (third b))))
              ((:vec :option :box :slice :iter) (unify (second a) (second b)))
              (:result (and (unify (second a) (second b)) (unify (third a) (third b))))
              (:tuple (and (= (length a) (length b)) (every #'unify (cdr a) (cdr b))))
@@ -659,7 +674,7 @@ to them when their owner is done with them, whatever they hold: see
 drops.lisp. (*DROPPED-OPAQUE-TYPES* has those that are not generic.)")
 
 (defparameter *cells*
-  '(cell ref-cell once-cell once-lock mutex rw-lock sender sync-sender)
+  '(cell ref-cell unsafe-cell once-cell once-lock mutex rw-lock sender sync-sender)
   "The generic types of the standard library that what they hold is changed
 in by whoever has a `&` to one: so that what a `Cell<T>` holds is a T for
 as long as the cell is there, and nothing that lives less long.")
@@ -692,6 +707,16 @@ to hold such a value, as a LazyLock may in its closure?"
 `LazyLock<T>` or a `LazyCell<T>`. TY is pruned."
   (and (eq (type-head ty) :std) (member (second ty) '(lazy-lock lazy-cell)) (third ty)))
 
+(defun kept-inner (ty)
+  "What the type TY keeps from being dropped, when it is a `ManuallyDrop<T>`,
+which is nothing but a T here. TY is pruned."
+  (and (eq (type-head ty) :std) (eq (second ty) 'manually-drop) (third ty)))
+
+(defun place-inner (ty)
+  "What the type TY is a place for, when it is a `MaybeUninit<T>`. It is a T
+here, or :UNINIT where there is none yet. TY is pruned."
+  (and (eq (type-head ty) :std) (eq (second ty) 'maybe-uninit) (third ty)))
+
 (defun map-entry-type-p (ty)
   "Is the type TY what a variant of a map's `Entry` holds? TY is pruned."
   (and (eq (type-head ty) :std)
@@ -711,9 +736,9 @@ pruned. (The mark is put on the name of the enum when it is declared, with
 
 (defun pointee (ty)
   "What a value of the type TY stands for wherever more is asked of it than
-it can do itself, TY being an Rc, one of a RefCell's guards, a LazyLock, or a
-Cow. TY is pruned."
-  (or (rc-inner ty) (guard-inner ty) (lazy-inner ty) (cow-inner ty)))
+it can do itself, TY being an Rc, one of a RefCell's guards, a LazyLock, a
+Cow, or a ManuallyDrop. TY is pruned."
+  (or (rc-inner ty) (guard-inner ty) (lazy-inner ty) (cow-inner ty) (kept-inner ty)))
 
 (defun behind-references (ty)
   "TY without the references that it begins with: what a pattern takes apart."
@@ -779,7 +804,9 @@ For these, `&mut T` is simply the object. For everything else it is a locative."
                ;; a trait object is the object itself, or a DYN-BOX around a value
                ((:vec :tuple :array :slice :iter :dyn) t)
                ;; (an Rc is the pointer, and it is the pointer that `*r = ..` replaces)
-               (:std (not (member (second ty) '(rc weak arc sync-weak))))
+               ;; (nor can what is in no place yet be changed in it)
+               (:std (cond ((kept-inner ty) (container-type-p (third ty)))
+                           (t (not (member (second ty) '(rc weak arc sync-weak maybe-uninit))))))
                ;; (and so is a `Box<dyn Trait>`: what is put in its place may be
                ;; of another type than what was there, and so another object)
                (:box (and (not (eq (type-head (prune (second ty))) :dyn))
@@ -788,6 +815,10 @@ For these, `&mut T` is simply the object. For everything else it is a locative."
                ;; a `&mut &File` is the File still
                (:ref (shared-handle-p ty))
                (t nil))))))
+
+(defun ptr-type-p (ty)
+  "Is TY a raw pointer, `*const T` or `*mut T`?"
+  (eq (type-head (prune ty)) :ptr))
 
 (defun locative-ref-p (ty)
   "Is TY a `&mut T` that must be represented as a locative?"
@@ -803,10 +834,12 @@ For these, `&mut T` is simply the object. For everything else it is a locative."
            (not (member ty '(:string :str :formatter :parse-int-error :parse-float-error))))
           (t (case (car ty)
                (:ref (not (second ty)))
+               (:ptr t)
                ;; what a channel hands back when it did not take it; and which
                ;; variant something is, whatever that is
                (:std (or (eq (second ty) 'discriminant)
-                         (and (member (second ty) '(send-error try-send-error))
+                         (and (member (second ty) '(send-error try-send-error manually-drop
+                                                    maybe-uninit))
                               (copy-type-p (third ty)))))
                (:tuple (every #'copy-type-p (cdr ty)))
                (:array (copy-type-p (second ty)))
@@ -833,6 +866,7 @@ out of a place has to duplicate it to keep Rust's value semantics."
                        (cl:some #'variant-sym (adt-variants adt)))))
            ;; (an `impl Copy`: whether it is one, COPY-VALUE finds out)
            (:dyn t)
+           (:std (and (member (second ty) '(manually-drop maybe-uninit)) (needs-copy-p (third ty))))
            (t nil)))))
 
 (defun cl-type (ty)
@@ -850,6 +884,7 @@ out of a place has to duplicate it to keep Rust's value semantics."
           ((atom ty) t)
           (t (case (car ty)
                (:ref (if (locative-ref-p ty) 'loc (cl-type (third ty))))
+               (:ptr 'pointer)
                (:box (cl-type (second ty)))
                ((:tuple :array) 'simple-vector)
                ((:vec :slice) 'vector)
@@ -872,6 +907,7 @@ out of a place has to duplicate it to keep Rust's value semantics."
                        ((hash-map hash-set) 'hash-table)
                        ((vec-deque linked-list binary-heap) 'vector)
                        ((btree-map btree-set) 'sorted-map)
+                       (manually-drop (cl-type (third ty)))
                        (t t)))
                (t t))))))
 
@@ -906,8 +942,10 @@ out of a place has to duplicate it to keep Rust's value semantics."
                                         ; arguments (src/library/functions.lisp)
   keeps                                 ; of such a function that is given a closure: whether it
                                         ; keeps it, and for how long (see CLOSURE-KEPT)
-  drops)                                ; true of one of the library's that takes or gives what
+  drops                                 ; true of one of the library's that takes or gives what
                                         ; has to be dropped: a crate that uses it has such values
+  unsafe)                               ; true of an `unsafe fn`; :SINCE-2024, of one that is
+                                        ; none in a crate of an earlier edition: see FSIG-UNSAFE-P
 
 ;;; A generic function: `fn largest<T: PartialOrd>(items: &[T]) -> T`. Each
 ;;; set of type arguments it is used with gets a Lisp function of its own.

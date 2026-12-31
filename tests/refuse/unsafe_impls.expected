@@ -1,0 +1,5 @@
+E0200 16:1 the trait `Plain` requires an `unsafe impl` declaration
+E0199 22:1 implementing the trait `Named` is not unsafe
+E0200 36:1 the trait `Plain` requires an `unsafe impl` declaration
+E0200 43:1 the trait `Send` requires an `unsafe impl` declaration
+E0199 46:1 implementing the trait `Clone` is not unsafe

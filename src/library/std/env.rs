@@ -18,9 +18,11 @@ implement!(Error for VarError);
 pub fn args() -> Args;
 #[lisp = "env-var"]
 pub fn var<K: AsRef<OsStr>>(key: K) -> Result<String, VarError>;
-// (unsafe since Rust 2024: before it, called as any other)
+// (each is `unsafe` since Rust 2024: before it, called as any other)
+#[safe_before_2024]
 #[lisp = "env-set-var"]
 pub unsafe fn set_var<K: AsRef<OsStr>, V: AsRef<OsStr>>(key: K, value: V);
+#[safe_before_2024]
 #[lisp = "env-remove-var"]
 pub unsafe fn remove_var<K: AsRef<OsStr>>(key: K);
 #[lisp = "current-dir"]

@@ -574,8 +574,9 @@ arithmetic, `&&` and `||`, the comparisons, and the operators on bits.")
      (lhs expression) (rhs expression))
   "`lhs += rhs`, and the rest of its kind.")
 
-(defnode :ref expression ((mut boolean) (operand expression))
-  "`&x`, or `&mut x` where MUT is true.")
+(defnode :ref expression ((mut boolean) (operand expression) &optional (raw boolean))
+  "`&x`, or `&mut x` where MUT is true. RAW: it is what a `&raw const x` or a
+`&raw mut x` makes its pointer of, the :CAST around it, and lends nothing.")
 
 (defnode :cast expression ((operand expression) (syn type))
   "`x as u8`.")
@@ -637,9 +638,11 @@ to say so.")
   "`|a, b: u8| a + b`. RET is the type after `->`; MOVE is true of a
 `move` closure.")
 
-(defnode :block expression ((stmts (list statement)) (tail (optional expression)))
+(defnode :block expression ((stmts (list statement)) (tail (optional expression))
+                            &optional (unsafe (member nil t :const)))
   "`{ statements; tail }`: TAIL is the expression that the block ends with,
-which is its value.")
+which is its value. UNSAFE is T for an `unsafe { .. }`, and :CONST for a
+`const { .. }`, which is no more unsafe than a plain one.")
 
 (defnode :labeled-block expression ((label string) (body expression))
   "`'outer: { ... }`, a block that a `break 'outer` leaves. LABEL is the
@@ -748,6 +751,9 @@ u32>`.")
 (defnode :t-ref type ((mut boolean) (referent type))
   "`&T`, or `&mut T`.")
 
+(defnode :t-ptr type ((mut boolean) (referent type))
+  "`*const T`, or `*mut T`: a raw pointer.")
+
 (defnode :t-tuple type ((elements (list type)))
   "`(A, B)`. `()` is a tuple of nothing.")
 
@@ -757,9 +763,11 @@ u32>`.")
 (defnode :t-slice type ((element type))
   "`[T]`.")
 
-(defnode :t-fn type ((params (list type)) (ret type) (trait (optional string)))
+(defnode :t-fn type ((params (list type)) (ret type) (trait (optional string))
+                      &optional (unsafe boolean))
   "`fn(u8) -> u8`; and `Fn(u8) -> u8`, where TRAIT is \"Fn\", \"FnMut\" or
-\"FnOnce\". A function type with nothing after it returns `()`.")
+\"FnOnce\". A function type with nothing after it returns `()`. UNSAFE is true
+of `unsafe fn(u8)`.")
 
 (defnode :t-dyn type ((bounds (list type)) (impl boolean))
   "`dyn Shape + Send`; or `impl Shape`, where IMPL is true.")
@@ -815,13 +823,14 @@ them, and hands an item back as it found it.")
           (self (member nil :value :ref :mut)) (pub visibility) (attrs (list attribute))
           (at (optional position)) (generics (list generic)) (where (list where-clause))
           (lifetimes (list (list string))) (self-lifetime (optional string))
-          (outlives (list (list string))) (self-hygiene anything))
+          (outlives (list (list string))) (self-hygiene anything) (unsafe boolean))
   "A function. BODY is NIL for one that a trait or an `extern` block only
 declares. SELF says how a method takes `self`: `:value`, `:ref` for `&self`,
 `:mut` for `&mut self`. AT is where its name is written. LIFETIMES are those
 it is declared with, each with the ones that it outlives; SELF-LIFETIME is
 the one in `&'a self`; OUTLIVES has each type parameter that is bound by
-lifetimes, with them. SELF-HYGIENE is there when a macro wrote the `self`.")
+lifetimes, with them. SELF-HYGIENE is there when a macro wrote the `self`.
+UNSAFE is true of an `unsafe fn`.")
 
 (defnode :struct item
     (&key (name string) (style (member :unit :tuple :named)) (fields (list field))
@@ -839,18 +848,19 @@ declared with.")
 (defnode :impl item
     (&key (type type) (trait (optional type)) (items (list (or :fn :const :assoc-type)))
           (generics (list generic)) (where (list where-clause))
-          (unsized (list string)))
+          (unsized (list string)) (unsafe boolean))
   "`impl Type { ... }`, or `impl Trait for Type { ... }`. UNSIZED names those
-of its type parameters that are `?Sized`.")
+of its type parameters that are `?Sized`. UNSAFE is true of an `unsafe impl`.")
 
 (defnode :trait item
     (&key (name string) (params (list alias-parameter)) (supers (list type))
           (where (list where-clause))
-          (items (list (or :fn :const :assoc-type))) (pub visibility) (attrs (list attribute)))
+          (items (list (or :fn :const :assoc-type))) (pub visibility) (attrs (list attribute))
+          (unsafe boolean))
   "A trait. SUPERS are the traits after its `:`, and WHERE is what it asks of
 its implementors beside, as in `where u64: From<Self>`: with what it asks of
 its own parameters where it names them, `trait Store<K: Hash>`, as the clause
-`K: Hash`.")
+`K: Hash`. UNSAFE is true of an `unsafe trait`.")
 
 (defnode :assoc-type item (&key (name string) (type (optional type)) (bounds (list type)))
   "`type Item = u32;` in an impl, or `type Item;` in a trait. BOUNDS is what a

@@ -124,7 +124,7 @@ declares is never dropped itself: each thread drops its own, as it ends."
           (:std (case (second ty)
                   (#.*dropped-kinds* t)
                   ((occupied-entry vacant-entry ordered-occupied-entry ordered-vacant-entry
-                    local-key)
+                    local-key manually-drop maybe-uninit)
                    nil)
                   ;; (until it is looked at it holds a closure, which may own anything)
                   ((lazy-lock lazy-cell) (or (needs-drop-p (third ty) seen) (drops-in-use-p)))
@@ -154,7 +154,7 @@ closure; otherwise the parts of it that are owned, by their own types."
                     (list :map (drop-descriptor (third ty)) (drop-descriptor (fourth ty))))
                    ((hash-set btree-set) (list :map (drop-descriptor (third ty)) nil))
                    ((vec-deque linked-list binary-heap) (list :seq (drop-descriptor (third ty))))
-                   ((ref-cell cell mutex rw-lock once-lock once-cell)
+                   ((ref-cell cell unsafe-cell mutex rw-lock once-lock once-cell)
                     (list :cell (drop-descriptor (third ty))))
                    ((lazy-lock lazy-cell) (list :lazy (drop-descriptor (third ty))))
                    ((join-handle scoped-join-handle) (list :handle (drop-descriptor (third ty))))

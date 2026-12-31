@@ -156,7 +156,8 @@ something to write to, and so is not Copy itself.")
                ((:box :vec :iter) t)
                ;; (what a channel hands back is Copy if what it would not take is)
                (:std (case (second ty)
-                       ((send-error try-send-error) (never-copy-p (third ty)))
+                       ((send-error try-send-error manually-drop maybe-uninit)
+                        (never-copy-p (third ty)))
                        (discriminant nil)
                        (t (and (find (second ty) *std-generics* :key #'first) t))))
                (:tuple (cl:some #'never-copy-p (cdr ty)))
@@ -209,7 +210,8 @@ for a String.)"
 (defstruct (leg (:constructor make-leg (kind what from to &optional text by)))
   kind                                  ; :field :tuple :payload :element :variant :deref :index
   what                                  ; the field; the index; :some, :ok or :err; which element, or :rest;
-                                        ; the variant's name; :shared, :mut, :box, :rc or :other; true if
+                                        ; the variant's name; :shared, :mut, :raw (a raw pointer),
+                                        ; :box, :rc or :other; true if
                                         ; the indexing is the language's own (of an array or a slice)
   from                                  ; the type of what the leg starts from
   to                                    ; and of what it arrives at
@@ -280,6 +282,7 @@ a place too, one with no root."
          (extend place
                  (make-leg :deref (case (type-head ty)
                                     (:ref (if (second ty) :mut :shared))
+                                    (:ptr :raw)
                                     (:box :box)
                                     (t (if (rc-inner ty) :rc :other)))
                            ty (ty-of expr) nil (info base :own-deref)))))
@@ -402,15 +405,17 @@ rustc has them. NIL if it can be."
                 (unless (eq (leg-what leg) :box)
                   (let ((text (describe-place place nil))
                         (variant (find :variant legs :key #'leg-kind))
-                        (mut (eq (leg-what leg) :mut)))
+                        (pointer (ecase (leg-what leg)
+                                   (:shared "shared reference")
+                                   (:mut "mutable reference")
+                                   (:raw "raw pointer"))))
                     (return
                       (cond ((interior-p (leg-to leg)) (interior (prune (leg-to leg))))
-                            ((null text) (out-of "a ~:[shared~;mutable~] reference" mut))
+                            ((null text) (out-of "a ~A" pointer))
                             (variant
-                             (out-of "`~A` as enum variant `~A` which is behind a ~:[shared~;mutable~] reference"
-                                     text (leg-what variant) mut))
-                            (t (out-of "`~A` which is behind a ~:[shared~;mutable~] reference"
-                                       text mut)))))))
+                             (out-of "`~A` as enum variant `~A` which is behind a ~A"
+                                     text (leg-what variant) pointer))
+                            (t (out-of "`~A` which is behind a ~A" text pointer)))))))
                (:index (return (interior from)))
                (:element (unless (eq (type-head from) :array) (return (interior from))))
                ((:field :payload)
@@ -905,7 +910,7 @@ call that it is a part of the result of."
       (:unary
        (base (third expr))
        ;; (what is not a reference or a Box is asked for what it points at)
-       (unless (member (type-head (prune (ty-of (third expr)))) '(:ref :box))
+       (unless (member (type-head (prune (ty-of (third expr)))) '(:ref :ptr :box))
          (block-over)))
       (:index
        (base (second expr))
@@ -980,7 +985,7 @@ if there are several."
     (and base
          (or (and (place-expr-p base) (asked-part base))
              (and (eq (car expr) :unary)
-                  (not (member (type-head (prune (ty-of base))) '(:ref :box)))
+                  (not (member (type-head (prune (ty-of base))) '(:ref :ptr :box)))
                   base)))))
 
 (defun use-place (expr how &optional (site expr))
@@ -1464,7 +1469,7 @@ thrown away."
 (defflow (:vec-repeat element count) (flow element) (flow count))
 (defflow (:cast operand syn) (flow operand))
 (defflow (:try operand) (flow operand))
-(defflow (:ref mut operand)
+(defflow (:ref mut operand &optional raw)
   (when (and mut (place-expr-p operand)) (note-write operand))
   (flow-borrowed operand node))
 
@@ -1525,7 +1530,7 @@ thrown away."
            (when (and path (not behind)) (note-move-path path)))
          (use-place lhs :use))))
 
-(defflow (:block stmts tail)
+(defflow (:block stmts tail &optional unsafe)
   (mapc #'flow-statement stmts)
   (when tail (flow tail)))
 

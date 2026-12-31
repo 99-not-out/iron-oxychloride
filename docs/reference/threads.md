@@ -217,8 +217,8 @@ rustc compiles must never be refused, so these are left out:
   of that either.
 - **`Send` and `Sync` in a bound** are read and not checked: `fn carry<T:
   Send>(load: T)` takes an `Rc`. A type parameter and a trait object are
-  taken to be both. `unsafe impl Send for` is refused, since nothing here
-  could make use of the promise.
+  taken to be both. `unsafe impl Send for Handle {}` is believed: what is in a
+  `Handle` is then not asked about.
 - **A reference that the function was handed**, and that it moves into a
   thread which may outlive whoever lent it (E0521).
 - **Three ways that a thread of a scope borrows what it may not.** What the

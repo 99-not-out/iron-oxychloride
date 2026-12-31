@@ -29,9 +29,11 @@
   (if (lent-in-place-p held) `(let ((leaked ,value)) (locative leaked)) value))
 
 (defmacro defcounted (name types lambda-list &body body)
-  "What a call becomes of the function NAME of an Rc, and of an Arc. The rest
-is as DEFEMIT has it."
-  `(defemit (,(format nil "std::rc::Rc::~A" name) ,(format nil "std::sync::Arc::~A" name))
+  "What a call becomes of the function NAME, or of each of a list of them, of
+an Rc, and of an Arc. The rest is as DEFEMIT has it."
+  `(defemit ,(loop for name in (if (listp name) name (list name))
+                   collect (format nil "std::rc::Rc::~A" name)
+                   collect (format nil "std::sync::Arc::~A" name))
        ,types ,lambda-list
      ,@body))
 
@@ -55,7 +57,8 @@ is as DEFEMIT has it."
   "What the Cell computed by CELL holds, and VALUE is there from then on."
   `(let ((cell ,cell)) (shiftf (ref-cell-value cell) ,value)))
 
-(defemit ("std::cell::Cell::get_mut" "std::cell::RefCell::get_mut") ((inner "T")) (cell)
+(defemit ("std::cell::Cell::get_mut" "std::cell::RefCell::get_mut" "std::cell::UnsafeCell::get_mut")
+    ((inner "T")) (cell)
   (if (lent-in-place-p inner)
       `(let ((cell ,cell)) (locative (ref-cell-value cell)))
       `(ref-cell-value ,cell)))

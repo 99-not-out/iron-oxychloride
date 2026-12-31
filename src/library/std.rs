@@ -201,9 +201,25 @@ macro_rules! counted {
             #[lisp = "rc-cell-weak"]
             pub fn weak_count(this: &$name<T>) -> usize;
             pub fn ptr_eq(this: &$name<T>, other: &$name<T>) -> bool;
+            pub fn as_ptr(this: &$name<T>) -> *const T;
+            // (which is to the place in the one that holds it, and so says which that is)
+            pub fn into_raw(this: $name<T>) -> *const T;
+            #[lisp = "rc-of-pointer"]
+            pub unsafe fn from_raw(pointer: *const T) -> $name<T>;
             #[lisp = "rc-downgrade"]
             pub fn downgrade(this: &$name<T>) -> $half<T>;
             pub fn get_mut(this: &mut $name<T>) -> Option<&mut T>;
+        }
+
+        impl<T> $name<T> {
+            pub unsafe fn increment_strong_count(pointer: *const T) {
+                let held = $name::from_raw(pointer);
+                mem::forget(held.clone());
+                mem::forget(held);
+            }
+            pub unsafe fn decrement_strong_count(pointer: *const T) {
+                drop($name::from_raw(pointer));
+            }
         }
 
         impl<T: Clone> $name<T> {
@@ -343,6 +359,7 @@ pub mod os;
 pub mod path;
 #[core] pub mod prelude;
 #[core] pub mod primitive;
+#[core] pub mod ptr;
 pub mod process;
 #[alloc] pub mod rc;
 #[core] pub mod result;
@@ -363,7 +380,6 @@ pub mod thread;
 #[core] #[unsupported] pub mod future {}
 #[core] #[unsupported] pub mod net {}
 #[core] #[unsupported] pub mod pin {}
-#[core] #[unsupported] pub mod ptr {}
 #[core] #[unsupported] pub mod range {}
 #[core] #[alloc] #[unsupported] pub mod task {}
 

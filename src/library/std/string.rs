@@ -33,6 +33,8 @@ impl String {
     pub fn with_capacity(bytes: usize) -> String;
     #[lisp = "string-from-utf8"]
     pub fn from_utf8(bytes: Vec<u8>) -> Result<String, FromUtf8Error>;
+    // (checked all the same)
+    pub unsafe fn from_utf8_unchecked(bytes: Vec<u8>) -> String { String::from_utf8(bytes).unwrap() }
     #[lisp = "string-from-utf8-lossy"]
     pub fn from_utf8_lossy(bytes: &[u8]) -> Cow<'_, str>;
 

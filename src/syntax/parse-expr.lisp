@@ -230,6 +230,18 @@ place from its variable, from left to right."
   "What stands after a `&`: where a range without a start does, all of that."
   (if (or (at-punct "..") (at-punct "..=")) (parse-range) (parse-unary)))
 
+(defun raw-borrow (tok mut operand)
+  "`&raw const OPERAND`, or `&raw mut OPERAND`, at TOK: the pointer that a
+reference to the place would be cast to."
+  (mark tok (list :cast (mark tok (list :ref mut operand t))
+                  (list :t-ptr mut (list :t-infer)))))
+
+(defun parse-raw-borrow (tok)
+  "After the `&` TOK, at the `raw` of a `&raw const x` or a `&raw mut x`."
+  (next)
+  (let ((mut (string= (tok-val (next)) "mut")))
+    (raw-borrow tok mut (parse-unary))))
+
 (defun parse-unary ()
   (let ((tok (cur)))
     (cond ((accept-punct "-") (mark tok (list :unary :neg (parse-unary))))
@@ -237,7 +249,10 @@ place from its variable, from left to right."
           ((accept-punct "*") (mark tok (list :unary :deref (parse-unary))))
           ((accept-punct "&")
            (let ((mut (and (accept-kw "mut") t)))
-             (mark tok (list :ref mut (parse-lent)))))
+             (if (and (not mut) (at-ident "raw")
+                      (or (tok-is (la) :kw "const") (tok-is (la) :kw "mut")))
+                 (parse-raw-borrow tok)
+                 (mark tok (list :ref mut (parse-lent))))))
           ((accept-punct "&&")
            (let ((mut (and (accept-kw "mut") t)))
              (mark tok (list :ref nil (mark tok (list :ref mut (parse-lent)))))))
@@ -437,7 +452,14 @@ that a statement begins with, which rustc reads as it reads a name there."
          (expect-kw "in")
          (let ((iter (parse-expr-no-struct)))
            (list :for pat iter (parse-block) nil))))
-      ((string= kw "unsafe") (next) (parse-block)) ; morally, everything is
+      ((string= kw "unsafe")
+       (next)
+       ;; (the block that was read is a node of its own already, with its marks)
+       (nconc (parse-block) (list t)))
+      ;; `const { .. }`, which is worked out where it stands here
+      ((const-block-ahead-p)
+       (next)
+       (nconc (parse-block) (list :const)))
       ((string= kw "return")
        (next)
        (list :return (if (expr-end-p) nil (parse-expr))))
@@ -531,6 +553,7 @@ true of one that has `::` in front (see ROOTED)."
                   (and (null (cddr segs))
                        (member (first segs) '("crate" "std" "core" "alloc") :test #'string=))
                   (macro-by-path (butlast segs) (car (last segs)))
+                  (module-macro-p (butlast segs) (car (last segs)))
                   (crate-asked-for (first segs)))
               (null targs)
               (member (tok-val (la)) '("(" "[" "{") :test #'equal)
@@ -541,7 +564,9 @@ true of one that has `::` in front (see ROOTED)."
                        tok)))
            (next)
            (parse-macro-call (car (last segs)) name-tok
-                             (cond ((null (cdr segs)) nil)
+                             (cond ((or (null (cdr segs))
+                                        (module-macro-p (butlast segs) (car (last segs))))
+                                    nil)
                                    ((cddr segs) (butlast segs))
                                    ((string= (first segs) "crate") t)
                                    ((library-root-p (first segs)) (first segs))
@@ -649,7 +674,7 @@ given as expressions: the checker knows what each makes of those.")
 expression is read?"
   (and (or (member name *checked-macros* :test #'string=)
            (member name '("concat" "cfg" "try" "vec" "matches" "stringify" "line" "column" "file"
-                          "module_path" "compile_error" "env" "option_env")
+                          "module_path" "compile_error" "env" "option_env" "addr_of" "addr_of_mut")
                    :test #'string=))
        t))
 
@@ -657,9 +682,10 @@ expression is read?"
   "Is NAME! one of those macros, and one that the standard library has by
 the path LIBRARY, \"std\", \"core\" or \"alloc\"? `core` has none that
 prints, or that makes a String or a Vec; `alloc` has the two that make those,
-and no other; and `lisp!` is nobody's but ours."
+and no other; `lisp!` is nobody's but ours, and those of a module are not
+its (see *MACROS-OF-MODULES*)."
   (and (own-macro-p name)
-       (string/= name "lisp")
+       (not (member name '("lisp" "addr_of" "addr_of_mut") :test #'string=))
        (let ((heap (member name '("format" "vec") :test #'string=)))
          (cond ((string= library "std") t)
                ((string= library "alloc") heap)
@@ -744,6 +770,11 @@ the rest are known here or to the checker."
          (accept-punct ",")
          (expect-punct close)
          (list :lit-bool holds)))
+      ((member name '("addr_of" "addr_of_mut") :test #'string=)
+       (let ((e (parse-expr)))          ; what `&raw const e` was before Rust 1.82
+         (accept-punct ",")
+         (expect-punct close)
+         (raw-borrow tok (string= name "addr_of_mut") e)))
       ((string= name "try")             ; try!(e) is what `e?` was before Rust 2018
        (let ((e (parse-expr)))
          (accept-punct ",")
@@ -803,7 +834,7 @@ nor `[a, b]` an index, nor `-1` the rest of a difference, but what comes
 next, the next statement or the pattern of the next arm. Only a `.` or a `?`
 carries it on: and what it is carried on to is an operand like any other, of
 the operators, the casts and the assignment that may follow."
-  (if (or (at-punct "{") (tok-is (cur) :lifetime)
+  (if (or (at-punct "{") (tok-is (cur) :lifetime) (const-block-ahead-p)
           (some-kw '("if" "match" "loop" "while" "for" "unsafe")))
       (let* ((start (cur))
              (prim (parse-primary)))

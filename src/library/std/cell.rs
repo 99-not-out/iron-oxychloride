@@ -31,7 +31,25 @@ impl<T> Cell<T> {
     #[lisp = "ref-cell-value"]
     pub fn into_inner(self) -> T;
 }
+// (the one cell that looks at nothing: what is in it is come to by a pointer)
+#[lisp = "unsafe-cell"]
+pub struct UnsafeCell<T: ?Sized>;
+impl<T> UnsafeCell<T> {
+    #[lisp = "make-ref-cell"]
+    pub fn new(value: T) -> UnsafeCell<T>;
+    #[lisp = "ref-cell-value"]
+    pub fn into_inner(self) -> T;
+}
+impl<T: ?Sized> UnsafeCell<T> {
+    pub fn get(&self) -> *mut T;
+    pub fn get_mut(&mut self) -> &mut T;
+}
+impl<T: ?Sized> Debug for UnsafeCell<T> {}
+impl<T: Default> Default for UnsafeCell<T> {}
+impl<T> From<T> for UnsafeCell<T> {}
+
 impl<T: ?Sized> Cell<T> {
+    pub fn as_ptr(&self) -> *mut T;
     pub fn get_mut(&mut self) -> &mut T;
 }
 impl<T: Copy> Cell<T> {
@@ -58,6 +76,7 @@ impl<T> RefCell<T> {
     }
 }
 impl<T: ?Sized> RefCell<T> {
+    pub fn as_ptr(&self) -> *mut T;
     #[lisp = "cell-borrow"]
     pub fn borrow(&self) -> Ref<'_, T>;
     #[lisp = "cell-borrow-mut"]
@@ -125,4 +144,3 @@ impl<T> DerefMut for LazyCell<T> {}
 implement!(Display, Debug for BorrowError, BorrowMutError);
 implement!(Error for BorrowError, BorrowMutError);
 
-unsupported! { type UnsafeCell; }

@@ -139,6 +139,7 @@ through: a `&&str` as a `&str`, a `&Rc<T>` as a `&T`, a `&mut T` as a `&T`?"
       ;; named, which is worked out again for each
       (when (and (integerp length) (> length 1)
                  (not (written-for-any-type-p))
+                 (not (and (eq (car element) :block) (eq (fourth element) :const)))
                  (not (and (eq (car element) :path)
                            (eq (info element :kind) :global)
                            (eq (gvar-kind (info element :gvar)) :const))))
@@ -280,6 +281,7 @@ whatever else is cast, which is of the type it is of."
     (and (literal-p operand)
          (let ((target (prune target)))
            (cond ((eq target :char) :u8)
+                 ((ptr-type-p target) :usize)
                  ((or (int-type-p target) (float-type-p target)) target))))))
 
 (defcheck (:cast operand syn)
@@ -289,6 +291,9 @@ whatever else is cast, which is of the type it is of."
     ;; rustc says that, and not that it is out of range
     (when (and (eq (car operand) :lit-int) (eq (prune target) :char))
       (setf (info operand :cast-to-char) t))
+    ;; `&raw mut x` is a pointer to what `x` is, and that is known at once
+    (when (and (eq (car operand) :ref) (fourth operand) (ref-type-p (prune source)))
+      (unify (third (prune source)) (third target)))
     (defer
       (let ((s (prune source)) (dst (prune target)))
         ;; What kind of cast it is, is said here once and for all: the
@@ -302,6 +307,27 @@ whatever else is cast, which is of the type it is of."
                          (and (adt-of s) (eq (adt-kind (adt-of s)) :enum) (int-type-p dst)
                               (every #'variant-keyword (adt-variants (adt-of s)))))
                      :conversion)
+                    ;; a pointer to anything as one to anything else that has a size
+                    ((and (ptr-type-p s) (ptr-type-p dst)
+                          (or (unify (third s) (third dst))
+                              (not (unsized-type-p (third dst)))
+                              (and (unsized-type-p (third s))
+                                   (eq (text-or-slice-p (third s)) (text-or-slice-p (third dst))))))
+                     :pointer)
+                    ;; `&row as *const T`, of an array of T: to the first of them
+                    ((and (ref-type-p s) (ptr-type-p dst) (eq (type-head (prune (third s))) :array)
+                          (or (second s) (not (second dst)))
+                          (equal (resolve (second (prune (third s)))) (resolve (third dst))))
+                     :first-item)
+                    ((and (ptr-type-p s) (int-type-p dst) (not (unsized-type-p (third s)))) :address)
+                    ;; a function, which is some place too
+                    ((and (fn-pointer-type-p s) (ptr-type-p dst)
+                          (not (unsized-type-p (third dst))))
+                     :function)
+                    ((and (fn-pointer-type-p s) (int-type-p dst))
+                     :function-address)
+                    ((and (ptr-type-p dst) (int-type-p s) (not (unsized-type-p (third dst))))
+                     :from-address)
                     ;; `vec![] as Vec<&str>`: what nothing else gave a type to is of the
                     ;; type it is cast to. So is a closure cast to the `dyn Fn(..)` that
                     ;; it is, in a box or behind a reference: the value is the same
@@ -311,10 +337,15 @@ whatever else is cast, which is of the type it is of."
                     ;; become of itself, were the other type asked for by name where it is.
                     ;; (Once the numbers are of the types they are left with, as here: so
                     ;; `&[1, 2] as &[u8]` is a row of i32, and is not cast.)
-                    ((and (or (ref-type-p dst) (eq (type-head dst) :box) (counted-pointer-p dst))
+                    ((and (or (member (type-head dst) '(:ref :ptr :box)) (counted-pointer-p dst))
                           (handler-case (progn (coerce-to operand s dst) t)
                             (rust-compile-error () nil)))
                      :coercion)
+                    ((and (ptr-type-p dst) (or (ref-type-p s) (ptr-type-p s) (atom s)))
+                     (error (loc-error (expr-start operand)
+                                       (format nil "casting `~A` as `~A` is invalid"
+                                               (type-string s) (type-string dst))
+                                       :code "E0606")))
                     (t (rust-error node "cannot cast `~A` as `~A`" (type-string s) (type-string dst)))))))
     target))
 
@@ -443,8 +474,12 @@ that is none, because `Flint: Error` is not satisfied."
 ;;; ------------------------------------------------------------------
 ;;; Blocks and branches
 
-(defcheck (:block stmts tail)
-  (with-scope (check-block-contents stmts tail expected)))
+(defcheck (:block stmts tail &optional unsafe)
+  (if (eq unsafe :const)
+      ;; (a constant knows nothing of the variables around it)
+      (let ((*scope-around-constant* *scope*) (*scope* nil) (*macro-ribs* nil) (*repl-level* nil))
+        (check-block-contents stmts tail expected))
+      (with-scope (check-block-contents stmts tail expected))))
 
 (defcheck (:if condition then else)
   (check-expr condition :bool)
@@ -2140,7 +2175,7 @@ string, which SPEC is the part of that starts at AT."
                      ("" :display)
                      ("?" (if (getf result :alternate) :pretty-debug :debug))
                      ("x" :hex) ("X" :upper-hex) ("b" :binary) ("o" :octal)
-                     ("e" :exp) ("E" :upper-exp)
+                     ("e" :exp) ("E" :upper-exp) ("p" :pointer)
                      (t (rust-error node "unknown format trait `~A` in `{:~A}`" kind spec))))))
     result))
 
@@ -2259,7 +2294,8 @@ its items."
 
 (defparameter *traits-of-braces*
   '((:display . "Display") (:debug . "Debug") (:hex . "LowerHex") (:upper-hex . "UpperHex")
-    (:binary . "Binary") (:octal . "Octal") (:exp . "LowerExp") (:upper-exp . "UpperExp"))
+    (:binary . "Binary") (:octal . "Octal") (:exp . "LowerExp") (:upper-exp . "UpperExp")
+    (:pointer . "Pointer"))
   "What each kind of braces asks of the type that is put in them.")
 
 (defun check-format (node args)
@@ -2385,6 +2421,16 @@ its items."
                                                            collection or a string, as `v.iter()` and ~
                                                            `map.keys()` are"))))))
                                     (t
+                                     (when (eq kind :pointer)
+                                       ;; (what `{:p}` is of is the pointer, and what every
+                                       ;; other is of is behind it: not both of one argument)
+                                       (when (loop for piece in (info node :format)
+                                                     thereis (and (consp piece) (eq (second piece) expr)
+                                                                  (not (eq (getf (third piece) :kind)
+                                                                           :pointer))))
+                                         (rust-error expr "an argument that `{:p}` is of cannot be ~
+                                                           printed another way as well: give it twice"))
+                                       (setf (info expr :shown-place) t))
                                      (let ((trait (std-trait (cdr (assoc kind *traits-of-braces*)))))
                                        (when (eq (implements whole trait) :no)
                                          (say-unmet place whole trait nil))))))))
@@ -2562,6 +2608,8 @@ its items."
                  (push (info pat :var) *into-parameters*)))
       (check-expr (getf plist :body) *fn-ret*)
       (finish-inference)
+      (unless *from-template*
+        (check-unsafety (getf plist :body) (fsig-unsafe sig)))
       (case (if *as-written*
                 ;; (the moves and the borrows of a generic body are those of
                 ;; each instance of it: docs/adr/0023)
@@ -2595,6 +2643,7 @@ its items."
     (check-expr (gvar-value gvar)
                 (if (gvar-local gvar) (third (gvar-type gvar)) (gvar-type gvar)))
     (finish-inference)
+    (check-unsafety (gvar-value gvar))
     (case (patterns-at-fault-p)
       ((t))
       (:unbound (check-moves (gvar-value gvar)))
@@ -2608,7 +2657,8 @@ the type TYPE that the constant is of: as it is written, SELF-TYPE being what
   (with-inference
     (setf *self-type* self-type)
     (check-expr value type)
-    (finish-inference)))
+    (finish-inference)
+    (check-unsafety value)))
 
 (defun check-repl (stmts tail)
   "Check statements typed at the rust> prompt. Returns (values type new-vars
@@ -2618,6 +2668,7 @@ for CHECK-MOVES-IN-STATEMENTS to know of next time."
     (let ((*repl-level* :top) (*new-repl-vars* nil))
       (let ((ty (check-block-contents stmts tail nil)))
         (finish-inference)
+        (check-unsafety (list stmts tail))
         (patterns-at-fault-p)
         (let ((moves (check-moves-in-statements stmts tail)))
           (values (if tail (known-type tail ty) ty) *new-repl-vars* moves))))))
