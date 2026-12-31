@@ -878,6 +878,9 @@ crate knows the items' names, types and signatures; returns NIL then."
          (*undo-log* '())
          (*source-text* source)
          (*pending* '())
+         ;; (those that are made outside of a function's body: nobody settles
+         ;; them, and they would be kept for good)
+         (*tvs* '())
          (*drop-memo* (make-hash-table :test 'equal))
          (*new-adts* '())
          (*move-errors* (list nil))

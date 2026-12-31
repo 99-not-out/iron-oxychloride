@@ -6152,6 +6152,20 @@ SOURCE defines, then returns; or :UNREADABLE, if Lisp will not have it."
                                                      (cons name node)))))))
        '(t t t))
 
+;;; What the compiler asks itself about types while it compiles a program is
+;;; of no use after that. It was kept once, 80 MB of it for a program of ten
+;;; thousand lines, in the Lisp and in every executable that was built there.
+
+(check "nothing that types were compared with is left when a program is compiled"
+       (progn
+         (rust:eval "trait SynMoored { fn moorings(&self) -> u32; }
+impl<T: Copy> SynMoored for Vec<T> { fn moorings(&self) -> u32 { self.len() as u32 } }
+impl SynMoored for str { fn moorings(&self) -> u32 { 1 } }
+vec![4u8, 2].moorings() + \"bow\".moorings()"
+                    :package :clrust-interop-test)
+         (length clrust::*tvs*))
+       0)
+
 (check "`dbg!` that a macro wrote in a generic fn names the line of the call, as it does in any fn"
        (flet ((said (source)
                 (let ((text (with-output-to-string (*error-output*)
