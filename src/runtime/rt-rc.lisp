@@ -301,6 +301,7 @@ fields are. All that is in X is taken to be X's own."
     (ref-cell (drop-value (ref-cell-value x)))
     (cell-guard (guard-release x))
     (buffered (drop-value (buffered-inner x))) ; a BufReader around a reader of your own
+    (limited (drop-value (limited-inner x)))
     (rust-object
      (let ((own (impl-of x :drop)))     ; your `impl Drop`: the value first, then its fields
        (cond ((null own))

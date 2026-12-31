@@ -931,6 +931,7 @@ yes	<Own>::read_to_end	io	yes	fn Q<'e1, 's, Own>() where Own: Read, Own: 'e1, Ow
 yes	<Own>::read_to_string	io	yes	fn Q<'e1, 's, Own>() where Own: Read, Own: 'e1, Own: 's { let _: fn(&'s mut Own, &'e1 mut String) -> Result<usize> = <Own>::read_to_string; }
 yes	<Own>::bytes	io	yes	fn Q<Own>(a0: Own) -> impl Iterator<Item = Result<u8>> where Own: Read, Own: Sized { let _: fn(Own) -> _ = <Own>::bytes; <Own>::bytes(a0) }
 yes	<Own>::by_ref	io	yes	fn Q<'s, Own>() where Own: Read, Own: Sized, Own: 's { let _: fn(&'s mut Own) -> &'s mut Own = <Own>::by_ref; }
+yes	<Own>::take	io	yes	fn Q<Own>() where Own: Read, Own: Sized { let _: fn(Own, u64) -> Take<Own> = <Own>::take; }
 yes	<Own>::read_line	io	yes	fn Q<'e1, 's, Own>() where Own: BufRead, Own: 'e1, Own: 's { let _: fn(&'s mut Own, &'e1 mut String) -> Result<usize> = <Own>::read_line; }
 yes	<Own>::read_until	io	yes	fn Q<'e1, 's, Own>() where Own: BufRead, Own: 'e1, Own: 's { let _: fn(&'s mut Own, u8, &'e1 mut Vec<u8>) -> Result<usize> = <Own>::read_until; }
 yes	<Own>::lines	io	yes	fn Q<Own>(a0: Own) -> impl Iterator<Item = Result<String>> where Own: BufRead, Own: Sized { let _: fn(Own) -> _ = <Own>::lines; <Own>::lines(a0) }
@@ -973,6 +974,11 @@ yes	<Cursor<T>>::get_ref	io	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s Cursor
 yes	<Cursor<T>>::get_mut	io	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s mut Cursor<T>) -> &'s mut T = <Cursor<T>>::get_mut; }
 yes	<Cursor<T>>::position	io	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s Cursor<T>) -> u64 = <Cursor<T>>::position; }
 yes	<Cursor<T>>::set_position	io	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s mut Cursor<T>, u64) = <Cursor<T>>::set_position; }
+yes	<Take<T>>::limit	io	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s Take<T>) -> u64 = <Take<T>>::limit; }
+yes	<Take<T>>::set_limit	io	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s mut Take<T>, u64) = <Take<T>>::set_limit; }
+yes	<Take<T>>::into_inner	io	yes	fn Q<T>() { let _: fn(Take<T>) -> T = <Take<T>>::into_inner; }
+yes	<Take<T>>::get_ref	io	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s Take<T>) -> &'s T = <Take<T>>::get_ref; }
+yes	<Take<T>>::get_mut	io	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s mut Take<T>) -> &'s mut T = <Take<T>>::get_mut; }
 yes	std::io::empty	io	yes	fn Q() { let _: fn() -> Empty = std::io::empty; }
 yes	std::io::sink	io	yes	fn Q() { let _: fn() -> Sink = std::io::sink; }
 yes	std::io::stdin	io	yes	fn Q() { let _: fn() -> Stdin = std::io::stdin; }

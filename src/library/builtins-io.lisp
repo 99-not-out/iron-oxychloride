@@ -108,7 +108,7 @@ run time, the reader or the writer itself?"
 references and the buffers around it taken off."
   (let ((ty (prune ty)))
     (cond ((ref-type-p ty) (io-core (third ty)))
-          ((and (eq (type-head ty) :std) (member (second ty) '(buf-reader buf-writer)))
+          ((and (eq (type-head ty) :std) (member (second ty) '(buf-reader buf-writer take)))
            (io-core (third ty)))
           (t ty))))
 
@@ -213,6 +213,8 @@ told how, after ARGUMENTS, where there is something to do."
 (defemit "std::io::BufRead::split" ((type "Self")) (reader end)
   (taken-reader-form 'io-split reader type end))
 (defemit ("std::io::Read::by_ref" "std::io::Write::by_ref") () (it) it)
+(defemit "std::io::Read::take" ((type "Self")) (reader limit)
+  `(make-limited ,(reader-form reader type) ,limit))
 
 ;;; What the types of std::io and std::fs have of their own is declared in
 ;;; src/library/std/io.rs and fs.rs. Here is what a call of one becomes,
@@ -268,6 +270,11 @@ that was made around bytes has moved along them, and has them no longer."
   (reader-behind reader inner "into_inner"))
 (defemit "std::io::BufReader::get_mut" ((inner "R")) (reader)
   (lent-inside (reader-behind reader inner "get_mut") inner "BufReader::get_mut"))
+
+(defemit ("std::io::Take::into_inner" "std::io::Take::get_ref") () (it) `(limited-from ,it))
+(defemit "std::io::Take::get_mut" ((inner "T")) (it)
+  (lent-inside `(limited-from ,it) inner "Take::get_mut"))
+
 (defun writer-behind (writer inner)
   "What the BufWriter WRITER was made around, a value of the type INNER."
   (if (byte-room-ref-p inner) `(loc-value ,writer) writer))

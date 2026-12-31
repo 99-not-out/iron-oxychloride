@@ -127,7 +127,7 @@ IntoIterator`, is a type like any other."
   "The bounds of CLAUSES, as GENERIC-SCOPE has them, that are on the type
 parameters NAMES alone and can be told from what those mean."
   (loop for (subject syns) in clauses
-        for name = (find-if (lambda (name) (simple-path-p subject name)) names)
+        for name = (find-if (lambda (name) (simple-path-p subject (name-given-back name))) names)
         when name
           append (loop for syn in syns
                        for bound = (handler-case (bound-from-syntax (list :param name) syn)
@@ -201,6 +201,63 @@ the name of that it is that: rustc's E0405."
           (when (and (not own) (null name))
             (no-such-trait syn segs t nil)))))))
 
+;;; A method with a type parameter T of its own is called where there is
+;;; another T, one of whoever calls it: `fn moor<T: Berth>() -> T` calls
+;;; `T::moored(line)`, which is declared `fn moored<T: Copy>(line: T) -> Self`.
+;;; Written out for the call, with the caller's T for its Self, the two are both
+;;; (:param "T"). So they are kept apart in two steps. While the signature is
+;;; made, the method's own is called `T'` (KEPT-APART). Then the caller's is put
+;;; behind an inference variable which is known to be it, and the method's own
+;;; is given its name back (TOLD-APART); and what is filled in for the method's
+;;; parameters is not filled in behind such a variable (SUBST-GIVEN).
+
+(defvar *kept-apart* nil
+  "(ITEM . NAMES): the fn whose type parameters NAMES go by another name now.")
+
+(defun name-kept-apart (item name)
+  (if (and (eq item (car *kept-apart*)) (member name (cdr *kept-apart*) :test #'string=))
+      (concatenate 'string name "'")
+      name))
+
+(defun name-given-back (name)
+  "The type parameter NAME as the program writes it."
+  (string-right-trim "'" name))
+
+(defun told-apart (ty names)
+  "The type TY, made while NAMES were kept apart, with the two of each name
+told from each other as USE-GFN does it."
+  (let ((ty (prune ty)))
+    (cond ((atom ty) ty)
+          ((eq (car ty) :param)
+           (let ((name (second ty)))
+             (cond ((member name names :test #'string=)
+                    (let ((given (fresh))) (setf (tv-ref given) ty) given))
+                   ((member (name-given-back name) names :test #'string=)
+                    (list :param (name-given-back name)))
+                   (t ty))))
+          (t (map-type (lambda (part) (told-apart part names)) ty)))))
+
+(defun gfn-told-apart (gfn names)
+  "GFN, whose signature was made while NAMES were kept apart."
+  (flet ((told (ty) (told-apart ty names)))
+    (let ((sig (gfn-sig gfn)))
+      (setf (fsig-params sig) (mapcar #'told (fsig-params sig))
+            (fsig-ret sig) (told (fsig-ret sig))
+            (fsig-self-type sig) (told (fsig-self-type sig))
+            (fsig-env sig) (loop for (name . ty) in (fsig-env sig)
+                                 collect (cons name (if (stringp ty) ty (told ty))))
+            (gfn-self-type gfn) (told (gfn-self-type gfn))
+            (gfn-params gfn) (mapcar #'name-given-back (gfn-params gfn))
+            (gfn-bounds gfn)
+            (loop for bound in (gfn-bounds gfn)
+                  collect (make-bound :subject (told (bound-subject bound))
+                                      :trait (bound-trait bound)
+                                      :args (mapcar #'told (bound-args bound))
+                                      :assoc (loop for (name . ty) in (bound-assoc bound)
+                                                   collect (cons name (told ty)))
+                                      :origin (bound-origin bound)))))
+    gfn))
+
 (defun generic-scope (item)
   "ITEM may have type parameters, as in <T: Display, F: Fn(T) -> T>, and a
 where clause. Returns three values. ENV says what their names mean, to go on
@@ -235,8 +292,9 @@ have to implement, a list of BOUND."
            (setf env (const-entries generics #'fourth))
            (loop for (name) in generics
                  do (cond ((standing-bound-p item name (bounds-on name)) (push name standing))
-                          (t (push name params)
-                             (push (cons name (list :param name)) env))))
+                          (t (let ((called (name-kept-apart item name)))
+                               (push called params)
+                               (push (cons name (list :param called)) env)))))
            (dolist (name (reverse standing))
              (multiple-value-bind (ty extra)
                  (let* ((*type-env* (append env *type-env*))
@@ -497,10 +555,16 @@ written for TRAIT, where it was written with some."
                   (project subject trait name args)
                   (associated-type subject name nil)))))))
 
+(defvar *subst-given* nil
+  "True while the signature of a template is written out for one use of it.
+What an inference variable in it is known to be is then a type of whoever uses
+it, in which a type parameter is not the template's: see KEPT-APART.")
+
 (defun subst-params (ty bindings)
   "TY with each type parameter replaced by what BINDINGS, an alist, says it is."
-  (let ((ty (prune ty)))
-    (cond ((atom ty) ty)
+  (let ((given (and *subst-given* (tv-p ty)))
+        (ty (prune ty)))
+    (cond ((or given (atom ty)) ty)
           ((eq (car ty) :param)
            (let ((binding (assoc (second ty) bindings :test #'string=)))
              (if binding (cdr binding) ty)))
@@ -893,7 +957,8 @@ the types a turbofish gave. With SELF, GFN is a method, wanted for a value of
 that type: NIL if it is not a method of such a value. CHOSEN is false while it
 is only one of the functions NODE may mean: noting it about a node chooses it."
   (let* ((bindings (fresh-bindings (gfn-params gfn)))
-         (pattern (and (gfn-self-type gfn) (subst-params (gfn-self-type gfn) bindings))))
+         (pattern (and (gfn-self-type gfn)
+                       (let ((*subst-given* t)) (subst-params (gfn-self-type gfn) bindings)))))
     (when (and self pattern)
       (unless (could-unify pattern self) (return-from use-gfn nil))
       (unify pattern self))
@@ -916,8 +981,9 @@ is only one of the functions NODE may mean: noting it about a node chooses it."
                                      (argument-for syn const)
                                      given)))))))
     (let* ((*awaited* '())
-           (sig (subst-sig (gfn-sig gfn) bindings))
-           (bounds (mapcar (lambda (bound) (subst-bound bound bindings)) (gfn-bounds gfn)))
+           (sig (let ((*subst-given* t)) (subst-sig (gfn-sig gfn) bindings)))
+           (bounds (let ((*subst-given* t))
+                     (mapcar (lambda (bound) (subst-bound bound bindings)) (gfn-bounds gfn))))
            (use (make-use :template gfn :bindings bindings :node node :sig sig
                           :bounds (append bounds *awaited*) :chosen chosen)))
       (setf (fsig-use sig) use)
@@ -1491,19 +1557,7 @@ of one that cannot be written out for it."
             (multiple-value-bind (env own bounds) (generic-scope item)
               (declare (ignore env))
               (if own
-                  (let ((gfn (make-gfn :name (format nil "~A::~A" (trait-name trait) (tmethod-name tm))
-                                       :item item :params own :own (length own)
-                                       :bounds (append bounds
-                                                       (self-bounds item (timpl-self-type impl)))
-                                       :sig (make-signature item (format nil "~A::~A" (trait-name trait)
-                                                                         (tmethod-name tm))
-                                                            nil :self-type (timpl-self-type impl)
-                                                                :generic t)
-                                       :self-type (timpl-self-type impl) :impl impl
-                                       :crate *crate* :source (source-context))))
-                    (setf (gfn-env gfn) (fsig-env (gfn-sig gfn))
-                          (fsig-promise (gfn-sig gfn)) impl)
-                    gfn)
+                  (promised-template impl tm own bounds)
                   (let ((sig (trait-signature tm impl)))
                     (setf (fsig-promise sig) impl
                           ;; (what a `where` of the method's own asks is asked
@@ -1511,6 +1565,30 @@ of one that cannot be written out for it."
                           (fsig-asks sig) (provided-asks item (timpl-self-type impl) bounds))
                     sig))))))
     (rust-compile-error () nil)))
+
+(defun promised-template (impl tm own bounds)
+  "The same for a method that has type parameters OWN of its own, of which
+BOUNDS are asked: a GFN. One of those may have the name of a type parameter
+that IMPL speaks of."
+  (let* ((trait (timpl-trait impl))
+         (item (tmethod-item tm))
+         (self (timpl-self-type impl))
+         (name (format nil "~A::~A" (trait-name trait) (tmethod-name tm)))
+         (theirs (append (params-named-in self)
+                         (loop for (nil . ty) in *type-env*
+                               unless (stringp ty) append (params-named-in ty))))
+         (both (intersection own theirs :test #'string=))
+         (*kept-apart* (and both (cons item both))))
+    (when both
+      (setf (values own bounds) (values-list (rest (multiple-value-list (generic-scope item))))))
+    (let ((gfn (make-gfn :name name :item item :params own :own (length own)
+                         :bounds (append bounds (self-bounds item self))
+                         :sig (make-signature item name nil :self-type self :generic t)
+                         :self-type self :impl impl :crate *crate* :source (source-context))))
+      (when both (gfn-told-apart gfn both))
+      (setf (gfn-env gfn) (fsig-env (gfn-sig gfn))
+            (fsig-promise (gfn-sig gfn)) impl)
+      gfn)))
 
 (defun provided-asks (item self bounds)
   "What the method ITEM, which a trait provides and which has no type

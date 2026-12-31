@@ -191,6 +191,7 @@
    #:make-cursor #:make-open-options #:open-options-append #:open-options-create
    #:open-options-create-new #:open-options-open #:open-options-read #:open-options-truncate
    #:open-options-write #:os-error #:path-exists-p #:path-type-p #:reader-inner #:str-from-utf8
+   #:limited-from #:limited-limit #:limited-set-limit #:make-limited
    #:string-from-utf8 #:string-from-utf8-lossy #:temp-dir #:utf8-error-bytes
    #:utf8-error-error-len #:utf8-error-valid-up-to #:var-error #:var-error-not-unicode
    #:var-error-not-unicode-0
@@ -298,7 +299,7 @@
    #:arc #:binary-heap #:btree-map #:btree-set #:buf-reader #:buf-writer #:cell #:cell-mut
    #:cell-ref #:cursor #:hash-map #:hash-set #:lazy-cell #:linked-list #:mutex #:mutex-guard #:rc
    #:rw-lock #:rw-read-guard #:rw-write-guard #:scoped-join-handle #:sync-sender #:sync-weak
-   #:try-lock-error #:vec-deque #:weak
+   #:take #:try-lock-error #:vec-deque #:weak
    ;; ... what stands where a value was moved out, and what is in a OnceLock
    ;; that nothing has filled, which a Lisp program may meet; and the two
    ;; properties of a struct's name that say how its values are cloned and dropped

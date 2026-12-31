@@ -18,9 +18,9 @@ pub trait Read {
     fn bytes(self) -> impl Iterator<Item = Result<u8>> where Self: Sized;
     #[provided]
     fn by_ref(&mut self) -> &mut Self where Self: Sized;
-    // (known by their names)
-    #[provided] #[unsupported]
-    fn take(self, limit: u64) where Self: Sized;
+    #[provided]
+    fn take(self, limit: u64) -> Take<Self> where Self: Sized;
+    // (known by its name)
     #[provided] #[unsupported]
     fn chain<R: Read>(self, next: R) where Self: Sized;
 }
@@ -58,6 +58,8 @@ pub struct BufReader<R: ?Sized>;
 pub struct BufWriter<W: ?Sized + Write>;
 #[lisp = "cursor"]
 pub struct Cursor<T>;
+#[lisp = "take"]
+pub struct Take<T>;
 #[lisp = "stdin"]
 pub struct Stdin;
 #[lisp = "stdout"]
@@ -195,6 +197,15 @@ impl<T> Cursor<T> {
     pub fn position(&self) -> u64;
     pub fn set_position(&mut self, to: u64);
 }
+impl<T> Take<T> {
+    #[lisp = "limited-limit"]
+    pub fn limit(&self) -> u64;
+    #[lisp = "limited-set-limit"]
+    pub fn set_limit(&mut self, limit: u64);
+    pub fn into_inner(self) -> T;
+    pub fn get_ref(&self) -> &T;
+    pub fn get_mut(&mut self) -> &mut T;
+}
 
 implement!(Display, Debug for Error);
 impl error::Error for Error {}
@@ -205,6 +216,7 @@ implement!(Debug for Stdin, Stdout, Stderr, StdinLock, StdoutLock, StderrLock);
 lifted!(Debug of BufReader);
 lifted!(Debug of BufWriter);
 lifted!(Debug, Clone, Default, PartialEq, Eq of Cursor);
+lifted!(Debug of Take);
 
 // ---- what is read from, and what is written to
 
@@ -222,11 +234,13 @@ pub fn sink() -> Sink;
 implement!(Read for Stdin, StdinLock, &Stdin, &[u8]);
 impl<R: Read> Read for BufReader<R> {}
 impl<T: AsRef<[u8]>> Read for Cursor<T> {}
+impl<T: Read> Read for Take<T> {}
 impl<R: ?Sized + Read> Read for &mut R {}
 
 implement!(BufRead for StdinLock, &[u8]);
 impl<R: Read> BufRead for BufReader<R> {}
 impl<T: AsRef<[u8]>> BufRead for Cursor<T> {}
+impl<T: BufRead> BufRead for Take<T> {}
 impl<B: ?Sized + BufRead> BufRead for &mut B {}
 
 implement!(Write for Stdout, Stderr, StdoutLock, StderrLock, &Stdout, &Stderr, &mut [u8]);
@@ -250,6 +264,6 @@ pub mod prelude {
 unsupported! {
     trait IsTerminal, Seek;
     type Chain, IntoInnerError, IoSlice, IoSliceMut, LineWriter, PipeReader, PipeWriter,
-         Repeat, SeekFrom, Take, WriterPanicked;
+         Repeat, SeekFrom, WriterPanicked;
     fn pipe, repeat;
 }

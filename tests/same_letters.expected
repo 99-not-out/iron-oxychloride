@@ -1,0 +1,8 @@
+Quay(1) "12 fathoms"
+(Quay(0), 0) (Quay(3), -4)
+(Quay(5), Quay(5))
+("key", "[1, 2]")
+(Crate("tea"), "<7>") (Crate([1]), 2.5)
+(Quay(9), true)
+[(Quay(8), 0), (Quay(1), 1)]
+exit: 0

@@ -320,7 +320,7 @@ is done with them: a File is shut, and the end of a pipe to another program,
 and a Command shuts what it was given to hand on. See drops.lisp.")
 
 (defparameter *std-generics*
-  '((buf-reader "BufReader" 1) (buf-writer "BufWriter" 1) (cursor "Cursor" 1)
+  '((buf-reader "BufReader" 1) (buf-writer "BufWriter" 1) (cursor "Cursor" 1) (take "Take" 1 "io")
     (hash-map "HashMap" 3) (hash-set "HashSet" 2)
     (build-hasher-default "BuildHasherDefault" 1) (occupied-entry "OccupiedEntry" 2)
     (vacant-entry "VacantEntry" 2) (ordered-occupied-entry "OccupiedEntry" 2 "btree_map")
@@ -415,6 +415,7 @@ what it says: the library has another type of the same name somewhere.")
     ("Range" . "std::ops::Range") ("RangeInclusive" . "std::ops::RangeInclusive")
     ("RangeFrom" . "std::ops::RangeFrom") ("RangeToInclusive" . "std::ops::RangeToInclusive")
     (try-lock-error . "std::sync::TryLockError") (cursor . "std::io::Cursor")
+    (take . "std::io::Take")
     ("entry" . "std::collections::btree_map::Entry")
     ("hash_map::entry" . "std::collections::hash_map::Entry")
     (peek-mut . "std::collections::binary_heap::PeekMut") (:empty . "std::io::Empty")

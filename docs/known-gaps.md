@@ -573,15 +573,17 @@ programs, which is the most honest list of all.
 ## Files, streams and the environment
 
 - **Files and streams stop short of** `Seek` (so of `seek`, `rewind` and
-  `SeekFrom`), `try_clone`, `LineWriter`, `Read::take` and `chain`, `as_raw_fd`
-  and the rest of `std::os`, and a file's permissions and times. A program
-  cannot implement `BufRead`: it implements `Read`, and wraps the reader in a
-  `BufReader`. In Rust a `VecDeque<u8>` is a reader and a writer, and here it
-  is neither. A `File` cannot be put in another's place through a reference:
-  `*file = File::open(..)?`, where `file` is a `&mut File`, is an error when it
-  runs. `write!` gives a writer of your own its text in one piece, where Rust
-  gives it part by part, and gives it to the writer's `write` even where its
-  impl has a `write_all` of its own.
+  `SeekFrom`), `try_clone`, `LineWriter`, `Read::chain`, `as_raw_fd` and the
+  rest of `std::os`, and a file's permissions and times. A `BufReader` of a
+  `&[u8]` does not give it back (`get_ref`, `get_mut`, `into_inner`), and a
+  `Take` of one has no `get_mut`. A program cannot implement `BufRead`: it
+  implements `Read`, and wraps the reader in a `BufReader`. In Rust a
+  `VecDeque<u8>` is a reader and a writer, and here it is neither. A `File`
+  cannot be put in another's place through a reference: `*file =
+  File::open(..)?`, where `file` is a `&mut File`, is an error when it runs.
+  `write!` gives a writer of your own its text in one piece, where Rust gives
+  it part by part, and gives it to the writer's `write` even where its impl has
+  a `write_all` of its own.
 - **Nothing is held back in a buffer**, since a `BufWriter` is not flushed
   when it goes out of scope. It passes every write straight on, and a
   `BufReader` around a file, a Lisp stream or bytes reads nothing ahead:

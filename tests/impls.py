@@ -298,6 +298,7 @@ DirEntry
 BufReader<File>
 BufWriter<File>
 Cursor<Vec<u8>>
+io::Take<File>
 Stdin
 Stdout
 Stderr

@@ -801,16 +801,24 @@ ErrorKind::Interrupted. The standard library does that wherever it calls a
         (t (when (byte-reader-p reader) (setf (byte-reader-bare reader) nil))
            reader)))
 
+;;; What `reader.take(limit)` gives: so many bytes of READER, and then its end.
+
+(defstruct (limited (:constructor make-limited (inner limit &optional (length limit)))
+                    (:copier nil))
+  inner                                 ; what is read, which may be lent
+  limit                                 ; how many bytes of it are still to be had,
+  length)                               ; and how many were when that was last said
+
 (defun reader-inner (reader)
   "What the BufReader READER was made around."
   (if (buffered-p reader) (buffered-inner reader) reader))
 
 (defun lend (object)
   "OBJECT, a reader or a writer, as a trait object that has only borrowed
-it. A struct of the program's own, a BufReader around one, a File that Rust
-opened and the end of a pipe to another program have something done to them
-when they are dropped: anything else is lent as it is."
-  (if (or (typep object 'rust-object) (buffered-p object)
+it. A struct of the program's own, a BufReader or a Take of one, a File that
+Rust opened and the end of a pipe to another program have something done to
+them when they are dropped: anything else is lent as it is."
+  (if (or (typep object 'rust-object) (buffered-p object) (limited-p object)
           (and (typep object 'sb-sys:fd-stream)
                (or (opened-file-p object) (child-pipe-p object))))
       (make-lent object)
@@ -822,6 +830,38 @@ when they are dropped: anything else is lent as it is."
       (list :io-read (lambda (lent buffer) (io-read (lent-object lent) buffer))
             :io-write (lambda (lent bytes) (io-write (lent-object lent) bytes))
             :io-flush (lambda (lent) (io-flush (lent-object lent)))))
+
+;; And to OWN-IO a LIMITED is a reader of the program's own as well, whose `read`
+;; asks what it was taken from for no more than there may still be.
+(setf (get 'limited 'rust-impls)
+      (list :io-read (lambda (limited buffer) (limited-read limited buffer))))
+
+(defun limited-read (limited buffer)
+  "Read::read of a LIMITED. What it is taken from is not asked once the limit is
+come to."
+  (let ((limit (limited-limit limited)))
+    (if (zerop limit)
+        (ok 0)
+        (let ((answer (io-read (limited-inner limited)
+                               (if (< limit (length buffer)) (slice buffer 0 limit) buffer))))
+          (when (ok-p answer)
+            (when (> (ok-value answer) limit) (panic "number of read bytes exceeds limit"))
+            (decf (limited-limit limited) (ok-value answer)))
+          answer))))
+
+(defun limited-set-limit (limited limit)
+  "Take::set_limit"
+  (setf (limited-limit limited) limit
+        (limited-length limited) limit)
+  nil)
+
+(defun limited-from (limited)
+  "What LIMITED was taken from. A `&[u8]` is by now what is left of it."
+  (let ((inner (limited-inner limited)))
+    (if (and (byte-reader-p inner) (byte-reader-bare inner))
+        (let ((data (byte-reader-data inner)))
+          (slice data (min (byte-reader-pos inner) (length data)) nil))
+        inner)))
 
 (defun buffered-held (reader)
   "How many bytes READER, a BUFFERED, holds that have not been read from it."
@@ -961,6 +1001,17 @@ has taken everything, each time with what it has not taken yet."
             (let ((pos (buffered-pos reader)))
               (setf (buffered-pos reader) (1+ pos))
               (aref (buffered-buffer reader) pos)))))
+    (limited
+     (let* ((inner (limited-inner reader))
+            (next (cond ((loc-p inner)
+                         (lambda ()
+                           (slice-reading inner (lambda (bytes) (funcall (octet-source bytes))))))
+                        (t (octet-source (if (lent-p inner) (lent-object inner) inner))))))
+       (lambda ()
+         (and (plusp (limited-limit reader))
+              (let ((byte (funcall next)))
+                (when byte (decf (limited-limit reader)))
+                byte)))))
     (t
      ;; a reader of the program's own, with no BufReader around it: one byte
      ;; is asked for at a time, as Read::bytes does
@@ -1722,7 +1773,20 @@ memory with nothing around them: a `&[u8]`, and not a Cursor?"
                                             (write-string "0/8192" stream)))))
                  :braces t)))
 
-(setf (get 'buf-reader 'debug-writer) (write-wrapper "BufReader" "reader")
+(defun write-limited (limited type stream indent)
+  "How a Take prints."
+  (flet ((shown (number)
+           (lambda (stream indent) (declare (ignore indent)) (format stream "~D" number))))
+    (write-items stream indent "Take" "}"
+                 (list (cons "inner" (lambda (stream indent)
+                                       (write-debug (limited-from limited) (third type)
+                                                    stream indent)))
+                       (cons "len" (shown (limited-length limited)))
+                       (cons "limit" (shown (limited-limit limited))))
+                 :braces t)))
+
+(setf (get 'take 'debug-writer) #'write-limited
+      (get 'buf-reader 'debug-writer) (write-wrapper "BufReader" "reader")
       (get 'buf-writer 'debug-writer) (write-wrapper "BufWriter" "writer")
       (get 'cursor 'debug-writer)
       (lambda (cursor type stream indent)

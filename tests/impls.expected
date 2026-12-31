@@ -264,6 +264,7 @@ types
 	BufReader<File>
 	BufWriter<File>
 	Cursor<Vec<u8>>
+	io::Take<File>
 	Stdin
 	Stdout
 	Stderr
@@ -773,6 +774,7 @@ Debug
 	BufReader<File>
 	BufWriter<File>
 	Cursor<Vec<u8>>
+	io::Take<File>
 	Stdin
 	Stdout
 	Stderr
@@ -1981,6 +1983,7 @@ Read
 	File
 	BufReader<File>
 	Cursor<Vec<u8>>
+	io::Take<File>
 	Stdin
 	StdinLock<'static>
 	std::io::Empty
@@ -4280,6 +4283,7 @@ Any
 	BufReader<File>
 	BufWriter<File>
 	Cursor<Vec<u8>>
+	io::Take<File>
 	Stdin
 	Stdout
 	Stderr
@@ -4732,6 +4736,7 @@ said
 	Never	BufReader<File>	E0277	the trait bound `BufReader<File>: Never` is not satisfied
 	Never	BufWriter<File>	E0277	the trait bound `BufWriter<File>: Never` is not satisfied
 	Never	Cursor<Vec<u8>>	E0277	the trait bound `std::io::Cursor<Vec<u8>>: Never` is not satisfied
+	Never	io::Take<File>	E0277	the trait bound `std::io::Take<File>: Never` is not satisfied
 	Never	Stdin	E0277	the trait bound `Stdin: Never` is not satisfied
 	Never	Stdout	E0277	the trait bound `Stdout: Never` is not satisfied
 	Never	Stderr	E0277	the trait bound `Stderr: Never` is not satisfied

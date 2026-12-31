@@ -1602,7 +1602,7 @@ definition are now obsolete, and its methods must be compiled again" (adt-name a
 ;;; fields of a type, to ask what its values are made of, would never be done.
 
 (defparameter *std-kinds-holding*
-  '((buf-reader 0) (buf-writer 0) (cursor 0) (ref-cell 0) (cell 0)
+  '((buf-reader 0) (buf-writer 0) (cursor 0) (take 0) (ref-cell 0) (cell 0)
     (mutex 0) (rw-lock 0) (poison-error 0) (try-lock-error 0)
     (send-error 0) (try-send-error 0)
     (once-lock 0) (once-cell 0) (lazy-lock 0) (lazy-cell 0)

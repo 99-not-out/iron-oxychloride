@@ -49,6 +49,7 @@
     ("core::fmt::builders" "fmt" "DebugList" "DebugMap" "DebugSet" "DebugStruct" "DebugTuple")
     ("core::hash" "hash" "BuildHasherDefault" "Hasher")
     ("core::io::cursor" "io" "Cursor")
+    ("core::io::util" "io" "Take")
     ("core::io::error" "io" "Error" "ErrorKind")
     ("core::io::util" "io" "Empty" "Sink")
     ("core::io::write" "io" "Write")

@@ -1659,6 +1659,7 @@ yes	type 0 0 std::io::Stdin
 yes	type 1 0 std::io::StdinLock
 yes	type 0 0 std::io::Stdout
 yes	type 1 0 std::io::StdoutLock
+yes	type 0 1 std::io::Take
 yes	trait 0 std::io::Write
 yes	use std::io::prelude::BufRead
 no	use core::io::prelude::BufRead
