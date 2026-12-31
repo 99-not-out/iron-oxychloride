@@ -1,0 +1,40 @@
+$ run .
+Plank { of: Oak, length: 4 }
+4 sawn, *planks: 146 kg
+Some((Pine, 10))
+[(Oak, 2), (Pine, 1), (Other(7), 1)]
+no: a plank of 13 is longer than 12 TooLong { length: 13 }
+[50, 80] on 2
+Crate::of("rope", 5): 5 of rope
+7u32: 7 each 7 each
+the main hold is emptied of 3
+2 lines, the last: Mast { feet: 60 } Mast { height: 18.5 }
+a plank of 99 is longer than 12
+3 each; 146 kg; 9 of salt; 
+exit: 0
+$ tree .
+hull v1.4.2|
+plank v0.3.0|
+tonnage v0.1.0|
+exit: 0
+$ test hull
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in no time
+
+exit: 0
+$ test plank
+
+running 1 test
+test tests::planks_are_not_too_long ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in no time
+
+
+running 1 test
+test what_is_built_is_of_planks ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in no time
+
+exit: 0

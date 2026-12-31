@@ -78,41 +78,54 @@ itself."
 (defun convert-form (node form)
   "FORM computes NODE's own value. Where NODE stands, the checker may have
 asked for more: a trait object, an iterator, another type by way of Into."
-  (let ((coerce (info node :coerce)))
-    (if (consp coerce)
-        (ecase (first coerce)
-          ;; (a trait object made from a reference has been lent what it holds)
-          (:dyn (dyn-form form (second coerce) (not (ref-type-p (prune (ty-of node))))))
-          ;; Rc<T> as Rc<dyn Trait>: of a struct, the same Rc
-          (:shared-dyn (let ((held (resolve (second coerce))))
-                         (if (struct-type-p held)
-                             form
-                             (let ((how (drop-descriptor held)))
-                               `(rc-as-object ,form ',(object-type-key held)
-                                              ,(and (container-type-p held) t)
-                                              ,@(when how `(',how)))))))
-          ;; (a `&mut &[u8]` keeps the bytes' place itself)
-          (:io (if (locative-ref-p (ty-of node)) form (io-object-form form (second coerce))))
-          ;; (a `&mut` to a closure is a locative: the closure is what is in it)
-          (:lent-fn (lent-fn-form (values (deref-all form (ty-of node))) (peel (ty-of node))))
-          (:upcast form)
-          (:iter (user-iter-form form (second coerce)))
-          (:into-iter (into-iter-form form (second coerce)))
-          ;; a `Range<T>` that is a value of its own: see builtins-ranges.lisp
-          (:range-iter (range-iter-form (values (deref-all form (ty-of node))) (second coerce)))
-          (:range-bounds (range-bounds-form (values (deref-all form (ty-of node))) (second coerce)))
-          (:key-bounds (key-bounds-form (values (deref-all form (ty-of node))) (second coerce)))
-          (:as-iter `(as-iter ,form))
-          (:lent-items (lent-items-form form (second coerce)))
-          (:hash-iter (hash-iter-form form (second coerce)))
-          (:deref (if (third coerce)
-                      (deref-mut-form form (second coerce) (fourth coerce))
-                      (values (deref-all form (second coerce) nil nil (fourth coerce)))))
-          ;; (the conversion, or what gives it now that the types are known)
-          (:into (let ((conversion (second coerce)))
-                   (conversion-form (if (functionp conversion) (funcall conversion) conversion)
-                                    form (third coerce)))))
-        form)))
+  (converted-form form (info node :coerce) (ty-of node)))
+
+(defun converted-form (form coerce ty)
+  "FORM, of a value of the type TY, as COERCE asks for it: see CONVERT-FORM."
+  (if (consp coerce)
+      (ecase (first coerce)
+        ;; (a trait object made from a reference has been lent what it holds)
+        (:dyn (dyn-form form (second coerce) (not (ref-type-p (prune ty)))))
+        ;; Rc<T> as Rc<dyn Trait>: of a struct, the same Rc
+        (:shared-dyn (let ((held (resolve (second coerce))))
+                       (if (struct-type-p held)
+                           form
+                           (let ((how (drop-descriptor held)))
+                             `(rc-as-object ,form ',(object-type-key held)
+                                            ,(and (container-type-p held) t)
+                                            ,@(when how `(',how)))))))
+        ;; (a `&mut &[u8]` keeps the bytes' place itself)
+        (:io (if (locative-ref-p ty) form (io-object-form form (second coerce))))
+        ;; (a `&mut` to a closure is a locative: the closure is what is in it)
+        (:lent-fn (lent-fn-form (values (deref-all form ty)) (peel ty)))
+        (:upcast form)
+        (:iter (user-iter-form form (second coerce)))
+        (:into-iter (into-iter-form form (second coerce)))
+        ;; a `Range<T>` that is a value of its own: see builtins-ranges.lisp
+        (:range-iter (range-iter-form (values (deref-all form ty)) (second coerce)))
+        (:range-bounds (range-bounds-form (values (deref-all form ty)) (second coerce)))
+        (:key-bounds (key-bounds-form (values (deref-all form ty)) (second coerce)))
+        (:as-iter `(as-iter ,form))
+        (:lent-items (lent-items-form form (second coerce)))
+        (:hash-iter (hash-iter-form form (second coerce)))
+        ;; several, one after the other: see NOTE-STEPS
+        (:steps
+         (dolist (step (cddr coerce) form)
+           (setf form (converted-form form step ty))))
+        ;; a `Deref` of the program's: what is lent it may have been a `&mut`
+        (:own-deref
+         (destructuring-bind (sig from) (rest coerce)
+           (call-form sig (if (and (locative-ref-p from) (eq (fsig-self-kind sig) :ref))
+                              (through-form form)
+                              form))))
+        (:deref (if (third coerce)
+                    (deref-mut-form form (second coerce) (fourth coerce))
+                    (values (deref-all form (second coerce) nil nil (fourth coerce)))))
+        ;; (the conversion, or what gives it now that the types are known)
+        (:into (let ((conversion (second coerce)))
+                 (conversion-form (if (functionp conversion) (funcall conversion) conversion)
+                                  form (third coerce)))))
+      form))
 
 (defun gen (node)
   "The Lisp form computing the Rust expression NODE, for a use that leaves
@@ -248,6 +261,8 @@ it is a heap object."
 (defun operand (node)
   "NODE's value with any references looked through (for arithmetic and comparison)."
   (let ((coerce (info node :coerce)))
+    (when (and (consp coerce) (eq (first coerce) :steps))
+      (return-from operand (values (deref-all (gen node) (second coerce)))))
     (if (and (consp coerce) (eq (first coerce) :deref) (not (third coerce)))
         ;; (`text += &rc`: some of what is to be looked through has been, to
         ;; make the `&str` that is wanted of the `&Rc<str>`)

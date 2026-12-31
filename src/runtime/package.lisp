@@ -23,6 +23,7 @@
    ;; --- driver API
    #:rust                               ; macro: (rust "fn add(a: u32, b: u32) -> u32 { a + b }")
    #:load                               ; (rust:load "demo.rs")
+   #:load-crate                         ; (rust:load-crate "hull/") => a package of cargo's, with what it needs
    #:run                                ; (rust:run "demo.rs")  => load, then call main
    #:eval                               ; (rust:eval "add(1, 2)") => 3
    #:expand                             ; (rust:expand "fn ...") => prints the generated Lisp
@@ -117,7 +118,7 @@
    #:vec-drain #:vec-first #:vec-from #:vec-get #:vec-get-mut #:vec-insert #:vec-join #:vec-last
    #:vec-pop #:vec-push #:vec-remove #:vec-repeat #:vec-reserve #:vec-resize #:vec-sort
    #:vec-sort-by #:vec-split-first #:vec-split-last #:vec-split-off #:vec-swap #:vec-swap-remove
-   #:vec-truncate #:vec-try-into-array #:vec-windows #:vref #:whitespace-p #:with-rust-floats
+   #:vec-truncate #:chunks-left-over #:vec-try-into-array #:vec-windows #:vref #:whitespace-p #:with-rust-floats
    #:wrap-int #:wrap-signed
    ;; ... the arithmetic of each kind of integer, which INT-SYMBOL names:
    ;; add, subtract, multiply, divide, remainder, negate, and the two shifts
@@ -206,9 +207,9 @@
    #:str-split-ascii-whitespace #:str-trim-ascii #:str-split-at-mut #:str-utf16
    #:string-from-utf16 #:char-encode #:char-escape-debug #:write-range-debug
    ;; --- rt-hash.lisp: DefaultHasher, and what the `hash` of a type feeds one
-   #:copy-default-hasher #:hash-into #:hash-option #:hash-ordering #:hash-result #:hash-seq #:hash-sorted-map
-   #:hasher-finish #:hasher-write-bytes #:hasher-write-duration #:hasher-write-int
-   #:hasher-write-os-str #:hasher-write-str #:hasher-write-wide #:make-default-hasher
+   #:copy-default-hasher #:hash-into #:hash-items #:hash-option #:hash-ordering #:hash-result #:hash-seq #:hash-sorted-map
+   #:hasher-feed #:hasher-finish #:hasher-write-bytes #:hasher-write-duration #:hasher-write-int
+   #:hasher-write-os-str #:hasher-write-str #:hasher-write-wide #:build-hasher-default #:make-default-hasher #:table-builder
    ;; --- rt-hash.lisp: HashMap, HashSet, BTreeMap and BTreeSet
    #:entry-and-modify #:entry-key #:entry-or-insert #:entry-or-insert-with #:hash-map-clear
    #:hash-map-contains-key #:hash-map-drain #:hash-map-extend #:hash-map-get

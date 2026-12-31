@@ -3,19 +3,25 @@
 use crate::borrow::Borrow;
 use crate::collections::TryReserveError;
 use crate::fmt::Debug;
-use crate::hash::Hash;
+use crate::hash::{BuildHasher, Hash};
 use crate::ops::Index;
 
-// (the hasher that there is was in this module first, and still is)
-pub use crate::hash::DefaultHasher;
+// (these were in this module first, and still are)
+pub use crate::hash::{DefaultHasher, RandomState};
 
 #[lisp = "hash-map"]
-pub struct HashMap<K, V>;
+pub struct HashMap<K, V, S = RandomState>;
 
-// What asks nothing of the keys,
 impl<K, V> HashMap<K, V> {
     pub fn new() -> HashMap<K, V>;
     pub fn with_capacity(most: usize) -> HashMap<K, V>;
+}
+
+// What asks nothing of the keys,
+impl<K, V, S> HashMap<K, V, S> {
+    pub fn with_hasher(builder: S) -> HashMap<K, V, S>;
+    pub fn with_capacity_and_hasher(most: usize, builder: S) -> HashMap<K, V, S>;
+    pub fn hasher(&self) -> &S;
 
     pub fn len(&self) -> usize;
     pub fn is_empty(&self) -> bool;
@@ -38,7 +44,7 @@ impl<K, V> HashMap<K, V> {
 }
 
 // and what finds a key by its hash.
-impl<K: Eq + Hash, V> HashMap<K, V> {
+impl<K: Eq + Hash, V, S: BuildHasher> HashMap<K, V, S> {
     pub fn insert(&mut self, key: K, value: V) -> Option<V>;
     #[lisp = "make-map-entry"]
     pub fn entry(&mut self, key: K) -> Entry<'_, K, V>;
@@ -76,7 +82,7 @@ impl<K: Eq + Hash, V> HashMap<K, V> {
     where
         K: Borrow<Q>;
 }
-impl<K, V> HashMap<K, V> {
+impl<K, V, S> HashMap<K, V, S> {
     #[lisp = "table-capacity"]
     pub fn capacity(&self) -> usize;
     pub fn extract_if<F: FnMut(&K, &mut V) -> bool>(&mut self, passes: F) -> ExtractIf<'_, K, V, F>;
@@ -132,17 +138,17 @@ impl<'a, K, V: Default> Entry<'a, K, V> {
     pub fn or_default(self) -> &'a mut V;
 }
 
-impl<K: Debug, V: Debug> Debug for HashMap<K, V> {}
-impl<K: Clone, V: Clone> Clone for HashMap<K, V> {}
-impl<K, V> Default for HashMap<K, V> {}
-impl<K: Eq + Hash, V: PartialEq> PartialEq for HashMap<K, V> {}
-impl<K: Eq + Hash, V: Eq> Eq for HashMap<K, V> {}
+impl<K: Debug, V: Debug, S> Debug for HashMap<K, V, S> {}
+impl<K: Clone, V: Clone, S: Clone> Clone for HashMap<K, V, S> {}
+impl<K, V, S: Default> Default for HashMap<K, V, S> {}
+impl<K: Eq + Hash, V: PartialEq, S: BuildHasher> PartialEq for HashMap<K, V, S> {}
+impl<K: Eq + Hash, V: Eq, S: BuildHasher> Eq for HashMap<K, V, S> {}
 impl<K: Eq + Hash, V, const N: usize> From<[(K, V); N]> for HashMap<K, V> {}
-impl<K: Eq + Hash, V> Extend<(K, V)> for HashMap<K, V> {}
-impl<K: Eq + Hash + Copy, V: Copy> Extend<(&K, &V)> for HashMap<K, V> {}
-impl<K: Eq + Hash, V> FromIterator<(K, V)> for HashMap<K, V> {}
+impl<K: Eq + Hash, V, S: BuildHasher> Extend<(K, V)> for HashMap<K, V, S> {}
+impl<K: Eq + Hash + Copy, V: Copy, S: BuildHasher> Extend<(&K, &V)> for HashMap<K, V, S> {}
+impl<K: Eq + Hash, V, S: BuildHasher + Default> FromIterator<(K, V)> for HashMap<K, V, S> {}
 // (by a reference to what its keys lend, to be read: there is no IndexMut)
-impl<K: Eq + Hash + Borrow<Q>, Q: Eq + Hash + ?Sized, V> Index<&Q> for HashMap<K, V> { type Output = V; }
+impl<K: Eq + Hash + Borrow<Q>, Q: Eq + Hash + ?Sized, V, S: BuildHasher> Index<&Q> for HashMap<K, V, S> { type Output = V; }
 
 impl<K: Debug, V: Debug> Debug for Entry<'_, K, V> {}
 impl<K: Debug, V: Debug> Debug for OccupiedEntry<K, V> {}
@@ -160,4 +166,3 @@ iterators! {
     Drain<'a, K, V> of (K, V);
     ExtractIf<'a, K, V, F> of (K, V);
 }
-unsupported! { type RandomState; }

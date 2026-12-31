@@ -48,3 +48,23 @@ test ebb.rs
 build ebb.rs -o ebb
 eval fn reverse(n: u8) -> u8 { 255 - n } reverse(5)
 eval struct Tide { ebb: u8 } fn tide_ebb(t: &Tide) -> u8 { t.ebb + 1 } tide_ebb(&Tide { ebb: 1 })
+run turned-away/script
+run turned-away/derive
+run turned-away/absent
+run turned-away/program
+run turned-away/git
+run turned-away/mistyped
+run turned-away/asks
+run turned-away/whirl
+run turned-away/fleet
+run turned-away/clash
+run turned-away/clash --bin other
+run turned-away/clash/ --bin nosuch
+run --features heavy turned-away/clash --bin other
+run --bin=other turned-away/clash --frobnicate
+run --bin other ebb.rs
+run --bin
+test turned-away/clash --frobnicate
+build turned-away/clash --bin other
+build turned-away/clash
+expand turned-away/clash

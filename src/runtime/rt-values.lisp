@@ -95,7 +95,8 @@ descriptor TYPE has of its own: see REGISTER-IMPL."
   (hint nil)                            ; where LEN is not known: see SIZE-HINT
   (peek nil)                            ; set by .peekable()
   (fork nil)                            ; set once it was cloned: makes another (see CLONE-ITER)
-  (rest nil))                           ; what is left as text, where that is at hand: see ITER-TEXT-LEFT
+  (rest nil))                           ; what is left as text, where that is at hand: see ITER-TEXT-LEFT;
+                                        ; or what is left over: see CHUNKS-LEFT-OVER
 
 (defmacro do-iter ((var iter-form &optional type) &body body)
   "Run BODY for each item of the Rust iterator. A NIL block surrounds the loop.
@@ -210,6 +211,31 @@ of the list is laid out as a vector the first time that is asked for."
                    (setf v (coerce list 'simple-vector) j (length v) list nil))
                  (if (< i j) (svref v (decf j)) '%done))
                (lambda () (if v (- j i) (length list))))))
+
+(defun vec-chunks (v size &optional exact from-end)
+  "chunks(): V, SIZE at a time, each a view of it; what is left over comes last, and is
+shorter. With EXACT, chunks_exact(): what is left over is left out. With FROM-END,
+rchunks() and rchunks_exact(): they are taken from the end, and what is left over is the start of V."
+  (when (zerop size) (panic "chunk size must be non-zero"))
+  (let* ((n (length v))
+         (over (if exact (rem n size) 0))
+         (chunks (both-ends
+                  (if from-end
+                      (loop for end from n above over by size
+                            collect (slice v (max 0 (- end size)) end))
+                      (loop for start from 0 below (- n over) by size
+                            collect (slice v start (min n (+ start size))))))))
+    (when exact
+      (setf (iter-rest chunks)
+            (lambda () (if from-end (slice v 0 over) (slice v (- n over) n)))))
+    chunks))
+
+(defun chunks-left-over (chunks)
+  "`remainder`, and `into_remainder`: what is left of the row that CHUNKS, an
+iterator that chunks_exact() or rchunks_exact() made, gives pieces of."
+  (if (and (iter-p chunks) (iter-rest chunks))
+      (funcall (the function (iter-rest chunks)))
+      (error "~S is not of `chunks_exact`, and has no remainder" chunks)))
 
 (defun size-hint (it)
   "Iterator::size_hint: how many items are left of the iterator IT, at the

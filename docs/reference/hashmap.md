@@ -115,7 +115,8 @@ are there as well, and are what most programs need.
 ## Hashing
 
 `Hash` is a trait like the others: derived, or written by hand. What it is
-handed is a `Hasher`, and `DefaultHasher` is the one there is.
+handed is a `Hasher`: `DefaultHasher`, or [one of the
+program's](#a-hasher-of-the-programs).
 
 ```rust
 use std::collections::hash_map::DefaultHasher;
@@ -200,12 +201,62 @@ made with the two functions of the type:
 ```lisp
 (defun berth.hash.hash (self state)
   (declare (ignorable self state))
-  (hasher-write-int state (berth-quay self) 1)
-  (call-sign.hash.hash<default-hasher> (berth-held-by self) state)
+  (hasher-feed state (berth-quay self) :u8)
+  (call-sign.hash.hash<dyn<hasher>> (berth-held-by self) state)
   nil)
 
-(make-hash-map 0 #'call-sign.partial-eq.eq #'call-sign.hash.hash<default-hasher>)
+(make-hash-map 0 #'call-sign.partial-eq.eq #'call-sign.hash.hash<dyn<hasher>>)
 ```
+
+The function takes any hasher: `hasher-feed` hashes by itself where that is a
+`DefaultHasher`, and calls the program's `write_u8`, or its `write`, where it
+is one of the program's.
+
+### A hasher of the program's
+
+A map hashes with the hasher that its type names, which is `RandomState`'s
+unless it says another:
+
+```rust
+use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+
+/// It adds up the bytes that it is fed.
+#[derive(Default)]
+struct Sum(u64);
+
+impl Hasher for Sum {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        self.0 += bytes.iter().map(|&byte| u64::from(byte)).sum::<u64>();
+    }
+}
+
+type Quick<V> = HashMap<u16, V, BuildHasherDefault<Sum>>;
+
+fn main() {
+    let mut berths: Quick<&str> = HashMap::default();
+    berths.insert(4, "Tern");
+    berths.insert(7, "Knot");
+    println!("{:?} {:?}", berths.get(&7), berths.get(&9));
+}
+```
+
+```
+Some("Knot") None
+```
+
+`with_hasher`, `with_capacity_and_hasher`, `hasher` and `hash_one` are there,
+and so are `BuildHasher` for a type of the program's, and a `HashSet<T, S>`.
+What such a hasher is fed is what rustc feeds it, call by call. In Lisp the
+map is still a hash table. Two things are not Rust's: `RandomState` gives the
+same numbers in every run, and [a map keeps the order that its keys were put
+in](../known-gaps.md#the-standard-library), whatever hasher it has.
+([0031](../adr/0031-a-map-hashes-with-the-hasher-that-its-type-names.md))
+
+### Such a table from Lisp
 
 From Lisp such a table is a hash table like any other, and finds a key as
 Rust does. So does one that Lisp made, for a key that is a struct: a struct
@@ -234,10 +285,7 @@ fn tons(fleet: &HashMap<CallSign, u32>, letters: &str) -> Option<u32> {
   (tons mine "Gbtt"))                                    ; => #S(RUST:SOME :VALUE 1)
 ```
 
-What is not there: a hasher of the program's own (`impl Hasher` is refused:
-`DefaultHasher` is the one hasher there is), and so `BuildHasher`,
-`RandomState`, `HashMap::with_hasher` and `hash_one`; and
-`Hash::hash_slice`. [Known gaps](../known-gaps.md#the-standard-library) has
+[Known gaps](../known-gaps.md#the-standard-library) has
 the types whose hash is a number of clrust's own.
 
 ---

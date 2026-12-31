@@ -1,0 +1,7 @@
+[package]
+name = "asks"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tonnage-hull = { package = "scripted", path = "../scripted", features = ["fast"] }

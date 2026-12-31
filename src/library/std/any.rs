@@ -34,4 +34,6 @@ impl Box<dyn Any> {
     pub fn downcast<T: Any>(self) -> Result<Box<T>, Box<dyn Any>>;
 }
 
-unsupported! { fn type_name, type_name_of_val; }
+// What a type is called: see src/library/type-names.lisp.
+pub fn type_name<T: ?Sized>() -> &'static str;
+pub fn type_name_of_val<T: ?Sized>(value: &T) -> &'static str;

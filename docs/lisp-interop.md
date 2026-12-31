@@ -57,6 +57,7 @@ loaded.
 | `(rust:run file &key package)` | the same, and call its `main` |
 | `(rust:test file &key package filters exact ignored include-ignored stream)` | compile a file with its `#[test]` functions and run them; `rust:run-tests` runs those that are compiled already |
 | `(rust:expand "source" &key package stream)` | print the Lisp that the source compiles to |
+| `(rust:load-crate "DIR" &key features default-features package)` | compile the library of a package with a `Cargo.toml`, and [the crates that it needs](reference/crates.md#from-lisp): its Lisp package |
 | `(rust:parse "source")` | the syntax tree, as the s-expressions that macros work on |
 | `(rust:macroexpand-1 "call")`, `rust:macroexpand` | the Rust that a `macro_rules!` macro writes for a call |
 | `(rust:repl)` | the `rust>` prompt, in this Lisp |

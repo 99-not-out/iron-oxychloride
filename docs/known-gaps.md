@@ -103,7 +103,7 @@ programs, which is the most honest list of all.
   impls are declared in that table, beside the program's own and those that a
   `#[derive]` writes, and [a check of the
   suite](contributing.md#the-test-suite) holds it to rustc's answer for more
-  than 76,000 pairs of a type and a bound of the library's. A bound that is not
+  than 78,000 pairs of a type and a bound of the library's. A bound that is not
   met is rustc's E0277, with its first line and at its place. Iterators and
   closures are outside the table: a parameter that is bounded by `Iterator`,
   `IntoIterator` or one of the `Fn` traits [stands for the iterator or the
@@ -148,8 +148,7 @@ programs, which is the most honest list of all.
   refuses `&dyn Rated` for such a trait, ``error[E0038]: the trait `Rated`
   is not dyn compatible``. clrust makes the object, and a method that reads
   the constant has the one of the type that the object holds.
-- **Generics stop short of** generic associated types, and of `dyn Trait<T>`
-  for a trait with parameters, `dyn Chunk<2>` among them. Lifetime
+- **Generics stop short of** generic associated types. Lifetime
   parameters are parsed and ignored, and so is `for<'a>` in a bound, and the
   `use<..>` of an `impl Trait`. In what a function gives back, an `impl
   Trait` is all of it or what is in an `Option` or a `Result` there: `-> (impl
@@ -172,6 +171,14 @@ programs, which is the most honest list of all.
   `const { .. }` is not read at all. The other way about, `[0u8;
   1_usize.max(3)]` is taken, where `max` is not `const` in Rust, and so is
   `[u8; Self::SIZE]` in an impl with parameters.
+- **The number that a variant is given is worked out as far as that**, from
+  literals, constants, arithmetic and the library: `Ebb = 1 << 4`. A `const fn`
+  of the program's in one is refused, and so is another variant's number,
+  `Flow = Tide::Ebb as isize + 1`.
+- **`dyn Trait<T>` and `impl Trait<T>`** are refused for a trait of the
+  program's with parameters or associated types, `Box<dyn Handler<Event>>`,
+  `dyn Source<Item = u8>` and `-> impl Parser<char>`, but for an `impl` that a
+  parameter is written with.
 - **An `Rc` of an array is no `Rc` of a slice**: `let row: Rc<[i32]> =
   Rc::new([1, 2, 3]);` is `mismatched types`. `Rc::from` makes one.
 - **Traits stop short, too.** A trait of yours can be implemented for `&T`,
@@ -190,10 +197,9 @@ programs, which is the most honest list of all.
   is in the cell has to be a struct: a number, a tuple or an enum there is
   refused by name. So it is with a `Weak<dyn Trait>`.
   `Iterator`, `fmt::Write` and the `Read` and `Write` of `std::io` can be
-  implemented by structs only. A program's own `impl Deref` is found by a bound
-  and called by its name, `hold.deref()`: a `*hold` is not that call, and
-  neither a method nor a field is looked for through it, nor is it indexed
-  through. Of [a function that is named by a
+  implemented by structs only. Where a value [derefs to](reference/traits.md#a-deref-of-the-programs)
+  a `dyn FnMut` and is called, it is its `deref` that is, and not its
+  `deref_mut`. Of [a function that is named by a
   path](reference/traits.md#by-a-path), a few things differ. `Named::made()`,
   by the trait's path, has to be told its type where it stands: where only what
   is done with the value afterwards says which type it is, it is `type
@@ -308,11 +314,11 @@ programs, which is the most honest list of all.
   writes a call of itself without end is not stopped as a `macro_rules!`
   one is, by the recursion limit: it ends as an internal error, `the
   compiler ran out of stack`.
-- **[Macros](reference/macros.md) are called by
-  name.** A macro is not an item here: a `use` of one is refused, and so is a
-  path to one through a module, `util::helper!`. The paths that there are
-  are `crate::name!`, for a macro that is exported, and the library's
-  `std::name!`. The standard library's `include!`, `include_str!` and
+- **Not every `use` brings a [macro](reference/macros.md).** One that a
+  `use` names is brought, `use util::helper;`, and one that is called by its
+  path is found; but `use util::*;` brings no macro of the program's, and one
+  of the library's has only the name that it has there: `use vec as list;` is
+  refused. The standard library's `include!`, `include_str!` and
   `include_bytes!` are refused by name,
   and those that are known are read only where an expression is: `concat!` is
   no pattern here. There are no procedural macros: `#[derive]` knows the
@@ -364,13 +370,30 @@ programs, which is the most honest list of all.
   leaves the calls inside what it shows as they are, as Lisp's does, and the
   printer does not break a long line.
 
+## Crates
+
+- **A crate with a build script is refused**, and so is a procedural macro.
+  Some build scripts only ask which rustc this is, and those are refused with
+  the rest. That leaves out most of what is on crates.io.
+- **[Crates](reference/crates.md) are not fetched, and not kept.** `cargo
+  fetch` or `cargo vendor` gets them, and one from a git repository is not
+  looked for. Each run compiles again what it needs.
+- **Where there is no `Cargo.lock`, a choice of versions is not gone back
+  on.** If one crate wants `=1.2.0` of another and a second one `1.2`, which
+  are asked for in the wrong order, both versions are taken where cargo would
+  settle for the first.
+- **A few things are let through.** Of two programs of which one lacks the
+  features that it requires, the other is run, where cargo asks which. A `pub
+  use` of a macro that is not exported is E0364 in rustc.
+- **Every crate is read as Rust 2021**, but that `$x:pat` is what it is in the
+  crate's own edition, and that a path of a crate of 2015 starts at its root.
+
 ## Modules, tests and `#[cfg]`
 
-- **[Modules](reference/modules.md) stop at the crate, and at the function.**
-  There is one crate, with the library's three, `std`, `core` and `alloc`.
-  An `extern crate` of any other is E0463, and a `use` of another crate's is
-  an unresolved import. A macro of the library's is called under one of
-  those three names or under none: after `extern crate alloc as heap;` it is
+- **[Modules](reference/modules.md) stop at the function.**
+  A macro of the library's is called under one of its crates' three names,
+  `std`, `core` and `alloc`,
+  or under none: after `extern crate alloc as heap;` it is
   still `alloc::vec!`, and not `heap::vec!`. What a block declares, a
   function or a constant, a
   struct or a trait, is known in that block alone, as in Rust; Lisp knows it
@@ -396,9 +419,7 @@ programs, which is the most honest list of all.
   for each: `--test-threads` is taken and ignored, and no other option of
   Rust's test runner is known but `--exact`, `--ignored` and
   `--include-ignored`; one that is not known ends the run with 101, as it
-  does Rust's. There are no benchmarks and no tests in doc comments. A file
-  in a crate's `tests/` directory is a program that uses the crate as another
-  crate would, and there is one crate: such tests are not run.
+  does Rust's. There are no benchmarks and no tests in doc comments.
   A `#[should_panic]` or an `#[ignore]` that is written wrongly is not said
   to be. The report does not say where a panic was.
 - **`#[cfg]` is honoured where it is usually written:** on an item, a member
@@ -417,18 +438,22 @@ programs, which is the most honest list of all.
   Rust, in [`src/library/std.rs`](../src/library/std.rs) and a file for each of
   its modules under `src/library/std/`: that is the list. Of the 1,535 stable
   functions that Rust's library has on the types and in the modules that
-  programs use most, 1,308 are there, 85 in a hundred; and of the 227 that are
+  programs use most, 1,314 are there, 86 in a hundred; and of the 221 that are
   not, 101 are unsafe or about raw pointers. What is most missed of the rest:
   `Wrapping`, `Saturating` and the `NonZero` types of `std::num` (the numbers
   have `wrapping_add` and its kin), the `kind()` of a `ParseIntError`,
-  `Box::pin` and `std::pin`, `Path::components`, `any::type_name`,
+  `Box::pin` and `std::pin`, `Path::components`,
   `char::decode_utf16`, and the `_mut` forms of `first_chunk`, `as_chunks` and
   theirs, since an array is a row of its own here and not a part of a slice. A
   missing method is a compile error naming it. A `PhantomData<String>` is shown
   by `{:?}` as that, and by rustc with the whole path of the type,
   `PhantomData<alloc::string::String>`. A `dyn Any + Send` is written `dyn Any`
   in a message, and a panic hook is not told where the panic was:
-  `PanicHookInfo::location` is not there.
+  `PanicHookInfo::location` is not there. And `any::type_name` is rustc's
+  word for word, but for what is one type here and several there: any
+  iterator is an `impl Iterator<Item = u8>`, a closure and a function are a
+  `fn(u8) -> u8`, `+ Send` is left out, and an item that is declared inside a
+  method of a trait's impl has another path.
 - **Every name of Rust's library is known, and some are only known by
   name.** A `use` of what Rust has nothing of is rustc's E0432, and so is any
   path that leads nowhere. Of what Rust has and clrust has not, some hundreds
@@ -446,8 +471,7 @@ programs, which is the most honest list of all.
   carry it out yet``. A slice is tried as an array, `[u8; 4]`, and not as a
   reference to one. A `LazyCell` and a `LazyLock` are not made `From` a value,
   and what one has made is read through it and not changed; nor is the type of
-  what makes it ever written, `LazyLock<u8, fn() -> u8>`. An `Option` of a
-  `&mut` has no `as_deref_mut`. The `args` and the `envs` of a `Command` take
+  what makes it ever written, `LazyLock<u8, fn() -> u8>`. The `args` and the `envs` of a `Command` take
   the library's own kinds of text, and not what a type of the program's lends
   by its `impl AsRef<OsStr>`, which `arg` does take. `{:?}` of a
   `thread::Builder` is let through, and shows what it is in Lisp. `()` is not
@@ -464,13 +488,15 @@ programs, which is the most honest list of all.
   map filled a key at a time in no order, costs more here than there. A
   `BinaryHeap` is a heap in a vector, as Rust's is. The variants of a
   `TryLockError` and of a `TrySendError` are not there to be matched.
-- **There is one hasher.** `DefaultHasher` is the one, and
-  [its numbers are rustc's](reference/hashmap.md#hashing). An `impl Hasher`
-  of a program's own is refused, and `BuildHasher`, `RandomState`,
-  `HashMap::with_hasher`, `hash_one` and `Hash::hash_slice` are not there.
-  The number is clrust's own, and not rustc's, for the few types of the
+- **A map is in the order that its keys were put in.** So it is with
+  a hasher of the program's as well, where Rust's order is fixed by the numbers
+  that the hasher makes, and is another: a program that prints such a map
+  prints it differently. `RandomState` is the same in every run.
+  [The numbers of `DefaultHasher` are rustc's](reference/hashmap.md#hashing),
+  but for the few types of the
   library's whose hash is not written out: an `io::ErrorKind`, a `FileType`
-  and an `Ordering` of the atomics. (An `Instant` and a function have another
+  and an `Ordering` of the atomics, where they are clrust's own. (An `Instant`
+  and a function have another
   number each time a program runs, under rustc as well.) And a map is asked
   for a key by what the library's types lend, a `&str` for a `String` or a
   `&Plot` for an `Rc<Plot>`, and not by what an `impl Borrow` of the

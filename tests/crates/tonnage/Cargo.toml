@@ -1,0 +1,9 @@
+# A program over two crates of its own: `hull`, and `plank`, which `hull` stands on.
+[package]
+name = "tonnage"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+hull = { path = "hull" }
+plank = { path = "plank" }

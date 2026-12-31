@@ -128,16 +128,35 @@ number that has still to be given one?"
   (let ((ty (prune ty)))
     (and (keywordp ty) (numeric-type-p ty))))
 
+(defun arguments-here (args)
+  "ARGS, types that were written with type parameters in them, for the types
+that those are in the instance that this is."
+  (let ((bindings (if *self-type* (acons "Self" *self-type* *type-env*) *type-env*)))
+    (mapcar (lambda (arg) (subst-params arg bindings)) args)))
+
+(define-node-table *projected-by*
+  "A path `T::Name` as it was written, where T is a type parameter -> (trait .
+its type arguments), whose associated type a bound decided that it is. In an
+instance T is a type that may have a Name in another trait as well: an Output
+of `Add` and one of `Mul`.")
+
+(defun note-projected-by (node trait args)
+  (setf (gethash (or (gethash node *copied-from*) node) *projected-by*) (cons trait args)))
+
+(defun projected-by (node)
+  "=> the trait whose associated type the path NODE was where it was written,
+and what the type arguments of the trait are here; NIL where nothing noted it."
+  (let ((noted (or (gethash node *projected-by*)
+                   (let ((written (gethash node *copied-from*)))
+                     (and written (gethash written *projected-by*))))))
+    (and noted (values (car noted) (arguments-here (cdr noted))))))
+
 (defun decided-arguments (node)
   "The type arguments of the trait that a bound decided NODE calls, for the
 types that this instance is of: an f32, of the `T::from(0.1)` of a body
 under `T: From<f32>`. NIL where nothing was decided, or the bound said none."
   (let ((args (fourth (decision-of node))))
-    (and args
-         (let ((bindings (if *self-type*
-                             (acons "Self" *self-type* *type-env*)
-                             *type-env*)))
-           (mapcar (lambda (arg) (subst-params arg bindings)) args)))))
+    (and args (arguments-here args))))
 
 (defun decided-trait (node)
   "The trait whose function or constant the path NODE names, where a bound
@@ -169,14 +188,15 @@ types: see WRITTEN-FOR-ANY-TYPE-P.")
 from a template that has just been redefined.")
 
 (defun source-context ()
-  "Where the text being compiled comes from, and where in the crate it is
+  "Where the text being compiled comes from, and where in which crate it is
 written. A template is compiled long after it is read: what goes wrong then
 is reported against its own text, and its names mean what they mean in its
 own module."
-  (list *source-text* *source-name* *line-offset* *module* *block-uses*))
+  (list *source-text* *source-name* *line-offset* *module* *block-uses* *crate*))
 
 (defmacro with-source-context ((context) &body body)
-  `(destructuring-bind (*source-text* *source-name* *line-offset* &optional *module* *block-uses*)
+  `(destructuring-bind (*source-text* *source-name* *line-offset*
+                        &optional *module* *block-uses* (*crate* *crate*))
        (or ,context (source-context))
      ,@body))
 
@@ -261,6 +281,29 @@ the tag MISMATCH. See COERCE-OPERAND.")
         while (ref-type-p inner)
         count t))
 
+(defun deref-step-to-coerce (ty mut)
+  "What a reference to a value of the type TY may be taken for a reference
+to, by a `Deref` that is not the library's own, and the function to call: one
+of the program's (OWN-DEREF), its `deref_mut` if the reference is a `&mut`. In
+a body that is checked as written it may be one that a bound promises."
+  (let ((promised (promised-target ty)))
+    (if promised
+        (prune promised)
+        (multiple-value-bind (to sig) (own-deref ty mut)
+          (values to sig)))))
+
+(defun note-steps (node steps ty)
+  "Note at NODE, a reference that is to become one of the type TY, the STEPS
+by which it does. Those that are pointers of the library's alone are one
+step, (:deref type mut layers), and nothing else; where a `Deref` of the
+program's is called among them, (:own-deref function type), they are all
+noted, each with the type of the reference that it begins with."
+  (when steps
+    (setf (info node :coerce)
+          (if (and (null (rest steps)) (eq (car (first steps)) :deref))
+              (first steps)
+              (list* :steps ty steps)))))
+
 (defun coerce-to (node actual expected)
   "Require the expression NODE, of type ACTUAL, to fit where EXPECTED is
 wanted. A coercion that changes how the value is represented is noted in
@@ -302,22 +345,42 @@ NODE's info under :COERCE, for GEN to carry out."
              ;; `&Ref<Rc<T>>` is looked through once where a `&Rc<T>` is.
              ;; &Box<T> -> &T on the way, so that an Rc in a box is come to:
              ;; a box is what is in it at run time, and there is nothing to
-             ;; note of it.
-             (loop with layers = 0
-                   until (or (tv-p xi) (member (type-head xi) '(:dyn :iter)))
-                   do (cond ((eq (type-head ai) :box)
-                             (when (eq (type-head xi) :box) (return))
-                             (setf ai (prune (second ai))
-                                   unboxed t))
-                            ((pointee ai)
-                             (when (and (pointee xi) (eq (second xi) (second ai)))
-                               (return))
-                             (when (and xm (not (mut-guard-p ai)))
-                               (type-mismatch node x a))
-                             (setf ai (prune (pointee ai))
-                                   (info node :coerce) (list :deref a (and xm t) (incf layers))
-                                   looked-through t))
-                            (t (return))))
+             ;; note of it. A type of the program's with a `Deref` of its own
+             ;; is gone through by a call of that: see NOTE-STEPS.
+             (let ((from a) (layers 0) (steps '()))
+               (flet ((leave-pointers ()
+                        (when (plusp layers)
+                          (push (list :deref from (and xm t) layers) steps))))
+                 (loop until (or (tv-p xi) (member (type-head xi) '(:dyn :iter)))
+                       do (cond ((eq (type-head ai) :box)
+                                 (when (eq (type-head xi) :box) (return))
+                                 (setf ai (prune (second ai))
+                                       unboxed t))
+                                ((pointee ai)
+                                 (when (and (pointee xi) (eq (second xi) (second ai)))
+                                   (return))
+                                 (when (and xm (not (mut-guard-p ai)))
+                                   (type-mismatch node x a))
+                                 (setf ai (prune (pointee ai))
+                                       looked-through t)
+                                 (incf layers))
+                                ((could-unify ai xi) (return))
+                                (t
+                                 (multiple-value-bind (to sig) (deref-step-to-coerce ai xm)
+                                   (when (and xm (null to) (own-deref ai))
+                                     (say-no-deref-mut ai :borrow (expr-start node))
+                                     (return-from coerce-to))
+                                   (unless to (return))
+                                   (when sig
+                                     (leave-pointers)
+                                     (push (list :own-deref sig (if steps (list :ref xm ai) from))
+                                           steps)
+                                     (setf from (list :ref xm to)
+                                           layers 0))
+                                   (setf ai to
+                                         looked-through t)))))
+                 (leave-pointers)
+                 (note-steps node (nreverse steps) (list :ref xm ai))))
              (cond ((and xm (not am)) (type-mismatch node x a))
                    ((and (eq xi :str) (eq ai :string)))             ; &String -> &str
                    ((and (eq xi :path) (eq ai :path-buf)))          ; &PathBuf -> &Path
@@ -571,11 +634,15 @@ it stands for, and the type of that if it is known."
     (:char (code-char n))
     (t n)))
 
-(defun const-value (expr type)
+(defun const-value (expr type
+                    &optional (unknown "this cannot be worked out here: what a const parameter is ~
+                                        given is a literal, a constant, or what arithmetic or the ~
+                                        library makes of those"))
   "What EXPR, which is written where a value stands among the types, comes
 to: how long an array is, or what a const parameter is given. TYPE is the type
 that is wanted of it; NIL if it is not known yet for what it is given, and then
-nothing is said of its type."
+nothing is said of its type. UNKNOWN is what is said of an EXPR that is more
+than can be followed here."
   ;; (braces around it say nothing more)
   (loop while (and (eq (car expr) :block) (null (second expr)) (third expr))
         do (setf expr (third expr)))
@@ -607,8 +674,7 @@ nothing is said of its type."
          (cond ((null n)
                 (if (eq type :usize)
                     (rust-error expr "array lengths must be integer constants")
-                    (rust-error expr "this cannot be worked out here: what a const parameter is given ~
-                                      is a literal, a constant, or what arithmetic or the library makes of those")))
+                    (rust-error expr unknown)))
                ((and type of (not (eq type of)))
                 (value-mismatch expr type (format nil "`~A`" (type-string of))))
                ((and (int-type-p (or type of)) (not (<= (int-min (or type of)) n (int-max (or type of)))))
@@ -656,10 +722,11 @@ the module that the item is written in."
   "The alias that NAME means here, if it means one: what it stands for, or a
 GENERIC-ALIAS. While the items of a program are being declared, that may be
 one that is written further on, which is declared now."
-  (let ((key (scoped name :type)))
+  (multiple-value-bind (key crate) (scoped name :type)
     (when key
-      (or (gethash key (crate-aliases *crate*))
+      (or (gethash key (crate-aliases crate))
           (and *declaring*
+               (eq crate *crate*)
                (let ((binding (binding-at key :type)))
                  (when (and binding (eq (binding-kind binding) :alias)
                             (not (info (binding-item binding) :declared)))
@@ -684,7 +751,7 @@ NIL if there is no such alias."
              ;; the alias is written out again with its arguments in place; one
              ;; that is left out is its default, or else whatever fits. What
              ;; it is written with means what it means where the alias is.
-             (destructuring-bind (&optional text file offset *module* *block-uses*)
+             (destructuring-bind (&optional text file offset *module* *block-uses* (*crate* *crate*))
                  (generic-alias-context alias)
                (declare (ignore text file offset))
                (let ((*type-env* nil)) (setf env (const-entries params)))
@@ -757,7 +824,7 @@ type of the library's whose values are Lisp's own."
            (let ((path (library-path binding)))
              (library-type-at (if variant (butlast path) path))))
           ((or variant (member (binding-kind binding) '(:struct :enum)))
-           (values (gethash (binding-key binding) (crate-types *crate*)))))))
+           (values (gethash (binding-key binding) (crate-types (binding-crate binding))))))))
 
 (defun imported-variant (name)
   "If NAME, written here alone, is the variant of an enum that a `use`
@@ -961,7 +1028,7 @@ program's that KEY, the first name of a folded path, is of."
   (let ((adt (own-type key)) (alias (alias-at key)))
     (cond ((generic-alias-p alias)
            (and (cl:some #'third (generic-alias-params alias))
-                (destructuring-bind (&optional text file offset *module* *block-uses*)
+                (destructuring-bind (&optional text file offset *module* *block-uses* (*crate* *crate*))
                     (generic-alias-context alias)
                   (declare (ignore text file offset))
                   (const-types (generic-alias-params alias) #'third))))
@@ -1073,9 +1140,11 @@ and APPLIED are RESOLVE-PATH-TYPE's. NIL if the library has none of the name."
                   (when (member (first generic) *dropped-kinds*)
                     (setf (crate-drops *crate*) t)) ; see drops.lisp
                   (and generic
-                       (progn (arity (third generic))
-                              (list* :std (first generic)
-                                     (loop for i below (third generic) collect (arg i))))))
+                       (let ((defaults (type-argument-defaults (first generic))))
+                         (arity (third generic))
+                         (list* :std (first generic)
+                                (loop for i below (third generic)
+                                      collect (or (nth i args) (nth i defaults) (arg i)))))))
                 (io-iterator-type name head #'arity)
                 (string-case name
                   ("String" (arity 0) :string)
@@ -1094,6 +1163,10 @@ and APPLIED are RESOLVE-PATH-TYPE's. NIL if the library has none of the name."
                   ("IntoIter" (arity 1) (list :iter (arg 0)))
                   ("Iter" (arity 1) (list :iter (list :ref nil (arg 0))))
                   ("Chars" (arity 0) (list :iter :char))
+                  (("ChunksExact" "RChunksExact") (arity 1)
+                   (list :iter (list :ref nil (list :slice (arg 0)))))
+                  (("ChunksExactMut" "RChunksExactMut") (arity 1)
+                   (list :iter (list :ref t (list :slice (arg 0)))))
                   (("Cycle" "Rev" "Skip" "Take" "StepBy" "Peekable")
                    (arity 1)
                    (list :iter (iterator-item (arg 0) name syn)))
@@ -1331,6 +1404,7 @@ which are what the parameters mean in *TYPE-ENV*."
                 generic))
         (:enum
          (let ((next-disc 0)
+               (disc-type (or (repr-integer repr) :isize))
                (records (second (attr-named (getf plist :attrs) "records"))))
            (when records (setf (get sym 'runtime-record) records))
            (list* :name name :sym sym :kind :enum
@@ -1355,7 +1429,7 @@ which are what the parameters mean in *TYPE-ENV*."
                                                       :type path item)))
                               (vlname (and vsym (symbol-name vsym)))
                               (disc (if (getf v :disc)
-                                        (const-int (getf v :disc))
+                                        (discriminant-number (getf v :disc) disc-type next-disc)
                                         next-disc)))
                          (setf next-disc (1+ disc))
                          (list :name vname :style (getf v :style)
@@ -1376,10 +1450,12 @@ name of each, the key that its function has in what the struct or the enum
 knows of itself and in what the runtime knows (REGISTER-IMPL), and the method
 that the function is.")
 
-(defparameter *the-hasher* '(:default-hasher)
+(defun any-hasher ()
   "What the `hash<H: Hasher>` of an impl is made for when the impl is
-declared: its H, which is `DefaultHasher`, the one hasher there is. That
-function is the type's `hash` (TYPE-FUNCTION).")
+declared: its H, which is `impl Hasher`. That is any hasher there is, the
+library's own or one of the program's (rt-hash.lisp), and so the function is
+the type's `hash`, whatever a map hashes with (TYPE-FUNCTION)."
+  (list (list :dyn (list (trait-sym (std-trait "Hasher"))) t)))
 
 (defun derived-functions (item lisp rust)
   "The functions that the `#[derive]`s of ITEM write for the struct or enum
@@ -1398,13 +1474,56 @@ DERIVED-FORMS."
                                       :function (format nil "<~A as ~A>::~A" rust trait method)
                                       item)))))
 
-(defun const-int (expr)
-  (case (car expr)
-    (:lit-int (second expr))
-    (:unary (if (eq (second expr) :neg)
-                (- (const-int (third expr)))
-                (rust-error expr "enum discriminants must be integer literals")))
-    (t (rust-error expr "enum discriminants must be integer literals"))))
+(defun repr-integer (repr)
+  "The integer type that REPR names, the words of the #[repr] of an enum: the
+one that the numbers of its variants are of. NIL where it names none, and
+they are each an isize."
+  (loop for word in repr
+        for type = (type-name-keyword word)
+        when (and type (int-type-p type)) return type))
+
+(defun discriminant-number (expr type next)
+  "The number that EXPR gives a variant: `Late = BASE as i8 + 3`. TYPE is the
+integer type that the numbers of its enum are of. Where EXPR is none, that is
+said, and the variant has NEXT, the one after the variant before it."
+  (handler-case
+      (const-value expr type
+                   "this cannot be worked out here: the number of a variant is a literal, a ~
+                    constant, or what arithmetic or the library makes of those")
+    (rust-compile-error (e)
+      (unless (compile-error-code e) (error e))
+      (say-kept e)
+      next)))
+
+(defun check-discriminants (item variants type)
+  "VARIANTS are those of the enum ITEM, each with its number, which is one of
+the integer type TYPE: is there room for it, and is it no other's?"
+  (loop for v in variants
+        for written in (getf (cdr item) :variants)
+        when (> (getf v :disc) (int-max type))
+          do (coded-error (node-loc written) "E0370" "enum discriminant overflowed")
+             (return))
+  (loop for (v . later) on variants
+        for n = (getf v :disc)
+        when (and (find n later :key (lambda (v) (getf v :disc)))
+                  (eq v (find n variants :key (lambda (v) (getf v :disc)))))
+          do (coded-error (node-loc item) "E0081" "discriminant value `~D` assigned more than once" n)))
+
+(defun note-called-in-full (sym item)
+  "Remember what rustc calls the struct, the enum or the trait ITEM, whose
+symbol is SYM, where it is asked by a program, and how many lifetimes it
+has: see TYPE-IN-FULL."
+  (unless (eq *crate* *std-crate*)
+    (setf (get sym 'called-in-full)
+          ;; (one that a function declares has that before it: see OWN-NAME)
+          (destructuring-bind (name &optional inside again)
+              (uiop:split-string (key-name (getf (cdr item) :name)) :separator "#")
+            (declare (ignore again))
+            (cons (format nil "~A~{::~A~}~@[::~A~]::~A" (or (crate-called *crate*) (crate-name))
+                          (module-path (item-module item))
+                          (and inside (substitute-string "::" "." inside))
+                          name)
+                  (getf (cdr item) :lifetimes))))))
 
 (defun install-adt (item)
   (let* ((params (mapcar #'first (getf (cdr item) :generics)))
@@ -1433,6 +1552,9 @@ DERIVED-FORMS."
             (setf (get sym 'adt) known)
             (dolist (v old-variants) (when v (setf (get v 'variant-of) old))))
           *undo-log*)
+    (when (eq (car item) :enum)
+      (check-discriminants item (getf description :variants)
+                           (or (repr-integer (getf description :repr)) :isize)))
     (let ((adt (register-adt description)))
       (when (and old (not (eq old adt)))
         (rust-warn item "`~A` was redefined with a different shape; values made from the old ~
@@ -1440,6 +1562,7 @@ definition are now obsolete, and its methods must be compiled again" (adt-name a
       (set-table (crate-types *crate*) (getf (cdr item) :name) adt)
       (note-generic-definition adt item (and old (not (eq old adt))))
       (when (and (eq *crate* *std-crate*) (null params)) (setf (get sym 'library-type) t))
+      (note-called-in-full sym item)
       ;; (an `impl Copy` of the program's was declared before it)
       (when (find-if (lambda (impl)
                        (and (not (timpl-derived impl))
@@ -2279,10 +2402,10 @@ matches: => true, with the constant noted. Otherwise NIL, and nothing said."
 (defun settle-pattern-fields (type variant fields)
   "FIELDS are those of a struct, or of the variant VARIANT of an enum, as a
 pattern of it has them, and what the pattern is of has turned out to be a
-TYPE. A field that is declared as an associated type of a type parameter,
-`Owned(<B as ToOwned>::Owned)`, is what it is of that TYPE: now, before what
-is in it is asked for."
-  (when (and (cl:some (lambda (field) (tv-p (prune (field-type field)))) fields)
+TYPE. A field that is declared with an associated type of a type parameter,
+`Owned(<B as ToOwned>::Owned)` or a `Vec` of those, is what it is of that
+TYPE: now, before what is in it is asked for."
+  (when (and (cl:some (lambda (field) (type-vars-in (field-type field))) fields)
              (null (type-vars-in type)))
     (let* ((adt (adt-of type))
            (known (if variant
@@ -2460,8 +2583,7 @@ is in it is asked for."
                   (rust-error pat "`~{~A~^::~}` is not a tuple struct or tuple variant" written))
                 ;; it cannot be taken apart by someone who may not name all of it
                 (when (and (not variant) (constructor-private-p adt))
-                  (coded-error (name-loc pat) "E0603" "tuple struct constructor `~A` is private"
-                               (adt-name adt)))
+                  (say-constructor-private (name-loc pat) adt t))
                 (setf (info pat :kind) (if variant :variant :struct)
                       (info pat :variant) variant
                       (info pat :fields) fields)

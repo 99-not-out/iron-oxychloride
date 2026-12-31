@@ -28,8 +28,8 @@ read as that of a program's module is, when the declaration is come to.")
   "BODY declares what the library's own Rust has: in the crate `std`, with
 nothing to undo, and with src/library/std.rs as what a message is about
 where it is not about the file of a module. The inference variables that it
-makes are its own: those that no declaration keeps are gone with it, and not
-carried in every image."
+makes are its own, and so are the macros that its text defines: those that no
+declaration keeps are gone with it, and not carried in every image."
   `(let ((*crate* *std-crate*)
          (*tvs* '())
          (*node-types* (make-hash-table :test 'eq))
@@ -40,7 +40,13 @@ carried in every image."
          (*source-name* "src/library/std.rs")
          (*line-offset* 0)
          (*macro-scope* '())
-         (*macro-exports* '()))
+         (*macro-exports* '())
+         (*macros-by-glob* '())
+         (*macros-handed-on* '())
+         (*macros-defined* '())
+         (*macro-items* '())
+         (*macros-ahead* '())
+         (*modules-in-doubt* '()))
      ,@body))
 
 (defun read-library ()
@@ -155,7 +161,13 @@ to what Lisp says. => the name of Lisp's that it claims, noted in CLAIMED."
                                   ~{~A~^, ~}"
                             shown declared known)))))
         (setf (gethash name claimed) t)
-        (note-kind-path name (rest path))
+        (note-kind-path name (rest path) item)
+        ;; `HashMap<K, V, S = RandomState>`
+        (when (cl:some #'third (getf plist :generics))
+          (setf (get (second (prune ty)) 'argument-defaults)
+                (let ((*module* module))
+                  (loop for (nil nil default) in (getf plist :generics)
+                        collect (and default (resolve (resolve-type default)))))))
         name))))
 
 (defun check-lisp-types-declared (claimed in-rust)
@@ -192,15 +204,10 @@ the names of the structs and enums that are declared in full."
 ;;; program's is, whether it has type parameters or not: it is compiled for
 ;;; each set of types that a program calls it with, and with the program.
 
-(defvar *kind-paths* (make-hash-table :test 'equal)
-  "What Lisp calls a kind of type => the path that the library declares it
-at, as a string: \"vec\" => \"std::vec::Vec\". A type of the language's is
-its name, \"u8\", \"str\"; and a slice and an array, which no path names,
-are \"slice\" and \"array\".")
-
-(defun note-kind-path (kind names)
-  "The kind of type that Lisp calls KIND is declared at the path NAMES, from
-the crate `std`."
+(defun note-kind-path (kind names item)
+  "The kind of type that Lisp calls KIND is declared by ITEM at the path NAMES,
+from the crate `std`."
+  (setf (gethash kind *kind-lifetimes*) (getf (cdr item) :lifetimes))
   (setf (gethash kind *kind-paths*)
         (if (and (cdr names) (null (cddr names)) (string= (first names) "primitive"))
             (second names)
@@ -596,7 +603,8 @@ being built."
               (push known-as in-rust)
               (setf (get (adt-sym adt) 'kind-name) (string-downcase known-as))
               (note-kind-path (string-downcase known-as)
-                              (append (module-path (item-module item)) (list (adt-name adt))))
+                              (append (module-path (item-module item)) (list (adt-name adt)))
+                              item)
               (setf (gethash known-as *builtin-types*) adt)
               (derive-impls adt item)))
           ;; those that Lisp says the meaning of

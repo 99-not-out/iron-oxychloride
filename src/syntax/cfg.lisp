@@ -38,6 +38,10 @@ for those with a value ((\"target_os\" . \"macos\")). It starts as this
 machine. To turn a feature on, bind it with (\"feature\" . \"NAME\") added.
 `debug_assertions` is not in the list: that is *OVERFLOW-CHECKS*.")
 
+(defvar *crate-environment* '()
+  "What the manifest of the crate that is being compiled gives `env!` and
+`option_env!` to see, as cargo gives it: ((\"CARGO_PKG_VERSION\" . \"1.4.2\") ...).")
+
 (defun cfg-holds-p (condition)
   "Does CONDITION, as PARSE-CFG-CONDITION read it, hold under *CFG*?"
   (ecase (car condition)

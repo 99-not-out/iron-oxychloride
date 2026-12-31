@@ -1,0 +1,40 @@
+i32
+&str
+(u8, [char; 4], &[bool], &mut f64)
+((), (i8,))
+fn(u8, &'_ str) -> char
+fn()
+alloc::string::String
+alloc::vec::Vec<core::option::Option<u8>>
+core::result::Result<(), core::fmt::Error>
+alloc::boxed::Box<dyn core::any::Any>
+alloc::boxed::Box<dyn core::ops::function::Fn(i32) -> i32>
+std::collections::hash::map::HashMap<alloc::string::String, std::collections::hash::set::HashSet<u8>>
+alloc::collections::btree::map::BTreeMap<u8, alloc::collections::btree::set::BTreeSet<char>>
+alloc::collections::vec_deque::VecDeque<alloc::borrow::Cow<'_, str>>
+alloc::rc::Rc<core::cell::RefCell<core::cell::Cell<i64>>>
+alloc::sync::Arc<std::sync::poison::mutex::Mutex<core::sync::atomic::Atomic<usize>>>
+core::ops::range::Range<usize>
+core::num::error::ParseIntError
+core::io::error::Error
+core::time::Duration
+std::path::PathBuf
+std::collections::hash::map::Entry<'_, u8, u8>
+dyn core::error::Error
+type_names::Mast
+type_names::deck::Locker<type_names::deck::store::Sail>
+type_names::View<'_, type_names::Mast>
+dyn type_names::Named
+alloc::vec::Vec<type_names::main::Inside>
+type_names::Rack<&str, 2> of 2
+f64 str
+[core::option::Option<u16>; 1]
+type_names::Mast Mast false
+u8 1 true
+u32 4 false
+type_names::deck::Locker<type_names::deck::store::Sail>
+type_names::View<'_, type_names::Mast>
+type_names::Mast false
+u8 true
+type_names::deck::Locker<char> false
+exit: 0

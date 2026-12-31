@@ -1,0 +1,12 @@
+[package]
+name = "crane"
+version = "0.1.0"
+edition = "2018"
+autobins = false
+
+[features]
+tall = []
+strong = ["bolt/brass"]
+
+[dependencies]
+bolt = "^1"

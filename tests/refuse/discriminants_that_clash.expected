@@ -1,0 +1,4 @@
+E0081 7:1 discriminant value `1` assigned more than once
+E0370 16:5 enum discriminant overflowed
+E0308 21:9 mismatched types
+E0308 25:9 mismatched types

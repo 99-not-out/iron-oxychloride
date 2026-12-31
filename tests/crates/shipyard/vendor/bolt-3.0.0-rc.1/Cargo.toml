@@ -1,0 +1,12 @@
+[package]
+name = "bolt"
+version = "3.0.0-rc.1"
+edition = "2015"
+
+[features]
+default = ["zinc"]
+zinc = []
+brass = []
+plain = []
+thread = []
+fine = []

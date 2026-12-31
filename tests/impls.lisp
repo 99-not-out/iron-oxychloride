@@ -455,7 +455,8 @@ handed over, but for the types of *NOT-MOVED*, and none of those is."
 has left behind nothing that no program has a use for: an executable is the
 compiler with a program in it, and carries whatever is left. That is the
 inference variables of the declarations, where those of the body that is
-being checked are kept; which call of a macro wrote what, in the library's
+being checked are kept; the macros that the library's text defines, each with
+the tokens of the whole of its file; which call of a macro wrote what, in the library's
 own text; the tree of an impl that is no template, from which nothing is
 ever made; all that was read in a module of the library's, which the
 module keeps name by name; and room in the parser's tables for three
@@ -467,6 +468,12 @@ readings of that text."
              (unless (zerop count) (push (format nil "~:D ~A" count what) wrong))))
       (left (length clrust::*tvs*)
             "inference variables where those of a body are kept (*tvs*)")
+      (left (loop for list in (list clrust::*macro-scope* clrust::*macro-exports*
+                                    clrust::*macros-by-glob* clrust::*macros-handed-on*
+                                    clrust::*macros-defined* clrust::*macro-items*
+                                    clrust::*macros-ahead* clrust::*modules-in-doubt*)
+                  sum (length list))
+            "macros where those of the program that is being read are kept (CALL-WITH-CRATE-MACROS)")
       (left (hash-table-count clrust::*written-locs*)
             "places that say which call of a macro wrote what is there (*written-locs*)")
       (left (loop for trait being the hash-values of (clrust::crate-traits clrust::*std-crate*)

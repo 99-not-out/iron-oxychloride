@@ -1,0 +1,10 @@
+[package]
+name = "rivet"
+version = "0.2.7"
+edition = "2018"
+
+[lib]
+path = "src/rivets.rs"
+
+[dependencies]
+bolt = "1.0.2"

@@ -111,7 +111,7 @@ the type TO, by `TryFrom`: a Result. HOW is as FIND-TRY-CONVERSION found it."
     (:char-code `(char-try-into ,form ,(int-bits to)))
     ;; a Vec as an array: itself, which is given back if it is not as long; and
     ;; a slice, of which copies are made
-    (:vec `(vec-try-into-array ,form ,(third to)))
+    (:vec `(vec-try-into-array ,form ,(third (if (eq (type-head to) :box) (prune (second to)) to))))
     (:slice `(slice-try-into-array ,form ,(third to) ,@(clone-how (second to))))
     (:text `(string-from-utf8 ,form))))
 
@@ -239,13 +239,15 @@ receivers of the class SPECIALIZER."
                  ,@(when ignored `((declare (ignore ,@ignored))))
                  ,@(float-safe forms)))))))
 
-(defun gen-trait-defaults (trait)
-  "=> the default methods of TRAIT that work for any receiver"
-  (loop for tm in (trait-methods-in-order trait)
-        for default = (tmethod-default tm)
-        when default
-          append (handler-case (gen-method (car default) (cdr default) t)
-                   (rust-compile-error () nil))))
+(defun gen-default-method (tm)
+  "=> the method for any receiver that the default of TM is. None where that
+asks of `Self` what nothing says of a trait, `size_of::<Self>()`: then it is
+there for each impl and for no Lisp class."
+  (destructuring-bind (item . sig) (tmethod-default tm)
+    (handler-case (gen-method item sig t)
+      (rust-compile-error (e)
+        (unless (tmethod-default-asks-self tm) (error e))
+        nil))))
 
 (defun registry-key (impl method)
   "If the runtime's own equality, ordering, cloning or formatting should call
@@ -264,6 +266,12 @@ METHOD of IMPL: the key to register it under."
                  ((and (is "fmt::Write") (string= method "write_char")) :write-char)
                  ((and (is "Error") (string= method "source")) :source)
                  ((and (is "Drop") (string= method "drop")) :drop) ; DROP-VALUE calls it
+                 ;; what a hasher is fed by: rt-hash.lisp
+                 ((is "Hasher")
+                  (string-case method
+                    ("finish" :hasher-finish)
+                    ("write" :hasher-write)
+                    (t (intern (substitute #\- #\_ (string-upcase method)) :keyword))))
                  ;; rt-io.lisp reads and writes through these
                  ((and (is "Read") (string= method "read")) :io-read)
                  ((and (is "Write") (string= method "write")) :io-write)
@@ -271,14 +279,14 @@ METHOD of IMPL: the key to register it under."
 
 (defun hash-registration (sig gfn types)
   "SIG is the function made from GFN for TYPES. If it is the `hash` that a
-program wrote for a struct or an enum, made for the hasher there is: the form
+program wrote for a struct or an enum, made for any hasher there is: the form
 that tells the runtime of it, as REGISTRY-KEY has the functions of the other
 traits told. (A `hash` has a type parameter, and is made from a template.)"
   (let* ((impl (gfn-impl gfn))
          (adt (and impl (adt-of (timpl-self-type impl)))))
     (when (and adt
                (eq (timpl-trait impl) (std-trait "Hash"))
-               (equal types *the-hasher*))
+               (equal types (any-hasher)))
       `(register-impl ',(adt-sym adt) :hash ',(fsig-sym sig)))))
 
 (defun gen-impl-fn (impl item sig tm)

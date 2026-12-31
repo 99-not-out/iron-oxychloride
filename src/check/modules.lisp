@@ -202,19 +202,35 @@ written."
   "Is NAME, the first name of a path, a key that FOLD-PATH put there?"
   (and (stringp name) (search "::" name) t))
 
-(defun marked (key)
+(defun marked (key &optional (crate *crate*))
   "KEY as the first name of a folded path. An item of the crate itself has a
 key with no `::` in it, which is what a name that was merely written looks
-like: so it is given one in front."
-  (if (search "::" key) key (concatenate 'string "::" key)))
+like: so it is given one in front. An item of another crate, CRATE, is told
+from one of this crate's by the package that the crate is, which stands in
+front of its key: `::{RUST.PLANK}::timber::Timber`."
+  (cond ((not (eq crate *crate*))
+         (format nil "::{~A}::~A" (package-name (crate-package crate)) key))
+        ((search "::" key) key)
+        (t (concatenate 'string "::" key))))
+
+(defun other-crate-key-p (name)
+  "Is NAME, the first name of a folded path, of something in another crate?"
+  (and (> (length name) 3) (string= "::{" name :end2 3)))
 
 (defun unmarked (name)
-  (if (and (> (length name) 2) (string= "::" name :end2 2)) (subseq name 2) name))
+  "The key that MARKED made NAME of, and the crate whose key it is."
+  (cond ((other-crate-key-p name)
+         (let ((end (position #\} name)))
+           (values (subseq name (+ end 3)) (crate-for (subseq name 3 end)))))
+        ((and (> (length name) 2) (string= "::" name :end2 2)) (values (subseq name 2) *crate*))
+        (t (values name *crate*))))
 
 (defun written-path (segs)
   "A path that FOLD-PATH may have folded, for saying in a message."
   (if (and segs (folded-p (first segs)))
-      (cons (unmarked (first segs)) (rest segs))
+      (multiple-value-bind (key crate) (unmarked (first segs))
+        (cons (if (eq crate *crate*) key (format nil "~A::~A" (crate-called crate) key))
+              (rest segs)))
       segs))
 
 ;;; ------------------------------------------------------------------
@@ -321,10 +337,12 @@ modules?"
        (eq (binding-crate binding) *std-crate*)))
 
 (defun own-binding-p (binding)
-  "Is BINDING of an item of the crate that is being compiled, which that
-crate's tables have by its key?"
+  "Is BINDING of an item of a program's, of the crate that is being compiled
+or of another that it names, which that crate's tables have by its key? (The
+library has tables too, and what is in them is asked for by its path.)"
   (and (own-kind-p (binding-kind binding))
-       (eq (binding-crate binding) *crate*)))
+       (or (eq (binding-crate binding) *crate*)
+           (not (library-binding-p binding)))))
 
 (defun library-path (binding &optional rest)
   "The path at which the library declares what BINDING is of, from the crate
@@ -363,21 +381,33 @@ something of the library's."
   "Is USE an `extern crate`: `extern crate alloc;`, or `... as heap;`?"
   (and (getf (cdr (use-decl-item use)) :extern-crate) t))
 
-(defun extern-crate-named (name)
-  "The crate of the library's that an `extern crate` in the crate itself
-gave the name NAME to, for all of the crate: `alloc`, after `extern crate
-alloc;`."
-  (dolist (use (module-uses (root-module)))
+(defun extern-crate-named (name &optional (crate *crate*))
+  "The crate that an `extern crate` in CRATE itself gave the name NAME to, for
+all of the crate: `alloc`, after `extern crate alloc;`."
+  (dolist (use (module-uses (root-module crate)))
     (when (and (extern-use-p use) (equal (use-decl-name use) name))
-      (return (library-root-binding (first (use-decl-segs use)))))))
+      (return (named-crate-binding (first (use-decl-segs use)) crate)))))
 
-(defun outside-member (name ns seen)
-  "What NAME means, as a NS, where nothing of the crate's is called that and
-no `use` brings it in: a crate of the library's, `std` or `core`, or `alloc`
-if the crate asked for it; or something that the prelude has. => the BINDING,
-and the USE-DECL of the prelude's that hands it on."
-  (or (and (member name '("std" "core") :test #'string=) (library-root-binding name))
-      (extern-crate-named name)
+(defun named-crate-binding (name &optional (crate *crate*))
+  "The crate that `extern crate NAME;` asks for, as a module: one of the
+library's, or one that CRATE depends on."
+  (or (crate-binding name crate) (library-root-binding name)))
+
+(defun crate-binding (name &optional (crate *crate*))
+  "What NAME means where it names a crate that CRATE depends on: that crate,
+as a module. NIL if it has none by the name."
+  (let ((other (cdr (assoc name (crate-externs crate) :test #'equal))))
+    (and other (make-binding :module (root-module other) :pub nil nil))))
+
+(defun outside-member (name ns seen &optional (crate *crate*))
+  "What NAME means, as a NS, where nothing of CRATE's is called that and no
+`use` brings it in: a crate that it depends on, which is not what another
+crate depends on; one of the library's, `std` or `core`, or `alloc` if the
+crate asked for it; or something that the prelude has. => the BINDING, and the
+USE-DECL of the prelude's that hands it on."
+  (or (crate-binding name crate)
+      (and (member name '("std" "core") :test #'string=) (library-root-binding name))
+      (extern-crate-named name crate)
       (and *prelude* (module-member *prelude* name ns seen))))
 
 (defun unsupported-p (item)
@@ -491,7 +521,7 @@ before one that brings it in with a `*`."
         (multiple-value-bind (binding rest trouble)
             (if (extern-use-p use)
                 ;; `extern crate alloc;` is of the crate, whatever else has its name
-                (and (eq ns :type) (library-root-binding (first segs)))
+                (and (eq ns :type) (named-crate-binding (first segs)))
                 (walk ns))
           (and binding
                (null rest)
@@ -554,17 +584,20 @@ nothing that the crate declares or that a `use` brought in."
   (member kind '(:fn :const :static :struct :enum :trait :alias)))
 
 (defun scoped (name ns)
-  "The key of the item of this crate that NAME means, written here, as a NS:
-the name to look up in the crate's tables. NIL if it means none of them. A
-name that FOLD-PATH has seen to already is the key that it says."
+  "The key of the item that NAME means, written here, as a NS, and the crate
+that it is an item of: the name to look up in the tables of that crate. NIL if
+it means no item of a program's. A name that FOLD-PATH has seen to already is
+the key that it says."
   (cond ((null name) nil)
         ((folded-p name) (unmarked name))
         (t (let ((binding (scope-lookup name ns)))
-             (and binding (own-binding-p binding) (binding-key binding))))))
+             (and binding
+                  (own-binding-p binding)
+                  (values (binding-key binding) (binding-crate binding)))))))
 
-(defun binding-at (key ns)
-  "The BINDING of the item of this crate whose key is KEY, as a NS."
-  (let ((module (root-module)) (start 0))
+(defun binding-at (key ns &optional (crate *crate*))
+  "The BINDING of the item of CRATE whose key is KEY, as a NS."
+  (let ((module (root-module crate)) (start 0))
     (loop
       (let ((cut (search "::" key :start2 start)))
         (when (null cut)
@@ -575,27 +608,27 @@ name that FOLD-PATH has seen to already is the key that it says."
           (setf module (binding-key binding)
                 start (+ cut 2)))))))
 
-;;; The crate's tables, by what a name means here.
+;;; The tables of a crate, by what a name means here.
 
 (defun own-type (name)
-  (let ((key (scoped name :type)))
-    (and key (values (gethash key (crate-types *crate*))))))
+  (multiple-value-bind (key crate) (scoped name :type)
+    (and key (values (gethash key (crate-types crate))))))
 
 (defun own-fn (name)
-  (let ((key (scoped name :value)))
-    (and key (values (gethash key (crate-fns *crate*))))))
+  (multiple-value-bind (key crate) (scoped name :value)
+    (and key (values (gethash key (crate-fns crate))))))
 
 (defun own-global (name)
-  (let ((key (scoped name :value)))
-    (and key (values (gethash key (crate-globals *crate*))))))
+  (multiple-value-bind (key crate) (scoped name :value)
+    (and key (values (gethash key (crate-globals crate))))))
 
 (defun own-alias (name)
-  (let ((key (scoped name :type)))
-    (and key (values (gethash key (crate-aliases *crate*))))))
+  (multiple-value-bind (key crate) (scoped name :type)
+    (and key (values (gethash key (crate-aliases crate))))))
 
 (defun own-trait (name)
-  (let ((key (scoped name :type)))
-    (and key (values (gethash key (crate-traits *crate*))))))
+  (multiple-value-bind (key crate) (scoped name :type)
+    (and key (values (gethash key (crate-traits crate))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Paths
@@ -624,10 +657,12 @@ all of it has to name something, so the variant of an enum is gone on to."
          (first (first segs)))
     (cond ((library-path-p segs))       ; (what FOLD-PATH made: nothing of the program's)
           ((string= first "crate") (setf base (root-module (module-crate home)) i 1))
+          ;; (`$crate`, in what a macro of another crate wrote)
+          ((macro-crate-name-p first) (setf base (root-module (macro-crate-named first)) i 1))
           ((string= first "self") (when (> n 1) (setf base home i 1)))
           ((string= first "super") (setf base home)))
     ;; `super::super::x`, and `self::super::x`, which is `super::x`
-    (when (and base (not (string= first "crate")))
+    (when (and base (not (string= first "crate")) (not (macro-crate-name-p first)))
       (loop while (and (< i n) (string= (nth i segs) "super"))
             do (setf base (or (module-parent base)
                               (return-from walk-path
@@ -663,7 +698,15 @@ all of it has to name something, so the variant of an enum is gone on to."
           ;; outside the crate there are the library's crates, and what its
           ;; prelude brings in
           (when (and (null binding) (null base) (zerop i))
-            (multiple-value-setq (binding use) (outside-member name wanted seen)))
+            ;; (in the Rust of 2015 a `use`, and a path with `::` in front, is
+            ;; from the crate itself)
+            (when (and (or whole (rooted-p segs))
+                       (= (crate-edition (module-crate home)) 2015))
+              (multiple-value-setq (binding use)
+                (module-member (root-module (module-crate home)) name wanted seen)))
+            (unless binding
+              (multiple-value-setq (binding use)
+                (outside-member name wanted seen (module-crate home)))))
           (unless binding
             (return-from walk-path
               (values nil nil (or trouble (list :unresolved i base)) base)))
@@ -825,6 +868,8 @@ and the message."
                (unresolved-words name (cond ((null base) "in this scope")
                                             ((and (= n 1) (string= (first segs) "crate"))
                                              "in the crate root")
+                                            ((and (module-p base) (null (module-parent base)))
+                                             (format nil "in crate `~A`" (nth (1- n) segs)))
                                             ;; (by all of the path that was written to come to it)
                                             ((module-p base)
                                              (format nil "in module `~{~A~^::~}`" (subseq segs 0 n)))
@@ -865,9 +910,10 @@ sense of, and that has been said."
            (return-from fold-path (values segs t)))
           (:unresolved
            (destructuring-bind (n base) (rest trouble)
-             ;; `::helper::turn`: outside the crate there are the standard
-             ;; library's crates, and no other
-             (when (and (rooted-p segs) (zerop n) (null base) (not (library-root-p (first segs))))
+             ;; `::helper::turn`: outside the crate there are those that it
+             ;; depends on and the standard library's, and no other
+             (when (and (rooted-p segs) (zerop n) (null base) (not (library-root-p (first segs)))
+                        (not (crate-binding (first segs))))
                (coded-error (segment-loc segs 0) (if (cdr segs) "E0433" "E0425")
                             "cannot find ~:[crate ~;~]`~A` in the list of imported crates"
                             (cdr segs) (first segs))
@@ -905,9 +951,10 @@ sense of, and that has been said."
                  (library-path binding rest)))
             (t (ecase (binding-kind binding)
                  ((:fn :const :static :struct :enum :trait :alias)
-                  (cons (marked (binding-key binding)) rest))
+                  (cons (marked (binding-key binding) (binding-crate binding)) rest))
                  (:variant
-                  (list* (marked (binding-key binding)) (binding-variant binding) rest))
+                  (list* (marked (binding-key binding) (binding-crate binding))
+                         (binding-variant binding) rest))
                  (:module segs)
                  ;; a `use` that names nothing brought it in, which has been said
                  (:error (values segs t))))))))
@@ -1065,12 +1112,19 @@ for an item that is inside a function. => the USE-DECLs that it is, for a
 work on one. Where the compiler itself goes wrong, this is what it says it
 was compiling: see INTERNAL-ERROR in driver.lisp.")
 
+(defun item-crate (item)
+  "The crate that ITEM is written in: the one at hand, where the item does
+not say."
+  (let ((module (getf (cdr item) :module)))
+    (if module (module-crate module) *crate*)))
+
 (defmacro with-item-scope ((item) &body body)
   "Run BODY where names mean what they mean where ITEM is written, and what
 is wrong is said of the text that it is written in."
   (let ((i (gensym "ITEM")))
     `(let* ((,i ,item)
             (*item-in-hand* ,i)
+            (*crate* (item-crate ,i))
             (*module* (item-module ,i))
             (*block-uses* (getf (cdr ,i) :frames)))
        (with-source ((getf (cdr ,i) :source))
@@ -1309,7 +1363,11 @@ is in (see PLACE-ITEM), with its key for a name. The second value is the
                                 while (consp tail)
                                 do (walk (car tail) module frames source path))))))))
       (let ((root (root-module)))
-        (dolist (item items) (add item root nil nil nil nil))))
+        ;; (what a crate that others name has at its root is asked about from
+        ;; them too, where the text at hand is another's)
+        (let ((source (and (crate-called *crate*)
+                           (list *source-text* *source-name* *line-offset*))))
+          (dolist (item items) (add item root nil nil source nil)))))
     (values (append (nreverse flat) (nreverse nested)) (nreverse uses))))
 
 ;;; ------------------------------------------------------------------
@@ -1351,7 +1409,13 @@ not be named from where it is."
           (destructuring-bind (ns n binding by) private
             (report-private segs n binding by ns)
             (setf said t)))
-        (unless found
+        ;; (a macro is called by the name that its `use` gives it: see
+        ;; BRING-MACROS-IN. Nothing else is called that because of it.)
+        (unless (or found
+                    (and (not (use-decl-glob use))
+                         (if (cdr segs)
+                             (macro-by-path (butlast segs) (car (last segs)))
+                             (macro-named-p (first segs)))))
           (setf (use-decl-failed use) t)
           (unless said
             ;; which name is the first that names nothing?
@@ -1380,13 +1444,6 @@ not be named from where it is."
                         (member (second segs) *macros-not-here* :test #'string=))
                    (coded-error (segment-loc segs n) nil
                                 "the standard library's `~A!` is not supported" (second segs)))
-                  ;; a macro, which a `use` makes an item of in Rust: and here
-                  ;; a macro is no item
-                  ((and (= n (1- (length segs))) (macro-named-p (car (last segs))))
-                   (coded-error (segment-loc segs n) nil
-                                "`use` of the macro `~A` is not supported: a macro is called ~
-                                 by its name, below the line that defines it"
-                                (car (last segs))))
                   ;; (said where the path begins, or the part of it that is
                   ;; inside the braces of a `use a::{b, c};`)
                   ((= n (1- (length segs)))
@@ -1399,7 +1456,7 @@ not be named from where it is."
   "Is NAME that of a macro_rules! macro, defined anywhere in what is being
 compiled or left to the crate by what was compiled before?"
   (flet ((named (macros) (find name macros :key #'rmacro-name :test #'string=)))
-    (and (or (member name *macros-defined* :test #'string=)
+    (and (or (named *macros-defined*)
              (named (crate-macros *crate*))
              (named (crate-macro-exports *crate*)))
          t)))
@@ -1430,14 +1487,23 @@ src/library/, or made from one?"
                     ;; what the library does not show of a struct of its own,
                     ;; nobody else may name: the fields of a RangeInclusive
                     (and (null (third field)) (not (eq *crate* *std-crate*)))
-                    (and (eq (module-crate (item-module item)) *crate*)
-                         (not (visible-p (third field) (item-module item) (here))))))))))
+                    (not (visible-p (third field) (item-module item) (here)))))))))
 
 (defun constructor-private-p (adt)
   "May the tuple struct ADT not be made, or taken apart, by its name here?
 Not where a field of it may not be named."
   (and (eq (adt-kind adt) :struct)
        (cl:some (lambda (field) (field-private-p adt (field-name field))) (adt-fields adt))))
+
+(defun say-constructor-private (loc adt &optional pattern)
+  "The tuple struct ADT may not be made at LOC by its name, or taken apart
+there, in a PATTERN: say so, as rustc does of one of this crate's and of one
+of another's."
+  (cond ((eq (item-crate (adt-item adt)) *crate*)
+         (coded-error loc "E0603" "tuple struct constructor `~A` is private" (adt-name adt)))
+        (pattern
+         (coded-error loc "E0532" "cannot match against a tuple struct which contains private fields"))
+        (t (coded-error loc "E0423" "cannot initialize a tuple struct which contains private fields"))))
 
 (defvar *privacy* (make-hash-table :test 'eq :weakness :key :synchronized t)
   "Who may name a function or a constant of an inherent impl: the FSIG, GFN
@@ -1453,7 +1519,6 @@ written here, declares."
   "May ENTRY, a function or a constant of an inherent impl, not be named here?"
   (let ((said (gethash entry *privacy*)))
     (and said
-         (eq (module-crate (cdr said)) *crate*)
          (not (visible-p (car said) (cdr said) (here))))))
 
 (defun name-loc (node)
@@ -1507,6 +1572,17 @@ its modules? RUST.STD, and RUST.STD.OPS for `std::ops`."
 
 (defun module-nickname (module)
   (format nil "~{~A~^.~}" (mapcar #'lisp-name (module-path module))))
+
+(defun crates-in-sight (&optional (crate *crate*))
+  "CRATE, every crate that it depends on, those that these depend on among
+them, and the standard library, which is last."
+  (let ((found '()))
+    (labels ((visit (crate)
+               (unless (or (eq crate *std-crate*) (member crate found))
+                 (push crate found)
+                 (loop for (nil . other) in (crate-externs crate) do (visit other)))))
+      (visit crate))
+    (nreverse (cons *std-crate* found))))
 
 (defun crate-modules (crate)
   "Every module of CRATE, the crate itself first."
@@ -1689,33 +1765,34 @@ what is `pub` in the module, and those of what a `pub use` in it hands on."
                    (hand-on (use-target use ns))))))))
     (values own handed)))
 
+(defun exporting-modules (crate)
+  "The modules of CRATE whose packages export what is `pub` in them: all but
+the outermost of a program, whose package is the user's own."
+  (if (crate-called crate) (crate-modules crate) (rest (crate-modules crate))))
+
 (defun public-symbols (crate)
   "Every symbol that a package of a module of CRATE is to export."
   (let ((*crate* crate))
-    (loop for module in (rest (crate-modules crate))
+    (loop for module in (exporting-modules crate)
           append (multiple-value-bind (own handed) (module-public-symbols module)
                    (append own handed)))))
 
 (defun public-symbols-in-sight ()
   "Every symbol that a package of a module is to export, of the crate that
-is being compiled and of the library: a program that makes a `Range<usize>`
+is being compiled, of those it depends on and of the library: a program that makes a `Range<usize>`
 makes RUST.STD.OPS:MAKE-RANGE<USIZE>, since `Range` is `pub` in `std::ops`."
-  (if (eq *crate* *std-crate*)
-      (public-symbols *crate*)
-      (append (public-symbols *crate*) (public-symbols *std-crate*))))
+  (loop for crate in (crates-in-sight) append (public-symbols crate)))
 
 (defun sync-exports-in-sight (crate)
-  "SYNC-MODULE-EXPORTS, of CRATE and of the library, whose modules have what
-a program made of the library's generic types."
-  (sync-module-exports crate)
-  (unless (eq crate *std-crate*)
-    (sync-module-exports *std-crate*)))
+  "SYNC-MODULE-EXPORTS, of CRATE and of the crates that it may name, whose
+modules have what a program made of their generic types."
+  (mapc #'sync-module-exports (crates-in-sight crate)))
 
 (defun sync-module-exports (crate)
   "Have the package of each module of CRATE export what MODULE-PUBLIC-SYMBOLS
 says, and nothing else."
   (let ((*crate* crate))
-    (dolist (module (rest (crate-modules crate)))
+    (dolist (module (exporting-modules crate))
       (let ((package (module-package module))
             (wanted '()))
         (multiple-value-bind (own handed) (module-public-symbols module)

@@ -9,7 +9,7 @@ which this page condenses.
 clrust compiles Rust to Common Lisp. Each Rust `fn` becomes an ordinary Lisp
 function, which SBCL compiles to machine code. The compiler is written in
 Common Lisp, runs on SBCL only, and has no dependencies. `src/` is about
-62,000 lines, 6,700 of them the standard library's declarations, in Rust.
+65,000 lines, 6,800 of them the standard library's declarations, in Rust.
 
 rustc is the judge of everything. A Rust program in the tests is run by
 rustc and by clrust, and the two have to agree.
@@ -21,9 +21,10 @@ bin/clrust FILE.rs [ARGS...]      # compile and run
 bin/clrust test FILE.rs           # run its #[test] functions
 bin/clrust expand FILE.rs         # print the Lisp it compiles to
 bin/clrust eval 'RUST'            # one expression or some statements
+bin/clrust test DIR               # a package of cargo's, given as a file is; run, build and expand too
 
-tests/run.sh                      # the whole suite: 715 checks, about a minute
-tests/run.sh NAME                 # one Rust program of the suite
+tests/run.sh                      # the whole suite: 732 checks, a minute and a half
+tests/run.sh NAME                 # one Rust program of the suite, or the packages of tests/crates/NAME
 tests/run.sh --rustc NAME         # write NAME's expected output again, from rustc
 sbcl --noinform --non-interactive --load tests/interop.lisp    # the Lisp-side checks alone
 sbcl --noinform --non-interactive --load tests/impls.lisp      # the library's impls against rustc's, alone
@@ -45,11 +46,11 @@ After a build, `grep -a -c WARNING build/image.log` must print 0.
 | `src/check/`: `types`, `names`, `typeck`, `check-*`, `traits`, `generics`, `modules` | type inference and checking; `names` is what each thing of Rust is called in Lisp |
 | `src/ownership/`: `moves`, `lifetimes`, `borrows`, `drops` | ownership: what is refused, and where a value is dropped |
 | `src/backend/`: `codegen`, `gen-*` | the tree to Lisp forms |
-| `src/library/`: `std.rs`, `std/`, `functions`, `builtins*.lisp`, `declare` | the standard library: its modules, types, traits, impls and functions, declared in Rust and read when the compiler is built; and what a call of a function becomes, where its declaration does not say so |
+| `src/library/`: `std.rs`, `std/`, `functions`, `builtins*.lisp`, `type-names`, `declare` | the standard library: its modules, types, traits, impls and functions, declared in Rust and read when the compiler is built; and what a call of a function becomes, where its declaration does not say so |
 | `src/runtime/`: `runtime`, `rt-*` | what compiled code calls when it runs; it needs nothing of the compiler |
-| `src/tools/`: `driver`, `repl`, `cli`, `emacs`, `macroexpand` | loading, the prompt, the command line, the editor's entry points |
-| `src/runtime/package.lisp`, `src/package.lisp` | the three packages: `RUST`, the 55 names that a Lisp program uses; `CLRUST.RUNTIME`, whose exports are what compiled code may use; `CLRUST.COMPILER`, also called `CLRUST`, the rest |
-| `tests/` | `*.rs` valid programs; `refuse/` programs that rustc refuses; `unit/` programs with tests; `interop.lisp`; `repl.in`; `cli.in` |
+| `src/tools/`: `driver`, `toml`, `cargo`, `crates`, `repl`, `cli`, `emacs`, `macroexpand` | loading, `Cargo.toml` and the crates that a package needs, the prompt, the command line, the editor's entry points |
+| `src/runtime/package.lisp`, `src/package.lisp` | the three packages: `RUST`, the 56 names that a Lisp program uses; `CLRUST.RUNTIME`, whose exports are what compiled code may use; `CLRUST.COMPILER`, also called `CLRUST`, the rest |
+| `tests/` | `*.rs` valid programs; `refuse/` programs that rustc refuses; `unit/` programs with tests; `crates/` packages of cargo's; `interop.lisp`; `repl.in`; `cli.in` |
 | `conformance/`, `bench/` | the three scorers and their reports; the benchmarks |
 | `docs/` | the guides, `docs/reference/` by subject, `docs/adr/` the decisions |
 | `build/` | everything made or fetched; not in git |
@@ -112,7 +113,8 @@ Read the decision that covers a part before redesigning it.
 - **Try a deliberately broken compiler on a copy** of the repository, never
   in the working tree: mutation testing, or seeing what a check catches.
 - **Names of test programs are shared** by `tests/`, `tests/files/`,
-  `tests/refuse/` and `tests/unit/`: a new one must be new in all four.
+  `tests/refuse/`, `tests/unit/` and `tests/crates/`: a new one must be new in
+  all five.
 - **In `tests/interop.lisp`, a Rust function without `:package` lands in the
   test's own package**, which uses `CL`. A function named after one of
   Common Lisp's takes that name over.
@@ -159,7 +161,7 @@ Read the decision that covers a part before redesigning it.
   in an `unsupported!` of its module, and comes out of it when it is made.
 - **An impl of the library's is declared there too, and has no functions.** It
   is one that Rust's library has, written out in our own words from what rustc
-  answers: the suite asks the compiler over 76,000 pairs of a type and a bound
+  answers: the suite asks the compiler over 78,000 pairs of a type and a bound
   (`tests/impls.lisp`) and compares with rustc's answers in
   `tests/impls.expected`, which `python3 tests/impls.py` writes. A pair that
   has to differ is listed in the check with the reason, and in

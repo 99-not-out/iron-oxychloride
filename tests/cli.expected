@@ -29,10 +29,10 @@ $ clrust repl nosuch.rs
 error: couldn't find file `nosuch.rs`
 exit: 1
 $ clrust berth
-error: `berth` is a directory
+error: `berth` is a directory, with no Cargo.toml in it
 exit: 1
 $ clrust run berth
-error: `berth` is a directory
+error: `berth` is a directory, with no Cargo.toml in it
 exit: 1
 $ clrust a*.rs
 error: couldn't find file `a*.rs`
@@ -148,3 +148,63 @@ exit: 0
 $ clrust eval struct Tide { ebb: u8 } fn tide_ebb(t: &Tide) -> u8 { t.ebb + 1 } tide_ebb(&Tide { ebb: 1 })
 note: `tide_ebb` and `Tide.ebb` would both be TIDE-EBB in Lisp; `tide_ebb` is, and `Tide.ebb` is TIDE-EBB~2
 exit: 0
+$ clrust run turned-away/script
+error: `scripted` has a build script, which clrust does not run
+exit: 1
+$ clrust run turned-away/derive
+error: `derived` is a procedural macro, and clrust has none
+exit: 1
+$ clrust run turned-away/absent
+error: `no-such-crate-of-ours` "2.1" is not here: `cargo fetch` in `turned-away/absent` gets it
+exit: 1
+$ clrust run turned-away/program
+error: `no-such-crate-of-ours` "2.1" is not here: `cargo fetch` in `turned-away/program` gets it (it is needed by `absent`)
+exit: 1
+$ clrust run turned-away/git
+error: `far` is a dependency from git, which is not looked for: put it in a directory, and give its `path`
+exit: 1
+$ clrust run turned-away/mistyped
+error: invalid table header: expected `.`, `]`
+exit: 1
+$ clrust run turned-away/asks
+error: `asks` depends on `scripted` with the feature `fast`, which it does not have
+exit: 1
+$ clrust run turned-away/whirl
+error: `whirl` needs itself: `whirl` -> `back` -> `whirl`
+exit: 1
+$ clrust run turned-away/fleet
+error: `turned-away/fleet/Cargo.toml` is of a workspace, and of no package: say which of its packages is meant
+exit: 1
+$ clrust run turned-away/clash
+error: `clash` has more than one program: say which, with `--bin NAME` before the directory, of `clash`, `other`
+exit: 1
+$ clrust run turned-away/clash --bin other
+error: `clash` has more than one program: say which, with `--bin NAME` before the directory, of `clash`, `other`
+exit: 1
+$ clrust run turned-away/clash/ --bin nosuch
+error: `clash` has more than one program: say which, with `--bin NAME` before the directory, of `clash`, `other`
+exit: 1
+$ clrust run --features heavy turned-away/clash --bin other
+error: the package `clash` does not have the feature `heavy`
+exit: 1
+$ clrust run --bin=other turned-away/clash --frobnicate
+other
+exit: 0
+$ clrust run --bin other ebb.rs
+error: run: `--bin` is for a package, and `ebb.rs` is a file
+exit: 1
+$ clrust run --bin
+error: `--bin` is followed by a name
+exit: 1
+$ clrust test turned-away/clash --frobnicate
+error: test: there is no option `--frobnicate` here
+exit: 101
+$ clrust build turned-away/clash --bin other
+clrust: writing other
+exit: 0
+$ clrust build turned-away/clash
+error: `clash` has more than one program: say which, with `--bin NAME` before the directory, of `clash`, `other`
+exit: 1
+$ clrust expand turned-away/clash
+error: `clash` has more than one program: say which, with `--bin NAME` before the directory, of `clash`, `other`
+exit: 1

@@ -249,6 +249,32 @@ exported macro that a `#[cfg]` leaves out is not there. One that another
 macro wrote is called by its bare name: rustc will not have it called by the
 crate's path, and says so, and so does clrust.
 
+A `use` makes an item of a macro, which is then found as a function is: by a
+path, from above its definition, or brought by a `use` elsewhere, under
+another name if it is given one.
+
+```rust
+fn main() {
+    use rig::knots as speed;
+    println!("{} {}", rig::knots!(3), speed!(4));
+}
+
+mod rig {
+    macro_rules! knots {
+        ($fathoms:expr) => {
+            $fathoms * 2
+        };
+    }
+    pub(crate) use knots;
+}
+```
+
+```
+6 8
+```
+
+A macro that is exported is there for [another crate](crates.md) as well.
+
 `println!`, `format!`, `vec!`, `assert!`, `matches!` and the others of the
 standard library's that are known here are not written in Rust: the compiler
 knows what each means. They can be called by the library's path as well,

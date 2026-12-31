@@ -39,6 +39,7 @@ bin/clrust                                        # the rust> prompt
 bin/clrust examples/hold.rs                       # compile a file and run its main
 bin/clrust test examples/hold.rs                  # run its #[test] functions, as cargo test would
 bin/clrust build examples/hold.rs -o build/hold   # make a standalone executable
+bin/clrust run path/to/package                    # a directory with a Cargo.toml, and the crates it needs
 bin/clrust-emacs                                  # Emacs with SLIME, set up for the tour
 ```
 
@@ -118,6 +119,7 @@ share.
 | type parameters | a Lisp function for each set of types it is used with | [generics](docs/reference/generics.md) |
 | a `mod` | a package, which exports what is `pub`, in this file or in one of its own | [modules](docs/reference/modules.md) |
 | a `match` | a `cond`, and whether it covers every case is checked as rustc checks it | [patterns](docs/reference/patterns.md) |
+| a crate | a package of its own, compiled once, with the features that `Cargo.toml` asks for | [crates](docs/reference/crates.md) |
 | `macro_rules!` | expanded as the program is read, and Lisp can ask what it wrote | [macros](docs/reference/macros.md) |
 | a `#[test]` | a function that is run when it is asked for | [tests](docs/reference/tests.md) |
 | `#[cfg]` | a question that Lisp answers | [cfg](docs/reference/cfg.md) |
@@ -155,7 +157,7 @@ On nine small benchmarks the code runs about as fast as what rustc makes when
 it is not asked to optimize, and about five times slower than `rustc -O`:
 hardly slower at all where the work is floats in local variables, and eighteen
 times where it is a chain of iterator adaptors. An executable is a whole Lisp
-with the program in it: 68 MB (16 MB compressed), starting in about 15 ms.
+with the program in it: 70 MB (16 MB compressed), starting in about 15 ms.
 
 [Conformance](docs/conformance.md) says how the scores are measured,
 [how fast it is](docs/performance.md) has the timings and what costs the

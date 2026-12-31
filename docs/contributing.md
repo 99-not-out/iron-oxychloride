@@ -87,6 +87,10 @@ above as code. A few things are worth knowing before reading any one part:
   one Lisp package is one program: its types, traits and functions are
   recorded against that package, and what is compiled later sees what was
   compiled earlier. That is what lets a single function be compiled again.
+  The library is a crate, and so is [each crate that a package
+  needs](reference/crates.md), which knows the crates that it depends on by
+  the names that its manifest gives them
+  ([0029](adr/0029-a-crate-is-compiled-once-into-a-package-of-its-own.md)).
 - **A failed compilation changes nothing.** Everything that a compilation
   records goes through an undo log, and an error restores the tables to what
   they were. A program that is refused leaves the crate as it found it.
@@ -175,6 +179,7 @@ src/check/                      type inference and checking:
 src/library/                    the standard library:
   std.rs, std/                    what it has, declared in Rust, a file for each module: traits, types, impls, functions
   functions                       where a function of the library's is kept, and what a call of it becomes: defemit
+  type-names                      std::any::type_name: where Rust's library has each type
   builtins, builtins-*            the calls that are more than a call of one function: files and std::io; HashMap; the other collections; ranges; Rc and RefCell; std::time; threads and std::sync; OnceLock and LazyLock; std::process
   declare                         reads std.rs, when the compiler is built, and says what is wrong in it
 src/ownership/                  what is refused, and where a value is dropped:
@@ -187,6 +192,7 @@ src/backend/                    s-expressions to Lisp:
   gen-compare, gen-clone, gen-hash  what `==`, the order, `clone` and `hash` are for a type, and what a derive of them writes
 src/tools/                      what a person or a program starts the compiler with:
   driver                          loading, and the files of modules
+  toml, cargo, crates             a package's Cargo.toml: reading it, choosing crates, versions and features, compiling each in its order
   macroexpand                     what a macro call writes, shown as Rust
   repl, cli, emacs                the prompt, the command line, SLIME's entry points
 emacs/clrust.el, emacs/init.el  the minor mode, and the demo configuration
@@ -213,7 +219,7 @@ the command line is last.
 
 | | |
 | --- | --- |
-| `RUST` | the interface: the 55 names that a Lisp program uses, `rust:eval`, `rust:some`, `rust:*cfg*`. Nothing else is in it |
+| `RUST` | the interface: the 56 names that a Lisp program uses, `rust:eval`, `rust:some`, `rust:*cfg*`. Nothing else is in it |
 | `CLRUST.RUNTIME` | what compiled Rust calls while it runs. What it exports is what compiled code may use: about 830 names, in one list in `src/runtime/package.lisp` |
 | `CLRUST.COMPILER`, also called `CLRUST` | everything else: the compiler, the prompt, the command line, the editor's entry points |
 
@@ -228,7 +234,7 @@ at all of the compiler's, and the runtime loads with no compiler there.
 ## The test suite
 
 ```sh
-tests/run.sh             # 715 checks
+tests/run.sh             # 732 checks
 tests/run.sh NAME        # one Rust program, by its name
 tests/run.sh --rustc     # first write the expected output again, with rustc
 tests/run.sh --rustc NAME
@@ -286,6 +292,12 @@ things are left out of the comparison: how long the tests took, and where a
 panic was. `tests/unit/refuse/*.rs` are programs whose tests rustc will not
 build, which `clrust test` has to refuse with the same errors.
 
+`tests/crates/NAME/` holds packages of cargo's, and `tests/crates/NAME.in`
+what is asked of them, a line for each time: to run one, to test one, with
+which features, or which crates one needs. `--rustc` asks cargo, offline.
+`tests/crates.lisp` asks clrust what `cargo tree` says. The packages in
+`tests/crates/turned-away/` are refused, by lines of `tests/cli.in`.
+
 `tests/interop.lisp`
 covers what rustc cannot: calls in both directions, restarts, macros
 written in Lisp and what Rust's own write, as Lisp and the editor ask for it,
@@ -325,9 +337,9 @@ and that [the page of the tree](reference/syntax-tree.md) is what the
 declarations give.
 
 `tests/impls.lisp` holds [the table of impls](reference/traits.md#one-table-of-impls)
-to rustc's. `tests/impls.expected` has what rustc says of 76,440 pairs of a
-type and a bound of the library's, 260 types by 294 bounds: for each bound
-the types that meet it, and for 567 of the pairs that do not hold, the
+to rustc's. `tests/impls.expected` has what rustc says of 78,765 pairs of a
+type and a bound of the library's, 267 types by 295 bounds: for each bound
+the types that meet it, and for 575 of the pairs that do not hold, the
 number and the first line of rustc's error. `python3 tests/impls.py` writes
 that file, by giving rustc one program that asks every pair, and is run when
 a type or a bound is added to its lists. The check asks the compiler each
@@ -336,10 +348,10 @@ the type, and the two have to agree: four pairs differ and are listed in
 the check with the reason, as are two that are said in other words, and one
 that is listed and differs no longer fails it. `CLRUST_IMPLS=all` prints
 every pair that differs, and not the first forty. Then it writes, for each
-of 3,428 impls of the 56 traits that a program uses by writing something (an
+of 3,468 impls of the 56 traits that a program uses by writing something (an
 operator, a conversion, an index, a `{}`), the function that uses it, which
 has to compile: eleven that do not are listed with the reason. It moves a
-value of each of the 161 types that are not `Copy` twice, which has to be
+value of each of the 168 types that are not `Copy` twice, which has to be
 E0382, but for the three kinds of `&mut` that are listed. And before all
 that it looks at what reading `src/library/std.rs` has left in the compiler,
 since an executable is the compiler with a program in it: inference
@@ -351,8 +363,8 @@ that the library's text declares, and of what it only knows by name, it asks
 the compiler whether a `use` of it names anything, through each of `std`,
 `core` and `alloc`; whether the name alone does, as what the prelude has
 does; and how many types a type or a trait takes. `tests/std_paths.expected`
-has rustc's answers to those 4,555 questions, and `python3 tests/std_paths.py`
-writes it. The two have to agree but for 32, which are listed in the check
+has rustc's answers to those 4,572 questions, and `python3 tests/std_paths.py`
+writes it. The two have to agree but for 31, which are listed in the check
 with the reason.
 
 `tests/std_sigs.lisp` holds its signatures to rustc's. It makes of each
@@ -367,7 +379,7 @@ fn q<T>() where T: Default {
 ```
 
 and of each bound the same line without it, which rustc has to refuse. That
-is 2,953 functions and 660 bounds, with 135 constants besides;
+is 2,976 functions and 692 bounds, with 135 constants besides;
 `tests/std_sigs.expected` has what rustc said, which
 `python3 tests/std_sigs.py` writes, and five that differ are listed with
 the reason. It finds a declaration that takes what Rust's does not. One that

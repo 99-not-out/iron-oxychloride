@@ -1,0 +1,11 @@
+[package]
+name = "lead"
+version = "1.3.0"
+edition = "2018"
+
+[features]
+shot = ["pellets"]
+pellets = []
+
+[dependencies]
+sand = ">=0.4.5"

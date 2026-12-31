@@ -70,11 +70,15 @@ impl<T> Option<T> {
 // it: rustc says of a type that has not the bound what it says of an impl
 // that does not fit, E0599)
 impl<T: Deref> Option<T> {
-    pub fn as_deref(&self) -> Option<&T::Target>;
+    pub fn as_deref(&self) -> Option<&T::Target> {
+        self.as_ref().map(|value| value.deref())
+    }
 }
 
 impl<T: DerefMut> Option<T> {
-    pub fn as_deref_mut(&mut self) -> Option<&mut T::Target>;
+    pub fn as_deref_mut(&mut self) -> Option<&mut T::Target> {
+        self.as_mut().map(|value| value.deref_mut())
+    }
 }
 
 impl<T> Option<&T> {

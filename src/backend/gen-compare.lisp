@@ -45,10 +45,10 @@ a value of it, going by the value, is what the type means."
           (cond (impl
                  (let ((made (gethash method (timpl-methods impl))))
                    (cond ((fsig-p made) (values (fsig-sym made) :own))
-                         ;; `hash<H: Hasher>`: the one made for the hasher there is,
+                         ;; `hash<H: Hasher>`: the one made for any hasher there is,
                          ;; when the impl was declared (DECLARE-TRAIT-IMPL)
                          ((gfn-p made)
-                          (let ((instance (gethash *the-hasher* (gfn-instances made))))
+                          (let ((instance (gethash (any-hasher) (gfn-instances made))))
                             (unless instance
                               (error "no `~A` was made of ~A for the hasher" method
                                      (type-string ty)))

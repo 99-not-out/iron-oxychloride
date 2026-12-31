@@ -1,0 +1,10 @@
+[package]
+name = "gauge"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+fine = ["bolt/fine"]
+
+[dependencies]
+bolt = { version = "~1.2", default-features = false }

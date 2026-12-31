@@ -341,6 +341,26 @@ inference variable left in it, though a type parameter may be?"
       (push bound *awaited*)
       (note-use (make-use :bounds (list bound) :chosen t))))
 
+(defun said-for-every-type (subject trait name args)
+  "What the associated type NAME of SUBJECT, a type parameter or something of
+one, is by an impl for every type that has what the impl asks, `impl<T: Text +
+?Sized> AsText for T { type Out = T; }`: where SUBJECT is promised to have it,
+and where nothing in scope promises that SUBJECT has TRAIT itself. As rustc
+has it, a bound comes before an impl, and then no more is known than it says."
+  (when (and (cl:some (lambda (impl) (eq (type-head (timpl-self-type impl)) :param))
+                      (trait-impls trait))
+             (notany (lambda (bound)
+                       (member trait (trait-closure (list (trait-sym (bound-trait bound))))))
+                     (bounds-on subject)))
+    (let* ((*params-as-promised* t)
+           (impls (candidate-impls subject trait args)))
+      (when (and impls (null (rest impls))
+                 (eq (implements subject trait args) :yes))
+        ;; (as a type and not as a variable that is bound to it: what asked
+        ;; may be on trial, and what is said here be kept all the same)
+        (let ((said (associated-type subject name trait args)))
+          (and said (resolve said)))))))
+
 (defun project (subject trait name &optional args)
   "The associated type NAME that SUBJECT's impl of TRAIT has: of TRAIT with
 the type arguments ARGS, where those are known (`<I as SliceIndex<[T]>>::Output`).
@@ -377,7 +397,8 @@ inferred, an inference variable, with a bound that will say what it is."
            ;; whatever the parameter is, and that says: a `Box<Link<T>>` is a
            ;; `Deref` to a `Link<T>`)
            (or (if (member (type-head subject) '(:param :proj))
-                   (said-by-bound subject trait name args)
+                   (or (said-by-bound subject trait name args)
+                       (said-for-every-type subject trait name args))
                    (associated-type subject name trait args))
                ;; (what anything turns into is an iterator, whatever it is)
                (and (eq trait (std-trait "IntoIterator")) (string= name "IntoIter")
@@ -461,11 +482,16 @@ written for TRAIT, where it was written with some."
   (let ((subject (resolve subject)))
     (or (promised-projection subject name trait args)
         (if (concrete-type-p subject)
-            (associated-type subject name trait args)
+            (or (multiple-value-bind (trait args) (and where (not trait) (projected-by where))
+                  (and trait (associated-type subject name trait args)))
+                (associated-type subject name trait args))
             (multiple-value-bind (trait args)
                 (if trait
                     (values trait args)
-                    (trait-of-associated-type subject name where))
+                    (multiple-value-bind (trait args) (trait-of-associated-type subject name where)
+                      (when (and trait where (parameter-type-p subject))
+                        (note-projected-by where trait args))
+                      (values trait args)))
               (if trait
                   (project subject trait name args)
                   (associated-type subject name nil)))))))
@@ -1110,6 +1136,16 @@ KINDS, :VALUE, :REF and :MUT? Every function does where KINDS is NIL."
   (or (null kinds)
       (member (fsig-self-kind (if (gfn-p entry) (gfn-sig entry) entry)) kinds)))
 
+(defvar *private-passed-over* nil
+  "While a method is looked for along an auto-deref, a list of one: is there
+one that may not be named where it is called? It is passed over, as rustc does,
+for one further on that may.")
+
+(defun passed-over-p (entry)
+  "Is ENTRY, a method of an impl, to be passed over? See *PRIVATE-PASSED-OVER*."
+  (and *private-passed-over* (private-p entry)
+       (setf (car *private-passed-over*) t)))
+
 (defun inherent-method (ty name node &optional targs kinds)
   "The function NAME that an inherent impl gives the type TY: an FSIG. When
 it is generic, that is its signature for this one use, at NODE. NIL where the
@@ -1118,7 +1154,9 @@ that takes `self` in one of these ways."
   (let* ((ty (prune ty))
          (def (and (eq (type-head ty) :adt) (find-adt (second ty)))))
     (when def
-      (dolist (entry (remove-if-not (lambda (entry) (taken-by-p entry kinds))
+      (dolist (entry (remove-if-not (lambda (entry)
+                                      (and (taken-by-p entry kinds)
+                                           (not (and kinds (passed-over-p entry)))))
                                     (inherent-candidates def name)))
         (etypecase entry
           (fsig (cond ((null (adt-params def))
@@ -2401,6 +2439,19 @@ about is not known well enough to say; an error if it is not met."
              ;; the table has no impl: the trait is not implemented (docs/adr/0021)
              (t (unmet)))))))))
 
+(defun settle-what-says (ty use)
+  "TY is an associated type of an impl that USE is of, and may hang on one of
+another impl: then the bound of USE that is to say what it is does so now, if
+it can, and the rest of what the impl asks is left for later."
+  (let ((unknown (type-vars-in ty)))
+    (when unknown
+      (setf (use-bounds use)
+            (remove-if (lambda (bound)
+                         (and (cl:some (lambda (entry) (member (prune (cdr entry)) unknown))
+                                       (bound-assoc bound))
+                              (solve-bound bound use nil)))
+                       (use-bounds use))))))
+
 (defun settle-bounds-of (use finally)
   "Settle what can be settled of USE's bounds. True if any was."
   (let ((progress nil))
@@ -2689,6 +2740,7 @@ Lisp function for the types it was used with, which is made if need be."
           (gfn
            ;; (one that was only a candidate for what a call means is not in use)
            (when (use-chosen use)
+           (note-self-asked types)
            (let ((unknown (and (not (gfn-emit template)) ; (its form is made of what is known)
                                (position-if-not (if *as-written* #'settled-type-p #'concrete-type-p)
                                                 types)))

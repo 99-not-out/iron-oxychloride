@@ -1,0 +1,7 @@
+[package]
+name = "absent"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+no-such-crate-of-ours = "2.1"

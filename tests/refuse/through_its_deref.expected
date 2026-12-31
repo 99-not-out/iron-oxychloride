@@ -1,0 +1,15 @@
+E0507 58:17 cannot move out of dereference of `Sealed`
+E0507 59:17 cannot move out of dereference of `Open`
+E0507 60:17 cannot move out of dereference of `Sealed`
+E0594 65:5 cannot assign to data in dereference of `Sealed`
+E0594 66:5 cannot assign to data in dereference of `Sealed`
+E0596 67:5 cannot borrow data in dereference of `Sealed` as mutable
+E0596 68:5 cannot borrow data in dereference of `Sealed` as mutable
+E0596 69:5 cannot borrow data in dereference of `Sealed` as mutable
+E0594 70:5 cannot assign to data in dereference of `Sealed`
+E0596 71:16 cannot borrow data in dereference of `Sealed` as mutable
+E0596 73:26 cannot borrow data in dereference of `Sealed` as mutable
+E0502 78:5 cannot borrow `open` as mutable because it is also borrowed as immutable
+E0499 81:22 cannot borrow `open` as mutable more than once at a time
+E0505 85:10 cannot move out of `open` because it is borrowed
+E0515 91:5 cannot return reference to local variable `sealed`

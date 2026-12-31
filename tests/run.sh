@@ -4,7 +4,8 @@
 #   tests/run.sh            run everything
 #   tests/run.sh --rustc    first regenerate the .expected files with rustc
 #   tests/run.sh NAME       run one of the Rust programs (tests/NAME.rs, tests/files/NAME.rs,
-#                           examples/NAME.rs, tests/refuse/NAME.rs or tests/unit/NAME.rs)
+#                           examples/NAME.rs, tests/refuse/NAME.rs or tests/unit/NAME.rs),
+#                           or the packages of tests/crates/NAME
 #
 # 1. Every tests/*.rs, and examples/demo.rs, solids.rs, ring.rs, crew.rs and hold.rs,
 #    is run through clrust and compared with what the same program prints when
@@ -31,6 +32,15 @@
 #    how long it took, and where a panic was, which clrust does not say.
 #    Every tests/unit/refuse/*.rs is one that `rustc --test` will not build:
 #    `clrust test` has to refuse it with the same errors.
+#    Every directory tests/crates/NAME holds packages of cargo's, and
+#    tests/crates/NAME.in what is asked of them, a line for each time:
+#      run DIR [OPTION...] [-- ARGUMENT...]    the program of the package in DIR
+#      test DIR [OPTION...] [-- ARGUMENT...]   its tests, and those of its `tests`
+#      check DIR [OPTION...]                   the errors in it, as of tests/refuse
+#      tree DIR [OPTION...]                    the crates that it needs, the version
+#                                              of each and its features
+#    The options are cargo's, and it is cargo that says what the answer is.
+#    Both work on a copy, since cargo writes a Cargo.lock beside a manifest.
 # 4. tests/interop.lisp checks what rustc cannot: calls between Lisp and Rust,
 #    restarts, macros, redefinition. tests/contract.lisp finds what compiled
 #    code uses of the runtime, in the Lisp of the programs here (those of
@@ -179,6 +189,55 @@ unit_runs() {
   done 3< "$tmp/$unit.lines"
 }
 
+# crate_runs NAME cargo|clrust: do what each line of tests/crates/NAME.in asks, with the
+# one or the other, and write out what came of each, under the line and over its exit
+# status
+crate_runs() {
+  package="$1"; by="$2"
+  cp -R "$here/tests/crates/$package" "$tmp/$package.$by"
+  while IFS= read -r line <&3; do
+    echo "\$ $line"
+    # (no word of a line has a space in it)
+    set -- $line
+    what="$1"; dir="$tmp/$package.$by/$2"; shift 2
+    options=
+    while [ $# -gt 0 ] && [ "$1" != "--" ]; do options="$options $1"; shift; done
+    [ $# -gt 0 ] && shift
+    if [ "$by" = cargo ]; then
+      case "$what" in
+        run) set -- cargo run --offline --quiet $options -- "$@" ;;
+        test) case "$options" in
+                *" --lib"*|*" --bin"*|*" --test"*) ;;
+                *) options="$options --tests" ;;
+              esac
+              set -- cargo test --offline $options -- --test-threads=1 "$@" ;;
+        check) set -- cargo check --offline --quiet $options ;;
+        tree) set -- cargo tree --offline -e normal --prefix none --no-dedupe -f '{p}|{f}' $options ;;
+      esac
+    else
+      case "$what" in
+        run) set -- "$here/bin/clrust" run $options . "$@" ;;
+        test) set -- "$here/bin/clrust" test . $options "$@" ;;
+        check) set -- "$here/bin/clrust" run . $options ;;
+        tree) set -- "${SBCL:-sbcl}" --noinform --non-interactive --load "$here/tests/crates.lisp" ;;
+      esac
+    fi
+    (cd "$dir" && CARGO_TARGET_DIR="$tmp/target" CLRUST_TREE=".$options" RUSTFLAGS="-A warnings" \
+       limited "$tmp/$package.late" "$seconds" "$@") > "$tmp/$package.raw" 2> "$tmp/$package.err" < /dev/null
+    status=$?
+    case "$what" in
+      test) test_report "$tmp/$package.raw" ;;
+      check) verdicts "$tmp/$package.err" ;;
+      # (where a package is, which is said of those that have a path, is not the question)
+      tree) sed -e 's/ (.*)|/|/' "$tmp/$package.raw" | sort -u ;;
+      *) cat "$tmp/$package.raw" ;;
+    esac
+    # (cargo leaves with 101 for an error of the compiler's, and clrust with 1)
+    [ "$what" = check ] || echo "exit: $status"
+    if [ "$by" = clrust ] && [ "$what" != check ]; then cat "$tmp/$package.err" >> "$tmp/$package.errs"; fi
+  done 3< "$here/tests/crates/$package.in"
+}
+
 regenerate=
 if [ "$1" = "--rustc" ]; then regenerate=1; shift; fi
 
@@ -186,6 +245,7 @@ only="$1"
 refused=
 units=
 unit_refused=
+crates=
 if [ -n "$only" ]; then
   sources="$here/tests/$only.rs"
   [ -f "$sources" ] || sources="$here/tests/files/$only.rs"
@@ -199,11 +259,15 @@ if [ -n "$only" ]; then
   if [ ! -f "$sources" ] && [ -z "$refused$units" ] && [ -f "$here/tests/unit/refuse/$only.rs" ]; then
     sources=; unit_refused="$here/tests/unit/refuse/$only.rs"
   fi
+  if [ ! -f "$sources" ] && [ -z "$refused$units$unit_refused" ] && [ -f "$here/tests/crates/$only.in" ]; then
+    sources=; crates="$here/tests/crates/$only.in"
+  fi
 else
   sources="$(ls "$here"/tests/*.rs) $(ls "$here"/tests/files/*.rs) $here/examples/demo.rs $here/examples/solids.rs $here/examples/ring.rs $here/examples/crew.rs $here/examples/hold.rs"
   refused="$(ls "$here"/tests/refuse/*.rs 2> /dev/null)"
   units="$(ls "$here"/tests/unit/*.rs 2> /dev/null)"
   unit_refused="$(ls "$here"/tests/unit/refuse/*.rs 2> /dev/null)"
+  crates="$(ls "$here"/tests/crates/*.in 2> /dev/null)"
 fi
 
 # The compiler is built first, where it has to be: that takes as long as it takes, and
@@ -375,6 +439,27 @@ for src in $unit_refused; do
   fi
 done
 
+for src in $crates; do
+  name="$(basename "$src" .in)"
+  if [ -n "$regenerate" ]; then
+    crate_runs "$name" cargo > "$tmp/$name.out"
+    if [ -f "$tmp/$name.late" ]; then
+      echo "FAIL crates/$name (cargo's were not over after $seconds seconds)"; fail=$((fail + 1))
+      continue
+    fi
+    cp "$tmp/$name.out" "$here/tests/crates/$name.expected"
+  fi
+  [ -f "$here/tests/crates/$name.expected" ] || { echo "FAIL crates/$name (no .expected: tests/run.sh --rustc $name writes it)"; fail=$((fail + 1)); continue; }
+  crate_runs "$name" clrust > "$tmp/$name.got"
+  if [ -f "$tmp/$name.late" ]; then
+    echo "FAIL crates/$name (not over after $seconds seconds)"; fail=$((fail + 1))
+  elif ! diff -u "$here/tests/crates/$name.expected" "$tmp/$name.got" > "$tmp/$name.diff"; then
+    echo "FAIL crates/$name"; head -60 "$tmp/$name.diff"; head -12 "$tmp/$name.errs"; fail=$((fail + 1))
+  else
+    echo "ok   crates/$name"; pass=$((pass + 1))
+  fi
+done
+
 if [ -z "$only" ]; then
   if limited "$tmp/interop.late" "$longer" "${SBCL:-sbcl}" --noinform --non-interactive \
        --load "$here/tests/interop.lisp" > "$tmp/interop.out" 2>&1 < /dev/null; then
@@ -426,6 +511,8 @@ if [ -z "$only" ]; then
   # is named as the accessor of a field would be: run, tested or built, it
   # says nothing of either, as rustc says nothing)
   printf 'struct Tide {\n    ebb: u8,\n}\nfn tide_ebb(t: &Tide) -> u8 {\n    t.ebb + 1\n}\nfn reverse(n: u8) -> u8 {\n    255 - n\n}\nfn main() {\n    println!("{}", reverse(tide_ebb(&Tide { ebb: 1 })));\n}\n' > "$tmp/cli.dir/ebb.rs"
+  # (packages of cargo's that clrust makes nothing of, and says why)
+  cp -R "$here/tests/crates/turned-away" "$tmp/cli.dir/turned-away"
   while IFS= read -r line <&3; do
     echo "\$ clrust $line"
     # (the words of the line are the arguments: none has a space in it, and a
@@ -435,7 +522,8 @@ if [ -z "$only" ]; then
     status=$?
     # (where an executable is written is said in full: all but the end of that
     # is the directory that this was run in)
-    head -1 "$tmp/cli.raw" | sed -e 's|^clrust: writing .*/cli\.dir/|clrust: writing |'
+    head -1 "$tmp/cli.raw" | sed -e 's|^clrust: writing .*/cli\.dir/|clrust: writing |' \
+                                 -e 's|`/[^`]*/cli\.dir/|`|'
     echo "exit: $status"
   done 3< "$here/tests/cli.in" > "$tmp/cli.got"
   if [ -f "$tmp/cli.late" ]; then

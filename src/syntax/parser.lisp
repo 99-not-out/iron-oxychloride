@@ -58,6 +58,8 @@ while the compiler is loaded, so that an image does not carry the room."
 (defvar *pos*)
 (defvar *no-struct* nil "True while parsing an `if`/`while`/`match` head, where `x {` is not a struct literal.")
 
+(defvar *crate*)                        ; (types.lisp, which is loaded after this, says what it is)
+
 ;;; What macros ask of the parser: see macros.lisp.
 
 (defvar *macro-scope* '()
@@ -68,11 +70,30 @@ is: each an RMACRO, the one that was defined last first.")
   "Those that #[macro_export] stands on, wherever they were defined: they are
 called as `crate::name!`, and by their names in the crate's own module.")
 
+(defvar *macro-items* '()
+  "What a `use` of a macro's name alone makes of it, `pub(crate) use weigh;`: an
+item of the module, which a path leads to. Each is (name . the macro's own
+name), of any module: see NOTE-EXPORTED-MACROS.")
+
+(defvar *macros-ahead* '()
+  "The macros of the crate that are not exported, found before it is read:
+(name . a function that gives the RMACRO). One that is an item may be called
+above its definition.")
+
 (defvar *module-depth* 0 "How many modules the parser is inside.")
 
+(defvar *macros-by-glob* '()
+  "The macros of other crates that a `use plank::*;` brought in, or a
+`#[macro_use] extern crate plank;`: they are called by their names where no
+macro of the crate's own is called that.")
+
+(defvar *macros-handed-on* '()
+  "The macros of other crates that a `pub use` in this one hands on: they are
+this crate's too, to a crate that names it.")
+
 (defvar *macros-defined* '()
-  "The names of the macro_rules! macros that have been defined since the
-compiler began on what it is compiling, wherever in it they are.")
+  "The macro_rules! macros that have been defined since the compiler began on
+what it is compiling, wherever in it they are.")
 
 (defparameter *recursion-limit* 128
   "How many macro calls deep the parser goes before it gives up, as rustc
@@ -526,13 +547,24 @@ it that the expansion is incomplete, and says so just after the last of it."
 name and `!`: at what stands here."
   (wanted-next "one of `(`, `[`, or `{`"))
 
+(defun path-ahead ()
+  "If a path of two names or more comes next, `plank::timber::weigh`, with
+none of what types are given => how many tokens that is, and its names but for
+the last."
+  (let ((k (if (at-punct "::") 1 0)) (names '()))
+    (loop while (and (eq (tok-kind (la k)) :ident) (tok-is (la (1+ k)) :punct "::"))
+          do (push (tok-val (la k)) names)
+             (incf k 2))
+    (and names (eq (tok-kind (la k)) :ident) (values (1+ k) (nreverse names)))))
+
 (defun macro-call-ahead (&optional reading)
   "If a call of a macro comes next, `name!(...)` with brackets of any kind,
 or `crate::name!(...)`, or `std::name!(...)` => (values k name-token from):
 how many tokens there are before its `!`, the token that is the macro's
 name, and where the macro is said to be from: T if it is named as one that
 the crate exports, the name of the standard library if as one of its own,
-and otherwise NIL. NIL if no call comes next. The name may be a path that a
+the names before its own if it is called by any other path, as in
+`plank::name!(...)`, and otherwise NIL. NIL if no call comes next. The name may be a path that a
 macro matched, if the path is one name: where a statement, an item, a type
 or a pattern begins that names a macro as well as the name itself does.
 READING is true where the parser is to read what comes next: then the name of
@@ -553,9 +585,12 @@ that is cut short, and that is signalled (see NO-MACRO-BRACKETS)."
                (and k (values k (la) nil))))
             ((not (at-ident)) nil)
             ((bang-at 1) (values 1 (cur) nil))
-            ((and (at-ident "crate") (tok-is (la) :punct "::") (tok-is (la 2) :ident))
-             (let ((k (bang-at 3)))
-               (and k (values k (la 2) t))))))))
+            ((and (at-ident "crate") (tok-is (la) :punct "::") (tok-is (la 2) :ident)
+                  (bang-at 3))
+             (values 3 (la 2) t))
+            (t (multiple-value-bind (n path) (path-ahead)
+                 (let ((k (and n (bang-at n))))
+                   (and k (values k (la (1- n)) path)))))))))
 
 (defun braced-macro-ahead-p ()
   "Does a call of a macro with braces come next, `name! { ... }`?"
@@ -659,7 +694,13 @@ where a macro's tokens are measured.)")
              (next) (next)
              (parse-type)
              (list :t-infer))
-            ((and *skim* (or (at-kw "unsafe") (at-kw "extern"))) ; unsafe extern "C" fn(u8)
+            ;; for<'a> fn(&'a u8) -> &'a u8: the lifetimes say nothing here
+            ((and (not *skim*) (at-kw "for") (tok-is (la) :punct "<"))
+             (skip-for-lifetimes)
+             (unless (some-kw '("fn" "unsafe" "extern"))
+               (rust-error (cur) "expected a function pointer type, found ~A" (token-descr (cur))))
+             (parse-type))
+            ((or (at-kw "unsafe") (at-kw "extern")) ; unsafe extern "C" fn(u8)
              (accept-kw "unsafe")
              (when (accept-kw "extern")
                (when (tok-is (cur) :str) (next)))
@@ -773,7 +814,12 @@ checker. The third is true where `?Sized` is among them (see
     (rust-error (after-token (la -1)) "missing parameters for function definition"))
   (expect-punct "(")
   (let ((params (let ((*said-there* (or *said-there* (null trait))))
-                  (comma-list (")") (parse-type))))
+                  (comma-list (")")
+                    ;; `fn(line: &str, _: usize)`: a name is for who reads it
+                    (progn (when (and (null trait) (at-ident) (tok-is (la) :punct ":"))
+                             (next)
+                             (next))
+                           (parse-type)))))
         (ret (if (accept-punct "->") (parse-type) (list :t-tuple nil))))
     (list :t-fn params ret trait)))
 
@@ -1806,7 +1852,7 @@ MACRO-CALL-AHEAD. One by any other path cannot be made here.)"
             ((at-kw "static")
              (next)
              (parse-const-tail :static attrs pub (and (accept-kw "mut") t)))
-            ((at-kw "extern") (parse-extern pub))
+            ((at-kw "extern") (parse-extern pub attrs))
             ((at-kw "use")
              (next)
              (let* ((outside (accept-punct "::")) ; use ::std::fmt;
@@ -1814,6 +1860,7 @@ MACRO-CALL-AHEAD. One by any other path cannot be made here.)"
                (when outside
                  (dolist (import imports) (rooted (first import))))
                (expect-punct ";")
+               (unless *skim* (bring-macros-in imports pub))
                (list :use :imports imports :pub pub)))
             ((at-kw "type")
              (next)
@@ -2354,6 +2401,7 @@ the item begins."
              ;; nor of one in a block, of which FLATTEN-MODULES has more to say)
              (unless (or *skim* *in-block*)
                (let ((*macro-scope* *macro-scope*)
+                     (*macros-by-glob* *macros-by-glob*)
                      (*module-depth* (1+ *module-depth*))
                      (*module-names* (cons name *module-names*))
                      (*at-prompt* nil))
@@ -2365,6 +2413,7 @@ the item begins."
           (t (expect-punct "{")
              (let* ((after *macro-scope*)
                     (items (let ((*macro-scope* *macro-scope*)
+                                 (*macros-by-glob* *macros-by-glob*)
                                  (*module-depth* (1+ *module-depth*))
                                  (*module-names* (cons name *module-names*))
                                  (*lint-levels* *lint-levels*)
@@ -2430,13 +2479,15 @@ whose value is what makes a thread's own. See SPLICED-ITEMS."
         ((member (car item) '(:thread-locals :spliced)) (getf (cdr item) :items))
         (t (list item))))
 
-(defun parse-extern-crate (extern pub)
+(defun parse-extern-crate (extern pub attrs)
   "The cursor is past `extern crate`, and EXTERN is the token that `extern`
-was. The library's three crates are here to be asked for, and no other is:
-`extern crate alloc;` makes `alloc` a name where it is written, and
-everywhere in the crate if that is the crate itself; `extern crate alloc as
-heap;` makes `heap` that. `std` and `core` are names without it. => a `use`
-that says it is this (see EXTERN-USE-P), or nothing for `as _`."
+was. The crates that this one depends on are there to be asked for, and the
+library's three: `extern crate alloc;` makes `alloc` a name where it is
+written, and everywhere in the crate if that is the crate itself; `extern
+crate alloc as heap;` makes `heap` that. `std` and `core` are names without
+it, and so is a crate that this one depends on. `#[macro_use]` on it, which is
+among ATTRS, brings the macros of the crate in. => a `use` that says it is
+this (see EXTERN-USE-P), or nothing for `as _`."
   (let* ((name-tok (cur))
          (name (if (member (tok-kind name-tok) '(:ident :kw))
                    (tok-val (next))
@@ -2446,7 +2497,9 @@ that says it is this (see EXTERN-USE-P), or nothing for `as _`."
          (alias (and (accept-kw "as")
                      (if (at-ident "_") (progn (next) (setf nameless t) nil) (expect-ident)))))
     (expect-punct ";")
-    (cond ((not (library-root-p name))
+    (when (and (attr-named attrs "macro_use") (crate-asked-for name))
+      (setf *macros-by-glob* (append (macros-given-by (crate-asked-for name)) *macros-by-glob*)))
+    (cond ((not (or (library-root-p name) (crate-asked-for name)))
            (error (token-error extern (format nil "can't find crate for `~A`" name)
                                :code "E0463" :label "can't find crate")))
           (nameless (list :spliced :items '()))
@@ -2455,11 +2508,11 @@ that says it is this (see EXTERN-USE-P), or nothing for `as _`."
                                              nil))
                         :pub pub :extern-crate t)))))
 
-(defun parse-extern (&optional pub)
+(defun parse-extern (&optional pub attrs)
   (let ((extern (expect-kw "extern")))
     (when (at-ident "crate")
       (next)
-      (return-from parse-extern (parse-extern-crate extern pub))))
+      (return-from parse-extern (parse-extern-crate extern pub attrs))))
   (let ((abi-tok (cur)))
     (unless (and (tok-is abi-tok :str) (string-equal (tok-val abi-tok) "Lisp"))
       (rust-error abi-tok "only `extern \"Lisp\"` blocks are supported (there is no C here, only Lisp)"))

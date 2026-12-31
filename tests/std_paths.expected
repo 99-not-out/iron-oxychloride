@@ -603,7 +603,7 @@ yes	use std::collections::hash_map::Entry::Occupied
 no	use core::collections::hash_map::Entry::Occupied
 no	use alloc::collections::hash_map::Entry::Occupied
 yes	type 1 2 std::collections::hash_map::Entry
-yes	type 0 2 std::collections::hash_map::HashMap
+yes	type 0 3 std::collections::hash_map::HashMap
 yes	type 1 2 std::collections::hash_map::OccupiedEntry
 yes	type 1 2 std::collections::hash_map::VacantEntry
 yes	use std::collections::hash_set::Difference
@@ -633,7 +633,7 @@ no	use alloc::collections::hash_set::SymmetricDifference
 yes	use std::collections::hash_set::Union
 no	use core::collections::hash_set::Union
 no	use alloc::collections::hash_set::Union
-yes	type 0 1 std::collections::hash_set::HashSet
+yes	type 0 2 std::collections::hash_set::HashSet
 yes	use std::collections::linked_list::ExtractIf
 no	use core::collections::linked_list::ExtractIf
 yes	use alloc::collections::linked_list::ExtractIf
@@ -1323,9 +1323,12 @@ no	use alloc::hash::RandomState
 yes	use std::hash::SipHasher
 yes	use core::hash::SipHasher
 no	use alloc::hash::SipHasher
+yes	trait 0 std::hash::BuildHasher
+yes	type 0 1 std::hash::BuildHasherDefault
 yes	type 0 0 std::hash::DefaultHasher
 yes	trait 0 std::hash::Hash
 yes	trait 0 std::hash::Hasher
+yes	type 0 0 std::hash::RandomState
 yes	use std::hint::assert_unchecked
 yes	use core::hint::assert_unchecked
 no	use alloc::hint::assert_unchecked
@@ -3311,7 +3314,11 @@ yes	use alloc::slice::from_raw_parts_mut
 yes	use std::slice::from_ref
 yes	use core::slice::from_ref
 yes	use alloc::slice::from_ref
+yes	type 1 1 std::slice::ChunksExact
+yes	type 1 1 std::slice::ChunksExactMut
 yes	type 1 1 std::slice::Iter
+yes	type 1 1 std::slice::RChunksExact
+yes	type 1 1 std::slice::RChunksExactMut
 yes	trait 1 std::slice::SliceIndex
 yes	use std::str::Bytes
 yes	use core::str::Bytes

@@ -204,7 +204,8 @@ a const parameter stands for? It is a Lisp integer, a Lisp character, or
   self-kind
   sym                                   ; the generic function, for a method of a trait of yours
   dyn-sig                               ; FSIG for a call through a trait object
-  default)                              ; (item . fsig): the default body, checked for any Self
+  default                               ; (item . fsig): the default body, checked for any Self
+  default-asks-self)                    ; does that do something else for each Self? See CHECK-TRAIT
 
 (defstruct timpl
   trait
@@ -245,6 +246,7 @@ a const parameter stands for? It is a Lisp integer, a Lisp character, or
     (:char-try-from-error . "CharTryFromError") (:try-from-char-error . "TryFromCharError")
     (:borrow-error . "BorrowError") (:borrow-mut-error . "BorrowMutError")
     (:duration . "Duration") (:float-secs-error . "TryFromFloatSecsError") (:instant . "Instant") (:default-hasher . "DefaultHasher")
+    (:random-state . "RandomState")
     (:system-time . "SystemTime") (:system-time-error . "SystemTimeError")
     (:thread . "Thread") (:thread-id . "ThreadId") (:thread-builder . "thread::Builder")
     (:thread-scope . "thread::Scope") (:panic-hook-info . "PanicHookInfo") (:type-id . "TypeId")
@@ -283,7 +285,8 @@ and a Command shuts what it was given to hand on. See drops.lisp.")
 
 (defparameter *std-generics*
   '((buf-reader "BufReader" 1) (buf-writer "BufWriter" 1) (cursor "Cursor" 1)
-    (hash-map "HashMap" 2) (hash-set "HashSet" 1) (occupied-entry "OccupiedEntry" 2)
+    (hash-map "HashMap" 3) (hash-set "HashSet" 2)
+    (build-hasher-default "BuildHasherDefault" 1) (occupied-entry "OccupiedEntry" 2)
     (vacant-entry "VacantEntry" 2) (ordered-occupied-entry "OccupiedEntry" 2 "btree_map")
     (ordered-vacant-entry "VacantEntry" 2 "btree_map")
     (vec-deque "VecDeque" 1) (linked-list "LinkedList" 1) (binary-heap "BinaryHeap" 1)
@@ -306,6 +309,25 @@ whose type it is, where another module has one of the same name. `BufReader<File
 is (:std buf-reader :file). See builtins-io.lisp, builtins-hash.lisp,
 builtins-collections.lisp, builtins-rc.lisp and builtins-threads.lisp for
 what can be done with each.")
+
+(defun type-argument-defaults (kind)
+  "What the type arguments of KIND, a type of *STD-GENERICS*, are where they
+are left out, as the library declares it: a list as long as its parameters
+with NIL for each that has no default, or shorter. `HashMap<K, V, S =
+RandomState>` has one for its S. See CHECK-LISP-OWN-TYPE."
+  (get kind 'argument-defaults))
+
+(defun arguments-shown (ty)
+  "The type arguments of TY, a (:std KIND T...), without those at its end that
+are what they would be if they were left out: rustc leaves them out as well."
+  (let ((args (cddr ty)) (defaults (type-argument-defaults (second ty))))
+    (if defaults
+        (loop with shown = (reverse args)
+              for default in (reverse defaults)
+              while (and default (equal (prune (first shown)) default))
+              do (pop shown)
+              finally (return (nreverse shown)))
+        args)))
 
 (defun std-generic-named (name &optional module)
   "The entry of *STD-GENERICS* for the type called NAME. MODULE: the module
@@ -451,7 +473,7 @@ it was until then."
                                  (second (assoc (second ty) *std-generics*)))
                              (or (guard-inner ty) (map-entry-type-p ty)
                                  (and *as-rustc-names* (eq (second ty) 'scoped-join-handle)))
-                             (mapcar #'type-string (cddr ty))))
+                             (mapcar #'type-string (arguments-shown ty))))
                ;; (rustc writes a type of a type parameter in full, with its
                ;; trait: the program's `T::Item` is `<T as Iterator>::Item`.
                ;; A parameter that is an iterator has one for its items, which
@@ -934,6 +956,10 @@ type parameters of its impl."
 
 (defstruct crate
   package
+  called                                     ; "plank", what other crates call it: NIL of a program's,
+                                             ; which none does. See src/tools/crates.lisp
+  externs                                    ; the crates that it may name: (("plank" . CRATE) ...)
+  (edition 2021)                             ; which Rust it is written in: `$x:pat` asks
   root                                       ; the MODULE that the crate itself is: see modules.lisp
   (types (make-hash-table :test 'equal))     ; "Point" -> ADT
   (fns (make-hash-table :test 'equal))       ; "add" -> FSIG, or GFN for a generic function
@@ -947,6 +973,8 @@ type parameters of its impl."
   macros                                     ; the macro_rules! macros that what is compiled next
                                              ; may call by name, the latest first: see macros.lisp
   macro-exports                              ; and those that it may call as `crate::name!`
+  macros-by-glob                             ; those of others that `use plank::*;` lets it call
+  macros-handed-on                           ; and that a `pub use` in it hands on
   (recursion-limit 128)                      ; and how deep, one from another: #![recursion_limit]
   ;; held by the thread that compiles into it: see WITH-CRATE-LOCKED, in driver.lisp
   (lock (sb-thread:make-mutex :name "a crate of Rust") :read-only t))
@@ -974,8 +1002,12 @@ parser to call. Those that are defined meanwhile are gone afterwards."
   (let* ((crate (crate-for *crate-package*))
          (*macro-scope* (crate-macros crate))
          (*macro-exports* (crate-macro-exports crate))
+         (*macros-by-glob* (crate-macros-by-glob crate))
+         (*macros-handed-on* '())
          (*recursion-limit* (crate-recursion-limit crate))
          (*macros-defined* '())
+         (*macro-items* '())
+         (*macros-ahead* '())
          (*modules-in-doubt* '()))
     (funcall thunk)))
 

@@ -1,10 +1,11 @@
 ;;;; builtins-hash.lisp -- the maps and sets of std::collections: what a call
 ;;;; of each of their functions becomes. rt-hash.lisp does the work.
 ;;;;
-;;;; `HashMap<K, V>` is (:std hash-map K V), and at run time a Lisp hash table:
-;;;; under RUST-EQUAL, or under the `==` and the `hash` of K where it has its
-;;;; own (KEY-HASHING, in gen-hash.lisp). `HashSet<T>` is (:std hash-set T): a
-;;;; table that holds each element under itself. `BTreeMap<K, V>` is (:std btree-map K V) and
+;;;; `HashMap<K, V, S>` is (:std hash-map K V S), and at run time a Lisp hash
+;;;; table: under RUST-EQUAL, or under the `==` and the `hash` of K where it has
+;;;; its own, and hashing with what its S builds where that is no RandomState
+;;;; (TABLE-FUNCTIONS, in gen-hash.lisp). `HashSet<T, S>` is (:std hash-set T S):
+;;;; a table that holds each element under itself. `BTreeMap<K, V>` is (:std btree-map K V) and
 ;;;; `BTreeSet<T>` is (:std btree-set T): at run time each is a SORTED-MAP,
 ;;;; which keeps its keys in order (rt-collections.lisp). What `map.entry(key)`
 ;;;; gives is an enum that is declared in Rust, hash_map.rs and btree_map.rs,
@@ -31,6 +32,11 @@
   "Is TY a HashSet or a BTreeSet?"
   (or (hash-set-type-p ty) (btree-set-type-p ty)))
 
+(defun hash-table-type-p (ty)
+  "Is TY a HashMap or a HashSet? What hashes its keys is the last of its type
+arguments."
+  (or (hash-map-type-p ty) (hash-set-type-p ty)))
+
 (defun collector-of (ty)
   "The runtime function that makes a map or a set of the type TY of what an
 iterator gives."
@@ -52,12 +58,12 @@ order; and for a map or a set that keeps no order."
 (defun key-functions (ty)
   "Forms for what a map or a set of the type TY is handed about its keys when
 it is made, after everything else (docs/adr/0022): the order that a BTreeMap
-or a BTreeSet keeps them in; and for a HashMap or a HashSet the `==` and the
-`hash` of their type. None where that type is all the library's, and what the
-runtime does going by the value is what it means."
+or a BTreeSet keeps them in; and for a HashMap or a HashSet what
+TABLE-FUNCTIONS says. None where the type of the keys is all the library's, and
+what the runtime does going by the value is what it means."
   (let ((ty (prune ty)))
     (if (or (hash-map-type-p ty) (hash-set-type-p ty))
-        (key-hashing (third ty))
+        (table-functions ty)
         (own-orders (key-order ty)))))
 
 (defun collect-form (ty items)
@@ -123,6 +129,29 @@ away is handed last: how each is dropped. Nothing where none has to be."
 (defkeyed "new" (:btree-set) ((set "Self")) () `(make-btree-set ,@(own-orders (key-order set))))
 (defkeyed "with_capacity" (:hash-map) ((map "Self")) (n) (hash-table-form 'make-hash-map map n))
 (defkeyed "with_capacity" (:hash-set) ((set "Self")) (n) (hash-table-form 'make-hash-set set n))
+
+;;; and by a `BuildHasher` that is given
+
+(defkeyed "with_hasher" (:hash-map) ((map "Self")) (builder)
+  (hash-table-form 'make-hash-map map nil builder))
+(defkeyed "with_hasher" (:hash-set) ((set "Self")) (builder)
+  (hash-table-form 'make-hash-set set nil builder))
+(defkeyed "with_capacity_and_hasher" (:hash-map) ((map "Self")) (n builder)
+  (hash-table-form 'make-hash-map map n builder))
+(defkeyed "with_capacity_and_hasher" (:hash-set) ((set "Self")) (n builder)
+  (hash-table-form 'make-hash-set set n builder))
+(defkeyed "hasher" (:hash-map :hash-set) ((s "S")) (m)
+  (if (eq (prune s) :random-state)
+      `(progn ,m :random-state)
+      `(table-builder ,m)))
+
+(defemit "std::hash::BuildHasher::build_hasher" ((state "Self")) (builder)
+  (built-hasher-form builder state))
+(defemit "std::hash::BuildHasher::hash_one" ((state "Self") (key "T")) (builder x)
+  (let ((hasher (gensym "HASHER")) (value (gensym "VALUE")))
+    `(let ((,hasher ,(built-hasher-form builder state)) (,value ,x))
+       ,(held-hash-form value key hasher)
+       (hasher-finish ,hasher))))
 
 (defkeyed "len" (:hash-map :hash-set) () (m) `(hash-table-count ,m))
 (defkeyed "is_empty" (:hash-map :hash-set) () (m) `(zerop (hash-table-count ,m)))
@@ -225,9 +254,11 @@ away is handed last: how each is dropped. Nothing where none has to be."
 ;;; ------------------------------------------------------------------
 ;;; DefaultHasher
 
-;;; DefaultHasher is the one hasher there is. So a `dyn Hasher`, or an `impl
-;;; Hasher`, is at run time the hasher itself, as a `dyn Write` is the writer
-;;; (builtins-io.lisp): nothing has to say which type's `write` is meant.
+;;; A hasher is at run time a DEFAULT-HASHER, or a struct or an enum of the
+;;; program's that has an `impl Hasher`, and what the runtime feeds one with
+;;; takes either (HASHER-WRITE-INT). So a `dyn Hasher`, or an `impl Hasher`, is
+;;; the hasher itself, as a `dyn Write` is the writer (builtins-io.lisp):
+;;; nothing has to say which type's `write` is meant.
 
 (defun hasher-object-type-p (ty)
   "Is TY a `dyn Hasher` or an `impl Hasher`: a trait object that is, at run
@@ -237,16 +268,24 @@ time, the hasher itself?"
          (second ty)
          (every (lambda (sym) (eq (get sym 'trait) (std-trait "Hasher"))) (second ty)))))
 
-;;; What a DefaultHasher is given by the trait Hasher: each method feeds it
-;;; bytes, but for `finish`, which gives the number that they make.
+;;; What a hasher is given by the trait Hasher, where it says nothing of its
+;;; own: each method feeds it bytes, but for `finish`, which gives the number
+;;; that they make.
+(defun hasher-form (state type)
+  "STATE computes a `&mut` to a hasher of the type TYPE: => a form for the
+hasher, or for the place that it is in where that is what a function of its
+`impl` is lent."
+  (let ((ty (prune type)))
+    (loop while (or (ref-type-p ty) (eq (type-head ty) :box))
+          do (setf ty (prune (if (ref-type-p ty) (third ty) (second ty)))))
+    (if (container-type-p ty)
+        (values (behind-form state (list :ref t type)))
+        state)))
+
 (defun fed-form (state type n fed)
   "A form that feeds N, a number of the type FED, to the hasher that STATE is
 a `&mut` to, one of the type TYPE."
-  (let ((state (behind-form state (list :ref t type)))
-        (bits (int-bits fed)))
-    (if (= bits 128)
-        `(hasher-write-wide ,state ,n)
-        `(hasher-write-int ,state ,n ,(/ bits 8)))))
+  `(hasher-feed ,(hasher-form state type) ,n ,fed))
 
 (macrolet ((feeding (&rest types)
              `(progn
@@ -270,7 +309,8 @@ another of the collections: see builtins-collections.lisp.)"
     (flet ((lent (part) (if ref (list :ref nil part) part)))
       (cond ((queue-iteration ty))
             ((map-type-p inner)
-             (destructuring-bind (k v) (cddr inner)
+             (destructuring-bind (k v &optional hasher) (cddr inner)
+               (declare (ignore hasher))
                (list :tuple (lent k) (if ref (list :ref (second ty) v) v))))
             ((set-type-p inner) (lent (third inner)))
             ((std-kind-p inner 'receiver) (third inner))))))

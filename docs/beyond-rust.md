@@ -419,12 +419,13 @@ one function call:
   than with it. Floats in local variables are nearly as fast, and a chain of
   iterator adaptors is eighteen times slower.
   [How fast it is](performance.md) has the timings and the reasons.
-- **Size.** An executable is a whole Lisp with the program in it: 68 MB, or
-  16 compressed, and 79 MB of memory before the program has made anything.
+- **Size.** An executable is a whole Lisp with the program in it: 70 MB, or
+  16 compressed, and 80 MB of memory before the program has made anything.
 - **A garbage collector.** `Drop` runs when Rust says it does, since clrust
   tracks owners for the types where that can be seen. Memory is freed when
   the collector gets to it.
-- **Part of Rust.** No crates, no `async`, a subset of the standard library,
+- **Part of Rust.** No `async`, no procedural macros and so few of the crates
+  of crates.io, a subset of the standard library,
   and a borrow checker that refuses only what it is sure of.
   [Known gaps](known-gaps.md) is the list.
 - **Rust's guarantees end where Lisp begins.** Everything above that lets

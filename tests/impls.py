@@ -60,7 +60,7 @@ use std::ffi::{OsStr, OsString};
 use std::fmt::{self, Binary, Debug, Display, LowerExp, LowerHex, Octal, UpperExp, UpperHex};
 use std::fs::{DirEntry, File, FileType, Metadata, OpenOptions};
 use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
+use std::hash::{BuildHasher, BuildHasherDefault, Hash, Hasher, RandomState};
 use std::io::{self, BufRead, BufReader, BufWriter, Cursor, Read, Write};
 use std::io::{Stderr, StderrLock, Stdin, StdinLock, Stdout, StdoutLock};
 use std::iter::{Product, Sum};
@@ -245,6 +245,10 @@ PhantomData<i32>
 PhantomData<File>
 Ordering
 DefaultHasher
+RandomState
+BuildHasherDefault<DefaultHasher>
+HashMap<i32, i32, BuildHasherDefault<DefaultHasher>>
+HashSet<i32, BuildHasherDefault<DefaultHasher>>
 Duration
 Instant
 SystemTime
@@ -363,6 +367,7 @@ PartialOrd
 Ord
 Hash
 Hasher
+BuildHasher
 Error
 Read
 BufRead

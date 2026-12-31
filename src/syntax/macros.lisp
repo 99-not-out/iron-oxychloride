@@ -1015,8 +1015,9 @@ keyword is a keyword all the same."
 ;;; ------------------------------------------------------------------
 ;;; Macros, their rules, and their expansions
 
-(defstruct (rmacro (:constructor make-rmacro (name rules tok)))
+(defstruct (rmacro (:constructor make-rmacro (name rules tok &aux (crate *crate*))))
   name                                  ; "wheel"
+  crate                                 ; the CRATE that it is written in: what `$crate` is in it
   rules                                 ; its RULEs, in order; :INVALID if it was defined wrongly
   tok                                   ; the token of its name, where it is defined
   export                                ; #[macro_export] stands on it: T, or :WRITTEN if a macro wrote it
@@ -1042,25 +1043,103 @@ the same names written anywhere else."
   (print-unreadable-object (expansion stream :type t :identity t)
     (format stream "~A!" (rmacro-name (expansion-macro expansion)))))
 
+;;; A macro of another crate's (docs/adr/0029). What a crate exports, and what
+;;; a `pub use` in it hands on, another crate calls by a path, `plank::weigh!`,
+;;; or by the name that a `use` brought in. A macro is found while the program
+;;; is read, before the modules are there to be walked through: so a path to
+;;; one is gone by as far as the crate that it starts at, and no further.
+
+(defun crate-asked-for (name)
+  "The crate that NAME, the first name of a path, means where it means one
+that this crate depends on, or is the `$crate` of a macro of another's."
+  (declare (notinline crate-externs))
+  (cond ((macro-crate-name-p name) (macro-crate-named name))
+        (*crate* (cdr (assoc name (crate-externs *crate*) :test #'equal)))))
+
+(defun macro-crate-name (crate)
+  "What `$crate` becomes in what a macro of CRATE writes in another crate: a
+name that no program can write, which WALK-PATH knows for that crate."
+  (declare (notinline crate-package))
+  (format nil "$crate{~A}" (package-name (crate-package crate))))
+
+(defun macro-crate-name-p (name)
+  (and (> (length name) 7) (string= "$crate{" name :end2 7)))
+
+(defun macro-crate-named (name)
+  "The crate whose MACRO-CRATE-NAME is NAME."
+  (declare (notinline crate-for))
+  (crate-for (subseq name 7 (1- (length name)))))
+
+(defun macros-given-by (crate)
+  "The macros that CRATE has for other crates: those that it exports, and
+those of others that it hands on."
+  (declare (notinline crate-macro-exports crate-macros-handed-on))
+  (append (crate-macro-exports crate) (crate-macros-handed-on crate)))
+
+(defun macro-by-path (path name)
+  "The macro NAME by a path, of which PATH is the names before it: one that a
+crate gives which the path starts at; or one of this crate's own, if it is
+exported, or if a `use` made an item of it. (Which module that is in is not
+asked.)"
+  (let ((crate (crate-asked-for (first path))))
+    (flet ((named (macros) (find name macros :key #'rmacro-name :test #'string=)))
+      (if crate
+          (or (named (macros-given-by crate))
+              ;; (`hull::plank::weigh!`, after a `pub extern crate plank;`)
+              (and (cdr path)
+                   (loop for other in (crates-in-sight crate)
+                           thereis (named (macros-given-by other)))))
+          (let ((item (assoc name *macro-items* :test #'string=)))
+            (or (and item
+                     (not (library-root-p (first path)))
+                     (or (find (cdr item) *macros-defined* :key #'rmacro-name :test #'string=)
+                         (let ((ahead (assoc (cdr item) *macros-ahead* :test #'string=)))
+                           (and ahead (funcall (cdr ahead))))))
+                (and (equal path '("crate")) (named *macro-exports*))))))))
+
+(defun bring-macros-in (imports pub)
+  "IMPORTS are what a `use` brings in, each (path alias glob): have the macros
+among that called by the names that it gives them, from here on. PUB is :PUB
+where it hands them on."
+  (loop for (segs alias glob) in imports
+        do (flet ((bring (macro)
+                    (when (eq pub :pub) (push macro *macros-handed-on*))))
+             (if glob
+                 (let ((crate (crate-asked-for (first segs))))
+                   (when crate
+                     (let ((macros (macros-given-by crate)))
+                       (setf *macros-by-glob* (append macros *macros-by-glob*))
+                       (mapc #'bring macros))))
+                 (let ((macro (and (cdr segs) (macro-by-path (butlast segs) (car (last segs))))))
+                   (when macro
+                     (when alias
+                       (setf macro (copy-rmacro macro)
+                             (rmacro-name macro) alias))
+                     (push macro *macro-scope*)
+                     (bring macro)))))))
+
 (defun find-macro (name &optional from at)
   "The macro_rules! macro that NAME names where the parser is, if one does.
 With FROM, where the name is said to be from (see MACRO-CALL-AHEAD): the
-one that `crate::NAME` names; and none, if it is said to be the standard
-library's, whose macros no program's are. AT is the token that a call of it
+one that `crate::NAME` names, or that another path does; and none, if it is
+said to be the standard library's, whose macros no program's are. AT is the token that a call of it
 starts at, if this is asked in order to call it: one that a macro wrote is
 not to be called by the crate's path, and that is said there. It is called
 all the same, as rustc calls it."
   (flet ((named (macros) (find name macros :key #'rmacro-name :test #'string=)))
     (cond ((null from)
            (or (named *macro-scope*)
-               (and (zerop *module-depth*) (named *macro-exports*))))
+               (and (zerop *module-depth*) (named *macro-exports*))
+               (named *macros-by-glob*)))
+          ((consp from) (macro-by-path from name))
           ((eq from t)
            (let ((macro (named *macro-exports*)))
              (when (and macro at (eq (rmacro-export macro) :written))
                (keep-move-errors
                 (list (token-error at (format nil "macro-expanded `macro_export` macros from the ~
                                                    current crate cannot be referred to by absolute paths")))))
-             macro)))))
+             ;; (or one that is an item of the crate itself by a `use`)
+             (or macro (macro-by-path '("crate") name)))))))
 
 (defun call-site (tok)
   "The token that says where TOK is, to a program that asks while it runs:
@@ -1180,7 +1259,7 @@ is only skimming."
                          (define-macro name name-tok *toks* open end start))))
           (setf (rmacro-prompt macro) *at-prompt*)
           (push macro *macro-scope*)
-          (pushnew name *macros-defined* :test #'string=)
+          (push macro *macros-defined*)
           ;; One that was not found then is one that a macro wrote. It is
           ;; among the crate's own names from here on, but Rust will not have
           ;; it called by the crate's path: see FIND-MACRO.
@@ -1244,7 +1323,11 @@ read as a program -- the file of the module that PATH names, the outermost
 name first; or of the crate itself, with none -- the macros among them that
 are exported are found, wherever they are, and defined. And so are those in
 the files of the modules that are declared here to be in files of their own:
-see LOOK-AHEAD-IN-MODULE-FILE. What a #[cfg] leaves out is left out here."
+see LOOK-AHEAD-IN-MODULE-FILE. What a #[cfg] leaves out is left out here.
+
+A macro that is not exported is noted, and so is a `use` of a name alone: of
+a macro's, that makes the macro an item, and called by a path (see
+MACRO-BY-PATH)."
   (let* ((toks *toks*) (n (length toks)) (i 0)
          (depth 0)                      ; how many `{` the cursor is inside
          (inside '())                   ; the modules it is inside: each (name . depth)
@@ -1257,11 +1340,40 @@ see LOOK-AHEAD-IN-MODULE-FILE. What a #[cfg] leaves out is left out here."
                ;; `macro_rules! name { ... }` at K, with ATTRS on it => where it ends
                (let ((end (tree-end toks (+ k 3)))
                      (name-tok (tok (+ k 2))))
-                 (when (and end (attr-named attrs "macro_export"))
-                   (let ((macro (define-macro (tok-val name-tok) name-tok toks (+ k 3) end (tok k))))
-                     (setf (rmacro-export macro) t)
-                     (push macro *macro-exports*)))
+                 (flet ((made () (define-macro (tok-val name-tok) name-tok toks (+ k 3) end (tok k))))
+                   (cond ((null end))
+                         ((attr-named attrs "macro_export")
+                          (let ((macro (made)))
+                            (setf (rmacro-export macro) t)
+                            (push macro *macro-exports*)))
+                         ;; (what is wrong with it is said where it is read)
+                         (t (push (cons (tok-val name-tok)
+                                        (lambda () (let ((*move-errors* (list nil))) (made))))
+                                  *macros-ahead*))))
                  (or end n)))
+             (use-at (k)
+               ;; `use` at K: the names in it that stand alone, `use a;` and
+               ;; `use {a, b as c};` => where it ends
+               (let ((end (or (position-if (lambda (tok) (tok-is tok :punct ";")) toks :start k) n))
+                     (k (1+ k)))
+                 (when (tok-is (tok k) :punct "{") (incf k))
+                 (loop while (< k end)
+                       do (let ((tok (tok k)))
+                            (cond ((not (eq (tok-kind tok) :ident)))
+                                  ((tok-is (tok (1+ k)) :kw "as")
+                                   (push (cons (tok-val (tok (+ k 2))) (tok-val tok)) *macro-items*))
+                                  ((or (= (1+ k) end)
+                                       (tok-is (tok (1+ k)) :punct ",") (tok-is (tok (1+ k)) :punct "}"))
+                                   (push (cons (tok-val tok) (tok-val tok)) *macro-items*)))
+                            ;; to what is after the next comma that is in no more brackets
+                            (let ((deep 0))
+                              (loop until (or (>= k end)
+                                              (and (zerop deep) (tok-is (tok k) :punct ",")))
+                                    do (cond ((tok-is (tok k) :punct "{") (incf deep))
+                                             ((tok-is (tok k) :punct "}") (decf deep)))
+                                       (incf k))
+                              (incf k))))
+                 end))
              (module-at-p (k)
                (and (tok-is (tok k) :kw "mod") (eq (tok-kind (tok (1+ k))) :ident)
                     (or (tok-is (tok (+ k 2)) :punct "{") (tok-is (tok (+ k 2)) :punct ";"))))
@@ -1294,6 +1406,7 @@ see LOOK-AHEAD-IN-MODULE-FILE. What a #[cfg] leaves out is left out here."
                                     (t after)))))
                    ((macro-at-p i) (setf i (macro-at i '())))
                    ((module-at-p i) (setf i (module-at i)))
+                   ((tok-is tok :kw "use") (setf i (use-at i)))
                    ;; what another macro is given, or writes, is not the program's
                    ((and (word-tok-p tok) (tok-is (tok (1+ i)) :punct "!")
                          (plain-bracket-p (tok (+ i 2))))
@@ -1395,6 +1508,13 @@ which there cannot be."
                           (values nil :* (+ i 2)))
                          (t (values first op (+ i 2)))))))))))
 
+(defun before-2021-p ()
+  "Is the crate being read written in the Rust of 2015 or of 2018? A
+`$x:pat` in it matches no `|` that is in no brackets, as `$x:pat_param` does
+in any. It is all that the edition of a crate decides here."
+  (declare (notinline crate-edition))
+  (and *crate* (< (crate-edition *crate*) 2021)))
+
 (defun matcher-kind (toks i end)
   "The kind of the variable whose `$` is at I in TOKS, in a pattern that
 goes on to END: the word after its name and a colon. => the kind; the place
@@ -1414,7 +1534,10 @@ which is no word, it is what rustc points at, then and ever after."
             ((plain-bracket-p kind) (missing dollar (tree-end toks (+ i 3) end)))
             ((not (word-tok-p kind)) (missing kind (+ i 4)))
             ((member (tok-val kind) *fragment-kinds* :test #'string=)
-             (values (tok-val kind) (+ i 4) dollar))
+             (values (if (and (string= (tok-val kind) "pat") (before-2021-p))
+                         "pat_param"
+                         (tok-val kind))
+                     (+ i 4) dollar))
             (t
              ;; (a word that Rust keeps for itself is shown as the raw word
              ;; that it would have to be written as, if it can be written so)
@@ -2306,7 +2429,10 @@ what the parser read. Only a `tt`, an `ident` and a lifetime are put in bare."
                     (own (fourth el)))
                    (:crate
                     (destructuring-bind (dollar crate) (cdr el)
-                      (let ((new (make-tok :ident "crate" (tok-line dollar) (tok-col dollar)
+                      (let ((new (make-tok :ident
+                                           (let ((home (rmacro-crate macro)))
+                                             (if (eq home *crate*) "crate" (macro-crate-name home)))
+                                           (tok-line dollar) (tok-col dollar)
                                            0 6 "$crate")))
                         (setf (tok-ctx new) (append (tok-ctx crate) (list mark))
                               (tok-alone new) t)
@@ -2391,6 +2517,12 @@ said instead. => an expression to stand in place of the call."
   (keep-move-errors
    (list (cond ((eq from t)
                 (token-error tok (format nil "cannot find `~A` in the crate root" name)
+                             :code "E0433"))
+               ((consp from)
+                (token-error tok (format nil "cannot find `~A` in `~A`" name
+                                         (if (macro-crate-name-p (car (last from)))
+                                             "$crate"
+                                             (car (last from))))
                              :code "E0433"))
                ((member name *macros-not-here* :test #'string=)
                 (token-error tok (format nil "the standard library's `~A!` is not supported" name)))
@@ -2603,10 +2735,12 @@ is given is read as an expression is, so that a macro may write the words:
               (failed-expansion first "argument must be a string literal"))))))
 
 (defun crate-name ()
-  "What rustc would call the crate that is being compiled: after its file."
-  (if *source-file*
-      (substitute #\_ #\- (or (pathname-name (pathname *source-file*)) "main"))
-      "main"))
+  "What rustc would call the crate that is being compiled: what its manifest
+says, or else after its file."
+  (cond ((cdr (assoc "CARGO_CRATE_NAME" *crate-environment* :test #'string=)))
+        (*source-file*
+         (substitute #\_ #\- (or (pathname-name (pathname *source-file*)) "main")))
+        (t "main")))
 
 (defun place-call (name tok)
   "line!(), column!(), file!() and module_path!(), called at TOK."

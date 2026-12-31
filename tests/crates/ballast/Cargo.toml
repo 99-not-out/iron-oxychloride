@@ -1,0 +1,27 @@
+# The lock beside this chooses an older `sand` than the newest that would do. `lead`
+# has another version of it. And a `[patch]` puts another `stone` in the place of its own.
+[package]
+name = "ballast"
+version = "2.1.0-beta.3"
+edition = "2024"
+license = "Unlicense"
+
+[[bin]]
+name = "weigh"
+path = "src/weighing.rs"
+
+[[bin]]
+name = "never"
+path = "src/never.rs"
+required-features = ["heavy"]
+
+[features]
+heavy = []
+
+[dependencies]
+sand = "0.4"
+lead = { version = "1", features = ["shot"] }
+stone = "0.2"
+
+[patch.crates-io]
+stone = { path = "patched/stone" }

@@ -347,12 +347,12 @@ $ build/hold 70
 bin/clrust build FILE.rs                  # the output is named after the file, here
 bin/clrust build FILE.rs -o OUT
 bin/clrust build --release FILE.rs -o OUT   # integer overflow wraps
-bin/clrust build --compress FILE.rs -o OUT  # 16 MB, where it is 68 without
+bin/clrust build --compress FILE.rs -o OUT  # 16 MB, where it is 70 without
 ```
 
 An executable needs nothing else on the machine it runs on: no SBCL, no
 clrust. That is because it is a whole Lisp with the program in it, which is
-why it is 68 MB however small the program. It starts in about 15 ms, or
+why it is 70 MB however small the program. It starts in about 15 ms, or
 about 45 ms compressed, and making one takes a quarter of a second.
 
 Since it contains SBCL, SBCL's `COPYING` applies to it and should go with
@@ -361,21 +361,26 @@ it: see [the licence](../README.md#licence).
 ## A program in several files
 
 `mod name;` reads `name.rs` or `name/mod.rs` beside the file that says it,
-as rustc does. That is as far as it goes: there is one crate, the standard
-library, and no Cargo. A `use` of another crate is refused as rustc refuses
-one that it cannot find:
+as rustc does. [A module is a package](reference/modules.md) has what is
+supported of paths, `pub` and `use`.
+
+## A package of cargo's
+
+A directory with a `Cargo.toml` is given as a file is:
 
 ```
-error[E0432]: unresolved import `rand`
+$ bin/clrust run harbour
+bowline: true
+bowline: false
+Knot { keeps: 80 } 800
 ```
 
-A crate that needs no other crate is such a program, and its library is the
-file to give: `bin/clrust test src/lib.rs` runs its unit tests. The `alloc`
-and `core` crates are there as well as `std`, for a library that is written
-to do without `std`.
-
-[A module is a package](reference/modules.md) has what is supported of
-paths, `pub` and `use`.
+`clrust test DIR` runs what `cargo test` would, and `--features` turns
+features on. The crates that the package needs are looked for beside it, in
+`vendor/`, and where cargo keeps what `cargo fetch` got: clrust fetches
+nothing itself. A crate that has a build script, or that is a procedural
+macro, is refused. [Crates](reference/crates.md) has the example, and the
+rest.
 
 ## Trying a line
 
@@ -416,11 +421,11 @@ said it was, and SBCL compiles that to machine code.
 
 ## What differs from rustc and cargo
 
-- **No Cargo and no crates.** A program is a file and the files of its
-  modules, with the standard library. Most of what is on crates.io needs
-  more than that. A crate that needs no other crate does not, and
-  [three of those](conformance.md#crates) are among what clrust is measured
-  against.
+- **Many crates cannot be used.** Those of a package are found and compiled,
+  [as cargo would have them](reference/crates.md), but not one that has a
+  build script or is a procedural macro, and most of what is on crates.io
+  comes to need one of those somewhere. [Three crates](conformance.md#crates)
+  that need no other are among what clrust is measured against.
 - **The standard library is a subset.** The common methods of the common
   types are there. One that is missing is a compile error that names it:
   nothing is quietly different. [Known gaps](known-gaps.md#the-standard-library)
@@ -433,7 +438,7 @@ said it was, and SBCL compiles that to machine code.
   [generics](reference/generics.md#the-body-is-checked-where-it-is-written).
 - **The borrow checker refuses only what it is sure of**, as said above.
 - **It is slower, and its executables are large.** About as fast as rustc
-  without `-O`, about five times slower than with it, and 68 MB for
+  without `-O`, about five times slower than with it, and 70 MB for
   `hello world`. [How fast it is](performance.md) has the numbers.
 - **Compiling is quick**, since nothing is linked or written to disk.
   `examples/demo.rs`, 173 lines, is compiled and run in a twentieth of a

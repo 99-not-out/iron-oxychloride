@@ -1,0 +1,8 @@
+[package]
+name = "plank"
+version = "0.3.0"
+edition = "2021"
+
+# (what needs this crate may help to test it)
+[dev-dependencies]
+hull = { path = "../hull" }

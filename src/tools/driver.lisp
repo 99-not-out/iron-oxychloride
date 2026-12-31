@@ -431,12 +431,9 @@ the entries of *PENDING* to compile with them."
                (note "trait ~A~@[  =>  ~{#'~A~^, ~}~]" (getf plist :name)
                      (mapcar (lambda (generic) (shown-symbol (car generic))) generics))
                (loop for tm in (trait-methods-in-order trait)
-                     for default = (tmethod-default tm)
-                     when default
+                     when (tmethod-default tm)
                        do (setf functions
-                                (append functions
-                                        (group (tmethod-sym tm)
-                                               (gen-method (car default) (cdr default) t)))))
+                                (append functions (group (tmethod-sym tm) (gen-default-method tm)))))
                (work (info item :work))))
             ((:const :static) (global (gethash (getf plist :name) (crate-globals *crate*))))
             (:type-alias (note "~A" (alias-string (getf plist :name))))
@@ -872,8 +869,12 @@ crate knows the items' names, types and signatures; returns NIL then."
          ;; this, if it is kept, those that are defined in here too
          (*macro-scope* (crate-macros *crate*))
          (*macro-exports* (crate-macro-exports *crate*))
+         (*macros-by-glob* (crate-macros-by-glob *crate*))
+         (*macros-handed-on* (crate-macros-handed-on *crate*))
          (*recursion-limit* (crate-recursion-limit *crate*))
          (*macros-defined* '())
+         (*macro-items* '())
+         (*macros-ahead* '())
          (*modules-in-doubt* '())
          (*files-ahead* '())
          (loose (loop for var being the hash-values of (crate-repl-vars *crate*)
@@ -926,7 +927,9 @@ crate knows the items' names, types and signatures; returns NIL then."
                  (when result
                    (setf (c-summaries result)
                          (append (loop for macro in (reverse (ldiff *macro-scope* (crate-macros *crate*)))
-                                       collect (format nil "macro_rules! ~A" (rmacro-name macro)))
+                                       ;; (another crate's was brought in, and not defined)
+                                       when (eq (rmacro-crate macro) *crate*)
+                                         collect (format nil "macro_rules! ~A" (rmacro-name macro)))
                                  (c-summaries result))))
                  (when keep
                    ;; What is kept here is kept for good once the definitions
@@ -937,6 +940,8 @@ crate knows the items' names, types and signatures; returns NIL then."
                            (log *undo-log*)
                            (macros (crate-macros *crate*))
                            (exports (crate-macro-exports *crate*))
+                           (by-glob (crate-macros-by-glob *crate*))
+                           (handed-on (crate-macros-handed-on *crate*))
                            (limit (crate-recursion-limit *crate*)))
                        (setf (c-undo result)
                              (lambda ()
@@ -944,11 +949,15 @@ crate knows the items' names, types and signatures; returns NIL then."
                                (dolist (tv loose) (setf (tv-ref tv) nil))
                                (setf (crate-macros crate) macros
                                      (crate-macro-exports crate) exports
+                                     (crate-macros-by-glob crate) by-glob
+                                     (crate-macros-handed-on crate) handed-on
                                      (crate-recursion-limit crate) limit)
                                (sync-exports-in-sight crate)))))
                    (sync-exports-in-sight *crate*)
                    (setf (crate-macros *crate*) (latest-macros *macro-scope*)
                          (crate-macro-exports *crate*) (latest-macros *macro-exports*)
+                         (crate-macros-by-glob *crate*) (latest-macros *macros-by-glob*)
+                         (crate-macros-handed-on *crate*) (latest-macros *macros-handed-on*)
                          (crate-recursion-limit *crate*) *recursion-limit*))
                  result))))
       (unless kept
@@ -1488,17 +1497,25 @@ names it defined."
             ((and (eq (type-head ret) :result) (eq (prune (second ret)) :exit-code)) (ok-value result))
             (t 0)))))
 
-(defun run (file &key (package *crate-package*))
-  "Load the Rust source file FILE and call its `main`."
-  (load file :package package)
+(defun run (file &rest options &key (package *crate-package*) &allow-other-keys)
+  "Load the Rust source file FILE and call its `main`. FILE may be a directory
+with a Cargo.toml in it: the program of that package is compiled then, after
+the crates that it needs. OPTIONS are for that: :FEATURES, a list of names;
+:NO-DEFAULT-FEATURES and :ALL-FEATURES; and :BIN, which program it is."
+  (if (package-directory-p file)
+      (apply #'load-program file package options)
+      (load file :package package))
   (call-main package))
 
-(defun test (file &key (package *crate-package*) filters exact ignored include-ignored
-                       (stream *standard-output*))
+(defun test (file &rest options &key (package *crate-package*) filters exact ignored include-ignored
+                                  (stream *standard-output*) &allow-other-keys)
   "Compile and load the Rust source file FILE as `rustc --test` compiles it,
 with `test` set for #[cfg] and its #[test] functions kept, and run those
 tests: see RUN-TESTS, which the other arguments are for, and whose values
-these are. The program's `main` is not called."
+these are. The program's `main` is not called. FILE may be a directory with a
+Cargo.toml in it: see TEST-PACKAGE."
+  (when (package-directory-p file)
+    (return-from test (apply #'test-package file options)))
   (let ((compilation (let ((*cfg* (adjoin "test" *cfg* :test #'equal)))
                        (nth-value 1 (process (read-file file) :package package
                                                                :name (shown-file-name file) :file file)))))
@@ -1772,14 +1789,20 @@ is to have *MAIN-STACK-BYTES* of stack, and every other thread of it
     (flush-quietly)
     (sb-ext:exit :code code :abort t)))
 
-(defun build-here (file output &key release compress)
+(defun build-here (file output &key release compress options)
   "Load the Rust program FILE and turn this Lisp image into the executable
-OUTPUT. Does not return: the image is gone afterwards."
+OUTPUT, which is called what the program is if that is NIL. FILE may be the
+directory of a package: see RUN, which OPTIONS are for. Does not return: the
+image is gone afterwards."
   (let ((*overflow-checks* (not release))
         ;; (what is made is a program, and nobody calls into it from Lisp:
         ;; see names.lisp)
-        (*lisp-callers* nil))
-    (load file))
+        (*lisp-callers* nil)
+        (name (pathname-name file)))
+    (if (package-directory-p file)
+        (setf name (nth-value 1 (apply #'load-program file *crate-package* options)))
+        (load file))
+    (unless output (setf output (merge-pathnames (make-pathname :name name)))))
   (unless (gethash "main" (crate-fns (crate-for *crate-package*)))
     (error "~A has no `main` function" (shown-file-name file)))
   ;; (SBCL takes a string for the system's name of the file to write, and a
@@ -1793,7 +1816,8 @@ OUTPUT. Does not return: the image is gone afterwards."
            (when compress '(:compression t)))))
 
 (defun build (file output &key release compress)
-  "Compile the Rust program FILE into the standalone executable OUTPUT. The
+  "Compile the Rust program FILE, a file or the directory of a package, into
+the standalone executable OUTPUT. The
 work happens in a fresh Lisp process, so this one carries on."
   (let* ((asd (namestring (truename (merge-pathnames "clrust.asd" *home*))))
          (output (namestring (merge-pathnames output)))

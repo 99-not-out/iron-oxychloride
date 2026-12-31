@@ -1,0 +1,4 @@
+tree .
+run . --bin weigh
+test .
+test . --test scoops -- from

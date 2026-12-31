@@ -1,0 +1,4 @@
+run .
+tree .
+test hull
+test plank

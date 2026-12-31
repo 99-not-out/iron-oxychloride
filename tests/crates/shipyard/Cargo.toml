@@ -1,0 +1,12 @@
+[workspace]
+members = ["yard", "crane", "gauge"]
+resolver = "2"
+
+[workspace.package]
+version = "0.9.4"
+edition = "2021"
+authors = ["The Yard", "Its Clerk"]
+
+[workspace.dependencies]
+bolt = { version = "1.0", default-features = false, features = ["plain"] }
+crane = { path = "crane" }

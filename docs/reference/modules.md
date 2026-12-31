@@ -114,8 +114,10 @@ that is there twice E0761, and one that is not UTF-8 is said to be that, at
 the `mod` that asks for it. After any of the three, what the program names
 in that module is said not to be found, where rustc says no more of it.
 
-There are four crates: the program's own, and the library's `std`, `core`
-and `alloc`. The library's have the modules that they have in Rust, and
+A program that is a file is one crate, and the library's three are there
+with it, `std`, `core` and `alloc`. Any other is there for a package that has
+a `Cargo.toml`: [Crates](crates.md) is about those. The library's three have
+the modules that they have in Rust, and
 each has what it has there: `core::cmp::max` is `std::cmp::max` and
 `alloc::vec::Vec` is `std::vec::Vec`, and there is no `core::vec`.
 A path may start at `std` or `core`, and at `alloc` once `extern crate alloc;`
@@ -211,7 +213,7 @@ error: the standard library's `std::num::Wrapping` is not supported
    |                               ^
 ```
 
-Any other crate is not there, and that is said as rustc says it:
+A crate that is not there is said to be that, as rustc says it:
 
 ```
 error[E0463]: can't find crate for `rigging`

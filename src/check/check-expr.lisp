@@ -251,6 +251,11 @@ the types that are written after it there, as in `HashMap::<u8, u8>::new`."
                            ((eq (car ty) :std) (cddr ty))
                            (t (cdr ty)))
           do (must-unify node arg given))
+    ;; (where some are written, those that are not are what they are by default)
+    (when (and type-targs (consp ty) (eq (car ty) :std))
+      (loop for default in (nthcdr (length type-targs) (type-argument-defaults (second ty)))
+            for arg in (nthcdr (length type-targs) (cddr ty))
+            when default do (unify arg default)))
     ty))
 
 (defun within-a-number-p (segs)
@@ -466,8 +471,7 @@ EXPECTED is the type that is wanted of it, if that is known."
                  (:unit (found :unit-struct :adt adt) (turbofish ty))
                  (:tuple
                   (when (constructor-private-p adt)
-                    (coded-error (name-loc node) "E0603" "tuple struct constructor `~A` is private"
-                                 (adt-name adt)))
+                    (say-constructor-private (name-loc node) adt))
                   (found :struct-fn :adt adt)
                   (list :fn (mapcar #'field-type (adt-fields adt)) (turbofish ty))))))
       (cond
@@ -509,8 +513,7 @@ EXPECTED is the type that is wanted of it, if that is known."
                       (fn-value-type sig)))
                  ((and adt (eq (adt-kind adt) :struct) (member (adt-style adt) '(:unit :tuple)))
                   (when (and (eq (adt-style adt) :tuple) (constructor-private-p adt))
-                    (coded-error (name-loc node) "E0603" "tuple struct constructor `~A` is private"
-                                 (adt-name adt)))
+                    (say-constructor-private (name-loc node) adt))
                   (multiple-value-bind (adt variant ty) (located adt nil)
                     (declare (ignore variant))
                     (ecase (adt-style adt)
@@ -883,8 +886,11 @@ WANTED-ARGUMENTS makes of PARAMS."
                  (t (if into (check-wanted arg param into) (check-arg arg param)))))))
 
 (defun check-indirect-call (node callee args)
-  "Calling a closure or function value."
-  (let ((ty (peel (check-expr callee))))
+  "Calling a closure or function value, or what derefs to one."
+  (let* ((given (check-expr (setf callee (as-it-was-written node 1))))
+         (ty (or (find :fn (deref-chain given) :key #'type-head) (peel given))))
+    (when (eq (type-head ty) :fn)
+      (put-through-derefs node 1 given ty))
     (cond ((eq (type-head ty) :fn)
            (check-args node args (second ty) "this function")
            (setf (info node :call) :funcall)
@@ -969,8 +975,7 @@ WANTED-ARGUMENTS makes of PARAMS."
                             (car (last written))))
               ;; it cannot be made by someone who may not name all of it
               (when (constructor-private-p adt)
-                (coded-error (name-loc callee) "E0603" "tuple struct constructor `~A` is private"
-                             (adt-name adt)))
+                (say-constructor-private (name-loc callee) adt))
               (check-args node args (mapcar #'field-type (adt-fields adt))
                           (format nil "struct `~A`" (car (last written))))
               (called :struct :adt adt)
@@ -1154,12 +1159,20 @@ what is wanted: `Box::new(|n| ..)`, where that is a `Box<dyn Fn(u8) -> u8>`."
     (:unary (and (eq (second expr) :deref) (deref-problem (third expr))))
     (t nil)))
 
+(defun lent-to-deref (call)
+  "The place that CALL, a DEREF-CALL, lends."
+  (third (first (third call))))
+
 (defun deref-problem (expr)
   "NIL if what EXPR points at may be mutated: what `*EXPR` names, one step on
 and no further. (`*slot = Rc::clone(&b)` puts another Rc where `slot` points,
 whatever may be done through an Rc.)"
-  (let ((ty (prune (ty-of expr))))
-    (cond ((eq (type-head ty) :ref) (and (not (second ty)) "it is behind a `&` reference"))
+  (let ((ty (prune (ty-of expr))) (own (info expr :own-deref)))
+    (cond (own
+           ;; (whoever may change what is lent to a `deref_mut` may change
+           ;; what it gives: and if there is none, that is said further on)
+           (and (own-deref own t) (place-problem (lent-to-deref expr))))
+          ((eq (type-head ty) :ref) (and (not (second ty)) "it is behind a `&` reference"))
           ;; what an Rc holds has other owners, and what a Ref has borrowed
           ;; was lent to be read
           ((and (pointee ty) (not (mut-guard-p ty))) "it is behind a `&` reference")
@@ -1192,18 +1205,104 @@ that says no more its `P::Target`. NIL of any other type."
          (let ((to (promised-type ty (std-trait "Deref") "Target")))
            (and to (not (equal (resolve to) ty)) to)))))
 
+;;; A `Deref` of the program's own (docs/adr/0030). Where rustc goes through
+;;; one -- for a `*`, a method, a field, an index, or a reference that is
+;;; wanted to something else -- it calls it: and here the call is written into
+;;; the tree, `*Deref::deref(&x)` in the place of `x`, for all that comes after
+;;; the checker to see. It is a `deref_mut` if what is come to is then
+;;; changed, which is known a little later: see REQUIRE-INDEX-MUT-THROUGH.
+
+(defun own-deref (ty &optional mut)
+  "What a value of the type TY points at by an `impl Deref` of the program's,
+and the `deref` of that impl; with MUT, its `deref_mut`. NIL of any other type."
+  (let ((ty (prune ty))
+        (trait (std-trait (if mut "DerefMut" "Deref"))))
+    (when (and (eq (type-head ty) :adt)
+               (not (library-symbol-p (second ty)))
+               (may-implement-p ty trait))
+      (let ((sig (values (trait-method (first *call-site*) ty (if mut "deref_mut" "deref") nil
+                                       (list (if mut :mut :ref)) trait))))
+        (when sig
+          (settle-use sig)
+          (values (prune (third (prune (fsig-ret sig)))) sig))))))
+
+(defun deref-step (ty)
+  "What a value of the type TY points at, whatever says so; and the `deref`
+to call, where that is one of the program's. NIL if TY is no pointer."
+  (let ((ty (prune ty)))
+    (case (type-head ty)
+      (:ref (prune (third ty)))
+      (:box (prune (second ty)))
+      ;; (a type parameter that is promised a `Deref`: what it is promised to
+      ;; point at)
+      ((:param :proj) (promised-target ty))
+      (t (let ((to (pointee ty)))
+           (if to (prune to) (own-deref ty)))))))
+
+(defparameter *most-derefs* 128 "How many steps rustc takes before it gives up.")
+
 (defun deref-chain (ty)
   "TY, then what each auto-deref step reaches."
-  (let ((ty (prune ty)))
-    (cons ty (case (type-head ty)
-               (:ref (deref-chain (third ty)))
-               (:box (deref-chain (second ty)))
-               ;; (a type parameter that is promised a `Deref`: what it is
-               ;; promised to point at)
-               ((:param :proj)
-                (let ((to (promised-target ty)))
-                  (and to (deref-chain to))))
-               (t (and (pointee ty) (deref-chain (pointee ty))))))))
+  (loop for at = (prune ty) then (deref-step at)
+        repeat *most-derefs*
+        while at collect at))
+
+(defun check-derefs-end (at chain)
+  "Say so AT that place if CHAIN, an auto-deref, has no end: that of a type
+whose `Target` is itself."
+  (when (>= (length chain) *most-derefs*)
+    (error (loc-error at
+                      (format nil "reached the recursion limit while auto-dereferencing `~A`"
+                              (type-said (first chain)))
+                      :code "E0055" :label "deref recursion limit reached"))))
+
+(defun node-made (node ty at)
+  "NODE, which was made for something of the type TY that is written AT."
+  (setf (ty-of node) ty
+        (gethash node *locs*) (expr-start at))
+  node)
+
+(defun deref-call (place ty sig)
+  "`Deref::deref(&PLACE)`, SIG being that function for TY, the type of PLACE."
+  (let ((call (node-made (list :call (list :path (list "Deref" "deref") nil)
+                               (list (node-made (list :ref nil place) (list :ref nil ty) place)))
+                         (fsig-ret sig) place)))
+    (setf (info call :call) :fn
+          (info call :fsig) sig
+          (info call :own-deref) ty)
+    call))
+
+(defun through-derefs (expr ty goal)
+  "EXPR, an expression of the type TY, is gone through as far as GOAL, one of
+the steps of its auto-deref. => the expression to go on from, with a call for
+each step up to there that is a `Deref` of the program's: EXPR itself if none is."
+  (let ((at expr) (made expr) (goal (resolve goal)))
+    (loop until (or (null ty) (equal (resolve ty) goal))
+          do (multiple-value-bind (to sig) (deref-step ty)
+               (when to
+                 (setf at (node-made (list :unary :deref (if sig (deref-call at (prune ty) sig) at))
+                                     to expr))
+                 (when sig (setf made at)))
+               (setf ty to)))
+    made))
+
+(defun as-it-was-written (node nth)
+  "The NTH of what NODE is made of, as the program has it: NODE may have been
+checked before, and have a call written there since."
+  (let ((written (assoc nth (info node :written))))
+    (if written
+        (setf (nth nth node) (cdr written))
+        (nth nth node))))
+
+(defun put-through-derefs (node nth ty goal)
+  "The NTH of what NODE is made of, of the type TY, is gone through as far as
+GOAL: write the calls that this takes into NODE. => what stands there now."
+  (let* ((written (nth nth node))
+         (through (through-derefs written ty goal)))
+    (unless (eq through written)
+      (push (cons nth written) (info node :written))
+      (setf (nth nth node) through))
+    through))
 
 (defun lent-to-reference-method (ty)
   "What a method of an impl for a reference is lent, when it is found for TY:
@@ -1367,7 +1466,9 @@ type that it is a method of. LENT, :REF or :MUT: the method is one that takes
 Where there is no such method, and that is sure, CALLEE is NIL and the
 second value is rustc's error, which is for the caller to say: see
 NO-METHOD-ERROR."
-  (let* ((chain (deref-chain recv-type))
+  (let* ((chain (let ((chain (deref-chain recv-type)))
+                  (check-derefs-end (name-loc node) chain)
+                  chain))
          (inner (car (last chain)))
          ;; (by the path of its type a method is one of that type, and of
          ;; nothing that it leads to: there is no `String::trim`)
@@ -1478,7 +1579,12 @@ NO-METHOD-ERROR."
                                  (if (eq kind :ref) :reference :mut-reference)
                                  out-of-scope))))
                     (setf above step))))
-      (go-over nil)
+      (let ((*private-passed-over* (list nil)))
+        (go-over nil)
+        (when (car *private-passed-over*)
+          ;; (there is no other: it is the one that is meant)
+          (setf *private-passed-over* nil)
+          (go-over nil)))
       ;; (a trait that no `use` has brought in: rustc refuses the call, and it is
       ;; let through here)
       (when passed-over (go-over t)))
@@ -1572,8 +1678,8 @@ traits of its own: a type whose methods are all in sight?"
   "Is it sure that Rust has no method NAME for a receiver that derefs through
 CHAIN, no method having been found for it here? Not where the table says
 that some step implements a trait which has one, or may: the method is one
-that is missing here. Nor where a step is a type of the program's with a
-`Deref` of its own, whose target is not looked through. And
+that is missing here. Nor where a step is a type of the program's of which
+it is not known yet whether it has a `Deref` of its own. And
 of a name that no trait gives every type, only where every step is the
 program's own, or a reference: the library's types have methods of their own
 that are not carried out."
@@ -1581,7 +1687,10 @@ that are not carried out."
            (cl:some (lambda (self) (not (eq (implements self trait) :no))) selves)))
     (and (loop for (trait . self-kind) in (method-givers name)
                never (implemented-p trait (selves-of chain self-kind)))
-         (not (implemented-p (std-trait "Deref") (remove-if-not #'own-type-p chain)))
+         (notany (lambda (step)
+                   (and (own-type-p step) (not (own-deref step))
+                        (implemented-p (std-trait "Deref") (list step))))
+                 chain)
          (if (gethash name *library-trait-fns*)
              ;; (an iterator has a `cmp`, a `max` and an `eq` of its own)
              (not (and (iterator-uses-up-p name)
@@ -1816,11 +1925,45 @@ rustc says so at AT, once the types of the body are right: a map is read by
                                                       implemented for `~A`"
                                                  said)))))))))))))
 
+(defun say-no-deref-mut (ty how at)
+  "What TY, a type with a `Deref` of the program's and no `DerefMut`, leads to
+is to be changed, as for REQUIRE-INDEX-MUT: say so AT that place, as rustc does."
+  (let ((said (type-said ty)))
+    (once-types-hold
+      (keep-move-errors
+       (list (loc-error
+              at
+              (format nil (ecase how
+                            (:assign "cannot assign to data in dereference of `~A`")
+                            (:borrow "cannot borrow data in dereference of `~A` as mutable"))
+                      said)
+              :code (ecase how (:assign "E0594") (:borrow "E0596"))
+              :label (ecase how (:assign "cannot assign") (:borrow "cannot borrow as mutable"))
+              :notes (list (list (format nil "trait `DerefMut` is required to modify ~
+                                              through a dereference, but it is not ~
+                                              implemented for `~A`"
+                                         said)))))))))
+
+(defun require-deref-mut (call how at)
+  "What CALL, a `Deref::deref(&place)` that the compiler wrote, gives is about
+to be assigned to or borrowed to be changed, as for REQUIRE-INDEX-MUT: so it is
+the type's `deref_mut` that is called, and rustc says so at AT if it has none."
+  (let* ((ty (info call :own-deref))
+         (sig (nth-value 1 (own-deref ty t)))
+         (lent (first (third call))))
+    (if sig
+        (setf (second lent) t
+              (ty-of lent) (list :ref t ty)
+              (info call :fsig) sig
+              (ty-of call) (fsig-ret sig))
+        (say-no-deref-mut ty how at))))
+
 (defun require-index-mut-through (expr how at)
   "EXPR is about to be assigned to (HOW is :ASSIGN) or borrowed to be
 changed (:BORROW), which rustc would say at AT. Wherever it goes through
 `x[i]`, that takes IndexMut of what is indexed: and what is indexed is then
-borrowed to be changed itself, whatever was to be done with the element."
+borrowed to be changed itself, whatever was to be done with the element. The
+same goes for a `Deref` of the program's, which takes DerefMut."
   (loop
     (case (car expr)
       (:field (setf expr (second expr)))
@@ -1828,14 +1971,31 @@ borrowed to be changed itself, whatever was to be done with the element."
        (setf expr (second expr)
              how :borrow
              at (expr-start expr)))
-      (:unary (if (eq (second expr) :deref) (setf expr (third expr)) (return)))
+      (:unary
+       (unless (eq (second expr) :deref) (return))
+       (setf expr (third expr))
+       (when (info expr :own-deref)
+         (require-deref-mut expr how at)
+         (setf expr (lent-to-deref expr)
+               how :borrow
+               at (expr-start expr))))
       (t (return)))))
 
 (defparameter *asked-of-a-range-value* '("is_empty" "start" "end" "into_inner" "clone" "hash")
   "The methods that a range has as the value it is, and not as an iterator.")
 
+(defun receiver-step (recv-type self-type)
+  "The step of the auto-deref of RECV-TYPE that a method of SELF-TYPE was found
+at: which is one of them, or what the last of them is lent as (METHOD-DEREF)."
+  (let ((chain (deref-chain recv-type)) (self (resolve self-type)))
+    (or (find self chain :key #'resolve :test #'equal)
+        (let ((view (method-deref (car (last chain)))))
+          (and view (equal (resolve view) self) (car (last chain))))
+        (first chain))))
+
 (defun check-method-call (node expected recv name targs args)
-  (setf (info node :args-checked) nil)
+  (setf (info node :args-checked) nil
+        recv (as-it-was-written node 1))
   (let ((recv-type (cond ((eq (car *checked-receiver*) recv) (cdr *checked-receiver*))
                          ;; `(1..n).map(..)`: the range is gone through here;
                          ;; `(1..n).is_empty()` asks the value
@@ -1868,6 +2028,12 @@ borrowed to be changed itself, whatever was to be done with the element."
             (say-kept self-type))
         (dolist (arg args) (check-expr arg))
         (return-from check-method-call (unknown-after-fault)))
+      ;; (what a Deref of the program's leads to is called on what that gives)
+      (let ((through (put-through-derefs node 1 recv-type
+                                         (receiver-step recv-type self-type))))
+        (unless (eq through recv)
+          (setf recv through
+                recv-type (ty-of through))))
       (let* (             ;; (`impl Tally for &Grid`: the reference is what it takes)
              (self-kind (or lent (fsig-self-kind callee))))
         (when (eq self-kind :mut)
@@ -1903,28 +2069,69 @@ borrowed to be changed itself, whatever was to be done with the element."
 ;;; ------------------------------------------------------------------
 ;;; Fields and indexing
 
+(defun field-home (base-type chain name)
+  "The type whose field NAME `base.NAME` is, BASE being of BASE-TYPE: the first
+that its auto-deref, CHAIN, comes to which has one that may be named here; or else the
+first that has one, or the first that there is."
+  (let ((stops (remove-if (lambda (step) (or (member (type-head step) '(:ref :box)) (pointee step)))
+                          chain)))
+    (flet ((has-p (ty private-too)
+             (if (eq (type-head ty) :tuple)
+                 (let ((i (parse-integer name :junk-allowed t)))
+                   (and i (< i (length (cdr ty)))))
+                 (let ((adt (adt-of ty)))
+                   (and adt (eq (adt-kind adt) :struct)
+                        (find name (adt-fields adt) :key #'field-name :test #'string=)
+                        (or private-too (not (field-private-p adt name))))))))
+      (or (find-if (lambda (ty) (has-p ty nil)) stops)
+          (find-if (lambda (ty) (has-p ty t)) stops)
+          (first stops)
+          (peel base-type)))))
+
+(defun no-field-error (node base-type name method)
+  "NODE names the field NAME of a value of BASE-TYPE, which has none; METHOD:
+what it has is a method of that name. (rustc has a number for each.)"
+  (let ((said (type-said base-type)))
+    (multiple-value-bind (code message label)
+        (cond ((or (numeric-type-p base-type) (member (prune base-type) '(:bool :char)))
+               (values "E0610" (format nil "`~A` is a primitive type and therefore doesn't have ~
+                                            fields" said)))
+              (method
+               (values "E0615" (format nil "attempted to take value of method `~A` on type `~A`"
+                                       name said)
+                       "method, not a field"))
+              (t (values "E0609" (format nil "no field `~A` on type `~A`" name said)
+                         "unknown field")))
+      (say-kept (loc-error (name-loc node) message :code code :label label))
+      (unknown-after-fault))))
+
 (defcheck (:field base name)
-  (let* ((base-type (check-expr base)) (inner (peel base-type)))
-    (cond ((tv-p inner)
+  (let* ((base (as-it-was-written node 1))
+         (base-type (check-expr base))
+         (chain (deref-chain base-type))
+         (inner (progn (check-derefs-end (expr-start base) chain)
+                       (prune (field-home base-type chain name)))))
+    (put-through-derefs node 1 base-type inner)
+    (cond ((open-type-p inner)
            (rust-error node "type annotations needed: the type of this value must be known to access `.~A`" name))
           ((eq (type-head inner) :tuple)
            (let ((i (parse-integer name :junk-allowed t)))
-             (unless (and i (< i (length (cdr inner))))
-               (rust-error node "no field `~A` on type `~A`" name (type-string inner)))
-             (setf (info node :tuple-index) i)
-             (nth i (cdr inner))))
+             (cond ((and i (< i (length (cdr inner))))
+                    (setf (info node :tuple-index) i)
+                    (nth i (cdr inner)))
+                   (t (no-field-error node base-type name nil)))))
           (t
            (let* ((adt (adt-of inner))
                   (field (and adt (eq (adt-kind adt) :struct)
                               (find name (adt-fields adt) :key #'field-name :test #'string=))))
-             (unless field
-               (rust-error node "no field `~A` on type `~A`~:[~; (it is a method: call it with `()`)~]"
-                           name (type-string base-type) (and adt (gethash name (adt-methods adt)))))
-             (when (field-private-p adt name)
-               (coded-error (name-loc node) "E0616" "field `~A` of struct `~A` is private"
-                            name (adt-name adt)))
-             (setf (info node :field) field)
-             (field-type field))))))
+             (cond (field
+                    (when (field-private-p adt name)
+                      (coded-error (name-loc node) "E0616" "field `~A` of struct `~A` is private"
+                                   name (adt-name adt)))
+                    (setf (info node :field) field)
+                    (field-type field))
+                   (t (no-field-error node base-type name
+                                      (and adt (gethash name (adt-methods adt)))))))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Indexing
@@ -1938,16 +2145,10 @@ borrowed to be changed itself, whatever was to be done with the element."
 
 (defun index-steps (ty)
   "The types that `[]` is tried on for a base of the type TY, in order: TY
-as it is, and then what each reference, Box, Rc and guard of it leads to; and
-a type parameter that a bound promises a `Deref`, where it is written
-\(PROMISED-TARGET)."
-  (let ((ty (prune ty)))
-    (loop collect ty
-          while (setf ty (let ((next (case (type-head ty)
-                                       (:ref (third ty))
-                                       (:box (second ty))
-                                       (t (or (pointee ty) (promised-target ty))))))
-                           (and next (prune next)))))))
+as it is, and then what each reference, Box, Rc and guard of it leads to, and
+each type with a `Deref` of the program's; and a type parameter that a bound
+promises one, where it is written (PROMISED-TARGET)."
+  (deref-chain ty))
 
 (defun written-index-type (index &optional hint)
   "The type of INDEX, what is written between the brackets of `base[..]`,
@@ -2068,6 +2269,7 @@ it (`String: Borrow<{integer}>`, of a map). True if something was said."
                  (when (and (tv-p by) (eq (tv-kind by) :any)
                             (not (eq (implements subject trait (list :usize)) :no)))
                    (unify by :usize)))
+               (put-through-derefs node 1 base-type subject)
                (setf (info node :indexed) (cons subject wanted))
                (cond ((require-index node subject wanted)
                       (unknown-after-fault))
@@ -2109,7 +2311,7 @@ it (`String: Borrow<{integer}>`, of a map). True if something was said."
                         (unknown-after-fault)))))))))
 
 (defcheck (:index base index)
-  (check-index node base index))
+  (check-index node (as-it-was-written node 1) index))
 
 ;;; ------------------------------------------------------------------
 ;;; Operators
@@ -2219,12 +2421,19 @@ once the type is known. => the type of what comes of it."
                                 (and expected (not (eq (type-head (prune expected)) :ref))
                                      expected)))
     (:deref
-     (let ((ty (prune (check-expr operand))))
+     (let ((ty (prune (check-expr (as-it-was-written node 2)))))
        (case (type-head ty)
          (:ref (third ty))
          (:box (second ty))
          (t (cond
               ((pointee ty))
+              ;; a type of the program's that says what it points at
+              ((multiple-value-bind (to sig) (own-deref ty)
+                 (when to
+                   (let ((written (third node)))
+                     (push (cons 2 written) (info node :written))
+                     (setf (third node) (deref-call written ty sig))
+                     to))))
               ;; a String is the str that it holds, a Vec is its slice
               ((deref-target ty))
               ;; a type parameter, where it is written: what a bound says it
@@ -2233,7 +2442,9 @@ once the type is known. => the type of what comes of it."
               ((tv-p ty)
                 (rust-error node "type annotations needed: cannot dereference a value of unknown type"))
               (t
-                (rust-error node "type `~A` cannot be dereferenced" (type-string ty))))))))))
+               (coded-error (expr-start node) "E0614" "type `~A` cannot be dereferenced"
+                            (type-said ty))
+               (unknown-after-fault)))))))))
 
 (defcheck (:ref mut operand)
   (let* ((x (and expected (prune expected)))

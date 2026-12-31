@@ -38,6 +38,9 @@ it.
 | [0026](0026-what-the-library-can-say-in-rust-it-says-in-rust.md) | What the library can say in Rust it says in Rust | 2026-12-30 |
 | [0027](0027-a-type-over-an-iterator-is-made-for-that-iterator.md) | A type over an iterator is made for that iterator, and a function is not | 2026-12-31 |
 | [0028](0028-a-const-parameter-is-a-type-parameter-that-stands-for-a-value.md) | A const parameter is a type parameter that stands for a value | 2026-12-31 |
+| [0029](0029-a-crate-is-compiled-once-into-a-package-of-its-own.md) | A crate is compiled once, into a package of its own | 2026-12-31 |
+| [0030](0030-a-step-through-a-deref-is-a-call-that-the-compiler-writes.md) | A step through a program's `Deref` is a call that the compiler writes | 2026-12-31 |
+| [0031](0031-a-map-hashes-with-the-hasher-that-its-type-names.md) | A map hashes with the hasher that its type names | 2026-12-31 |
 
 ## Writing one
 

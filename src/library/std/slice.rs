@@ -35,6 +35,27 @@ impl<'a, T> Iter<'a, T> {
     pub fn as_slice(&self) -> &'a [T];
 }
 
+// What is taken a number at a time and no fewer, and what that leaves over.
+// (An `RChunksExact` is the same here, an iterator of `&[T]`, and so has what
+// this has.)
+#[lisp = "iter"]
+pub struct ChunksExact<'a, T>;
+#[lisp = "iter"]
+pub struct RChunksExact<'a, T>;
+#[lisp = "iter"]
+pub struct ChunksExactMut<'a, T>;
+#[lisp = "iter"]
+pub struct RChunksExactMut<'a, T>;
+
+impl<'a, T> ChunksExact<'a, T> {
+    #[lisp = "chunks-left-over"]
+    pub fn remainder(&self) -> &'a [T];
+}
+impl<'a, T> ChunksExactMut<'a, T> {
+    #[lisp = "chunks-left-over"]
+    pub fn into_remainder(self) -> &'a mut [T];
+}
+
 macro_rules! parts {
     ($($range:ty),+) => {$(
         impl<T> SliceIndex<[T]> for $range { type Output = [T]; }
@@ -49,13 +70,9 @@ iterators! {
     IterMut<'a, T> of &'a mut T;
     Windows<'a, T> of &'a [T];
     Chunks<'a, T> of &'a [T];
-    ChunksExact<'a, T> of &'a [T];
     RChunks<'a, T> of &'a [T];
-    RChunksExact<'a, T> of &'a [T];
     ChunksMut<'a, T> of &'a mut [T];
-    ChunksExactMut<'a, T> of &'a mut [T];
     RChunksMut<'a, T> of &'a mut [T];
-    RChunksExactMut<'a, T> of &'a mut [T];
     ChunkBy<'a, T, P> of &'a [T];
     Split<'a, T, P> of &'a [T];
     SplitInclusive<'a, T, P> of &'a [T];

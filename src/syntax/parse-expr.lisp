@@ -529,7 +529,9 @@ true of one that has `::` in front (see ROOTED)."
         ((and (at-punct "!")
               (or (null (cdr segs))
                   (and (null (cddr segs))
-                       (member (first segs) '("crate" "std" "core" "alloc") :test #'string=)))
+                       (member (first segs) '("crate" "std" "core" "alloc") :test #'string=))
+                  (macro-by-path (butlast segs) (car (last segs)))
+                  (crate-asked-for (first segs)))
               (null targs)
               (member (tok-val (la)) '("(" "[" "{") :test #'equal)
               (eq (tok-kind (la)) :punct))
@@ -540,8 +542,10 @@ true of one that has `::` in front (see ROOTED)."
            (next)
            (parse-macro-call (car (last segs)) name-tok
                              (cond ((null (cdr segs)) nil)
+                                   ((cddr segs) (butlast segs))
                                    ((string= (first segs) "crate") t)
-                                   (t (first segs)))
+                                   ((library-root-p (first segs)) (first segs))
+                                   (t (butlast segs)))
                              at)))
         ;; a macro by any other path, which Rust has for one that a `use`
         ;; made an item of: and here a macro is no item
@@ -667,7 +671,10 @@ and no other; and `lisp!` is nobody's but ours."
   "What `env!` or `option_env!`, NAME, is given, up to CLOSE. => the value
 that the variable has as this is compiled: a string, or the option of one."
   (let* ((start (cur)) (args (comma-list (close) (parse-expr)))
-         (value (and (eq (first (first args)) :lit-str) (uiop:getenv (second (first args))))))
+         (value (and (eq (first (first args)) :lit-str)
+                     (let ((name (second (first args))))
+                       (or (cdr (assoc name *crate-environment* :test #'string=))
+                           (uiop:getenv name))))))
     (flet ((wrong (where fmt &rest args)
              (keep-expansion-error (token-error where (apply #'format nil fmt args)))
              (poisoned at))

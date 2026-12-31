@@ -160,7 +160,9 @@ impl<T, E> Result<&mut T, E> {
 
 // what the value dereferences to, and the error as it is
 impl<T: Deref, E> Result<T, E> {
-    pub fn as_deref(&self) -> Result<&T::Target, &E>;
+    pub fn as_deref(&self) -> Result<&T::Target, &E> {
+        self.as_ref().map(|value| value.deref())
+    }
 }
 impl<T: DerefMut, E> Result<T, E> {
     pub fn as_deref_mut(&mut self) -> Result<&mut T::Target, &mut E> {

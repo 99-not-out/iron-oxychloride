@@ -206,14 +206,15 @@ for a String.)"
   root                                  ; a VAR; a GVAR that is a static; or NIL, for a value in no variable
   legs)                                 ; LEGs, from the root outwards
 
-(defstruct (leg (:constructor make-leg (kind what from to &optional text)))
+(defstruct (leg (:constructor make-leg (kind what from to &optional text by)))
   kind                                  ; :field :tuple :payload :element :variant :deref :index
   what                                  ; the field; the index; :some, :ok or :err; which element, or :rest;
                                         ; the variant's name; :shared, :mut, :box, :rc or :other; true if
                                         ; the indexing is the language's own (of an array or a slice)
   from                                  ; the type of what the leg starts from
   to                                    ; and of what it arrives at
-  text)                                 ; :index -- the variable the index is, if it is one
+  text                                  ; :index -- the variable the index is, if it is one
+  by)                                   ; :deref -- the type whose `Deref`, one of the program's, gave FROM
 
 (defun extend (place &rest legs)
   (make-place (place-root place) (append (place-legs place) legs)))
@@ -281,7 +282,7 @@ a place too, one with no root."
                                     (:ref (if (second ty) :mut :shared))
                                     (:box :box)
                                     (t (if (rc-inner ty) :rc :other)))
-                           ty (ty-of expr)))))
+                           ty (ty-of expr) nil (info base :own-deref)))))
       (t (make-place nil)))))
 
 (defun called-leg-p (leg)
@@ -396,6 +397,8 @@ rustc has them. NIL if it can be."
              (ecase (leg-kind leg)
                ((:variant :tuple))
                (:deref
+                (when (leg-by leg)
+                  (return (out-of "dereference of `~A`" (type-string (leg-by leg)))))
                 (unless (eq (leg-what leg) :box)
                   (let ((text (describe-place place nil))
                         (variant (find :variant legs :key #'leg-kind))

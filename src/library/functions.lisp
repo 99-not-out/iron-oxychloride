@@ -160,6 +160,15 @@ NIL for a type that is not known yet."
            (or (get (second ty) 'kind-name) (string-downcase (symbol-name (second ty)))))
           (t (string-downcase (symbol-name (car ty)))))))
 
+(defvar *kind-paths* (make-hash-table :test 'equal)
+  "What Lisp calls a kind of type => the path that the library declares it
+at, as a string: \"vec\" => \"std::vec::Vec\". A type of the language's is
+its name, \"u8\", \"str\"; and a slice and an array, which no path names,
+are \"slice\" and \"array\".")
+
+(defvar *kind-lifetimes* (make-hash-table :test 'equal)
+  "What Lisp calls a kind of type => how many lifetimes its declaration has.")
+
 (defun declare-library-method (self name entry)
   "ENTRY, an FSIG or a GFN, is the function NAME that the library declares
 for the type SELF."

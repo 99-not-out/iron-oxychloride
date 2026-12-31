@@ -75,7 +75,6 @@ as there is of `Lines`.")
 ;;; the name anywhere, where all of it agrees. Where none of that can be
 ;;; relied on, nothing is known, and nothing is said.
 
-(defvar *crate*)                        ; (types.lisp, which is loaded after this, says what it is)
 
 (defvar *text-types* nil
   "While a text that has been read is gone over, with none of it declared:
@@ -316,7 +315,8 @@ count known name), as READ-LIFETIMES gives them."
   (declare (notinline binding-kind binding-item binding-key))
   (multiple-value-bind (binding rest)
       (if (folded-p (first segs))
-          (values (binding-at (unmarked (first segs)) :type) (rest segs))
+          (multiple-value-bind (key crate) (unmarked (first segs))
+            (values (binding-at key :type crate) (rest segs)))
           (walk-path segs (here) :type :frames (frames)))
     (cond ((null binding) (values nil nil (car (last segs))))
           ;; (what the library declares does not say yet how many lifetimes

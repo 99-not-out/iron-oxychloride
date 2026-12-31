@@ -73,6 +73,8 @@ impl<T: Copy, const N: usize> TryFrom<&mut [T]> for [T; N] { type Error = TryFro
 impl<T, const N: usize> TryFrom<&[T]> for &[T; N] { type Error = TryFromSliceError; }
 impl<T, const N: usize> TryFrom<&mut [T]> for &mut [T; N] { type Error = TryFromSliceError; }
 impl<T, const N: usize> TryFrom<Vec<T>> for [T; N] { type Error = Vec<T>; }
+impl<T, const N: usize> TryFrom<Vec<T>> for Box<[T; N]> { type Error = Vec<T>; }
+impl<T, const N: usize> TryFrom<Box<[T]>> for Box<[T; N]> { type Error = Box<[T]>; }
 
 // ---- what can be read as what
 

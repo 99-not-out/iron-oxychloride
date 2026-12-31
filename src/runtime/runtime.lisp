@@ -1722,19 +1722,6 @@ ORDERING-BY)."
                          ((minusp c) (err (1+ base)))
                          (t (err base))))))))))
 
-(defun vec-chunks (v size &optional exact from-end)
-  "chunks(): V, SIZE at a time, each a view of it; what is left over comes last, and is
-shorter. With EXACT, chunks_exact(): what is left over is left out. With FROM-END,
-rchunks() and rchunks_exact(): they are taken from the end, and what is left over is the start of V."
-  (when (zerop size) (panic "chunk size must be non-zero"))
-  (let ((n (length v)))
-    (both-ends
-     (if from-end
-         (loop for end from n above (if exact (rem n size) 0) by size
-               collect (slice v (max 0 (- end size)) end))
-         (loop for start from 0 below (if exact (- n (rem n size)) n) by size
-               collect (slice v start (min n (+ start size))))))))
-
 (defun vec-windows (v size)
   "windows(): each run of SIZE things in V that are next to one another, as a view of it."
   (when (zerop size) (panic "window size must be non-zero"))

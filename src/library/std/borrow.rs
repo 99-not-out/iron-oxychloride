@@ -13,7 +13,7 @@ pub trait Borrow<Borrowed> { fn borrow(&self) -> &Borrowed; }
 pub trait BorrowMut<Borrowed>: Borrow<Borrowed> { fn borrow_mut(&mut self) -> &mut Borrowed; }
 #[alloc]
 pub trait ToOwned {
-    type Owned;
+    type Owned: Borrow<Self>;
     fn to_owned(&self) -> Self::Owned;
     #[provided] #[unsupported]
     fn clone_into(&self, target: &mut Self::Owned);

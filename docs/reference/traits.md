@@ -131,7 +131,7 @@ error[E0277]: the trait bound `{float}: Ord` is not satisfied
 
 [A check of the suite](../contributing.md#the-test-suite) asks the compiler
 about every pair of a type and a bound of the library's that rustc was asked
-about, more than 76,000 of them, and the two have to agree, but for four pairs
+about, more than 78,000 of them, and the two have to agree, but for four pairs
 that the check lists. [Known gaps](../known-gaps.md#generics-and-traits) says
 what is outside the table: closures, much of what is asked of an iterator,
 `Sized`, and `Send` and `Sync`.
@@ -320,8 +320,8 @@ behind `{:x}`, `{:X}`, `{:b}`, `{:o}`, `{:e}` and `{:E}`. An impl of the
 program's is found wherever the library's own would be: by a bound, and by
 what the library calls it for, so that `.sum()` makes a `Load` where there is
 an `impl Sum for Load`, and `.extend(..)` and `.collect()` go to the program's
-`Extend` and `FromIterator`. (`Deref` is the exception: it is called by name,
-and [a `*` does not call it](../known-gaps.md#generics-and-traits).) With
+`Extend` and `FromIterator`, and [through a `Deref`](#a-deref-of-the-programs)
+whatever the type has not itself. With
 `Error` come `Box<dyn Error>`, `?` converting an error through `From`, and
 `source()`. Printed with `~A`, a boxed error is its message.
 
@@ -451,6 +451,78 @@ Signal {
 }
 ```
 
+## A Deref of the program's
+
+A type that has an `impl Deref` lends what it is made of. A `*`, a method, a
+field, an index and a `&` that is wanted of something else all go through it,
+as they go through a `Box` or an `Rc`:
+
+```rust
+use std::cell::Cell;
+use std::ops::{Deref, DerefMut};
+
+struct Manifest {
+    lines: Vec<String>,
+    read: Cell<u32>,
+    changed: u32,
+}
+
+impl Deref for Manifest {
+    type Target = Vec<String>;
+    fn deref(&self) -> &Vec<String> {
+        self.read.set(self.read.get() + 1);
+        &self.lines
+    }
+}
+
+impl DerefMut for Manifest {
+    fn deref_mut(&mut self) -> &mut Vec<String> {
+        self.changed += 1;
+        &mut self.lines
+    }
+}
+
+fn longest(lines: &[String]) -> usize {
+    lines.iter().map(|line| line.len()).max().unwrap_or(0)
+}
+
+fn main() {
+    let mut manifest = Manifest {
+        lines: vec![],
+        read: Cell::new(0),
+        changed: 0,
+    };
+    manifest.push(String::from("tea, 40 chests"));
+    manifest.push(String::from("rope"));
+    manifest[1].push_str(", 9 coils");
+    println!("{} {} {}", manifest.len(), manifest[1], longest(&manifest));
+    println!("read {}, changed {}", manifest.read.get(), manifest.changed);
+}
+```
+
+```
+2 rope, 9 coils 14
+read 3, changed 3
+```
+
+The compiler writes the calls of `deref` into the program, and everything
+after that sees a call like any other. So `main` is, in Lisp:
+
+```lisp
+(vec-push (manifest.deref-mut.deref-mut manifest) (to-string "tea, 40 chests"))
+(vec-push (manifest.deref-mut.deref-mut manifest) (to-string "rope"))
+(push-str (vref (manifest.deref-mut.deref-mut manifest) 1) ", 9 coils")
+(format t "~D ~A ~D~%" (length (manifest.deref.deref manifest))
+        (vref (manifest.deref.deref manifest) 1)
+        (longest (manifest.deref.deref manifest)))
+```
+
+It is `deref_mut` where the place is changed, borrowed with `&mut`, or lent
+to a method that takes `&mut self`, as rustc has it, and what the call lends
+is borrowed from the whole of the value. What the type has of its own is found
+before what is behind it. [0030](../adr/0030-a-step-through-a-deref-is-a-call-that-the-compiler-writes.md)
+has the reasons.
+
 ## Which method a call means
 
 Of `value.method()`, Rust looks first for a method that takes the value as it
@@ -579,6 +651,11 @@ error[E0277]: the trait bound `Slipway: Laden` is not satisfied
  33 |     println!("{}", Slipway(9).strained());
     |                               ^ the trait `Laden` is not implemented for `Slipway`
 ```
+
+A method that a trait provides is one Lisp function for all the types that
+do not write their own, wherever that can be. One that has to know which type
+`Self` is, since it calls `Self::new()`, makes a `Vec<Self>` or asks for
+`type_name::<Self>()`, is made for each.
 
 The `where` may ask of a part of `Self` as well, of an associated type:
 under `where Self::Item: Display` the method is there for the types whose

@@ -63,7 +63,7 @@
              (eq (read-from-string "clrust:rust-panic") 'rust:rust-panic)
              (prin1-to-string (read-from-string "clrust:rust-panic"))
              (package-name (find-package :clrust)))
-       '(55 t t t "RUST:RUST-PANIC" "CLRUST.COMPILER"))
+       '(56 t t t "RUST:RUST-PANIC" "CLRUST.COMPILER"))
 
 ;;; ------------------------------------------------------------------
 ;;; Lisp calls Rust
@@ -446,8 +446,8 @@ tokens they were)."
        (compile-error "struct Lamp; impl Unpin for Lamp {}")
        "error: the standard library's `std::marker::Unpin` is not supported")
 (check "nor is one that a `use` brought in"
-       (compile-error "use std::hash::BuildHasher; fn trimmed<T: BuildHasher>(lamp: T) -> T { lamp }")
-       "error: the standard library's `std::hash::BuildHasher` is not supported")
+       (compile-error "use std::process::Termination; fn trimmed<T: Termination>(lamp: T) -> T { lamp }")
+       "error: the standard library's `std::process::Termination` is not supported")
 
 ;; What a type of the program's lends by an `impl Borrow` of its own is not what
 ;; a map is asked for one of its keys by, nor what a row of them is joined as.
@@ -499,9 +499,9 @@ tokens they were)."
        (compile-errors "struct Lamp; impl Unpin for Lamp {} fn trimmed() -> u32 { no_such_wick }")
        '("error: the standard library's `std::marker::Unpin` is not supported"))
 (check "and so is a trait that asks for one that is not known here"
-       (compile-errors "use std::hash::BuildHasher; trait Keyed: BuildHasher {}
+       (compile-errors "use std::process::Termination; trait Keyed: Termination {}
                         fn trimmed() -> u32 { no_such_wick }")
-       '("error: the standard library's `std::hash::BuildHasher` is not supported"))
+       '("error: the standard library's `std::process::Termination` is not supported"))
 
 ;; What Rust's library has and this one has not is declared for its name: a
 ;; module with all that is in it, or one thing. A `use` may bring it in, and
@@ -581,9 +581,6 @@ fn drawn() -> i32 { locker::spare!() }")
 (check "and one of the standard library's, by a path through one of its modules"
        (compile-error "fn berth(n: &u8) -> bool { std::ptr::addr_of!(*n).is_null() }")
        "error: the standard library's `std::ptr::addr_of!` is not supported")
-(check "a `use` of a macro, which Rust would make an item of"
-       (compile-error "mod locker { macro_rules! spare { () => { 1 }; } pub(crate) use spare; }")
-       "error: `use` of the macro `spare` is not supported: a macro is called by its name, below the line that defines it")
 (check "a `use` of what is no macro is an import that names nothing, as it was"
        (compile-error "mod locker { macro_rules! spare { () => { 1 }; } pub(crate) use spar; }")
        "error[E0432]: unresolved import `spar`")
@@ -1520,14 +1517,33 @@ fn main() {
     yard.entry(1).or_default();
 }")
        "error[E0599]: the method `or_default` exists for enum `std::collections::hash_map::Entry<'_, u8, Hull>`, but its trait bounds were not satisfied")
-(check "a hasher by hand is refused, in so many words"
-       (compile-error "use std::hash::Hasher;
-struct Sum(u64);
-impl Hasher for Sum {
+(rust:rust "
+use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+
+#[derive(Default)]
+struct Summing(u64);
+
+impl Hasher for Summing {
     fn finish(&self) -> u64 { self.0 }
     fn write(&mut self, bytes: &[u8]) { for byte in bytes { self.0 += *byte as u64; } }
-}")
-       "error: `impl Hasher` is not supported: `DefaultHasher` is the one hasher there is")
+}
+
+fn hoarded() -> HashMap<String, u32, BuildHasherDefault<Summing>> {
+    [(\"tar\", 3), (\"rat\", 4), (\"rope\", 40)].map(|(name, n)| (name.to_string(), n)).into_iter().collect()
+}
+
+fn topped_up(held: &mut HashMap<String, u32, BuildHasherDefault<Summing>>, name: &str) -> u32 {
+    *held.entry(name.to_string()).and_modify(|n| *n += 1).or_insert(0)
+}
+")
+(check "a map that hashes in the program's own way is a hash table as well, for Lisp to read and to change"
+       (let ((held (hoarded)))
+         (setf (gethash "art" held) 9)
+         (remhash "rope" held)
+         (list (hash-table-count held) (gethash "tar" held) (gethash "rat" held)
+               (topped-up held "art") (topped-up held "tar") (topped-up held "rope")))
+       '(3 3 4 10 4 0))
 
 ;;; ------------------------------------------------------------------
 ;;; An Rc counts its owners, and Lisp can be one of them
@@ -3410,14 +3426,14 @@ mod south { pub struct Gate; impl crate::Swing for Gate { fn creak(&self) -> u32
                                    :package :clrust-interop-test)
                         (funcall (intern "HOLD" :clrust-interop-test)))
                (rust:rust-compile-error (e) (princ-to-string e))))
-       '(("error: `deck::heave!` is not supported: a macro is called by its name, or as `crate::heave!` if it is exported"
-          "error: `fleet::deck::heave!` is not supported: a macro is called by its name, or as `crate::heave!` if it is exported"
+       '(("error[E0433]: cannot find `heave` in `deck`"
+          "error[E0433]: cannot find `heave` in `deck`"
           "error[E0425]: cannot find value `no_such_warp` in this scope")
-         ("error: `deck::heave!` is not supported: a macro is called by its name, or as `crate::heave!` if it is exported"
+         ("error[E0433]: cannot find `heave` in `deck`"
           "error[E0425]: cannot find value `no_such_kedge` in this scope")
          ("error: the standard library's `std::ptr::addr_of!` is not supported"
-          "error: `deck::heave!` is not supported: a macro is called by its name, or as `crate::heave!` if it is exported")
-         ("error: `deck::heave!` is not supported: a macro is called by its name, or as `crate::heave!` if it is exported")
+          "error[E0433]: cannot find `heave` in `deck`")
+         ("error[E0433]: cannot find `heave` in `deck`")
          2))
 ;; (What rustc says of a `pub` in front of a macro it says as it reads, and
 ;; goes on: so that is said with whatever the reading stops at after it. A
@@ -3441,7 +3457,7 @@ mod south { pub struct Gate; impl crate::Swing for Gate { fn creak(&self) -> u32
          ("error: can't qualify macro invocation with `pub`"
           "error: expected one of `!` or `::`, found `needle`")
          ("error: can't qualify macro invocation with `pub`"
-          "error: `deck::heave!` is not supported: a macro is called by its name, or as `crate::heave!` if it is exported")
+          "error[E0433]: cannot find `heave` in `deck`")
          ("error: expected one of `!` or `::`, found `needle`")
          ("error: no rules expected `7`")))
 ;; (Attributes in front of a `vis` that matched nothing are an item's, as
@@ -6558,6 +6574,65 @@ fn bare() -> HashMap<Wall, u8> { HashMap::new() }
                   (rust:some-value (byhash "HAS" mine (byhash "PEG" 5 "stick")))
                   (gethash (byhash "PEG" 6 "umbrella") mine)))
        '(50 50 nil))
+
+;;; ------------------------------------------------------------------
+;;; Packages of cargo's (docs/adr/0029)
+
+(defun beside (name &optional (base *load-truename*))
+  "The directory NAME, beside this file or in the directory BASE."
+  (merge-pathnames name (make-pathname :name nil :type nil :defaults base)))
+(defvar *tonnage* (beside "crates/tonnage/"))
+
+(check "a package of cargo's is loaded with what it needs, each crate in a package of its own"
+       (let ((hull (rust:load-crate (beside "hull/" *tonnage*) :package "SLIPWAY")))
+         (cl:list (package-name hull)
+                  (and (find-package "RUST.PLANK") (find-package "RUST.PLANK.TIMBER") t)
+                  (nth-value 1 (find-symbol "BUILD" hull))
+                  (nth-value 1 (find-symbol "LIGHTEST" hull))))
+       '("RUST.HULL" t :external nil))
+
+(defun of-crate (package name &rest args)
+  "Call the function that Rust's NAME is in PACKAGE."
+  (apply (find-symbol name package) args))
+
+(check "Lisp calls what is `pub` there"
+       (let ((planks (rust:ok-value (of-crate "RUST.PLANK" "PLANK.SAWN" :oak 7))))
+         (cl:list (of-crate "RUST.PLANK" "PLANK.LENGTH" planks)
+                  (funcall (rust:eval "|p: &plank::Plank| format!(\"{p:?}\")" :package "RUST.HULL") planks)))
+       '(7 "Plank { of: Oak, length: 7 }"))
+
+(defpackage :slipway (:use :cl))
+
+(check "the crate's name is one that the Rust of that package may use from then on"
+       (cl:list (rust:eval "hull::build(&[(hull::Wood::Pine, 3)]).unwrap().len()" :package "SLIPWAY")
+                (rust:eval "use hull::log; hull::Mast::default().height" :package "SLIPWAY"))
+       '(1 0.0))
+
+(check "... and no name of what it needs itself"
+       (handler-case (rust:eval "plank::LONGEST" :package "SLIPWAY")
+         (error (e) (and (search "E0433" (princ-to-string e)) t))))
+
+(check "... nor of another package's"
+       (handler-case (rust:eval "hull::Mast::default()" :package :clrust-interop-test)
+         (error (e) (and (search "E0433" (princ-to-string e)) t))))
+
+(check "it may be loaded again"
+       (progn (rust:load-crate (beside "hull/" *tonnage*) :package "SLIPWAY")
+              (rust:eval "hull::build(&[(hull::Wood::Pine, 3), (hull::Wood::Oak, 13)]).is_err()"
+                         :package "SLIPWAY")))
+
+(check "with the features that are asked for"
+       (let ((yard (beside "crates/shipyard/yard/")))
+         (flet ((bolts (&rest options)
+                  (apply #'rust:load-crate yard :package "SLIPWAY" options)
+                  (rust:eval "yard::riveted(1).len()" :package "SLIPWAY")))
+           (cl:list (bolts) (bolts :default-features nil) (bolts :features '("hoist")))))
+       '(2 1 2))
+
+(check "what there is no making anything of says why"
+       (handler-case (rust:load-crate (beside "crates/turned-away/script/"))
+         (error (e) (princ-to-string e)))
+       "`scripted` has a build script, which clrust does not run")
 
 (format t "~:[FAIL~;ok  ~] interop (~D checks~@[, ~D failed~])~%"
         (zerop *failures*) *checks* (and (plusp *failures*) *failures*))

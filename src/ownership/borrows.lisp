@@ -919,6 +919,17 @@ of what is taken through two references or more, nothing is said at all.)"
           ((= layers 1) (and (cdr value) (cons (cdr value) nil)))
           (t nil))))
 
+(defun through-steps (value steps to)
+  "VALUE, which a reference holds, as what is held by the reference that
+STEPS make of it, which is one of the type TO: see NOTE-STEPS."
+  (note :unwind)                        ; (each is a call: see UNWINDS-P)
+  (and value
+       (let ((from (loop for step in steps
+                         when (eq (first step) :own-deref) return (third step))))
+         (cons (car value)
+               (all-held (rehomed (cdr value)
+                                  (third (prune from)) (third (prune to))))))))
+
 (defparameter *macros-that-call*
   '("println" "print" "eprintln" "eprint" "format" "format_args"
     "panic" "unreachable" "todo" "unimplemented"
@@ -976,6 +987,12 @@ that is noted: (:return temp node blames)."
       (note :unwind))
     (when (and seen ty (not passes-on))
       (setf value (looked-through value ty seen)))
+    ;; (what a Deref of the program's gives is lent for as long as what it was
+    ;; lent is, and holds what is in that)
+    (let ((coerce (info node :coerce)))
+      (when (and (consp coerce) (eq (first coerce) :steps))
+        (setf value (through-steps value (cddr coerce) (second coerce))
+              ty (second coerce))))
     (cond ((null ty) nil)
           ((eq (prune ty) :never) (nowhere) nil)
           ((and (first back) (not passes-on))

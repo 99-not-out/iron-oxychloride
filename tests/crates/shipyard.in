@@ -1,0 +1,17 @@
+run yard
+run yard --features hoist,quiet
+run yard --no-default-features
+run yard --all-features
+run yard --bin count -- one --bin two
+test yard
+test yard --no-fail-fast --no-default-features
+test yard --no-fail-fast -- o --exact
+test yard --lib -- fits
+test yard --test rivets
+tree yard
+tree yard --features hoist
+tree yard --no-default-features
+tree yard --no-default-features --features crane/strong
+tree yard --all-features
+tree crane
+tree gauge

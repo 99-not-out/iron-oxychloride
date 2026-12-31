@@ -1,0 +1,12 @@
+$ check .
+E0603 1:12 module `cargo` is private
+E0432 2:5 unresolved import `wreck::nowhere`
+E0603 17:19 function `below` is private
+E0425 21:12 cannot find function `sunk` in crate `wreck`
+E0433 25:5 cannot find module or crate `raft` in this scope
+E0422 29:20 cannot find struct, variant or union type `Treasure` in crate `wreck`
+E0425 32:27 cannot find type `Plank` in module `wreck::decks`
+E0616 36:11 field `lock` of struct `Chest` is private
+E0423 40:5 cannot initialize a tuple struct which contains private fields
+E0624 44:11 method `pick` is private
+E0277 48:48 the trait bound `Buoy: Sinks` is not satisfied

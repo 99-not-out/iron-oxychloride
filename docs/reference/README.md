@@ -12,6 +12,7 @@ what explains how it behaves.
 | [Traits are generic functions](traits.md) | traits, `impl`, `dyn`, operators; a Lisp class that implements a Rust trait |
 | [Generics are a function for each set of types](generics.md) | type parameters, bounds, and what Lisp calls each instance |
 | [A module is a package](modules.md) | `mod`, `pub`, `use`, a program in several files |
+| [A crate is compiled once, into a package of its own](crates.md) | `Cargo.toml`, the crates that a package needs, their features, the tests in `tests/` |
 | [`#[cfg]` is answered by Lisp](cfg.md) | `#[cfg]`, `cfg!`, and the list they are asked of |
 | [A `match` is a `cond`](patterns.md) | patterns: what one can be, what is checked of them, what a `match` compiles to |
 | [A macro writes Rust as the program is read](macros.md) | `macro_rules!`: what is matched, what is written, what is refused |

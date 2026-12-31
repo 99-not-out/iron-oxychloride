@@ -1,0 +1,5 @@
+Some(Down(2)) Some(Down(2))
+Up Up
+Some("b") None
+Some("c") None Some("c")
+exit: 0

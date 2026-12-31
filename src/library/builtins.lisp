@@ -51,6 +51,7 @@ away: its value is what FIRST gave."
           ((eq ty :sink) :sink)
           ((eq ty :empty) '(make-nothing-to-read))
           ((eq ty :default-hasher) '(make-default-hasher))
+          ((eq ty :random-state) :random-state)
           ((atomic-inner ty) `(make-atomic ,(default-form (atomic-inner ty))))
           ((atom ty) nil)
           (t (case (car ty)
@@ -73,6 +74,7 @@ away: its value is what FIRST gave."
                        (hash-set (hash-table-form 'make-hash-set ty))
                        (btree-map `(make-btree-map ,@(own-orders (key-order ty))))
                        (btree-set `(make-btree-set ,@(own-orders (key-order ty))))
+                       (build-hasher-default :build-hasher-default)
                        ((vec-deque linked-list binary-heap) '(make-vec))
                        ;; one that holds the default of what it holds
                        ((rc arc) (let ((held (or (held-as-owned (third ty)) (third ty))))
@@ -763,18 +765,6 @@ runs, as a String is the str, and a Box what is in it."
 (defemit "std::vec::IntoIter::peek_mut" ((item "I::Item")) (it)
   `(iter-peek-mut ,it ,(container-type-p item)))
 
-(defemit "std::option::Option::as_deref" ((inner "T")) (o)
-  ;; Option<String> -> Option<&str>, Option<Box<T>> -> Option<&T>
-  (let ((target (target-form 'held inner)))
-    (if (eq target 'held)
-        o
-        `(option-map ,o (lambda (held) ,target)))))
-
-(defemit "std::option::Option::as_deref_mut" ((inner "T")) (o)
-  (unless (deref-target inner)
-    (refuse-call "`as_deref_mut` is not supported for `Option<~A>`" (type-string inner)))
-  `(option-as-mut ,o ,(container-type-p (deref-target inner))))
-
 (defemit "std::option::Option::unwrap" ((inner "T")) (o)
   (let ((type (cl-type inner)))
     (if (eq type t) `(unwrap ,o) `(unwrap ,o ',type))))
@@ -937,14 +927,6 @@ runs, as a String is the str, and a Box what is in it."
   `(let ((r ,r)) (if (ok-p r) (funcall ,f (ok-value r)) r)))
 
 (defemit "std::result::Result::as_ref" () (r) r)
-
-(defemit "std::result::Result::as_deref" ((okt "T")) (r)
-  ;; Result<String, E> -> Result<&str, &E>, Result<Box<T>, E> -> Result<&T, &E>
-  (let ((target (target-form 'held okt)))
-    (if (eq target 'held)
-        r
-        `(let ((r ,r))
-           (if (ok-p r) (ok (let ((held (ok-value r))) ,target)) r)))))
 
 ;;; ------------------------------------------------------------------
 ;;; `extend`. What a value of one of the library's types takes more of is
@@ -1157,7 +1139,7 @@ form that collects it. NIL if such items do not collect into that."
            (and (unify item :unit) (values :unit (lambda (it) `(progn (iter-count ,it) nil)))))
           ;; pairs into a HashMap, and anything into a HashSet
           ((map-type-p wanted)
-           (and (unify item (cons :tuple (cddr wanted)))
+           (and (unify item (list :tuple (third wanted) (fourth wanted)))
                 (values wanted (lambda (it) (collect-form wanted it)))))
           ((set-type-p wanted)
            (and (unify item (third wanted))
@@ -1394,13 +1376,16 @@ dropped."
 
 ;; `x.hash(&mut state)`: what the type feeds the hasher (gen-hash.lisp)
 (defemit "std::hash::Hash::hash" ((type "Self") (hasher-type "H")) (x state)
-  (let* ((state (behind-form state (list :ref t hasher-type)))
+  (let* ((state (hasher-form state hasher-type))
          (value (if (symbolp x) x (gensym "VALUE")))
          (hasher (if (symbolp state) state (gensym "STATE"))))
     `(let (,@(unless (eq value x) `((,value ,x)))
            ,@(unless (eq hasher state) `((,hasher ,state))))
        ,(held-hash-form value type hasher)
        nil)))
+
+(defemit "std::hash::Hash::hash_slice" ((type "Self") (hasher-type "H")) (row state)
+  `(hash-items ,row ,(hasher-form state hasher-type) ,(held-hash-fn type) ,@(numbers-size type)))
 
 (defvar *impl-bounds-unmet* nil
   "While a method is looked for (LOOKUP-METHOD), a cell: its car is what the
@@ -1692,9 +1677,8 @@ declared, which is what #[repr(C)] asks for."
   "The layout of an enum none of whose variants has fields: its discriminant,
 in the integer its #[repr] names, or else the smallest that holds them all."
   (let* ((discs (mapcar #'variant-disc (adt-variants adt)))
-         (named (find-if (lambda (word) (let ((k (type-name-keyword word))) (and k (int-type-p k))))
-                         (adt-repr adt)))
-         (size (cond (named (/ (int-bits (type-name-keyword named)) 8))
+         (named (repr-integer (adt-repr adt)))
+         (size (cond (named (/ (int-bits named) 8))
                      ((member "C" (adt-repr adt) :test #'string=) 4)
                      ((null (cdr discs)) 0) ; nothing to tell apart
                      (t (let ((lo (reduce #'min discs)) (hi (reduce #'max discs)))

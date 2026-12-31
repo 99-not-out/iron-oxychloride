@@ -52,10 +52,11 @@ the crate being compiled calls `Result`; and in a trait of a module, a name
 is what it is in that module."
   (let ((tr (gensym "TRAIT")))
     `(let* ((,tr ,trait)
-            (*crate* (if (trait-std ,tr) *std-crate* *crate*))
+            (*crate* (if (trait-std ,tr) *std-crate* (item-crate (trait-item ,tr))))
             (*module* (getf (cdr (trait-item ,tr)) :module))
             (*block-uses* (getf (cdr (trait-item ,tr)) :frames)))
-       ,@body)))
+       (with-source ((getf (cdr (trait-item ,tr)) :source))
+         ,@body))))
 
 (defun trait-named (syn)
   "The trait that the path SYN names: `Shape`, `fmt::Display`, `Mul<f64>`.
@@ -72,11 +73,9 @@ has given the same name to."
 (defun all-traits ()
   "Every trait in sight, the crate's own first."
   (let ((traits '()))
-    (maphash (lambda (name trait) (declare (ignore name)) (push trait traits))
-             (crate-traits *std-crate*))
-    (unless (eq *crate* *std-crate*)
+    (dolist (crate (reverse (crates-in-sight)))
       (maphash (lambda (name trait) (declare (ignore name)) (push trait traits))
-               (crate-traits *crate*)))
+               (crate-traits crate)))
     traits))
 
 (defun marker-bound-p (syn)
@@ -131,7 +130,9 @@ for three impls is three trees."
         ;; (what a bound decides of a call is noted of the node as it was
         ;; written, and so is a body that is refused there: a copy knows
         ;; which node that is. See DECIDE and REFUSED-AS-WRITTEN-P.)
-        (when (and (member (car node) '(:method-call :call :path :fn :const))
+        ;; (and what a `T::Name` is: see *PROJECTED-BY*)
+        (when (and (or (member (car node) '(:method-call :call :path :fn :const))
+                       (and (eq (car node) :t-path) (cdr (second node))))
                    (not (gethash copy *copied-from*)))
           (setf (gethash copy *copied-from*) node))
         copy)
@@ -189,6 +190,7 @@ function for each set of types it is used with, as for any generic function."
         (unset-table (crate-types *crate*) key)))
     (let ((previous (get sym 'trait)))
       (push (lambda () (setf (get sym 'trait) previous)) *undo-log*))
+    (note-called-in-full sym item)
     (setf (get sym 'trait) trait
           (info item :trait) trait
           (info item :old) old)
@@ -397,7 +399,9 @@ some, and a Vec for others."
                     (return nil))
                   (when (timpl-use impl)
                     (unify (timpl-self-type impl) self-type)
-                    (when (with-args-p impl) (mapc #'unify (timpl-args impl) args)))
+                    (when (with-args-p impl) (mapc #'unify (timpl-args impl) args))
+                    ;; (the Output of a row by an I is what I's own impl says)
+                    (settle-what-says (said impl) (timpl-use impl)))
                   (return (said impl))))))
           ;; (the `I::Item` of a struct whose I is an IntoIterator, and a Vec)
           (and (null trait) (associated-type-by-nature self-type name (std-trait "IntoIterator")))))))
@@ -546,9 +550,6 @@ here (the item then says which template it comes from)."
                            (eq (type-head (prune (third self-type))) :adt))))
         (rust-error item "implementing `~A` for `~A` is not supported"
                     (trait-name trait) (type-string self-type)))
-      (when (and (eq trait (std-trait "Hasher")) (not library))
-        (rust-error item "`impl Hasher` is not supported: `DefaultHasher` is the one hasher ~
-                          there is"))
       (when (eq trait (std-trait "Drop"))
         (let ((adt (adt-definition self-type)))
           ;; (as it is written: it has no variants yet)
@@ -664,7 +665,7 @@ FULL, nothing is left out that tells it from another type, in any part."
                         (format nil "~A<~:[~;'_,~]~{~A~^,~}>"
                                 (string-upcase (or (cdr (assoc (second ty) *written-with-module*))
                                                    (second (assoc (second ty) *std-generics*))))
-                                (guard-inner ty) (mapcar #'part (cddr ty)))
+                                (guard-inner ty) (mapcar #'part (arguments-shown ty)))
                         (string-upcase (remove #\Space (type-string ty)))))))))))
 
 (defun type-as-named (ty)
@@ -829,12 +830,12 @@ only says what the method looks like: see TENTATIVE-IMPL.)"
                      (when (gfn-p old) (replace-template old entry member))))
                  (setf (gethash name (timpl-methods impl)) entry)
                  ;; `hash<H: Hasher>` is the type's function (docs/adr/0022), and
-                 ;; that is the one for the hasher there is: it is made now,
+                 ;; that is the one for any hasher there is: it is made now,
                  ;; whether or not the program calls it by name
                  ;; (not of an impl that is itself a template: of each made from it)
                  (when (and own (eq trait (std-trait "Hash")) (null (timpl-params impl))
                             (not (library-impl-p impl)))
-                   (fn-instance entry *the-hasher*))))))
+                   (fn-instance entry (any-hasher)))))))
           (:const
            (let ((declared (or (gethash name (trait-consts trait))
                                (rust-error member "const `~A` is not a member of trait `~A`"
@@ -2199,7 +2200,9 @@ CONVERSION-OF). Settles what the answer depends on."
         ;; a set or a map, From an array of what it is to hold
         ((and (or (map-type-p to) (set-type-p to)) (eq (type-head exact) :array)
               (unify (if (map-type-p to) (list :tuple (third to) (fourth to)) (third to))
-                     (second exact)))
+                     (second exact))
+              ;; (and one that hashes does so as it does where nothing is said)
+              (or (not (hash-table-type-p to)) (unify (car (last to)) :random-state)))
          (list :collect))
         ;; an io::Error From the kind of one; PathBuf and OsString, From
         ;; whatever holds the text of one; a Stdio From a file or a pipe
@@ -2558,6 +2561,16 @@ made From the other, which cannot fail."
                         ;; not as long; and a slice, of which copies are made
                         ((and (eq (type-head to) :array) (eq (type-head from) :vec))
                          (unify (second to) (second from))
+                         (list :vec))
+                        ;; (and in a Box: a row that is in one is the Vec that it is
+                        ;; held as, and an array that is in one is that array)
+                        ((and (eq (type-head to) :box)
+                              (or (eq (type-head from) :vec)
+                                  (and (eq (type-head from) :box)
+                                       (eq (type-head (prune (second from))) :slice))))
+                         (let ((array (prune (second to)))
+                               (row (if (eq (type-head from) :vec) from (prune (second from)))))
+                           (unify (second array) (second row)))
                          (list :vec))
                         ((and (eq (type-head to) :array) (ref-type-p from)
                               (eq (type-head (prune (third from))) :slice))
@@ -3774,6 +3787,7 @@ does not?"
   "Is SIG, IMPL's version of the trait method TM, simply the trait's default,
 which a struct gets from the generic function's method for any receiver?"
   (and (tmethod-default tm)
+       (not (tmethod-default-asks-self tm))
        (eq (fsig-sym sig) (tmethod-sym tm))
        (member (tmethod-name tm) (timpl-defaults impl) :test #'string=)
        t))
@@ -3792,12 +3806,28 @@ of its arguments, or for a part of one?"
                         (cl:some #'walk (remove-if #'atom (rest type))))))))
     (walk type)))
 
+(defvar *any-self* nil
+  "While a default method is tried for any receiver (CHECK-TRAIT): a list of
+the `dyn Trait` that its `Self` is, to which T is added where the method calls
+a function that is made for its type arguments, and one of those has Self in
+it. `type_name::<Self>()` is not the same for two types.")
+
+(defun note-self-asked (types)
+  "TYPES are the type arguments of a function that is called: see *ANY-SELF*."
+  (labels ((within (type)
+             (let ((type (prune type)))
+               (or (equal type (first *any-self*))
+                   (and (consp type) (cl:some #'within (remove-if #'atom (rest type))))))))
+    (when (and *any-self* (cl:some #'within types))
+      (setf (rest *any-self*) (list t)))))
+
 (defun check-trait (item)
   "Try each default method with `Self = dyn Trait`. One that checks is
 compiled for any receiver at all: what a Lisp class that joins the trait
 inherits. One that does not (it says Self::new(), say) only exists per impl;
 and so does one that makes a `Pairs<Self>` of it, which is another Lisp struct
-for each `Self`."
+for each `Self`. One that asks what `Self` is, `type_name::<Self>()`, answers
+for the trait where a Lisp class inherits it, and each impl has its own."
   (let ((trait (info item :trait)))
     (when (gf-trait-p trait)
       (dolist (member (getf (cdr item) :items))
@@ -3805,7 +3835,8 @@ for each `Self`."
                    (not (generic-method-p member)))
           (let* ((tm (gethash (getf (cdr member) :name) (trait-methods trait)))
                  (copy (copy-ast member))
-                 (sig nil))
+                 (sig nil)
+                 (*any-self* (list (resolve (trait-object-type trait)))))
             (when (and (not (refused-as-written-p member))
                        (compiles-p
                     (setf sig (let ((*type-env* nil))
@@ -3814,5 +3845,6 @@ for each `Self`."
                                                 :self-type (trait-object-type trait))))
                     (check-fn copy sig))
                        (not (made-of-p (fsig-ret sig) (resolve (trait-object-type trait)))))
-              (setf (tmethod-default tm) (cons copy sig)))))))
+              (setf (tmethod-default tm) (cons copy sig)
+                    (tmethod-default-asks-self tm) (and (rest *any-self*) t)))))))
     (check-work (info item :work))))

@@ -1,0 +1,21 @@
+tar 5
+tar oakum
+[1, 2]
+[1, 2]
+Some("bc") None
+[1, 2]
+4
+["ab", "cde", "abcde"]
+["x", "yz", "xyz"]
+[[1], [2, 3], [1, 2, 3]]
+(0, "u8")
+"&str"
+"i64"
+2
+1
+str [u8]
+0 ""
+5 Along(2, 4) Along(3, 6)
+i32 Some(5)
+2.25 8 15
+exit: 0
