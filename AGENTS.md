@@ -89,7 +89,10 @@ Read the decision that covers a part before redesigning it.
   copy or adapt their code, not even a short example. What is under `build/` is there to be measured
   against and read, and for nothing else.
 - **No dependencies**: no Quicklisp, no Lisp library, nothing outside
-  python3's standard library in the scripts.
+  python3's standard library in the scripts. SBCL's own modules are no
+  dependency: what SBCL has is used before anything is written, and
+  [decision 0039](docs/adr/0039-what-sbcl-has-is-used.md) says what was
+  looked at.
 - **Do not commit or push unless asked**, and work on a branch.
 
 ## Things that go wrong
