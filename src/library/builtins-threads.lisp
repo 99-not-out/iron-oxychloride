@@ -108,9 +108,9 @@ what the type holds."
   `(defemit ,(format nil "{atomic}::~A" name) ((type "Self")) (atomic value order)
      (let ((inner (atomic-inner type)))
        (flet ((new ,variables ,@body))
-         `(let* ((atomic ,atomic) (value ,value))
+         `(let* ((atomic ,atomic) (given ,value))
             (atomic-change (old atomic ,order)
-                           ,(let ((form (new 'old 'value)))
+                           ,(let ((form (new 'old 'given)))
                               (cond ((int-signed-p inner)
                                      `(wrap-signed ,(int-bits inner) ,form))
                                     (t `(ldb (byte ,(int-bits inner) 0) ,form))))))))))
@@ -124,23 +124,23 @@ what the type holds."
 
 (defun atomic-changed (atomic value order new)
   "What is there in ATOMIC changes to what NEW gives, a form."
-  `(let* ((atomic ,atomic) (value ,value))
+  `(let* ((atomic ,atomic) (given ,value))
      (atomic-change (old atomic ,order) ,new)))
 
 (defemit "{atomic}::fetch_max" () (atomic value order)
-  (atomic-changed atomic value order '(max old value)))
+  (atomic-changed atomic value order '(max old given)))
 (defemit "{atomic}::fetch_min" () (atomic value order)
-  (atomic-changed atomic value order '(min old value)))
+  (atomic-changed atomic value order '(min old given)))
 
 (defmacro defflag (name form)
   "The same of the method NAME of an AtomicBool: FORM is what is there after."
   `(defemit ,(format nil "std::sync::atomic::AtomicBool::~A" name) () (atomic value order)
      (atomic-changed atomic value order ',form)))
 
-(defflag "fetch_and" (and old value))
-(defflag "fetch_or" (or old value))
-(defflag "fetch_xor" (not (eq (not old) (not value))))
-(defflag "fetch_nand" (not (and old value)))
+(defflag "fetch_and" (and old given))
+(defflag "fetch_or" (or old given))
+(defflag "fetch_xor" (not (eq (not old) (not given))))
+(defflag "fetch_nand" (not (and old given)))
 (defemit "std::sync::atomic::AtomicBool::fetch_not" () (atomic order)
   `(atomic-change (old ,atomic ,order) (not old)))
 

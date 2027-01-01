@@ -65,8 +65,8 @@ an Rc, and of an Arc. The rest is as DEFEMIT has it."
 (defemit "std::cell::Cell::get" ((inner "T")) (cell) (cell-get-form cell inner))
 (defemit "std::cell::Cell::set" ((inner "T")) (cell value)
   (if (needs-drop-p inner)              ; what was there is dropped
-      `(let ((cell ,cell) (value ,value))
-         ,(drop-form '(shiftf (ref-cell-value cell) value) inner))
+      `(let ((cell ,cell) (given ,value))
+         ,(drop-form '(shiftf (ref-cell-value cell) given) inner))
       `(progn (setf (ref-cell-value ,cell) ,value) nil)))
 (defemit "std::cell::Cell::replace" () (cell value) (cell-replace-form cell value))
 (defemit "std::cell::Cell::take" ((inner "T")) (cell)

@@ -48,8 +48,8 @@ After a build, `grep -a -c WARNING build/image.log` must print 0.
 | `src/backend/`: `codegen`, `gen-*` | the tree to Lisp forms |
 | `src/library/`: `std.rs`, `std/`, `functions`, `builtins*.lisp`, `type-names`, `declare` | the standard library: its modules, types, traits, impls and functions, declared in Rust and read when the compiler is built; and what a call of a function becomes, where its declaration does not say so |
 | `src/runtime/`: `runtime`, `rt-*` | what compiled code calls when it runs; it needs nothing of the compiler |
-| `src/tools/`: `driver`, `toml`, `cargo`, `crates`, `repl`, `cli`, `emacs`, `macroexpand` | loading, `Cargo.toml` and the crates that a package needs, the prompt, the command line, the editor's entry points |
-| `src/runtime/package.lisp`, `src/package.lisp` | the three packages: `RUST`, the 56 names that a Lisp program uses; `CLRUST.RUNTIME`, whose exports are what compiled code may use; `CLRUST.COMPILER`, also called `CLRUST`, the rest |
+| `src/tools/`: `driver`, `late`, `toml`, `cargo`, `crates`, `repl`, `cli`, `emacs`, `macroexpand` | loading, what Lisp calls generic Rust by, `Cargo.toml` and the crates that a package needs, the prompt, the command line, the editor's entry points |
+| `src/runtime/package.lisp`, `src/package.lisp` | the three packages: `RUST`, the 61 names that a Lisp program uses; `CLRUST.RUNTIME`, whose exports are what compiled code may use; `CLRUST.COMPILER`, also called `CLRUST`, the rest |
 | `tests/` | `*.rs` valid programs; `refuse/` programs that rustc refuses; `unit/` programs with tests; `crates/` packages of cargo's; `interop.lisp`; `repl.in`; `cli.in` |
 | `conformance/`, `bench/` | the three scorers and their reports; the benchmarks |
 | `docs/` | the guides, `docs/reference/` by subject, `docs/adr/` the decisions |

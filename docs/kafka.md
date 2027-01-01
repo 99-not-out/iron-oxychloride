@@ -63,31 +63,32 @@ twox-hash = { path = "stand-ins/twox-hash" }
 tracing = { path = "stand-ins/tracing" }
 ```
 
-`src/lib.rs` is a small library, `wharf`, over kafka-rust. This is how it
-sends, and how it reads:
+`src/lib.rs` is a small library, `wharf`, which makes a producer and a
+consumer in one call each, the way this example wants them. `src/main.rs` is a
+program for the command line. This is how it sends, and how it reads:
 
 ```rust
-pub fn send(producer: &mut Producer, topic: &str, key: &str, value: &str) -> Result<()> {
-    producer.send(&Record::from_key_value(topic, key, value))
-}
-
-pub fn each(consumer: &mut Consumer, mut f: impl FnMut(i32, i64, &str, &str)) -> Result<usize> {
-    let mut count = 0;
-    for set in consumer.poll()?.iter() {
-        for message in set.messages() {
-            let key = String::from_utf8_lossy(message.key);
-            let value = String::from_utf8_lossy(message.value);
-            f(set.partition(), message.offset, &key, &value);
-            count += 1;
-        }
-        consumer.consume_messageset(&set)?;
-    }
-    Ok(count)
+for message in messages {
+    // messages with one key go to one partition; an empty key is none
+    let (key, value) = message.split_once('=').unwrap_or(("", message));
+    producer.send(&Record::from_key_value(topic, key, value))?;
 }
 ```
 
-`src/main.rs` is a program for the command line. clrust compiles it, the
-library, kafka-rust and what that needs in two seconds, and runs it:
+```rust
+for set in sets.iter() {
+    for message in set.messages() {
+        let key = String::from_utf8_lossy(message.key);
+        let value = String::from_utf8_lossy(message.value);
+        println!("{}/{}: {key} {value}", set.partition(), message.offset);
+        count += 1;
+    }
+    consumer.consume_messageset(&set)?;
+}
+```
+
+clrust compiles it, the library, kafka-rust and what that needs in two
+seconds, and runs it:
 
 ```
 $ bin/clrust examples/kafka localhost:9092 send tides dover=6.7 leith=5.2 dover=6.9 ullapool=5.0
@@ -132,34 +133,38 @@ it:
 
 Each crate is a package, and each module of it another: `RUST.WHARF` is the
 small library, `RUST.KAFKA`, `RUST.KAFKA.CONSUMER` and the rest are
-kafka-rust. To send is to call a function:
+kafka-rust. The program imports nine functions of theirs, and to send is to call
+two of them:
 
 ```lisp
-(defun value (result)
-  "What is in the Result that a Rust function returned, or an error."
-  (if (rust:ok-p result)
-      (rust:ok-value result)
-      (error "Kafka: ~A" (rust.wharf:why (rust:err-value result)))))
-
 (defun report (broker topic levels)
   "Sends LEVELS, a list of (port metres), each under the name of its port."
-  (let ((producer (value (rust.wharf:producer (vector broker)))))
+  (let ((producer (rust:value (producer (vector broker)))))
     (loop for (port metres) in levels
-          do (value (rust.wharf:send producer topic port (format nil "~,1F" metres))))))
+          for record = (record.from-key-value topic port (format nil "~,1F" metres))
+          do (rust:value (producer.send producer record)))))
 ```
 
-To read is to hand over a closure. `each` wants an `impl FnMut(i32, i64,
-&str, &str)`, and a Lisp function is one:
+`Producer::send` is generic: it takes a record of any key and any value that
+can be made bytes. Lisp says nothing of types, and need not: a call is compiled
+for what it is given, [the first time that it is given
+that](lisp-interop.md#what-is-generic). `rust:value` is what is in the `Ok`, or
+an error of Lisp's that says what kafka-rust's says.
+
+To read is to go through what has come. A `MessageSets` is a struct of
+kafka-rust's own that a Rust `for` loop goes through, and `rust:do-each` does
+what that would:
 
 ```lisp
-(flet ((note (partition offset port level)
-         (declare (ignore partition offset))
-         (let ((metres (let ((*read-default-float-format* 'double-float))
-                         (read-from-string level))))
-           (setf (gethash port highest) (max metres (gethash port highest metres))))))
-  (loop until (zerop (value (rust.wharf:each consumer #'note)))
-        ;; kafka-rust's own method, with nothing of wharf's in between
-        do (value (rust.kafka.consumer:consumer.commit-consumed consumer))))
+(loop for sets = (rust:value (consumer.poll consumer))
+      until (message-sets.is-empty sets)
+      do (rust:do-each (set sets)
+           (rust:do-each (message (message-set.messages set))
+             (let ((port (text (rust.kafka.consumer:message-key message)))
+                   (metres (metres (text (rust.kafka.consumer:message-value message)))))
+               (setf (gethash port highest) (max metres (gethash port highest metres)))))
+           (rust:value (consumer.consume-messageset consumer set)))
+         (rust:value (consumer.commit-consumed consumer)))
 ```
 
 The whole program sends five levels and prints the highest of each port:
@@ -182,47 +187,51 @@ A client that is compiled into the Lisp that you are typing at can be tried
 one call at a time:
 
 ```lisp
-(defvar *producer* (rust:ok-value (rust.wharf:producer (vector "localhost:9092"))))
-(rust.wharf:send *producer* "tides" "oban" "4.0")  ; => #S(RUST:OK :VALUE NIL)
-(rust.wharf:send *producer* "tide" "oban" "4.0")
-;; => #S(RUST:ERR :VALUE #<Kafka(UnknownTopicOrPartition)>)
+(defvar *producer* (rust:value (rust.wharf:producer (vector "localhost:9092"))))
 
-(documentation 'rust.wharf:each 'function)
-;; => "fn each(consumer: &mut Consumer, f: fn(i32, i64, &str, &str)) -> Result<usize, Error>"
+(defun send (topic key value)
+  (rust.kafka.producer:producer.send
+   *producer* (rust.kafka.producer:record.from-key-value topic key value)))
+
+(send "tides" "oban" "4.0")                ; => #S(RUST:OK :VALUE NIL)
+(send "tide" "oban" "4.0")
+;; => #S(RUST:ERR :VALUE #<Kafka(UnknownTopicOrPartition)>)
+(rust:value (send "tide" "oban" "4.0"))    ; an error: Kafka Error (UnknownTopicOrPartition)
+
+(documentation 'rust.kafka.producer:producer.send 'function)
+;; => "fn Producer::send<K, V>(&mut self, rec: &Record<K, V>) -> Result<(), Error>"
 
 (defvar *consumer*
-  (rust:ok-value (rust.wharf:consumer (vector "localhost:9092") "tides" "desk")))
-(rust.wharf:each *consumer* (lambda (partition offset key value)
-                              (print (list partition offset key value))))
-;; (0 0 "ullapool" "5.0")
-;; (0 1 "ullapool" "5.0")
-;; (0 2 "oban" "4.0")
-;; (1 0 "dover" "6.7")
-;; ... and six more of partition 1
-;; => #S(RUST:OK :VALUE 10)
+  (rust:value (rust.wharf:consumer (vector "localhost:9092") "tides" "desk")))
+(defvar *sets* (rust:value (rust.kafka.consumer:consumer.poll *consumer*)))
+(rust:do-each (set *sets*)
+  (print (list (rust.kafka.consumer:message-set.partition set)
+               (length (rust.kafka.consumer:message-set.messages set)))))
+;; (0 3)
+;; (1 7)
 
 (rust.kafka.consumer:consumer.group *consumer*)    ; => "desk"
-(rust.kafka.consumer:consumer.last-consumed-message *consumer* "tides" 0)
-;; => #S(RUST:SOME :VALUE 2)
 ```
 
-### Why there is a library in between
+Rust's rules hold at each call. A key can be text or bytes, and not a number,
+since kafka-rust does not say how a number is written. `(send "tides" 7 "4.0")`
+is an error:
 
-Most of kafka-rust can be called from Lisp as it is: `consumer.group` above is
-one of its methods, and so is `commit-consumed`. Three things are better said
-in Rust, which is what `wharf` is for:
+```
+error[E0277]: the trait bound `i32: AsBytes` is not satisfied
+  --> 1:1
+   |
+ 1 | Producer::send(self, rec)
+   | ^ the trait `AsBytes` is not implemented for `i32`
+```
 
-- **What is generic.** `Producer::send` takes a record of any key and any
-  value. There is one Lisp function for each pair of types that some Rust
-  uses, so some Rust has to use it: `wharf::send` does, with text, and
-  `wharf::send_bytes` with bytes. See [generics](reference/generics.md).
-- **What is an iterator of the library's own.** A `for` loop of Rust's goes
-  over it, and `each` calls Lisp from there.
-- **What an error says.** `NoHostReachable` has nothing in it, so it is the
-  keyword `:NO-HOST-REACHABLE` to Lisp, and `wharf::why` has the text.
+### When there is a library in between
 
-A library of your own over another crate is made the same way: a `Cargo.toml`,
-a few functions with plain types, and `rust:load-crate`.
+`wharf` is there to save typing, and because a producer is made by a chain of
+methods, which reads better in Rust. Nothing in kafka-rust needs it. A library
+of your own over another crate is made the same way: a `Cargo.toml`, a few
+functions, and `rust:load-crate`. It is worth having where a loop has to be
+fast, since what it calls is settled when it is compiled.
 [Lisp and Rust together](lisp-interop.md) has how each type looks from Lisp.
 
 ## What had to be changed

@@ -231,11 +231,7 @@ function for each set of types it is used with, as for any generic function."
           (:fn
            (when (gethash mname (trait-methods trait))
              (rust-error member "duplicate definitions with name `~A` in trait `~A`" mname name))
-           (setf (gethash mname (trait-methods trait))
-                 (make-tmethod
-                  :name mname :item member :self-kind (getf (cdr member) :self)
-                  :sym (and (gf-trait-p trait) (getf (cdr member) :self)
-                            (not (generic-method-p member))
+           (let* ((sym (and (getf (cdr member) :self) (not (trait-std trait))
                             (lisp-symbol (format nil "~A.~A"
                                                  ;; (after the trait: as it is called,
                                                  ;; where it moved aside for another)
@@ -243,7 +239,13 @@ function for each set of types it is used with, as for any generic function."
                                                      (symbol-name (trait-sym trait))
                                                      (lisp-name name))
                                                  (lisp-name mname))
-                                         :function (format nil "~A::~A" name mname) member)))))
+                                         :function (format nil "~A::~A" name mname) member)))
+                  (tm (make-tmethod
+                       :name mname :item member :self-kind (getf (cdr member) :self)
+                       :sym (and (gf-trait-p trait) (not (generic-method-p member)) sym))))
+             (when sym
+               (setf (tmethod-late tm) (late-name sym (lambda () (list (cons trait tm))))))
+             (setf (gethash mname (trait-methods trait)) tm)))
           (:const (setf (gethash mname (trait-consts trait)) member))
           (:assoc-type
            ;; (what it is asked to implement, `type Item: Display;`, is read

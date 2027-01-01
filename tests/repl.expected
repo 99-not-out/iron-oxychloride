@@ -79,7 +79,7 @@ rust> Ok(5) : Result<i32, Box<dyn Error>>
 rust> Err("odd") : Result<i32, Box<dyn Error>>
 rust> Err(ParseIntError { kind: InvalidDigit }) : Result<i32, Box<dyn Error>>
 rust> "invalid digit found in string"
-rust> ; fn tally<T: PartialEq>(items: &[T], wanted: T) -> usize  =>  a Lisp function for each set of types it is used with
+rust> ; fn tally<T: PartialEq>(items: &[T], wanted: T) -> usize  =>  #'RUST-USER::TALLY, and a Lisp function for each set of types it is used with
 rust> ; fn tally::<i32>(items: &[i32], wanted: i32) -> usize  =>  #'RUST-USER::TALLY<I32>
 2 : usize
 rust> ; fn tally::<&str>(items: &[&str], wanted: &str) -> usize  =>  #'RUST-USER::TALLY<&STR>
@@ -112,8 +112,8 @@ rust> error: mismatched types: expected `{float}`, found `&str`
  1 | tally(&[1.5], "x")
    |               ^
 rust> ; struct Both<T>  =>  a Lisp struct for each struct made from it, such as BOTH<I32>
-rust> ; fn Both::show(&self) -> String  =>  a Lisp function for each set of types it is used with
-; fn Both::swap(self) -> Both<T>  =>  a Lisp function for each set of types it is used with
+rust> ; fn Both::show(&self) -> String  =>  #'RUST-USER::BOTH.SHOW, and a Lisp function for each set of types it is used with
+; fn Both::swap(self) -> Both<T>  =>  #'RUST-USER::BOTH.SWAP, and a Lisp function for each set of types it is used with
 rust> ; struct Both<i32>  =>  RUST-USER::BOTH<I32>
 rust> ; fn Both<i32>::show(&self) -> String  =>  #'RUST-USER::BOTH<I32>.SHOW
 "1 | 2" : String
@@ -135,7 +135,7 @@ rust> error[E0599]: the method `show` exists for struct `Both<Rock>`, but its tr
    |                                  ^ method cannot be called on `Both<Rock>` due to unsatisfied trait bounds
    = note: the following trait bounds were not satisfied:
            `Rock: std::fmt::Display`
-rust> ; fn blank<T: Default>() -> T  =>  a Lisp function for each set of types it is used with
+rust> ; fn blank<T: Default>() -> T  =>  #'RUST-USER::BLANK, and a Lisp function for each set of types it is used with
 rust> error: type annotations needed: nothing here says what the type parameter `T` of `blank` is; say it with a turbofish, as in `blank::<..>(..)`, or give the result a type
   --> 1:6
    |
@@ -149,7 +149,7 @@ rust>
   0: (RUST-USER::BLANK<U8>)
   0: BLANK<U8> returned 0
 1 : u8
-rust> rust> ; fn tally<T: PartialEq>(items: &[T], wanted: T) -> usize  =>  a Lisp function for each set of types it is used with
+rust> rust> ; fn tally<T: PartialEq>(items: &[T], wanted: T) -> usize  =>  #'RUST-USER::TALLY, and a Lisp function for each set of types it is used with
 ; fn tally::<i32>(items: &[i32], wanted: i32) -> usize  =>  #'RUST-USER::TALLY<I32>
 ; fn tally::<&str>(items: &[&str], wanted: &str) -> usize  =>  #'RUST-USER::TALLY<&STR>
 rust> 3 : usize
@@ -214,8 +214,8 @@ rust>
 3 : usize
 rust> rust> ; struct Reel<T, const TURNS: usize>  =>  a Lisp struct for each struct made from it, such as REEL<I32*4>
 rust> ; const Reel::LAST: usize  =>  a constant for each set of types it is used with
-; fn Reel::of(x: T) -> Reel<T, TURNS>  =>  a Lisp function for each set of types it is used with
-; fn Reel::end(&self) -> T  =>  a Lisp function for each set of types it is used with
+; fn Reel::of(x: T) -> Reel<T, TURNS>  =>  #'RUST-USER::REEL.OF, and a Lisp function for each set of types it is used with
+; fn Reel::end(&self) -> T  =>  #'RUST-USER::REEL.END, and a Lisp function for each set of types it is used with
 rust> ; struct Reel<char, 3>  =>  RUST-USER::REEL<CHAR*3>
 ; fn Reel<char, 3>::of(x: char) -> Reel<char, 3>  =>  #'RUST-USER::REEL<CHAR*3>.OF
 rust> Reel { line: ['r', 'r', 'r'] } : Reel<char, 3>
@@ -230,12 +230,12 @@ rust> ; const Reel::LAST: usize  =>  a constant for each set of types it is used
 ; const Reel<char, 3>::LAST: usize  =>  RUST-USER::+REEL<CHAR*3>.LAST+
 ; const Reel<u8, 16>::LAST: usize  =>  RUST-USER::+REEL<U8*16>.LAST+
 rust> (8, 'r') : (usize, char)
-rust> ; fn hauled<const N: usize>(of: [u32; N]) -> u32  =>  a Lisp function for each set of types it is used with
+rust> ; fn hauled<const N: usize>(of: [u32; N]) -> u32  =>  #'RUST-USER::HAULED, and a Lisp function for each set of types it is used with
 rust> ; fn hauled::<3>(of: [u32; 3]) -> u32  =>  #'RUST-USER::HAULED<3>
 9 : u32
 rust> ; fn hauled::<2>(of: [u32; 2]) -> u32  =>  #'RUST-USER::HAULED<2>
 11 : u32
-rust> ; fn hauled<const N: usize>(of: [u32; N]) -> u32  =>  a Lisp function for each set of types it is used with
+rust> ; fn hauled<const N: usize>(of: [u32; N]) -> u32  =>  #'RUST-USER::HAULED, and a Lisp function for each set of types it is used with
 ; fn hauled::<3>(of: [u32; 3]) -> u32  =>  #'RUST-USER::HAULED<3>
 ; fn hauled::<2>(of: [u32; 2]) -> u32  =>  #'RUST-USER::HAULED<2>
 rust> 18 : u32
@@ -373,7 +373,7 @@ rust> rust> ; fn ferry::fare(miles: u32) -> u32  =>  #'RUST-USER.FERRY:FARE
 ; struct ferry::Deck  =>  RUST-USER.FERRY:DECK
 ; fn Deck::full() -> Deck  =>  #'RUST-USER.FERRY:DECK.FULL
 ; fn Deck::hands(&self) -> u8  =>  #'RUST-USER.FERRY::DECK.HANDS
-; fn ferry::most<T: PartialOrd>(a: T, b: T) -> T  =>  a Lisp function for each set of types it is used with
+; fn ferry::most<T: PartialOrd>(a: T, b: T) -> T  =>  #'RUST-USER.FERRY:MOST, and a Lisp function for each set of types it is used with
 ; fn ferry::hold::stowed() -> usize  =>  #'RUST-USER.FERRY.HOLD:STOWED
 rust> 14 : u32
 rust> error[E0603]: function `toll` is private

@@ -2660,13 +2660,18 @@ the type TYPE that the constant is of: as it is written, SELF-TYPE being what
     (finish-inference)
     (check-unsafety value)))
 
-(defun check-repl (stmts tail)
+(defun check-repl (stmts tail &optional wanted)
   "Check statements typed at the rust> prompt. Returns (values type new-vars
 moves): MOVES is what running them does to what the prompt's variables hold,
-for CHECK-MOVES-IN-STATEMENTS to know of next time."
+for CHECK-MOVES-IN-STATEMENTS to know of next time. WANTED is NIL, or a function
+that gives the type that TAIL is to be of."
   (with-inference
     (let ((*repl-level* :top) (*new-repl-vars* nil))
-      (let ((ty (check-block-contents stmts tail nil)))
+      (let ((ty (if wanted
+                    (let ((wanted (funcall wanted)))
+                      (must-unify tail wanted (check-block-contents stmts tail wanted))
+                      wanted)
+                    (check-block-contents stmts tail nil))))
         (finish-inference)
         (check-unsafety (list stmts tail))
         (patterns-at-fault-p)

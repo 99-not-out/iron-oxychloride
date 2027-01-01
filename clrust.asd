@@ -85,6 +85,7 @@
                (:file "backend/gen-items")
                (:file "backend/gen-traits")
                (:file "tools/driver")
+               (:file "tools/late")
                (:file "tools/toml")
                (:file "tools/cargo")
                (:file "tools/crates")

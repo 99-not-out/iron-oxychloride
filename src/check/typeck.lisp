@@ -1904,12 +1904,12 @@ or at the head of a path, as in `T::default()`. NIL if it names none."
     nil))
 
 (defun fn-symbol (item)
-  "The Lisp function that the fn ITEM is, where it is one function and not a
-template for several. It is named when the program's items are declared,
-before anything that is made for a struct is (see DECLARE-ITEMS), and asked
-for again when its signature is. That it takes over a name of Lisp's is said
-when it does, in the crate's package: that is where Lisp is read, and nobody
-is in a module's to be surprised by it."
+  "The Lisp function that the fn ITEM is; or, of one that is generic, the one
+that Lisp calls it by, whatever the types: see LATE-NAME. It is named when the
+program's items are declared, before anything that is made for a struct is (see
+DECLARE-ITEMS), and asked for again when its signature is. That it takes over a
+name of Lisp's is said when it does, in the crate's package: that is where Lisp
+is read, and nobody is in a module's to be surprised by it."
   (with-fields (name) (:fn item)        ; (its key: see modules.lisp)
     (let* ((lisp (lisp-name (key-name name)))
            (theirs (inherited-function lisp))
@@ -1942,6 +1942,8 @@ is in a module's to be surprised by it."
                                     :bounds bounds :sig (make-signature item name nil :generic t)
                                     :crate *crate* :source (source-context))))
                  (setf (gfn-env gfn) (fsig-env (gfn-sig gfn)))
+                 (unless (eq *crate* *std-crate*)
+                   (setf (gfn-late gfn) (late-name (fn-symbol item) (lambda () (list gfn)))))
                  (replace-template old gfn item)
                  (set-table (crate-fns *crate*) name gfn))
                (let* ((sym (fn-symbol item))
@@ -1993,6 +1995,14 @@ is in a module's to be surprised by it."
                                                (format nil "~A::~A" (type-string self-type) mname)
                                                member :package package)
                                   :self-type self-type))))
+                      ;; (`impl Pair<i32> { fn sum(&self) -> i32 }` is generic to
+                      ;; Lisp, which has PAIR.SUM for whatever Pair it is)
+                      (when (and (or type-params (adt-params adt)) (not (eq *crate* *std-crate*)))
+                        (let ((late (late-name (lisp-symbol (format nil "~A.~A" (symbol-name (adt-sym adt))
+                                                                    (lisp-name mname))
+                                                            :function path member :package package)
+                                               (lambda () (inherent-candidates adt mname)))))
+                          (if type-params (setf (gfn-late entry) late) (setf (fsig-late entry) late))))
                       (setf (info member :sig) entry)
                       (note-privacy entry member)
                       (declare-inherent adt mname entry member))))
@@ -2118,7 +2128,8 @@ functions (see FLATTEN-MODULES)."
       ;; `fn point_x` is POINT-X, and it is the accessor of `Point.x` that
       ;; moves aside (names.lisp). The types and the traits have their names.
       (do-items (item items)
-        (when (and (eq (car item) :fn) (not (template-fn-p item)))
+        (when (and (eq (car item) :fn)
+                   (not (and (template-fn-p item) (eq *crate* *std-crate*))))
           (fn-symbol item)))
       (do-items (item items)
         (when (eq (car item) :trait) (declare-trait-members item)))

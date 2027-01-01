@@ -116,7 +116,7 @@ share.
 | --- | --- | --- |
 | a `fn` | a Lisp function, compiled to machine code, with its numbers declared to be of their Rust types | [how fast it is](docs/performance.md) |
 | a trait | generic functions, so Lisp classes can implement Rust traits | [traits](docs/reference/traits.md) |
-| type parameters | a Lisp function for each set of types it is used with | [generics](docs/reference/generics.md) |
+| type parameters | a Lisp function for each set of types it is used with, and one that Lisp calls with any | [generics](docs/reference/generics.md) |
 | a `mod` | a package, which exports what is `pub`, in this file or in one of its own | [modules](docs/reference/modules.md) |
 | a `match` | a `cond`, and whether it covers every case is checked as rustc checks it | [patterns](docs/reference/patterns.md) |
 | a crate | a package of its own, compiled once, with the features that `Cargo.toml` asks for | [crates](docs/reference/crates.md) |

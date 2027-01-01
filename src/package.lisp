@@ -30,11 +30,11 @@
    #:*thread-locals* #:*type-writer* #:+duration-max+ #:adt #:adt-consts #:adt-copy-p #:adt-ctor
    #:adt-derives #:adt-fields #:adt-functions #:adt-instance-of #:adt-instances #:adt-kind #:adt-methods
    #:adt-name #:adt-params #:adt-promised #:adt-repr #:adt-shape #:adt-style #:adt-sym #:adt-variants #:adt-view
-   #:char-rank #:condvar #:copy-adt #:copy-field #:copy-variant #:debug-writer
+   #:%done #:char-rank #:condvar #:copy-adt #:copy-field #:copy-variant #:debug-writer
    #:drop-thread-locals #:end-on-exhaustion #:exhaustion-words #:field #:field-accessor
    #:field-index #:field-name #:field-type #:field-view #:find-adt #:float-constant-form
-   #:int-symbol #:lacking #:lazy #:lent #:make-adt #:once #:own-method #:panic-in-cleanup
-   #:settle-stack
+   #:hash-set-p #:int-symbol #:iter-next #:lacking #:lazy #:lent #:loc-p #:make-adt #:once #:own-method #:panic-in-cleanup
+   #:rc-cell-p #:receiver-p #:ref-cell-p #:rust-enums #:settle-stack #:sorted-set-p
    #:utf8-length #:variant #:variant-ctor #:variant-default #:variant-disc #:variant-fields
    #:variant-index #:variant-keyword #:variant-name #:variant-of #:variant-style #:variant-sym
    #:variant-view #:write-debug #:write-escaped)

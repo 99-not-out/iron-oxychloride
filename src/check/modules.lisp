@@ -1688,13 +1688,18 @@ the package of a module: `quarry:` for what the package exports, and
 
 (defun function-symbols (entry)
   "The Lisp functions that ENTRY is, an FSIG or a GFN: its own, or those made
-from it so far."
+from it so far; and the one that Lisp calls it by whatever the types, if it
+has one: see LATE-NAME."
   (typecase entry
-    (fsig (and (fsig-sym entry) (not (eq (fsig-kind entry) :extern)) (list (fsig-sym entry))))
-    (gfn (loop for made being the hash-values of (gfn-instances entry)
-               for sig = (if (consp made) (car made) made)
-               when (and (fsig-p sig) (fsig-sym sig))
-                 collect (fsig-sym sig)))))
+    (fsig (and (fsig-sym entry) (not (eq (fsig-kind entry) :extern))
+               (if (fsig-late entry)
+                   (list (fsig-late entry) (fsig-sym entry))
+                   (list (fsig-sym entry)))))
+    (gfn (append (and (gfn-late entry) (list (gfn-late entry)))
+                 (loop for made being the hash-values of (gfn-instances entry)
+                       for sig = (if (consp made) (car made) made)
+                       when (and (fsig-p sig) (fsig-sym sig))
+                         collect (fsig-sym sig))))))
 
 (defun adt-public-symbols (adt)
   "The symbols of the struct or enum ADT that whoever may name it may use."
@@ -1756,8 +1761,8 @@ from it so far."
          (and trait
               (cons (trait-sym trait)
                     (loop for tm being the hash-values of (trait-methods trait)
-                          when (tmethod-sym tm)
-                            collect (tmethod-sym tm)))))))))
+                          when (tmethod-late tm)
+                            collect (tmethod-late tm)))))))))
 
 (defun module-public-symbols (module)
   "The symbols that the package of MODULE is to export. Two values: those of

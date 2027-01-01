@@ -63,7 +63,7 @@
              (eq (read-from-string "clrust:rust-panic") 'rust:rust-panic)
              (prin1-to-string (read-from-string "clrust:rust-panic"))
              (package-name (find-package :clrust)))
-       '(56 t t t "RUST:RUST-PANIC" "CLRUST.COMPILER"))
+       '(61 t t t "RUST:RUST-PANIC" "CLRUST.COMPILER"))
 
 ;;; ------------------------------------------------------------------
 ;;; Lisp calls Rust
@@ -890,8 +890,8 @@ fn heavy() -> f64 { Tagged::new(\"kg\", 2.5).grams() + tagged().grams() }
 
 (check "a generic fn, used with two types" (list (ints) (floats)) '(#(3 9) #(0.5d0 2.5d0)))
 (check "each is a Lisp function of its own"
-       (list (span<i32> (vector 5 1)) (span<f64> (vector 1d0)) (fboundp 'span))
-       '(#(1 5) #(1d0 1d0) nil))
+       (list (span<i32> (vector 5 1)) (span<f64> (vector 1d0)))
+       '(#(1 5) #(1d0 1d0)))
 (check "whose docstring is its signature for those types"
        (documentation 'span<i32> 'function) "fn span::<i32>(items: &[i32]) -> (i32, i32)")
 (check "a generic struct is a Lisp struct for each set of types"
@@ -6935,6 +6935,395 @@ pub fn lined_up(s: &str) -> bool { s[1..].as_ptr().align_offset(1) == 0 }
        (cl:list (panic-message (pointing::no-rc)) (panic-message (pointing::too-much-room)))
        '("`from_raw` was given a pointer that no `into_raw` made"
          "a Vec of 2 items, with room for 4000, was made from place 0 of a row that has 4"))
+
+;;; ------------------------------------------------------------------
+;;; Generic Rust, called from Lisp by its plain name (docs/adr/0040)
+
+(defpackage :late-binding (:use :cl)
+  (:import-from :clrust-interop-test #:check #:*checks* #:*failures* #:panic-message))
+(in-package :late-binding)
+
+(defmacro refused (form)
+  "The first line of what the compiler says of the call FORM."
+  `(handler-case (progn ,form :called)
+     (rust:rust-compile-error (e)
+       (let ((text (princ-to-string e))) (subseq text 0 (position #\Newline text))))))
+
+(rust:rust "
+use std::fmt::{self, Debug, Display};
+
+pub trait ToBytes { fn to_bytes(&self) -> Vec<u8>; }
+impl ToBytes for &str { fn to_bytes(&self) -> Vec<u8> { self.as_bytes().to_vec() } }
+impl ToBytes for i64 { fn to_bytes(&self) -> Vec<u8> { self.to_be_bytes().to_vec() } }
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bale<K, V> { pub mark: K, pub goods: V }
+impl<K, V> Bale<K, V> {
+    pub fn new(mark: K, goods: V) -> Bale<K, V> { Bale { mark, goods } }
+    pub fn remark(&mut self, mark: K) { self.mark = mark; }
+    pub fn paired<W>(self, with: W) -> (Bale<K, V>, W) { (self, with) }
+}
+impl<K: Debug, V: Debug> Bale<K, V> { pub fn label(&self) -> String { format!(\"[{:?}: {:?}]\", self.mark, self.goods) } }
+impl Bale<i32, i32> { fn sum(&self) -> i32 { self.mark + self.goods } }
+impl Bale<f64, f64> { fn sum(&self) -> f64 { self.mark + self.goods } }
+
+#[derive(Debug, PartialEq)]
+pub enum Refusal { Full, TooHeavy(usize) }
+impl Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self { Refusal::Full => write!(f, \"the hold is full\"), Refusal::TooHeavy(n) => write!(f, \"{n} bytes are too many\") }
+    }
+}
+
+#[derive(Default)]
+pub struct Hold { held: Vec<Vec<u8>> }
+impl Hold {
+    pub fn load<K: ToBytes, V: ToBytes>(&mut self, bale: &Bale<K, V>) -> Result<usize, Refusal> {
+        let mut bytes = bale.mark.to_bytes();
+        bytes.extend(bale.goods.to_bytes());
+        if self.held.len() == 2 { return Err(Refusal::Full); }
+        if bytes.len() > 12 { return Err(Refusal::TooHeavy(bytes.len())); }
+        self.held.push(bytes);
+        Ok(self.held.len())
+    }
+}
+fn hold() -> Hold { Hold::default() }
+
+fn tally<T: PartialEq>(items: &[T], wanted: &T) -> usize { items.iter().filter(|i| *i == wanted).count() }
+fn named<T>(_: &T) -> &'static str { std::any::type_name::<T>() }
+fn parsed<T: std::str::FromStr>(text: &str) -> Option<T> { text.parse().ok() }
+fn total<I: IntoIterator<Item = T>, T: std::iter::Sum<T>>(of: I) -> T { of.into_iter().sum() }
+fn first_or<T: Clone>(of: &Option<T>, otherwise: T) -> T { of.clone().unwrap_or(otherwise) }
+fn swell<T: std::ops::AddAssign>(of: &mut T, by: T) { *of += by; }
+fn width<const N: usize>(_: [u8; N]) -> usize { N }
+fn applied<T, U>(x: T, f: impl Fn(T) -> U) -> U { f(x) }
+fn already() -> usize { tally(&[1, 2, 1], &1) }
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+fn shown<T: Debug>(x: &T) -> String { format!(\"{x:?}\") }
+fn crates_of(mark: &str) -> HashMap<String, i32> { HashMap::from([(mark.to_string(), 3)]) }
+fn marks_of(n: i32) -> HashSet<i32> { HashSet::from([n]) }
+fn sorted_of(n: i32) -> (BTreeMap<i32, f64>, BTreeSet<char>) { (BTreeMap::from([(n, 0.5)]), BTreeSet::from(['a', 'b'])) }
+fn holds<T: std::hash::Hash + Eq>(all: &HashSet<T>, one: &T) -> bool { all.contains(one) }
+fn found<K: std::hash::Hash + Eq, V: Clone>(all: &HashMap<K, V>, one: &K) -> Option<V> { all.get(one).cloned() }
+fn sized<K, V, S: std::hash::BuildHasher>(all: &HashMap<K, V, S>) -> usize { all.len() }
+fn either<T, S>(all: &HashSet<T, S>) -> usize { all.len() }
+fn least<K: Clone + Ord, V: Clone>(all: &BTreeMap<K, V>, marks: &BTreeSet<K>) -> Option<(K, V, usize)> {
+    all.iter().next().map(|(k, v)| (k.clone(), v.clone(), marks.len()))
+}
+fn listed<T: Debug>(all: impl IntoIterator<Item = T>) -> Vec<String> { all.into_iter().map(|x| format!(\"{x:?}\")).collect() }
+")
+
+(check "a generic function has a Lisp function under its plain name, for whatever types it is called with"
+       (list (tally #(1 2 1) 1) (tally #("a" "b") "b") (tally #(1.5d0) 1.5d0) (tally #(#\a) #\b) (tally #(t nil t) t))
+       '(2 1 1 0 2))
+(check "that is the function which Rust would have made and used, by the name that it has"
+       (list (fboundp 'tally<bool>) (tally<bool> #(t) nil)
+             (documentation 'tally<char> 'function))
+       (list #'tally<bool> 0 "fn tally::<char>(items: &[char], wanted: &char) -> usize"))
+(check "one that is there is not made again"
+       (let ((was #'tally<i32>)) (list (tally #(4) 4) (eq was #'tally<i32>)))
+       '(1 t))
+(check "its docstring is its signature, as it is written"
+       (documentation 'tally 'function) "fn tally<T: PartialEq>(items: &[T], wanted: &T) -> usize")
+(check "a value is taken for the type that it plainly is"
+       (mapcar #'named (list "ebb" 7 1.5d0 1.5f0 #\a t nil (bale.new 1 2)
+                             (make-array 2 :element-type '(unsigned-byte 8))
+                             (make-array 2 :element-type '(signed-byte 64))
+                             (make-array 2 :element-type 'single-float)
+                             #("a") #(#(1.5d0)) (rust:some 4)))
+       '("&str" "i32" "f64" "f32" "char" "bool" "bool" "main::Bale<i32, i32>"
+         "alloc::vec::Vec<u8>" "alloc::vec::Vec<i64>" "alloc::vec::Vec<f32>"
+         "alloc::vec::Vec<&str>" "alloc::vec::Vec<alloc::vec::Vec<f64>>" "core::option::Option<i32>"))
+(check "a method, and a function of a type, of whatever types the value has"
+       (let ((bale (bale.new "tea" 1.5d0)))
+         (list (type-of bale) (bale.label bale) (bale.label (bale.new #\a bale))))
+       '(bale<&str*f64> "[\"tea\": 1.5]" "['a': Bale { mark: \"tea\", goods: 1.5 }]"))
+(check "what the value says goes before what a number or a text is taken for"
+       (let ((bale (rust:eval "Bale::<i64, String>::new(1, String::new())" :package :late-binding)))
+         (bale.remark bale 5000000000)
+         (list (bale.label bale) (bale.label (aref (bale.paired bale 7) 0))
+               (documentation 'bale<i64*string>.paired<i32> 'function)))
+       '("[5000000000: \"\"]" "[5000000000: \"\"]"
+         "fn Bale<i64, String>::paired::<i32>(self, with: i32) -> (Bale<i64, String>, i32)"))
+(check "a method that each of several types made of a generic one has for itself"
+       (list (bale.sum (bale.new 1 2)) (bale.sum (bale.new 1.5d0 2d0)))
+       '(3 3.5d0))
+(check "what a bound says of the types is known from it"
+       (list (total #(1 2 3)) (total #(1.5d0 2d0))) '(6 3.5d0))
+(check "the types are read out of what holds them"
+       (list (first-or (rust:some "ebb") "flow") (first-or :none 3) (width #(1 2 3))
+             (let ((x 4)) (swell (rust:locative x) 3) x))
+       '("ebb" 3 3 7))
+(check "a hash table is a HashMap or a HashSet of what is in it, whoever made it"
+       (let ((mine (rust:make-hash-map)) (marks (rust:make-hash-set)))
+         (setf (gethash "salt" mine) 7 (gethash 1.5d0 marks) t)
+         (list (named (crates-of "tea")) (named (marks-of 4)) (shown (crates-of "tea")) (shown (marks-of 4))
+               (shown mine) (named marks)))
+       '("std::collections::hash::map::HashMap<&str, i32>" "std::collections::hash::set::HashSet<i32>"
+         "{\"tea\": 3}" "{4}" "{\"salt\": 7}" "std::collections::hash::set::HashSet<f64>"))
+(check "... and an ordered one a BTreeMap or a BTreeSet"
+       (let ((both (sorted-of 2)))
+         (list (named (aref both 0)) (named (aref both 1)) (shown (aref both 0)) (shown (aref both 1))))
+       '("alloc::collections::btree::map::BTreeMap<i32, f64>" "alloc::collections::btree::set::BTreeSet<char>"
+         "{2: 0.5}" "{'a', 'b'}"))
+(check "the types are read out of a map and a set"
+       (let ((both (sorted-of 2)) (numbers (rust:make-btree-set)))
+         (rust:eval "fn put(all: &mut BTreeSet<i32>) { all.insert(9); }" :package :late-binding)
+         (funcall 'put numbers)
+         (list (holds (marks-of 4) 4) (holds (marks-of 4) 5)
+               (found (crates-of "tea") "tea") (found (crates-of "tea") "salt")
+               (coerce (rust:some-value (least (aref both 0) numbers)) 'list)
+               (sized (crates-of "tea")) (either (marks-of 4))))
+       (list t nil (rust:some 3) :none '(2 0.5d0 1) 1 1))
+(check "what goes through a map is given its keys with their values, and through a set its elements"
+       (list (listed (crates-of "tea")) (listed (marks-of 4)) (listed (aref (sorted-of 2) 0)) (listed (aref (sorted-of 2) 1)))
+       (list #("(\"tea\", 3)") #("4") #("(2, 0.5)") #("'a'" "'b'")))
+(check "a bound is asked at the call, as rustc asks it"
+       (refused (hold.load (hold) (bale.new "tea" 7)))
+       "error[E0277]: the trait bound `i32: ToBytes` is not satisfied")
+(check "... and nothing is left of a call that was refused"
+       (list (fboundp 'hold.load<&str*i32>) (refused (hold.load (hold) (bale.new "tea" 7)))
+             (hold.load (hold) (bale.new "tea" "x")))
+       (list nil "error[E0277]: the trait bound `i32: ToBytes` is not satisfied" (rust:ok 1)))
+(check "a type that no value says is asked for"
+       (list (refused (parsed "12")) (tally #() 1) (refused (applied 1 #'1+)))
+       '("error[E0282]: type annotations needed: no argument of `parsed` says what `T` is"
+         0
+         "error[E0282]: type annotations needed: no argument of `applied` says what `U` is"))
+(check "a number that is no i32 is not taken for one"
+       (refused (named 5000000000))
+       "error: 5000000000 is no `i32`, which is what `named` takes a number for where nothing says its type")
+(check "nor is what is no value of Rust's taken for one"
+       (refused (named 1/2)) "error[E0282]: type annotations needed: no argument of `named` says what `T` is")
+(check "a call with too many arguments, or too few"
+       (list (refused (tally #(1))) (refused (tally #(1) 1 1)))
+       '("error[E0061]: this function takes 2 arguments but 1 argument was supplied"
+         "error[E0061]: this function takes 2 arguments but 3 arguments were supplied"))
+
+(check "a function that is defined again is the new one, for all types"
+       (progn (rust:eval "fn tally<T: PartialEq>(items: &[T], wanted: &T) -> usize { 100 + items.iter().filter(|i| *i == wanted).count() }"
+                         :package :late-binding)
+              (list (tally #(1 2 1) 1) (tally #("a") "a") (tally #(1.5d0) 1.5d0)))
+       '(102 101 101))
+(check "or with another signature"
+       (progn (rust:eval "fn first_or<T: Clone, U>(of: &[T], otherwise: T, _: U) -> T { of.first().cloned().unwrap_or(otherwise) }"
+                         :package :late-binding)
+              (first-or #(5) 6 "x"))
+       5)
+(check "one that is generic no more is any other function, and one that comes to be generic is late bound"
+       (progn (rust:eval "fn swell(by: i32) -> i32 { by + 1 } fn grown(by: i32) -> i32 { by + 1 }" :package :late-binding)
+              (rust:eval "fn grown<T>(_: T) -> usize { std::mem::size_of::<T>() }" :package :late-binding)
+              (list (swell 3) (grown 3) (grown 3d0)))
+       '(4 4 8))
+(check "a compilation that fails leaves the function as it was"
+       (list (refused (rust:eval "fn grown<T>(_: T) -> usize { 1 } fn bad() -> i32 { \"\" }" :package :late-binding))
+             (grown 3d0))
+       '("error: mismatched types: expected `i32`, found `&str`" 8))
+(check "its plain name is its own: an accessor that would have it has another"
+       (progn (rust:eval "fn cask_staves<T>(_: T) -> i32 { 1 }" :package :late-binding)
+              (rust:eval "struct Cask { staves: i32 } fn cask() -> Cask { Cask { staves: 30 } } fn staves(c: &Cask) -> i32 { c.staves }"
+                         :package :late-binding)
+              (list (funcall 'cask-staves (rust:eval "cask()" :package :late-binding))
+                    (funcall 'cask-staves~2 (rust:eval "cask()" :package :late-binding))
+                    (staves (rust:eval "cask()" :package :late-binding))))
+       '(1 30 30))
+(check "threads that call it at once all have it"
+       (let ((threads (loop repeat 8 collect (sb-thread:make-thread
+                                              (lambda () (list (named (bale.new #\a 1)) (named (bale.new 1 #\a))))))))
+         (remove-duplicates (mapcar #'sb-thread:join-thread threads) :test #'equal))
+       '(("main::Bale<char, i32>" "main::Bale<i32, char>")))
+
+;;; A trait's method is called by one name already, that of a generic function of
+;;; Lisp's. It is there for what no Rust has called it with, too.
+(rust:eval "
+pub trait Haul {
+    fn tons(&self) -> i32;
+    fn over<L: Haul>(&self, load: &L) -> bool { self.tons() > load.tons() }
+    fn both(self, other: Self) -> (i32, i32) where Self: Sized { (self.tons(), other.tons()) }
+    fn twice(&self) -> i32 { self.tons() * 2 }
+}
+impl<K, V> Haul for Bale<K, V> { fn tons(&self) -> i32 { std::mem::size_of::<V>() as i32 } }
+impl Haul for i32 { fn tons(&self) -> i32 { *self } }
+impl Haul for &str { fn tons(&self) -> i32 { self.len() as i32 } }
+pub trait Stow<K> { fn stow(&mut self, key: K) -> String; }
+impl Stow<i32> for Hold { fn stow(&mut self, key: i32) -> String { format!(\"by number, {key}\") } }
+impl Stow<&str> for Hold { fn stow(&mut self, key: &str) -> String { format!(\"by name, {key}\") } }
+" :package :late-binding)
+(check "a method of a trait, for a type that no Rust calls it with"
+       (list (haul.tons (bale.new "tea" 1.5d0)) (haul.tons (bale.new "tea" #\a)) (haul.tons 7) (haul.tons "four")
+             (haul.twice (bale.new #\a 1.5d0)))
+       '(8 4 7 4 16))
+(check "one that is generic itself, and one that takes two of a kind"
+       (list (haul.over (bale.new "tea" 1.5d0) 7) (haul.over 7 (bale.new "tea" 1.5d0)) (haul.both 3 4))
+       '(t nil #(3 4)))
+(check "and that of a trait which has types of its own"
+       (list (stow.stow (hold) 3) (stow.stow (hold) "tea")) '("by number, 3" "by name, tea"))
+(check "what has no such method is refused"
+       (list (refused (haul.tons 1.5d0)) (refused (stow.stow (hold) 1.5d0)) (documentation 'haul.over 'function))
+       '("error[E0277]: the trait bound `f64: Haul` is not satisfied"
+         "error: no implementation of function `Stow::stow` takes `f64`"
+         "fn Haul::over<L: Haul>(&self, load: &L) -> bool"))
+
+;;; What is generic in a module, and in another crate, is exported if it is `pub`.
+(rust:eval "
+pub mod quay {
+    pub fn most<T: PartialOrd + Copy>(of: &[T]) -> T { let mut m = of[0]; for x in of { if *x > m { m = *x; } } m }
+    fn least<T: PartialOrd + Copy>(of: &[T]) -> T { let mut m = of[0]; for x in of { if *x < m { m = *x; } } m }
+    pub struct Winch<T> { pub turns: T }
+    impl<T: Copy> Winch<T> { pub fn of(turns: T) -> Winch<T> { Winch { turns } } fn turned(&self) -> T { self.turns } }
+    mod inner { pub trait Reel { fn reel(&self) -> i32; fn by<T: Into<i32>>(&self, more: T) -> i32 { self.reel() + more.into() } }
+                impl<T> Reel for super::Winch<T> { fn reel(&self) -> i32 { 5 } } }
+    pub use inner::Reel;
+}" :package :late-binding)
+(flet ((status (name) (multiple-value-bind (sym status) (find-symbol name "LATE-BINDING.QUAY")
+                        (and sym (fboundp sym) status)))
+       (of (name &rest args) (apply (find-symbol name "LATE-BINDING.QUAY") args)))
+  (check "a module's package exports it where it is `pub`"
+         (mapcar #'status '("MOST" "LEAST" "WINCH.OF" "WINCH.TURNED"))
+         '(:external :internal :external :internal))
+  (check "and it is called there"
+         (list (of "MOST" #(3 9 4)) (of "LEAST" #(1.5d0 0.5d0)) (of "WINCH.TURNED" (of "WINCH.OF" "x"))
+               (of "REEL.REEL" (of "WINCH.OF" "x")) (of "REEL.BY" (of "WINCH.OF" "x") 2) (status "REEL.BY"))
+         '(9 0.5d0 "x" 5 7 :external)))
+(check "so is that of a crate, called with that crate's own types"
+       (let ((sawn (lambda (length) (rust:ok-value (funcall (find-symbol "PLANK.SAWN" "RUST.PLANK") :oak length)))))
+         (list (nth-value 1 (find-symbol "HEAVIEST" "RUST.PLANK"))
+               (funcall (find-symbol "PLANK.LENGTH" "RUST.PLANK")
+                        (rust:some-value (funcall (find-symbol "HEAVIEST" "RUST.PLANK")
+                                                  (vector (funcall sawn 3) (funcall sawn 8) (funcall sawn 5)))))))
+       '(:external 8))
+
+;;; What is written in Rust, with its types.
+(defmacro called (path &rest args) `(let ((rust:*crate-package* (find-package :late-binding))) (rust:call ,path ,@args)))
+(check "a type that no value says is said with a turbofish"
+       (list (called "parsed::<u8>" "12") (called "parsed::<u8>" "300") (called "parsed::<f64>" "1.5")
+             (called "named::<i64>" 7) (called "tally::<String>" #() "x"))
+       (list (rust:some 12) :none (rust:some 1.5d0) "i64" 100))
+(check "or some of the types are"
+       (list (called "applied::<_, String>" 3 (lambda (x) (format nil "~R" x)))
+             (type-of (called "Bale::<_, u8>::new" "x" 4)))
+       '("three" bale<&str*u8>))
+(check "whatever a path of Rust's names is called so: a trait's function, a variant, one of the library's"
+       (list (coerce (called "ToBytes::to_bytes" "ab") 'cl:list) (princ-to-string (called "Refusal::TooHeavy" 9)) (called "quay::most" #(1 2))
+             (called "std::mem::size_of::<u64>") (called "i32::pow" 2 10) (called "std::cmp::max" 2 1))
+       '((97 98) "9 bytes are too many" 2 8 1024 2))
+(check "it is looked for in the package that is asked for"
+       (refused (rust:call "named" 1)) "error[E0425]: cannot find value `named` in this scope")
+(check "what is wrong with the path is said"
+       (list (refused (called "nosuch" 1)) (refused (called "parsed::<Nosuch>" "1")) (refused (called "1 + 1"))
+             (refused (called "ToBytes::to_bytes" 1.5d0)))
+       '("error[E0425]: cannot find value `nosuch` in this scope"
+         "error[E0425]: cannot find type `Nosuch` in this scope"
+         "error: `rust:call` is given the path of a function, and not `1 + 1`"
+         "error[E0277]: the trait bound `f64: ToBytes` is not satisfied"))
+(check "a function that is defined again is called as it is now"
+       (list (called "grown::<u8>" 1)
+             (progn (rust:eval "fn grown<T>(_: T) -> &'static str { \"grown\" }" :package :late-binding)
+                    (called "grown::<u8>" 1)))
+       '(1 "grown"))
+
+;;; What is in an Ok or a Some, or a condition.
+(defmacro said-of (form)
+  `(handler-case ,form
+     (rust:returned-error (e) (list (princ-to-string e) (rust:returned-error-value e)))))
+(rust:eval "
+#[derive(Debug)] pub struct Mute(i32);
+fn muted(x: i32) -> Result<i32, Mute> { if x > 0 { Ok(x) } else { Err(Mute(x)) } }
+fn depth(text: &str) -> Result<i32, std::num::ParseIntError> { text.parse() }
+fn boxed(text: &str) -> Result<i32, Box<dyn std::error::Error>> { Ok(text.parse::<i32>()?) }
+fn worded(x: i32) -> Result<i32, String> { if x > 0 { Ok(x) } else { Err(format!(\"{x} is too few\")) } }
+fn full() -> Result<(), Refusal> { Err(Refusal::Full) }
+fn over_nought(x: i32) -> Option<i32> { if x > 0 { Some(x) } else { None } }
+fn parsed_as_u8(text: &str) -> Option<u8> { parsed(text) }
+" :package :late-binding)
+(check "RUST:VALUE is what is in an Ok or a Some"
+       (list (rust:value (depth "12")) (rust:value (over-nought 3)) (rust:value (parsed-as-u8 "7"))
+             (rust:value (hold.load (hold) (bale.new "a" "b"))))
+       '(12 3 7 1))
+(check "for an Err it signals what the error's Display says, of a unit variant too"
+       (let ((hold (hold)))
+         (hold.load hold (bale.new "a" "b")) (hold.load hold (bale.new "a" "b"))
+         (list (said-of (rust:value (hold.load hold (bale.new "a" "b"))))
+               (said-of (rust:value (full)))
+               (first (said-of (rust:value (hold.load (hold) (bale.new "a text of more" "than twelve")))))
+               (said-of (rust:value (worded 0)))
+               (first (said-of (rust:value (depth "x"))))
+               (first (said-of (rust:value (boxed "x"))))
+               (first (said-of (rust:value (called "worded" -1))))))
+       '(("the hold is full" :full) ("the hold is full" :full) "25 bytes are too many"
+         ("0 is too few" "0 is too few") "invalid digit found in string" "invalid digit found in string"
+         "-1 is too few"))
+(rust:eval "
+mod dock {
+    pub enum Lock { Full, Dry }
+    impl std::fmt::Display for Lock { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str(\"the lock is no use\") } }
+}
+pub struct Draught(i32);
+impl std::str::FromStr for Draught { type Err = Refusal; fn from_str(_: &str) -> Result<Draught, Refusal> { Err(Refusal::Full) } }
+pub trait Moor { fn moor(&self) -> Result<i32, Refusal>; }
+impl Moor for i32 { fn moor(&self) -> Result<i32, Refusal> { Err(Refusal::Full) } }
+impl<T> Moor for Winged<T> { fn moor(&self) -> Result<i32, Refusal> { Err(Refusal::Full) } }
+pub struct Winged<T>(T);
+impl<T> Winged<T> { fn new(x: T) -> Self { Winged(x) } fn furl(&self) -> Result<T, Refusal> { Err(Refusal::Full) } }
+fn winged() -> Winged<i64> { let w = Winged::new(4); let _ = w.furl(); let _ = Moor::moor(&3); w }
+" :package :late-binding)
+(check "whichever enum has a variant of that name, since the function called says which it is of"
+       (list (first (said-of (rust:value (full))))
+             (first (said-of (rust:value (draught.from-str.from-str "3"))))
+             (first (said-of (rust:value (i32.moor.moor 3))))
+             (first (said-of (rust:value (moor.moor 3))))
+             (first (said-of (rust:value (moor.moor (winged)))))
+             (first (said-of (rust:value (winged.furl (winged)))))
+             (first (said-of (rust:value (winged<i64>.furl (winged))))))
+       (loop repeat 7 collect "the hold is full"))
+(check "or its Debug, where it has no Display"
+       (first (said-of (rust:value (muted 0)))) "Mute(0)")
+(check "for a None it signals that"
+       (said-of (rust:value (over-nought 0))) '("there is nothing in it: it is `None`" :none))
+(check "the arguments are worked out once, and in their order"
+       (let ((order '()))
+         (flet ((noted (x) (push x order) x))
+           (said-of (rust:value (worded (noted (- (noted 1) 1)))))
+           (nreverse order)))
+       '(1 0))
+(check "it takes any form that gives one"
+       (let ((given (rust:ok 4)) (refused (rust:err (rust:eval "Refusal::TooHeavy(3)" :package :late-binding))))
+         (list (rust:value given) (first (said-of (rust:value refused)))))
+       '(4 "3 bytes are too many"))
+(check "what is neither is an error" (handler-case (rust:value 3) (type-error () :no)) :no)
+
+;;; What Rust's `for` goes through.
+(rust:eval "
+pub struct Watches { next: u32 }
+impl Iterator for Watches { type Item = u32; fn next(&mut self) -> Option<u32> { self.next += 1; if self.next < 5 { Some(self.next) } else { None } } }
+fn watches() -> Watches { Watches { next: 0 } }
+pub struct Fleet<T> { hulls: Vec<T> }
+impl<T> Fleet<T> { pub fn of(hulls: Vec<T>) -> Fleet<T> { Fleet { hulls } } }
+impl<'a, T> IntoIterator for &'a Fleet<T> { type Item = &'a T; type IntoIter = std::slice::Iter<'a, T>; fn into_iter(self) -> Self::IntoIter { self.hulls.iter() } }
+pub struct Cargo { bales: Vec<i32> }
+fn cargo() -> Cargo { Cargo { bales: vec![4, 5] } }
+impl IntoIterator for Cargo { type Item = i32; type IntoIter = std::vec::IntoIter<i32>; fn into_iter(self) -> Self::IntoIter { self.bales.into_iter() } }
+fn evens() -> impl Iterator<Item = i32> { (0..7).filter(|n| n % 2 == 0) }
+" :package :late-binding)
+(defmacro each (form) `(let ((all '())) (rust:do-each (x ,form) (push x all)) (nreverse all)))
+(check "RUST:DO-EACH goes through an iterator that a crate wrote for itself, and what one is made from"
+       (let ((fleet (fleet.of (vector "Tern" "Skua"))))
+         (list (each (watches)) (each fleet) (each fleet) (each (cargo)) (each (rust:eval "2..5" :package :late-binding))))
+       '((1 2 3 4) ("Tern" "Skua") ("Tern" "Skua") (4 5) (2 3 4)))
+(check "and what the library has: a vector, an iterator, an Option, a map"
+       (list (each #(1 2)) (each (evens)) (each (rust:some 3)) (each :none)
+             (each (rust:eval "std::collections::BTreeMap::from([(1, 'a'), (2, 'b')])" :package :late-binding))
+             (each (rust:eval "std::collections::HashMap::from([(1, 'a')])" :package :late-binding)))
+       '((1 2) (0 2 4 6) (3) () (#(1 #\a) #(2 #\b)) (#(1 #\a))))
+(check "RETURN leaves it, and it has a value as DOLIST does"
+       (list (rust:do-each (x (watches)) (when (= x 3) (return :found)))
+             (let ((n 0)) (rust:do-each (x (watches) n) (incf n x))))
+       '(:found 10))
+(check "what is no such thing is refused"
+       (refused (rust:do-each (x (hold)) x))
+       "error[E0277]: `Hold` is not an iterator")
+(in-package :clrust-interop-test)
 
 (format t "~:[FAIL~;ok  ~] interop (~D checks~@[, ~D failed~])~%"
         (zerop *failures*) *checks* (and (plusp *failures*) *failures*))

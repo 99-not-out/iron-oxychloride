@@ -5,6 +5,7 @@
 //!     wharf BROKER read TOPIC GROUP
 
 use kafka::client::KafkaClient;
+use kafka::producer::Record;
 use kafka::Result;
 use std::{env, process};
 
@@ -26,8 +27,9 @@ fn topics(broker: String) -> Result<()> {
 fn send(broker: String, topic: &str, messages: &[String]) -> Result<()> {
     let mut producer = wharf::producer(vec![broker])?;
     for message in messages {
+        // messages with one key go to one partition; an empty key is none
         let (key, value) = message.split_once('=').unwrap_or(("", message));
-        wharf::send(&mut producer, topic, key, value)?;
+        producer.send(&Record::from_key_value(topic, key, value))?;
     }
     println!("sent {}", messages.len());
     Ok(())
@@ -37,14 +39,21 @@ fn read(broker: String, topic: &str, group: &str) -> Result<()> {
     let mut consumer = wharf::consumer(vec![broker], topic, group)?;
     let mut count = 0;
     loop {
-        let came = wharf::each(&mut consumer, |partition, offset, key, value| {
-            println!("{partition}/{offset}: {key} {value}");
-        })?;
-        if came == 0 {
+        let sets = consumer.poll()?;
+        if sets.is_empty() {
             println!("read {count}");
             return Ok(());
         }
-        count += came;
+        for set in sets.iter() {
+            for message in set.messages() {
+                let key = String::from_utf8_lossy(message.key);
+                let value = String::from_utf8_lossy(message.value);
+                println!("{}/{}: {key} {value}", set.partition(), message.offset);
+                count += 1;
+            }
+            consumer.consume_messageset(&set)?;
+        }
+        // Kafka is told that the group has read them
         consumer.commit_consumed()?;
     }
 }

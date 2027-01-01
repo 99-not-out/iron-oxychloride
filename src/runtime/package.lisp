@@ -28,6 +28,9 @@
    #:eval                               ; (rust:eval "add(1, 2)") => 3
    #:expand                             ; (rust:expand "fn ...") => prints the generated Lisp
    #:parse                              ; (rust:parse "fn ...")  => the s-expression AST
+   #:call                               ; (rust:call "parsed::<u8>" "12") => call what a path names
+   #:value                              ; macro: (rust:value (parsed "12")) => what is in an Ok or a Some
+   #:do-each                            ; (rust:do-each (x fleet) ...), as Rust's `for` goes through it
    #:repl                               ; (rust:repl)            => rust> prompt
    #:build                              ; (rust:build "demo.rs" "demo") => executable
    #:test                               ; (rust:test "tides.rs") => compile with its #[test]s, run them
@@ -44,6 +47,8 @@
    #:rust-panic
    #:panic-message
    #:rust-compile-error
+   #:returned-error                     ; what RUST:VALUE signals for an Err
+   #:returned-error-value
    ;; --- runtime values that Lisp code may want to build or take apart
    #:some #:some-p #:some-value
    #:ok #:ok-p #:ok-value

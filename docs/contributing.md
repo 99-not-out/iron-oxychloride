@@ -195,6 +195,7 @@ src/backend/                    s-expressions to Lisp:
   gen-pointers                    what a raw pointer is made of, and how a value of one type is seen as one of another
 src/tools/                      what a person or a program starts the compiler with:
   driver                          loading, and the files of modules
+  late                            what Lisp calls generic Rust by: types read off values, rust:call, rust:value, rust:do-each
   toml, cargo, crates             a package's Cargo.toml: reading it, choosing crates, versions and features, compiling each in its order
   macroexpand                     what a macro call writes, shown as Rust
   repl, cli, emacs                the prompt, the command line, SLIME's entry points
@@ -223,7 +224,7 @@ the command line is last.
 
 | | |
 | --- | --- |
-| `RUST` | the interface: the 56 names that a Lisp program uses, `rust:eval`, `rust:some`, `rust:*cfg*`. Nothing else is in it |
+| `RUST` | the interface: the 61 names that a Lisp program uses, `rust:eval`, `rust:some`, `rust:*cfg*`. Nothing else is in it |
 | `CLRUST.RUNTIME` | what compiled Rust calls while it runs. What it exports is what compiled code may use: about 830 names, in one list in `src/runtime/package.lisp` |
 | `CLRUST.COMPILER`, also called `CLRUST` | everything else: the compiler, the prompt, the command line, the editor's entry points |
 

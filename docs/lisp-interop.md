@@ -13,6 +13,7 @@ calls back, and what Rust can no longer promise once Lisp has a hand in it.
 
 - [Compiling Rust from Lisp](#compiling-rust-from-lisp)
 - [Calling Rust from Lisp](#calling-rust-from-lisp)
+- [What is generic](#what-is-generic)
 - [How Rust looks from Lisp](#how-rust-looks-from-lisp)
 - [Calling Lisp from Rust](#calling-lisp-from-rust)
 - [A panic is a condition](#a-panic-is-a-condition)
@@ -56,6 +57,7 @@ loaded.
 | `(rust:load file &key package)` | compile a `.rs` file: the names it defined |
 | `(rust:run file &key package)` | the same, and call its `main` |
 | `(rust:test file &key package filters exact ignored include-ignored stream)` | compile a file with its `#[test]` functions and run them; `rust:run-tests` runs those that are compiled already |
+| `(rust:call "path" args...)`, `(rust:value form)`, `(rust:do-each (var form) ...)` | call what a path of Rust's names, have what is in an `Ok` or a `Some`, and go through what a Rust `for` would: see [what is generic](#what-is-generic) |
 | `(rust:expand "source" &key package stream)` | print the Lisp that the source compiles to |
 | `(rust:load-crate "DIR" &key features default-features package)` | compile the library of a package with a `Cargo.toml`, and [the crates that it needs](reference/crates.md#from-lisp): its Lisp package |
 | `(rust:parse "source")` | the syntax tree, as the s-expressions that macros work on |
@@ -182,6 +184,184 @@ That check goes as deep as the declared type and no deeper. A vector is a
 vector: Lisp can pass `#("a" "b")` where Rust wants a `&[u32]`, and Rust
 finds out when it uses an element.
 
+## What is generic
+
+Rust settles every type when it compiles: a generic function becomes one
+function for each set of types that it is called with. Lisp settles a type when
+it calls. So Lisp has one more function for each generic one, under its plain
+name, that no Rust ever calls. It looks at what it is given, has the compiler
+make the function for those types if there is none yet, and calls that.
+
+```lisp
+(rust:rust "
+use std::fmt;
+
+pub trait Tonnage {
+    fn tons(&self) -> f64;
+}
+
+impl Tonnage for f64 {
+    fn tons(&self) -> f64 { *self }
+}
+
+pub struct Lot<T> { pub mark: String, pub goods: T }
+
+impl<T> Lot<T> {
+    pub fn new(mark: &str, goods: T) -> Lot<T> { Lot { mark: mark.to_string(), goods } }
+}
+
+impl<T: Tonnage> Tonnage for Lot<T> {
+    fn tons(&self) -> f64 { self.goods.tons() }
+}
+
+pub fn tally<T: PartialEq>(items: &[T], wanted: &T) -> usize {
+    items.iter().filter(|item| *item == wanted).count()
+}
+
+pub fn reading<T: std::str::FromStr>(text: &str) -> Option<T> { text.trim().parse().ok() }
+
+pub enum Refusal { Full, Overdue(u32) }
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Refusal::Full => write!(f, \"the hold is full\"),
+            Refusal::Overdue(days) => write!(f, \"{days} days late\"),
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Hold { loaded: Vec<f64> }
+
+impl Hold {
+    pub fn load<T: Tonnage>(&mut self, lot: &Lot<T>) -> Result<usize, Refusal> {
+        if self.loaded.len() == 2 { return Err(Refusal::Full); }
+        self.loaded.push(lot.tons());
+        Ok(self.loaded.len())
+    }
+}
+
+impl<'a> IntoIterator for &'a Hold {
+    type Item = &'a f64;
+    type IntoIter = std::slice::Iter<'a, f64>;
+    fn into_iter(self) -> Self::IntoIter { self.loaded.iter() }
+}
+
+pub fn hold() -> Hold { Hold::default() }
+")
+
+(tally #("salt" "coal" "salt") "salt")       ; => 2
+(tally #(7 40 7 7) 7)                        ; => 3
+(lot.new "A1" 2.5d0)                         ; => #<Lot { mark: "A1", goods: 2.5 }>
+(tonnage.tons (lot.new "A1" 2.5d0))          ; => 2.5d0
+(documentation 'tally 'function)
+;; => "fn tally<T: PartialEq>(items: &[T], wanted: &T) -> usize"
+```
+
+None of the Rust calls any of these. There is a `TALLY<&STR>` and a
+`TALLY<I32>` now, as if it had.
+
+**The types are read off the arguments**, and only where the signature leaves
+them open:
+
+| what is given | is taken for |
+| --- | --- |
+| a struct, or a variant with fields | its own type, parameters and all |
+| a string | a `&str` |
+| an integer | an `i32`, as Rust takes a number that nothing else settles |
+| a double float, a single float, a character, `t` or `nil` | an `f64`, an `f32`, a `char`, a `bool` |
+| a vector that Lisp made for elements of one type, `(unsigned-byte 8)` or `double-float` | elements of that type: `u8`, `f64` |
+| any other vector | what its first element is taken for |
+| a hash table or a `BTreeMap`, or a set | one of what its first entry is taken for |
+
+What is surely of its type goes before what is only taken for something: with a
+`Lot<i64>` and a 7 for one `T`, that is `i64`. Nothing else is looked at, so a
+vector of a number and a string passes for numbers, and Rust finds out when it
+uses an element.
+
+**Rust still checks.** What the bounds do not allow is refused when the call is
+made, with rustc's error, as a condition of the type `rust:rust-compile-error`.
+`(tonnage.tons (lot.new "A2" "wool"))`:
+
+```
+error[E0277]: the trait bound `&str: Tonnage` is not satisfied
+  --> 1:1
+   |
+ 1 | Tonnage::tons
+   | ^ the trait `Tonnage` is not implemented for `&str`
+   = note: required for `Lot<&str>` to implement `Tonnage`
+```
+
+**What no argument says is said in Rust.** `(reading "12")` could be a number of
+any kind, and is refused; `rust:call` takes a path, with the types in it:
+
+```
+error[E0282]: type annotations needed: no argument of `reading` says what `T` is
+  --> 1:1
+   |
+ 1 | reading(text)
+   | ^
+   = help: say the types in Rust, as in `(rust:call "reading::<..>" ..)`
+```
+
+```lisp
+(rust:call "reading::<u8>" "12")                       ; => #S(RUST:SOME :VALUE 12)
+(rust:call "reading::<f64>" "12")                      ; => #S(RUST:SOME :VALUE 12.0d0)
+(rust:call "tally::<i64>" #(5000000000) 5000000000)    ; => 1
+(rust:call "std::cmp::max" 3 9)                        ; => 9
+```
+
+That is also how a number is an `i64`, where the plain name says that
+`5000000000 is no i32`. Any path of a function will do, one of the standard
+library's too. It is looked up in the crate of `rust:*crate-package*`, as
+`rust:eval` looks up everything.
+
+### What is in a Result
+
+`rust:value` is what is in an `Ok` or a `Some`. An `Err` is an error of Lisp's
+instead, a `rust:returned-error`, which says what the `Display` of the error
+says:
+
+```lisp
+(defvar *hold* (hold))
+(hold.load *hold* (lot.new "A1" 2.5d0))                ; => #S(RUST:OK :VALUE 1)
+(rust:value (hold.load *hold* (lot.new "A3" 4d0)))     ; => 2
+(hold.load *hold* (lot.new "A4" 1d0))                  ; => #S(RUST:ERR :VALUE :FULL)
+(rust:value (hold.load *hold* (lot.new "A4" 1d0)))     ; an error: the hold is full
+
+(handler-case (rust:value (hold.load *hold* (lot.new "A4" 1d0)))
+  (rust:returned-error (e) (rust:returned-error-value e)))    ; => :FULL
+```
+
+It is a macro that is given the call, and not a function that is given the
+result. `:FULL` is a keyword, and does not know which enum it is a variant of;
+the function that gave it does.
+
+### What `for` goes through
+
+`rust:do-each` goes through whatever a Rust `for` loop would: a vector, a map, an
+iterator, or a struct that somebody wrote an `Iterator` or an `IntoIterator`
+for. It is otherwise `dolist`:
+
+```lisp
+(let ((sum 0))
+  (rust:do-each (tons *hold* sum)
+    (incf sum tons)))                                  ; => 6.5d0
+```
+
+### What it costs
+
+The first call for a set of types compiles, which takes a few milliseconds.
+After that a call reads the types off its arguments and finds the function, a
+fifth of a microsecond where the function itself takes half of that. Lisp that
+calls in a tight loop can name the function that it means, `(tally<i32> ...)`.
+An error in the types comes when the call is made and not before. Each set of
+types is a function that stays in memory. What Rust says of borrowing is not
+looked at, as in [any call from Lisp](#what-rust-cannot-promise-here).
+[Decision 0040](adr/0040-lisp-calls-generic-rust-by-its-plain-name.md) has why
+it is done like this.
+
 ## How Rust looks from Lisp
 
 | Rust | Lisp |
@@ -193,7 +373,7 @@ finds out when it uses an element.
 | `const MAX`, `static COUNTER` | `+MAX+`, `*COUNTER*` |
 | `mod quarry`, and `pub fn haul` in it | the package `RUST-USER.QUARRY`, which exports `HAUL`: `(quarry:haul ...)`; see [modules](reference/modules.md) |
 | `#[test] fn holds_water` | function `HOLDS-WATER`, where tests are compiled, and one of what `(rust:run-tests)` runs; see [tests](reference/tests.md) |
-| `fn tally<T>`, `struct Ring<T>` | one for each set of types in use: `TALLY<I32>`, `(make-ring<f64> ...)`; see [generics](reference/generics.md) |
+| `fn tally<T>`, `struct Ring<T>` | one for each set of types in use: `TALLY<I32>`, `(make-ring<f64> ...)`; see [generics](reference/generics.md). And the function `TALLY`, [whatever the types](#what-is-generic) |
 | `fn half` that `fn port` declares in its body | function `HALF#PORT`: what a block declares is named after what it is declared in. A `const LIMIT` in the method `boil` of `Kettle` is `+LIMIT#KETTLE.BOIL+` |
 | integers, `bool`, `char`, `f64`, `f32` | integers, `t`/`nil`, characters, double floats, single floats |
 | `String`, `&str` | strings |
@@ -520,7 +700,7 @@ should know.
 | | |
 | --- | --- |
 | [Traits are generic functions](reference/traits.md) | a Lisp class implements a Rust trait with `defmethod`, and an `:around` method changes what Rust's own callers get |
-| [Generics are a function for each set of types](reference/generics.md) | `TALLY<I32>` and `TALLY<STRING>`, and how Lisp asks for one more |
+| [Generics are a function for each set of types](reference/generics.md) | `TALLY<I32>` and `TALLY<STRING>`, and `TALLY`, which makes one more |
 | [A module is a package](reference/modules.md) | `(quarry:haul ...)`, and what `pub` exports |
 | [`#[cfg]` is answered by Lisp](reference/cfg.md) | `rust:*cfg*`, bound around a compilation |
 | [A macro writes Rust as the program is read](reference/macros.md) | `rust:macroexpand-1` on a `macro_rules!` call |

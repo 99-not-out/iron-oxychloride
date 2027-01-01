@@ -842,12 +842,12 @@ runs, as a String is the str, and a Box what is in it."
 (defemit "std::option::Option::get_or_insert" ((inner "T")) (o value)
   (if (needs-drop-p inner)
       ;; where something is there, the value is not wanted
-      `(let* ((option ,o) (value ,value) (taken nil))
-         (prog1 (option-get-or-insert option (lambda () (setf taken t) value)
+      `(let* ((option ,o) (given ,value) (taken nil))
+         (prog1 (option-get-or-insert option (lambda () (setf taken t) given)
                                       ,(container-type-p inner))
-           (unless taken ,(drop-form 'value inner))))
-      `(let* ((option ,o) (value ,value))
-         (option-get-or-insert option (lambda () value) ,(container-type-p inner)))))
+           (unless taken ,(drop-form 'given inner))))
+      `(let* ((option ,o) (given ,value))
+         (option-get-or-insert option (lambda () given) ,(container-type-p inner)))))
 
 (defemit "std::option::Option::get_or_insert_with" ((inner "T")) (o make)
   `(option-get-or-insert ,o ,make ,(container-type-p inner)))

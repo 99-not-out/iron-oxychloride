@@ -13,35 +13,45 @@
 
 (in-package :tides)
 
-;;; The library, and what it needs: the packages RUST.WHARF and RUST.KAFKA.
+;;; The library, and what it needs: the packages RUST.WHARF and RUST.KAFKA, and
+;;; one for each module of kafka-rust's.
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (rust:load-crate (directory-namestring (or *compile-file-truename* *load-truename*))))
 
-(defun value (result)
-  "What is in the Result that a Rust function returned, or an error."
-  (if (rust:ok-p result)
-      (rust:ok-value result)
-      (error "Kafka: ~A" (rust.wharf:why (rust:err-value result)))))
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (import '(rust.wharf:producer rust.wharf:consumer
+            rust.kafka.producer:record.from-key-value rust.kafka.producer:producer.send
+            rust.kafka.consumer:consumer.poll rust.kafka.consumer:consumer.consume-messageset
+            rust.kafka.consumer:consumer.commit-consumed
+            rust.kafka.consumer:message-sets.is-empty rust.kafka.consumer:message-set.messages)))
+
+(defun text (octets)
+  (sb-ext:octets-to-string (coerce octets '(vector (unsigned-byte 8))) :external-format :utf-8))
+
+(defun metres (text)
+  (let ((*read-default-float-format* 'double-float))
+    (read-from-string text)))
 
 (defun report (broker topic levels)
   "Sends LEVELS, a list of (port metres), each under the name of its port."
-  (let ((producer (value (rust.wharf:producer (vector broker)))))
+  (let ((producer (rust:value (producer (vector broker)))))
     (loop for (port metres) in levels
-          do (value (rust.wharf:send producer topic port (format nil "~,1F" metres))))))
+          for record = (record.from-key-value topic port (format nil "~,1F" metres))
+          do (rust:value (producer.send producer record)))))
 
 (defun high-water (broker topic group)
   "The highest level of each port, of what GROUP has not read yet: an alist."
-  (let ((consumer (value (rust.wharf:consumer (vector broker) topic group)))
+  (let ((consumer (rust:value (consumer (vector broker) topic group)))
         (highest (make-hash-table :test 'equal)))
-    ;; a Lisp closure, where Rust wants an `impl FnMut(i32, i64, &str, &str)`
-    (flet ((note (partition offset port level)
-             (declare (ignore partition offset))
-             (let ((metres (let ((*read-default-float-format* 'double-float))
-                             (read-from-string level))))
-               (setf (gethash port highest) (max metres (gethash port highest metres))))))
-      (loop until (zerop (value (rust.wharf:each consumer #'note)))
-            ;; kafka-rust's own method, with nothing of wharf's in between
-            do (value (rust.kafka.consumer:consumer.commit-consumed consumer))))
+    (loop for sets = (rust:value (consumer.poll consumer))
+          until (message-sets.is-empty sets)
+          do (rust:do-each (set sets)
+               (rust:do-each (message (message-set.messages set))
+                 (let ((port (text (rust.kafka.consumer:message-key message)))
+                       (metres (metres (text (rust.kafka.consumer:message-value message)))))
+                   (setf (gethash port highest) (max metres (gethash port highest metres)))))
+               (rust:value (consumer.consume-messageset consumer set)))
+             (rust:value (consumer.commit-consumed consumer)))
     (sort (loop for port being the hash-keys of highest using (hash-value metres)
                 collect (cons port metres))
           #'string< :key #'car)))

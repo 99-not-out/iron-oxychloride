@@ -78,8 +78,13 @@ So a Rust trait is open to Lisp in ways it is not open to Rust:
 | `impl From<i64> for Money` | function `MONEY.FROM<I64>.FROM`, which `Money::from(3)` and `3.into()` call |
 | `impl IntoIterator for Convoy`, and for `&Convoy` | functions `CONVOY.INTO-ITERATOR.INTO-ITER` and `&CONVOY.INTO-ITERATOR.INTO-ITER`, which a `for` loop calls |
 
-An object that does not implement the trait gets CLOS's own error, "There is
-no applicable method for the generic function", when Rust calls the method.
+An object of Lisp's that does not implement the trait gets CLOS's own error,
+"There is no applicable method for the generic function", when Rust or Lisp
+calls the method. A value of Rust's is another matter. `SOLID.VOLUME` has the
+methods that some Rust needed, and where Lisp calls it with an `f64`, or with a
+struct whose `impl<T> Solid for Crate<T>` nobody has used yet, the compiler is
+asked for the function: see
+[what is generic](../lisp-interop.md#what-is-generic).
 
 ## One table of impls
 

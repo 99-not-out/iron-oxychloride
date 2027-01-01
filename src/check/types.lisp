@@ -224,6 +224,7 @@ a const parameter stands for? It is a Lisp integer, a Lisp character, or
   item                                  ; the fn item: signature and, perhaps, a default body
   self-kind
   sym                                   ; the generic function, for a method of a trait of yours
+  late                                  ; that, or what Lisp calls it by if it is none: see LATE-NAME
   default                               ; (item . fsig): the default body, checked for any Self
   default-asks-self)                    ; does that do something else for each Self? See CHECK-TRAIT
 
@@ -952,8 +953,10 @@ out of a place has to duplicate it to keep Rust's value semantics."
                                         ; keeps it, and for how long (see CLOSURE-KEPT)
   drops                                 ; true of one of the library's that takes or gives what
                                         ; has to be dropped: a crate that uses it has such values
-  unsafe)                               ; true of an `unsafe fn`; :SINCE-2024, of one that is
+  unsafe                                ; true of an `unsafe fn`; :SINCE-2024, of one that is
                                         ; none in a crate of an earlier edition: see FSIG-UNSAFE-P
+  late)                                 ; of a method that a type made of a generic one has for
+                                        ; itself: the function that Lisp calls it by: see LATE-NAME
 
 ;;; A generic function: `fn largest<T: PartialOrd>(items: &[T]) -> T`. Each
 ;;; set of type arguments it is used with gets a Lisp function of its own.
@@ -968,6 +971,8 @@ out of a place has to duplicate it to keep Rust's value semantics."
   sig                                   ; FSIG over (:param ...) types; SYM is not set
   env                                   ; *type-env* where it was written
   self-type                             ; of a method: Self, over (:param ...) types
+  late                                  ; the function that Lisp calls it by, whatever the types: see
+                                        ; LATE-NAME
   impl                                  ; of a method of `impl Trait for Type`: that TIMPL
   crate
   source                                ; the source text it was written in
@@ -1064,6 +1069,9 @@ type parameters of its impl."
   macros-by-glob                             ; those of others that `use plank::*;` lets it call
   macros-handed-on                           ; and that a `pub use` in it hands on
   (recursion-limit 128)                      ; and how deep, one from another: #![recursion_limit]
+  (late (make-hash-table :test 'eq :synchronized t)) ; what Lisp calls something generic by -> what gives
+                                             ; what that is: see LATE-NAME
+  (asked (make-hash-table :test 'equal :synchronized t)) ; what Lisp has asked of it: see src/tools/late.lisp
   ;; held by the thread that compiles into it: see WITH-CRATE-LOCKED, in driver.lisp
   (lock (sb-thread:make-mutex :name "a crate of Rust") :read-only t))
 

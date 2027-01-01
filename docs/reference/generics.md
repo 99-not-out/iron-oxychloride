@@ -52,6 +52,7 @@ of each.
 | Rust | Lisp |
 | --- | --- |
 | `fn tally<T>`, used with `i32` | function `TALLY<I32>`; a `fn pair_up<A, B>` is `PAIR-UP<I32*STRING>` |
+| `fn tally<T>`, called from Lisp | function `TALLY`, which calls the one for the types that it is given; so `RING.PUSH`, and `SINK.ACCEPT` |
 | `struct Ring<T>`, used with `f64` | struct `RING<F64>`: `(make-ring<f64> ...)`, `ring<f64>-slots`, `ring<f64>-p` |
 | `enum Slot<T>`, used with `u8` | type `SLOT<U8>`; the variant `Full` is the struct `SLOT<U8>-FULL` |
 | `impl<T> Ring<T> { fn push }` | function `RING<F64>.PUSH` |
@@ -67,10 +68,12 @@ of each.
 
 What follows from this:
 
-- **Nothing is made until Rust uses it.** There is no `TALLY<CHAR>` until some
-  Rust code uses `tally` with a `char`. Lisp cannot make one by calling it, but
-  it can ask: `(rust:eval "tally::<char>")` names the function in Rust, which
-  makes it, and returns it. `:env` at the prompt lists what has been made.
+- **Nothing is made until something uses it.** There is no `TALLY<CHAR>` until
+  some Rust code uses `tally` with a `char`, or Lisp calls `TALLY` with one:
+  `(tally #(#\a #\b) #\b)`. [What is generic](../lisp-interop.md#what-is-generic)
+  has how the types are read off what Lisp hands over. `(rust:eval
+  "tally::<char>")` names the function in Rust, which makes it as well, and
+  returns it. `:env` at the prompt lists what has been made.
 - **Each is a type of its own.** A `Ring<u8>` is not a `Ring<f64>` to Lisp
   either: `(ring<f64>.push (ring<u8>.new 2) 1d0)` is a type error.
 - **Two types of one name do not share a name here.** What is made for a

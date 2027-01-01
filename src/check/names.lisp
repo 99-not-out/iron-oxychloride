@@ -238,6 +238,22 @@ Lisp has a function, macro or special form by that name."
          sym)))
 
 ;;; ------------------------------------------------------------------
+;;; What Lisp calls something generic by (docs/adr/0040)
+
+(defvar *late-names* '()
+  "What this compilation declares that is generic, and that Lisp may call by
+one name whatever the types: (symbol . function) for each. The function, called
+when all is declared, gives what the name is of: a list of GFNs, and of FSIGs
+where a type has a method for some of the types it is made for; or, for a
+method of a trait, of one (trait . tmethod). The library's are not among them.
+See src/tools/late.lisp, which defines the functions.")
+
+(defun late-name (sym entries)
+  "SYM is what Lisp calls by one name what the function ENTRIES gives. => SYM."
+  (push (cons sym entries) *late-names*)
+  sym)
+
+;;; ------------------------------------------------------------------
 ;;; What is not in the table: the names of locals, and keywords
 
 (defun local-symbol (rust-name)

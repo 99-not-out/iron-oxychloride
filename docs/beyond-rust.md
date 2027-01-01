@@ -343,6 +343,13 @@ fn side_of(area: u64) -> u64 { whole_root(area) }
 
 That puts the whole of Common Lisp within a line of Rust: integers of any
 size, `format`, a condition system, a library ecosystem of its own.
+
+Lisp does not have to say a type, either. A generic function of Rust's has one
+name in Lisp, and a call of it is compiled for what it is given, then and
+there: `(tally #("salt" "coal") "salt")`. So a Rust library that somebody else
+wrote [is a Lisp library](kafka.md), with no Rust in between that settles the
+types. Rust's bounds are asked about at the call.
+
 [Lisp and Rust together](lisp-interop.md) is the guide, with how each Rust
 thing looks from Lisp.
 

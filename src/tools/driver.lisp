@@ -339,6 +339,9 @@ the entries of *PENDING* to compile with them."
         (*shown-public* (public-symbols-in-sight)))
     (labels ((group (sym forms) (push (cons sym forms) groups) forms)
              (note (fmt &rest args) (push (apply #'format nil fmt args) summaries))
+             (note-generic (gfn)
+               (note "~A  =>  ~@[#'~A, and ~]a Lisp function for each set of types it is used with"
+                     (gfn-string gfn) (and (gfn-late gfn) (shown-symbol (gfn-late gfn)))))
              (fn (item sig &optional told)
                (setf functions
                      (append functions
@@ -408,8 +411,7 @@ the entries of *PENDING* to compile with them."
                         (shown-symbol (adt-sym adt)))))))
             (:fn (let ((sig (gethash (getf plist :name) (crate-fns *crate*))))
                    (if (gfn-p sig)
-                       (note "~A  =>  a Lisp function for each set of types it is used with"
-                             (gfn-string sig))
+                       (note-generic sig)
                        (fn item sig))))
             (:impl
              (if (info item :impl)
@@ -422,8 +424,7 @@ the entries of *PENDING* to compile with them."
                      (ecase (car member)
                        (:fn (let ((sig (info member :sig)))
                               (if (gfn-p sig)
-                                  (note "~A  =>  a Lisp function for each set of types it is used with"
-                                        (gfn-string sig))
+                                  (note-generic sig)
                                   (fn member sig))))
                        (:const (let ((gvar (info member :gvar)))
                                  (if (gvar-template gvar)
@@ -578,6 +579,7 @@ value: the line is a statement."
   moves                                 ; what the body moves out of the prompt's variables
   public                                ; the symbols that its modules' packages export
   tests                                 ; the names of the #[test] functions among them
+  late                                  ; what Lisp calls by one name whatever the types: *LATE-NAMES*
   tree                                  ; what the source was read into, as it is now that it
                                         ; is compiled: items, statements, the last expression
   warnings
@@ -860,16 +862,27 @@ static, that calls RUST:EVAL."
   `(sb-thread:with-recursive-lock ((crate-lock ,crate))
      ,@body))
 
-(defun compile-source (source &rest keys &key repl (keep t) declare-only)
+(sb-ext:defglobal **definitions-kept** (list 0)
+  "How many compilations have declared something so far, in any crate, in a list:
+what is known of what a path means holds for as long as that is the same.")
+(declaim (type (cons sb-ext:word) **definitions-kept**))
+
+(defun compile-source (source &rest keys &key repl (keep t) declare-only wanted ask)
   "Parse, check and generate code for SOURCE in the crate of *CRATE-PACKAGE*.
 Nothing is evaluated. If compilation fails, or KEEP is false, the crate's
 tables are left exactly as they were. With DECLARE-ONLY, stop once the
-crate knows the items' names, types and signatures; returns NIL then."
-  (declare (ignore repl keep declare-only))
+crate knows the items' names, types and signatures; returns NIL then.
+
+WANTED is a function that gives the type that the expression SOURCE ends with
+is to be of: see CHECK-REPL. With ASK, a function, SOURCE is not read as Rust:
+it is only what is shown of where something is wrong. ASK is called where
+statements would be checked, and what it has made of something generic is
+compiled."
+  (declare (ignore repl keep declare-only wanted ask))
   (with-crate-locked ((crate-for *crate-package*))
     (apply #'compile-source-1 source keys)))
 
-(defun compile-source-1 (source &key repl (keep t) declare-only)
+(defun compile-source-1 (source &key repl (keep t) declare-only wanted ask)
   "COMPILE-SOURCE, by the thread that has the crate."
   (let* ((*crate* (crate-for *crate-package*))
          (*node-types* (make-hash-table :test 'eq))
@@ -890,6 +903,7 @@ crate knows the items' names, types and signatures; returns NIL then."
          (*block-uses* nil)
          (*item-in-hand* nil)
          (*compiled-tests* '())
+         (*late-names* '())
          (*module-files* '())
          (*scheduled* (and *emit-registration* (scheduled-table)))
          ;; the macros that were defined for the crate before now; and after
@@ -911,7 +925,9 @@ crate knows the items' names, types and signatures; returns NIL then."
          (as-the-compiler
            (multiple-value-bind (items stmts tail)
                (handler-case (let ((*item-in-hand* "the program was read"))
-                               (if repl (parse-repl-input source) (parse-program source)))
+                               (cond (ask (values '() '() nil))
+                                     (repl (parse-repl-input source))
+                                     (t (parse-program source))))
                  (rust-compile-error (e)
                    ;; what the program could not be read past is said with
                    ;; what was found wrong with its macros before that
@@ -937,7 +953,7 @@ crate knows the items' names, types and signatures; returns NIL then."
                  (report-move-errors)))
              (handler-case
                  (let ((*checking* t))
-                   (compile-parsed items stmts tail declare-only))
+                   (compile-parsed items stmts tail declare-only wanted ask))
                (rust-compile-error (e)
                  ;; what stopped the compiler is said with what was found wrong
                  ;; before it (unless it is only wrong because of that)
@@ -948,6 +964,10 @@ crate knows the items' names, types and signatures; returns NIL then."
                             (report-move-errors)))))
                (:no-error (result)
                  (setf kept keep)
+                 (when keep
+                   (loop for (sym . entries) in (reverse *late-names*)
+                         do (setf (gethash sym (crate-late *crate*)) entries)))
+                 (when (and keep (or items stmts)) (sb-ext:atomic-incf (car **definitions-kept**)))
                  (when result
                    (setf (c-tree result) (append items stmts (and tail (list tail)))))
                  ;; the macros that it defined for all that comes after it
@@ -991,7 +1011,7 @@ crate knows the items' names, types and signatures; returns NIL then."
         (mapc #'funcall *undo-log*)
         (dolist (tv loose) (setf (tv-ref tv) nil))))))
 
-(defun compile-parsed (items stmts tail declare-only)
+(defun compile-parsed (items stmts tail declare-only wanted ask)
   "COMPILE-SOURCE, for what the source was parsed into."
   (let ((items (declare-items items)))
     (when declare-only
@@ -1003,10 +1023,13 @@ crate knows the items' names, types and signatures; returns NIL then."
     (do-items (item items) (check-item-as-written item))
     (do-items (item items) (check-item item))
     (multiple-value-bind (type new-vars moves)
-        (if (or stmts tail)
-            (let ((*item-in-hand* "the statements were compiled"))
-              (check-repl stmts tail))
-            (values nil nil nil))
+        (cond (ask (funcall ask) (values nil nil nil))
+              ((or stmts tail)
+               (let ((*item-in-hand* "the statements were compiled"))
+                 (if wanted
+                     (funcall wanted (lambda (type) (check-repl stmts tail type)))
+                     (check-repl stmts tail))))
+              (t (values nil nil nil)))
       (let ((instances (check-pending)))
         (report-move-errors)
         ;; (nothing was said of something, and nothing else was said)
@@ -1034,6 +1057,7 @@ crate knows the items' names, types and signatures; returns NIL then."
              :new-vars new-vars :moves moves
              :public (public-symbols-in-sight)
              :tests (reverse *compiled-tests*)
+             :late *late-names*
              :warnings (reverse *warnings*))))))))
 
 ;;; ------------------------------------------------------------------
@@ -1401,7 +1425,8 @@ be made, those that were are unmade, and the crate is as it was before."
                (when *debug-codegen* (print-lisp form *trace-output*))
                (push (cons form (unmaker form)) begun)
                (install-form form (lisp-written-for form compilation)))
-             (let ((changed (changed-signatures compilation)))
+             (let ((changed (append (changed-signatures compilation)
+                                    (define-late-functions (c-late compilation)))))
                (loop for (name . forms) in (c-groups compilation)
                      do (record-lisp-code name forms))
                (setf (c-undo compilation) nil
@@ -1577,41 +1602,46 @@ PROCESS."
           (format stream ";; ~A~%" summary)))
       (values))))
 
+(defmacro asking-only ((source &optional (crate '(crate-for *crate-package*))) &body body)
+  "Run BODY, which asks the compiler something about SOURCE, text of Rust's, in
+CRATE. Nothing is defined, and everything is worked out in here: once this
+returns, what the checker made is gone again."
+  `(let* ((*crate* ,crate)
+          (*node-types* (make-hash-table :test 'eq))
+          (*node-info* (make-hash-table :test 'eq))
+          (*warnings* '())
+          (*undo-log* '())
+          (*source-text* ,source)
+          (*source-name* nil)
+          (*line-offset* 0)
+          (*pending* '())
+          (*drop-memo* (make-hash-table :test 'equal))
+          (*new-adts* '())
+          (*scheduled* nil))
+     (unwind-protect (progn ,@body)
+       (mapc #'funcall *undo-log*))))
+
 (defun resolve-path (source)
   "What the Rust path SOURCE means, by the compiler's own account. Three
 values: the Lisp symbol of a function (`Point::new`, `<Circle as Shape>::area`,
 `tally::<char>`) or of a constant; the struct, where the function is a
 trait's method for one; and true if the path asks for something that is not
 there yet, a generic function or struct for types that nothing has used it
-with. NIL if SOURCE is no such path. Nothing is defined, and everything is
-worked out in here: once this returns, what the checker made is gone again."
-  (let* ((*crate* (crate-for *crate-package*))
-         (*node-types* (make-hash-table :test 'eq))
-         (*node-info* (make-hash-table :test 'eq))
-         (*warnings* '())
-         (*undo-log* '())
-         (*source-text* source)
-         (*source-name* nil)
-         (*line-offset* 0)
-         (*pending* '())
-         (*drop-memo* (make-hash-table :test 'equal))
-         (*new-adts* '())
-         (*scheduled* nil))
-    (unwind-protect
-         (handler-case
-             (multiple-value-bind (items stmts tail)
-                 (with-crate-macros (parse-repl-input source))
-               (when (and tail (null items) (null stmts) (member (car tail) '(:path :qpath)))
-                 (check-repl nil tail)
-                 (case (info tail :kind)
-                   (:fn (let* ((sig (info tail :fsig))
-                               (self (fsig-self-type sig)))
-                          (values (fsig-sym sig)
-                                  (and self (struct-type-p self) (adt-sym (adt-of (resolve self))))
-                                  (and (or *pending* *new-adts*) t))))
-                   (:global (values (gvar-sym (info tail :gvar)) nil nil)))))
-           (rust-compile-error () nil))
-      (mapc #'funcall *undo-log*))))
+with. NIL if SOURCE is no such path. Nothing is defined."
+  (asking-only (source)
+    (handler-case
+        (multiple-value-bind (items stmts tail)
+            (with-crate-macros (parse-repl-input source))
+          (when (and tail (null items) (null stmts) (member (car tail) '(:path :qpath)))
+            (check-repl nil tail)
+            (case (info tail :kind)
+              (:fn (let* ((sig (info tail :fsig))
+                          (self (fsig-self-type sig)))
+                     (values (fsig-sym sig)
+                             (and self (struct-type-p self) (adt-sym (adt-of (resolve self))))
+                             (and (or *pending* *new-adts*) t))))
+              (:global (values (gvar-sym (info tail :gvar)) nil nil)))))
+      (rust-compile-error () nil))))
 
 (defun lisp-code-of (sym &optional class)
   "The Lisp that the Rust item named by the Lisp symbol SYM became. For a
@@ -1685,6 +1715,8 @@ final expression is returned."
        (eval-when (:load-toplevel)
          (declare-source ,source ,(package-name *package*) ',(names-given)))
        ,@(c-definitions compilation)
+       ,@(let ((late (remove-duplicates (mapcar #'car (c-late compilation)))))
+           (and late `((define-late-functions-of ,(package-name *package*) ',late))))
        ,@(c-body compilation))))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)

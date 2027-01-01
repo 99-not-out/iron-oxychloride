@@ -716,6 +716,14 @@ here](lisp-interop.md#what-rust-cannot-promise-here) is the longer account.
   cannot change its shape (`attempt to redefine the STRUCTURE-OBJECT
   class`), and what calls a function the old way fails with a Lisp type
   error.
+- What Lisp calls something generic with is taken for the type that it looks
+  like: [a number for an `i32`, a vector for what its first element
+  is](lisp-interop.md#what-is-generic). Lisp has to say where that is wrong, by
+  `rust:call`. A list, a symbol, a stream or a function says nothing.
+- `rust:value` knows the type of an error from the function that is called in
+  it. Given a `funcall`, a `rust:eval` or a variable instead, it goes by the
+  value: of a variant without fields whose name two enums have, it says the
+  name.
 - An `:around` method on a struct's class does not reach the impls for
   types that are not structs: those are plain functions.
 - Compiled Rust compares, orders, hashes and clones by

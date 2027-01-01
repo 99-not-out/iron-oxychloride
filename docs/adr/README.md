@@ -46,6 +46,7 @@ it.
 | [0037](0037-a-raw-pointer-is-a-place-not-an-address.md) | A raw pointer is a place, not an address | 2026-12-31 |
 | [0038](0038-a-tcp-stream-is-an-sbcl-socket.md) | A TCP stream is an SBCL socket | 2026-12-31 |
 | [0039](0039-what-sbcl-has-is-used.md) | What SBCL has is used before anything is written | 2026-12-31 |
+| [0040](0040-lisp-calls-generic-rust-by-its-plain-name.md) | Lisp calls generic Rust by its plain name | 2026-12-31 |
 
 ## Writing one
 
