@@ -523,8 +523,8 @@ tokens they were)."
        (compile-error "use std::os::unix::net; fn dialled(line: net::UnixStream) {}")
        "error: the standard library's `std::os::unix::net` is not supported")
 (check "one type of a module that is made here, and that is not"
-       (compile-error "use std::num::Wrapping; fn turned() -> u8 { Wrapping(250u8).0 }")
-       "error: the standard library's `std::num::Wrapping` is not supported")
+       (compile-error "use std::num::IntErrorKind; fn nothing() -> IntErrorKind { IntErrorKind::Empty }")
+       "error: the standard library's `std::num::IntErrorKind` is not supported")
 (check "one function, by its path"
        (compile-error "fn alone(one: &mut u8) -> &mut [u8; 1] { std::array::from_mut(one) }")
        "error: the standard library's `std::array::from_mut` is not supported")
@@ -1058,13 +1058,17 @@ NIL when there is no rustc to ask."
 ;;; ------------------------------------------------------------------
 ;;; What is asked of the standard library and cannot be answered
 
-(check "size_of says so for an enum with fields, rather than guess"
-       (compile-error "enum Signal { Flag(u8), Lamp { on: bool } }
+(check "size_of says so for what the machine's own libraries decide, rather than guess"
+       (compile-error "enum Signal { Flag(u8), Lamp(std::sync::Mutex<bool>) }
                        fn signal_bytes() -> usize { std::mem::size_of::<Signal>() }")
        "error: `size_of` is not known for `Signal`: nothing here is laid out in memory the way rustc would do it, and what it would make of this type is not worked out")
 (check "... for a closure, whose size is what it captured"
        (and (search "`size_of_val` is not known for `fn(i32) -> i32`"
                     (compile-error "fn closure_bytes() -> usize { let twice = |x: i32| x * 2; std::mem::size_of_val(&twice) }"))
+            t))
+(check "... and for what points to one, or to a `dyn Fn`, which is of the same type here"
+       (and (search "`size_of` is not known for `Box<fn()>`"
+                    (compile-error "fn boxed_bytes() -> usize { std::mem::size_of::<Box<dyn Fn()>>() }"))
             t))
 (check "... and for a struct that is #[repr(packed)]"
        (and (search "`align_of` is not known for `Tight`"
@@ -6750,10 +6754,51 @@ fn bare() -> HashMap<Wall, u8> { HashMap::new() }
                '("../mast/" "/loft/sail/"))
        '("/yard/hull/../mast/" "/loft/sail/"))
 
-(check "what there is no making anything of says why"
-       (handler-case (rust:load-crate (beside "crates/turned-away/script/"))
-         (error (e) (princ-to-string e)))
-       "`scripted` has a build script, which clrust does not run")
+;;; Build scripts (docs/adr/0035), from Lisp. What they write goes to a
+;;; directory of its own here, and not under the package's.
+
+(defpackage :drydock (:use :cl))
+
+(defun with-target (thunk)
+  (let ((was (sb-posix:getenv "CARGO_TARGET_DIR")))
+    (sb-posix:setenv "CARGO_TARGET_DIR" (sb-ext:native-namestring (scratch "target/")) 1)
+    (unwind-protect (funcall thunk)
+      (if was (sb-posix:setenv "CARGO_TARGET_DIR" was 1) (sb-posix:unsetenv "CARGO_TARGET_DIR")))))
+
+(defun turned-away (name)
+  "What is said of the package NAME, of tests/crates/turned-away."
+  (with-target (lambda ()
+                 (handler-case (rust:load-crate (beside (format nil "crates/turned-away/~A/" name)))
+                   (error (e) (princ-to-string e))))))
+
+(check "a crate with a build script is loaded as any other, and is as the script has it"
+       (let ((*error-output* (make-broadcast-stream)))
+         (with-target (lambda ()
+                        (rust:load-crate (beside "crates/drydock/") :package "DRYDOCK")
+                        (cl:list (rust:eval "drydock::keelson() + drydock::DEPTHS.len() as u32" :package "DRYDOCK")
+                                 (rust:eval "drydock::found::said().join(\" \")" :package "DRYDOCK")
+                                 (sb-posix:getenv "OUT_DIR")))))
+       '(7 "modern cells three berths a feature" nil))
+
+(check "one that is linked with a library is refused, and says which"
+       (turned-away "scripted")
+       "`scripted` is linked with the library `hoist`, which is not of Rust: clrust links nothing")
+
+(check "what its script says when it fails is told, and how it left"
+       (let ((said (turned-away "melts")))
+         (mapcar (lambda (words) (and (search words said) t))
+                 '("failed to run custom build command for `melts v0.2.1`" "exit status: 3" "no coal")))
+       '(t t t))
+
+(check "a program is built from Lisp too, by a Lisp of its own"
+       (let ((file (scratch "slip.rs")) (made (scratch "slip")))
+         (with-open-file (out file :direction :output)
+           (write-string "fn main() { println!(\"{}\", (1..=9).product::<u32>()); }" out))
+         (let ((*standard-output* (make-broadcast-stream)) (*error-output* (make-broadcast-stream)))
+           (rust:build file made))
+         (with-output-to-string (said)
+           (sb-ext:run-program (sb-ext:native-namestring made) '() :output said)))
+       (format nil "362880~%"))
 
 ;;; Procedural macros (docs/adr/0034), from Lisp
 

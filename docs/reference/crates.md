@@ -183,6 +183,77 @@ error: the package `harbour` does not have the feature `tall`
 The suite asks cargo about each package that it has, and about the crates
 and the features that are chosen the two have to agree.
 
+## Build scripts
+
+A package with a `build.rs` has it compiled as a program, and run before the
+crate itself is compiled, as cargo does it. This one makes a table of a text
+that lies beside it:
+
+```rust
+// build.rs
+use std::{env, fs, path::Path};
+
+fn main() {
+    println!("cargo::rerun-if-changed=tides.txt");
+    let text = fs::read_to_string("tides.txt").expect("there is a tides.txt");
+    let rows: Vec<String> = text
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .map(|(port, height)| format!("({port:?}, {height}), "))
+        .collect();
+    let table = format!("const TIDES: &[(&str, f64)] = &[{}];", rows.concat());
+    let directory = env::var("OUT_DIR").expect("cargo says where");
+    fs::write(Path::new(&directory).join("tides.rs"), table).expect("it can be written");
+    println!("cargo::rustc-env=PORTS={}", rows.len());
+}
+```
+
+```rust
+// src/main.rs
+include!(concat!(env!("OUT_DIR"), "/tides.rs"));
+
+fn main() {
+    println!("{} ports", env!("PORTS"));
+    for (port, height) in TIDES {
+        println!("{port}: {height} m");
+    }
+}
+```
+
+```
+$ bin/clrust run almanac
+2 ports
+Leith: 5.6 m
+Dover: 6.8 m
+```
+
+**A build script is a program, and does what you may do.** So does a
+procedural macro, and neither asks first: `run`, `test`, `build`, `expand` and
+`rust:load-crate` run the scripts of a package and of all that it needs, each
+before its crate is compiled. cargo is no different.
+
+It runs in the directory of its package, in a process of its own, with the
+variables that cargo sets: the features that are on, the system, `OUT_DIR`, and
+what the scripts of its dependencies have to tell (`DEP_NAME_KEY`). What is in
+`[build-dependencies]` is compiled for it. Of the lines that it prints these are
+obeyed: `rustc-cfg`, `rustc-env`, `metadata`, `warning` and `error`. What it
+leaves is under `target/clrust/` of the package that is compiled, or in
+`$CARGO_TARGET_DIR`.
+
+Many scripts are there to ask which rustc this is, and what it can compile.
+`RUSTC` is then `bin/clrust-rustc`, which answers that it is rustc 1.100.1, the
+one that clrust is measured against, and says of a small program whether clrust
+compiles it. What is asked with `#![feature(..)]` is refused, as by any stable
+rustc.
+
+**What needs C is refused**, before its script is run, since clrust links
+nothing. So is a crate whose script asks for a library:
+
+```
+$ bin/clrust run hoist
+error: `hoist` has a part that is not of Rust, which its build script makes with `cc`: clrust links nothing
+```
+
 ## From Lisp
 
 ```lisp
@@ -205,19 +276,12 @@ fetching it to a Lisp program that uses it.
 
 ## What is refused
 
-- **A crate with a build script**, by name:
-
-  ```
-  $ bin/clrust run built
-  error: `built` has a build script, which clrust does not run
-  ```
-
-  Most crates of [procedural macros](procedural-macros.md) come to need such a
-  one, `serde` and its `#[derive(Serialize)]` among them. A macro crate that
-  does not is compiled, and its macros are called.
+- **A crate that is partly C**, or that is linked to a library of the
+  system's: see [above](#build-scripts).
 - **A dependency from a git repository**: put it in a directory, and give its
   `path`.
 
-A dependency is compiled each time that a program which needs it is run. An
+A dependency is compiled each time that a program which needs it is run, and
+its build script is run each time. An
 executable that `clrust build DIR` makes has it in it.
 [Known gaps](../known-gaps.md#crates) has the rest.

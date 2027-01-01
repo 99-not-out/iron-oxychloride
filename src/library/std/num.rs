@@ -6,7 +6,11 @@ use crate::convert::{From, TryFrom};
 use crate::error::Error;
 use crate::fmt::{Binary, Debug, Display, LowerExp, LowerHex, Octal, UpperExp, UpperHex};
 use crate::hash::Hash;
-use crate::ops::{BitOr, BitOrAssign, Div, DivAssign, Neg, Rem, RemAssign};
+use crate::iter::{Product, Sum};
+use crate::ops::{
+    Add, AddAssign, BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign, Div, DivAssign,
+    Mul, MulAssign, Neg, Not, Rem, RemAssign, Shl, ShlAssign, Shr, ShrAssign, Sub, SubAssign,
+};
 use crate::str::FromStr;
 
 #[lisp = "parse-int-error"]
@@ -21,8 +25,79 @@ implement!(Display, Debug, Clone, Copy, PartialEq, Eq for TryFromIntError);
 implement!(Error for ParseIntError, ParseFloatError, TryFromIntError);
 
 unsupported! {
-    type IntErrorKind, Saturating, Wrapping;
+    type IntErrorKind;
 }
+
+// A number whose operators never find that it does not fit: what is too much
+// is cut off, or the nearest that fits is taken. (What is not ordinary about
+// the two is what their operators do, which are the numbers' own in other
+// clothes: see WRAPPED-OPERATOR. And each shows itself as the number in it.)
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Wrapping<T>(pub T);
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Saturating<T>(pub T);
+
+// What has the operators: the integers. (Rust has an impl for each of them.)
+trait Integer {}
+implement!(Integer for i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize);
+trait Signed {}
+implement!(Signed for i8, i16, i32, i64, i128, isize);
+trait Unsigned {}
+implement!(Unsigned for u8, u16, u32, u64, u128, usize);
+
+macro_rules! in_other_clothes {
+    ($kind:ident; $($trait:ident $assign:ident,)*) => {
+        impl<T: Display> Display for $kind<T> {}
+        impl<T: Debug> Debug for $kind<T> {}
+        impl<T: Binary> Binary for $kind<T> {}
+        impl<T: Octal> Octal for $kind<T> {}
+        impl<T: LowerHex> LowerHex for $kind<T> {}
+        impl<T: UpperHex> UpperHex for $kind<T> {}
+        impl<T: Integer> Not for $kind<T> { type Output = $kind<T>; }
+        impl<T: Integer> Not for &$kind<T> { type Output = $kind<T>; }
+        $(
+            impl<T: Integer> $trait for $kind<T> { type Output = $kind<T>; }
+            impl<T: Integer> $trait<&$kind<T>> for $kind<T> { type Output = $kind<T>; }
+            impl<T: Integer> $trait<$kind<T>> for &$kind<T> { type Output = $kind<T>; }
+            impl<T: Integer> $trait<&$kind<T>> for &$kind<T> { type Output = $kind<T>; }
+            impl<T: Integer> $assign for $kind<T> {}
+            impl<T: Integer> $assign<&$kind<T>> for $kind<T> {}
+            impl<T: Integer> $assign<T> for $kind<T> {}
+            impl<T: Integer> $assign<&T> for $kind<T> {}
+        )*
+    };
+}
+in_other_clothes!(Wrapping; Add AddAssign, Sub SubAssign, Mul MulAssign, Div DivAssign,
+                  Rem RemAssign, BitAnd BitAndAssign, BitOr BitOrAssign, BitXor BitXorAssign,);
+in_other_clothes!(Saturating; Add AddAssign, Sub SubAssign, Mul MulAssign, Div DivAssign,
+                  Rem RemAssign, BitAnd BitAndAssign, BitOr BitOrAssign, BitXor BitXorAssign,);
+
+// (a Saturating of a signed number cannot be added up: what came of it would
+// depend on the order)
+impl<T: Unsigned> Sum for Saturating<T> {}
+impl<'a, T: Unsigned> Sum<&'a Saturating<T>> for Saturating<T> {}
+impl<T: Unsigned> Product for Saturating<T> {}
+impl<'a, T: Unsigned> Product<&'a Saturating<T>> for Saturating<T> {}
+impl<T: Integer> Sum for Wrapping<T> {}
+impl<'a, T: Integer> Sum<&'a Wrapping<T>> for Wrapping<T> {}
+impl<T: Integer> Product for Wrapping<T> {}
+impl<'a, T: Integer> Product<&'a Wrapping<T>> for Wrapping<T> {}
+
+impl<T: Integer> Neg for Wrapping<T> { type Output = Wrapping<T>; }
+impl<T: Integer> Neg for &Wrapping<T> { type Output = Wrapping<T>; }
+impl<T: Signed> Neg for Saturating<T> { type Output = Saturating<T>; }
+impl<T: Signed> Neg for &Saturating<T> { type Output = Saturating<T>; }
+macro_rules! shifted {
+    ($($trait:ident $assign:ident,)*) => { $(
+        impl<T: Integer> $trait<usize> for Wrapping<T> { type Output = Wrapping<T>; }
+        impl<T: Integer> $trait<&usize> for Wrapping<T> { type Output = Wrapping<T>; }
+        impl<T: Integer> $trait<usize> for &Wrapping<T> { type Output = Wrapping<T>; }
+        impl<T: Integer> $trait<&usize> for &Wrapping<T> { type Output = Wrapping<T>; }
+        impl<T: Integer> $assign<usize> for Wrapping<T> {}
+        impl<T: Integer> $assign<&usize> for Wrapping<T> {}
+    )* };
+}
+shifted!(Shl ShlAssign, Shr ShrAssign,);
 
 // Does the quotient that was looked for not fit, where it is not by 0?
 fn too_much<T>(quotient: Option<T>, by_nought: bool) -> bool {

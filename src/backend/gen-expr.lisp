@@ -395,7 +395,8 @@ of a call for OPERANDS-FORM."
                         (t (info node :op)))
               (:cow `(cow-add ,(gen-value lhs) ,(gen-value rhs)))
               ;; a Duration or an Instant: see TIME-OPERATOR
-              (:library `(,(info node :library-op) ,(operand lhs) ,(operand rhs)))
+              (:library (library-call-form (info node :library-op) (ty-of lhs) (operand lhs)
+                                           (ty-of rhs) (operand rhs)))
               (:concat `(str-concat ,(gen lhs) ,(operand rhs)))
               ((nil) (arith-form op (ty-of node) (operand lhs) (operand rhs)))
               ;; two HashSets, or two BTreeSets: a new one, of clones, which
@@ -405,6 +406,60 @@ of a call for OPERANDS-FORM."
                                 ,@(clone-how (third (prune (ty-of node)))))
                    ,@(let ((keyed (key-functions (ty-of node))))
                        (when keyed (cons nil keyed))))))))))))
+
+(defun library-call-form (how left a right b)
+  "The form of an operator that the library has between two of its types, LEFT
+and RIGHT, of the values of the forms A and B. HOW is as LIBRARY-OPERATOR has it: the
+function that is called, or that it is a number's in other clothes."
+  (if (consp how)
+      (wrapped-form (second how) (operand-number left) a (operand-number right) b)
+      `(,how ,a ,b)))
+
+(defun wrapped-form (op type a &optional right b)
+  "`a OP b`, or `OP a`, of a `Wrapping` or a `Saturating`, which is the type TYPE:
+a new one. See WRAPPED-NUMBER-FORM."
+  `(,(adt-ctor (adt-of type)) ,(wrapped-number-form op type a right b)))
+
+(defun wrapped-in-place-form (op type place right b)
+  "`place OP= b`, of one of those: the one that is there is changed."
+  (let ((object (gensym "OBJECT")))
+    `(let ((,object ,place))
+       (setf (,(field-accessor (first (adt-fields (adt-of type)))) ,object)
+             ,(wrapped-number-form op type object right b))
+       nil)))
+
+(defun wrapped-number-form (op type a &optional right b)
+  "What the operator OP makes of the numbers in A, a TYPE, and in B, cut off or held
+to the nearest that fits: the number. B is of the type RIGHT: another of those, or
+a number as it is."
+  (multiple-value-bind (int kind) (wrapper-inner type)
+    (let* ((int (final-int int)) (bits (int-bits int)) (signed (int-signed-p int))
+           (wraps (string= kind "wrapping"))
+           (within (field-accessor (first (adt-fields (adt-of type)))))
+           (b (and right (if (wrapper-inner (peel right)) `(,within ,b) b))))
+      (labels ((fitted (form)
+                 (cond ((not wraps) `(saturate ,form ,bits ,signed))
+                       (signed `(wrap-signed ,bits ,form))
+                       (t `(ldb (byte ,bits 0) ,form))))
+               ;; (the least of a signed type by -1 is the one quotient that
+               ;; does not fit; and 0 is what is left over, but a Saturating is
+               ;; no help there)
+               (divided (by-minus-one)
+                 (if signed
+                     `(let ((n (,within ,a)) (d ,b))
+                        (if (= d -1) ,by-minus-one ,(arith-form op int 'n 'd)))
+                     (arith-form op int `(,within ,a) b))))
+        (ecase op
+          (:add (fitted `(+ (,within ,a) ,b)))
+          (:sub (fitted `(- (,within ,a) ,b)))
+          (:mul (fitted `(* (,within ,a) ,b)))
+          (:div (divided (fitted '(- n))))
+          (:rem (if wraps (divided 0) (arith-form op int `(,within ,a) b)))
+          ((:bit-and :bit-or :bit-xor) (arith-form op int `(,within ,a) b))
+          (:shl (fitted `(ash (,within ,a) (mod ,b ,bits))))
+          (:shr `(ash (,within ,a) (- (mod ,b ,bits))))
+          (:neg (fitted `(- (,within ,a))))
+          (:not (not-form int `(,within ,a))))))))
 
 (defun negate-form (ty x)
   "`-x`, where the form X computes a number of the type TY."
@@ -425,7 +480,8 @@ of a call for OPERANDS-FORM."
   (if (info node :op-method)            ; your `impl Neg`, `impl Not`
       (apply #'call-form (info node :op-method)
              (mapcar #'first (operator-operands (info node :op-method) operand)))
-      (ecase op
+      (ecase (if (info node :library-op) :wrapped op)
+        (:wrapped (wrapped-form op (operand-number (ty-of operand)) (operand operand)))
         ;; (-129, where an i8 that does not fit is allowed: see SETTLE-LITERALS)
         (:neg (or (info node :wrapped)
                   (negate-form (ty-of node) (operand operand))))
@@ -493,10 +549,11 @@ TYPE, with VALUE. What it held is dropped first, if it has to be."
            ;; `+=` that the library gives a meaning to: the place, then what is added
            (multiple-value-bind (bindings place) (let ((*to-change* t)) (gen-place lhs t))
              (with-bindings bindings
-               (if (eq (info node :op) :concat)
-                   `(push-str ,place ,(operand rhs))
-                   `(,(if (symbolp place) 'setq 'setf) ,place
-                     (,(info node :library-op) ,place ,(operand rhs)))))))
+               (cond ((eq (info node :op) :concat) `(push-str ,place ,(operand rhs)))
+                     ((wrapper-inner (ty-of lhs))
+                      (wrapped-in-place-form op (ty-of lhs) place (ty-of rhs) (operand rhs)))
+                     (t `(,(if (symbolp place) 'setq 'setf) ,place
+                          (,(info node :library-op) ,place ,(operand rhs))))))))
           (t                            ; on numbers: what is added, then the place
            (value-first (operand rhs)
                         (lambda (by)

@@ -13,7 +13,7 @@ and loaded into another image, so type definitions carry their own metadata.")
 (defparameter *home*
   (macrolet ((source-directory ()
                (namestring
-                (merge-pathnames "../" (make-pathname :name nil :type nil :version nil
+                (merge-pathnames "../../" (make-pathname :name nil :type nil :version nil
                                                       :defaults (or *compile-file-truename*
                                                                     *load-truename*))))))
     (source-directory))

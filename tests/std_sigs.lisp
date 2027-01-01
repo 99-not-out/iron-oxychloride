@@ -367,9 +367,9 @@ that does: the parser keeps the `'b: 'a` of a function, and drops that of an
 (defun boxed-self (self)
   "What a function of an impl of SELF is found by in Rust: of `Box<[T]>` and
 of `Box<str>`, `[T]` and `str`, whose own impls have it with a `self:
-Box<Self>`."
+Box<Self>`; and so of a Path and of an OsStr."
   (let ((end (1- (length self))))
-    (if (or (string= self "Box<str>")
+    (if (or (member self '("Box<str>" "Box<Path>" "Box<OsStr>") :test #'string=)
             (and (> end 5) (string= (subseq self 0 5) "Box<[")
                  (char= (char self (1- end)) #\])))
         (subseq self 4 end)
@@ -516,7 +516,8 @@ after which come those of BY."
 (defun given-questions (declarations)
   "The questions that each `impl` of each of *OWN-TRAITS* is: it is asked with
 the first of DECLARATIONS, each (impl fn module), that it can be; and then
-without what it asks itself."
+without what it asks itself. (A trait that no declaration asks, and only other
+impls do, is not asked about here: those are what tests/impls.lisp asks about.)"
   (flet ((asked-with-p (given declaration)
            (destructuring-bind (impl fn module) declaration
              (declare (ignore module))
@@ -532,7 +533,11 @@ without what it asks itself."
                                (mapcar #'first (append (getf (cdr impl) :generics)
                                                        (getf (cdr fn) :generics)))
                                :by given))))))
-    (loop for (nil . impls) in *own-traits*
+    (loop for (name . impls) in *own-traits*
+          when (loop for (impl fn) in declarations
+                     thereis (find name (own-asked impl fn)
+                                   :key (lambda (asked) (first (own-trait-of (third asked))))
+                                   :test #'string=))
           append
           (loop for given in impls
                 for (impl fn module)

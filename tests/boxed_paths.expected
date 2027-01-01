@@ -1,0 +1,12 @@
+charts/north/sill.txt Some("sill.txt") 21
+"charts/north/sill.txt"
+charts/north/sill.txt/more
+Chart { file: "a/b.chart", kind: "chart" } true true
+charts/north/sill.txt/x
+charts/north/sill.txt
+"keel" 4 Some("keel")
+"keelson" "keel"
+lent
+Some(3) None
+shared/by/two 1
+exit: 0

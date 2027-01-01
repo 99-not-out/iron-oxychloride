@@ -215,11 +215,11 @@ own words, since Rust has nothing against it:
 ```rust
 use core::collections::HashMap;
 use std::io::Readers;
-use std::num::Wrapping;
+use std::num::IntErrorKind;
 
 fn main() {
-    let berth: Wrapping<u8> = Wrapping(250);
-    println!("{berth}");
+    let why: IntErrorKind = IntErrorKind::Empty;
+    println!("{why:?}");
 }
 ```
 
@@ -236,17 +236,17 @@ error[E0432]: unresolved import `std::io::Readers`
  2 | use std::io::Readers;
    |     ^
 
-error: the standard library's `std::num::Wrapping` is not supported
-  --> crates.rs:6:16
+error: the standard library's `std::num::IntErrorKind` is not supported
+  --> crates.rs:6:14
    |
- 6 |     let berth: Wrapping<u8> = Wrapping(250);
-   |                ^
+ 6 |     let why: IntErrorKind = IntErrorKind::Empty;
+   |              ^
 
-error: the standard library's `std::num::Wrapping` is not supported
-  --> crates.rs:6:31
+error: the standard library's `std::num::IntErrorKind` is not supported
+  --> crates.rs:6:29
    |
- 6 |     let berth: Wrapping<u8> = Wrapping(250);
-   |                               ^
+ 6 |     let why: IntErrorKind = IntErrorKind::Empty;
+   |                             ^
 ```
 
 A crate that is not there is said to be that, as rustc says it:

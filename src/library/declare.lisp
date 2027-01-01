@@ -740,6 +740,11 @@ the reading needed."
 ;;; (the entry of a map as what the map has there)
 (dolist (name '("Entry" "hash_map::Entry"))
   (setf (get (adt-sym (gethash name *builtin-types*)) 'debug-writer) 'write-entry-debug))
+;;; (a number in other clothes as the number)
+(dolist (name '("Wrapping" "Saturating"))
+  (let ((wrapper (adt-sym (gethash name *builtin-types*))))
+    (setf (get wrapper 'shown-as) 'shown-as-first
+          (get wrapper 'debug-writer) 'write-first-debug)))
 ;;; (and a Cow as what it holds)
 (let ((cow (adt-sym (gethash "Cow" *builtin-types*))))
   (setf (get cow 'shown-as) 'shown-as-cow

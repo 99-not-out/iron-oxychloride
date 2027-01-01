@@ -1066,6 +1066,11 @@ PRODUCT."
           ((float-type-p made)
            `(,fn ,it ,(if product (float identity (float-zero made)) (- (float-zero made)))))
           ((eq made :duration) `(duration-sum ,it))
+          ((wrapper-inner made)
+           `(iter-fold ,it (,(adt-ctor (adt-of made)) ,identity)
+                       (lambda (so-far more)
+                         ,(multiple-value-bind (more type) (deref-all 'more item)
+                            (wrapped-form (if product :mul :add) made 'so-far type more)))))
           ;; the same of what the Somes or the Oks hold, for as long as they come
           ((member (type-head made) '(:option :result))
            (let ((held (gensym "HELD")))
@@ -1327,9 +1332,9 @@ TYPE, refers to: `x.to_owned()`."
   (let ((owned (held-as-owned type)))
     (cond ((eq owned :string) `(to-string ,x))
           ((eq owned :c-string) x)      ; (nothing changes one)
+          ((eq owned :path-buf) `(fs-path-from ,x))
+          ((eq owned :os-string) `(to-string ,x))
           (owned `(to-vec ,x ,@(clone-how (second (prune type)))))
-          ((eq type :path) `(fs-path-from ,x))
-          ((eq type :os-str) `(to-string ,x))
           (t (cloned-form x type)))))
 
 (defemit "std::borrow::ToOwned::to_owned" ((type "Self")) (x) (owned-form x type))
@@ -1582,12 +1587,13 @@ the library has the operator between the two."
       (multiple-value-bind (key what) (library-operator op l r)
         ;; (what is made is of the type of the left one, wherever that says
         ;; how it is made: of two numbers, and of two sets)
-        (library-operator-form op key what a b l)))))
+        (library-operator-form op key what a b l r)))))
 
-(defun library-operator-form (op key what a b result)
+(defun library-operator-form (op key what a b result right)
   "The operator OP between the values of A and B, which makes a RESULT: KEY
-and WHAT are what LIBRARY-OPERATOR says of the two."
-  (cond ((eq key :library-op) `(,what ,a ,b)) ; a Duration, an Instant: see TIME-OPERATOR
+and WHAT are what LIBRARY-OPERATOR says of the two. B is of the type RIGHT."
+  (cond ((eq key :library-op)           ; a Duration, an Instant: see TIME-OPERATOR
+         (library-call-form what result a right b))
         ((eq what :concat) `(str-concat ,a ,b))
         ((null what) (arith-form op result a b))
         ;; two HashSets, or two BTreeSets: a new one, of clones, which is
@@ -1608,9 +1614,11 @@ and WHAT are what LIBRARY-OPERATOR says of the two."
              ("Rem::rem" :rem) ("BitAnd::bitand" :bit-and) ("BitOr::bitor" :bit-or)
              ("BitXor::bitxor" :bit-xor) ("Shl::shl" :shl) ("Shr::shr" :shr)))
 (defemit "std::ops::Neg::neg" ((type "Self")) (x)
-  (multiple-value-bind (x type) (deref-all x type) (negate-form type x)))
+  (multiple-value-bind (x type) (deref-all x type)
+    (if (wrapper-inner type) (wrapped-form :neg type x) (negate-form type x))))
 (defemit "std::ops::Not::not" ((type "Self")) (x)
-  (multiple-value-bind (x type) (deref-all x type) (not-form type x)))
+  (multiple-value-bind (x type) (deref-all x type)
+    (if (wrapper-inner type) (wrapped-form :not type x) (not-form type x))))
 
 ;;; What a `for` goes through, and what is put on the end of a collection
 
@@ -1670,104 +1678,7 @@ are taken, `impl Extend<&T> for Vec<T>`. NIL of any other type."
             ((simple-form-p e) :none)
             (t `(progn ,e :none))))))
 
-;;; ------------------------------------------------------------------
-;;; std::mem::size_of and friends. A value here is a Lisp object, laid out as
-;;; Lisp pleases; what rustc would make of its type is worked out from the
-;;; type alone, for a 64-bit machine.
-
-(defun unsized-type-p (ty)
-  "Is TY a type that is only ever met behind a pointer, which then carries
-its length, or its vtable, beside the address?"
-  (let ((ty (prune ty)))
-    (or (member ty '(:str :c-str))
-        (eq (type-head ty) :slice)
-        (and (eq (type-head ty) :dyn) (not (third ty))))))
-
-(defun round-up (n unit) (* unit (ceiling n unit)))
-
-(defun struct-layout (layouts in-order)
-  "The layout of a struct whose fields have LAYOUTS. rustc puts the fields in
-whatever order wastes least; every size being a multiple of its alignment,
-that leaves no padding between them at all. IN-ORDER keeps them as they were
-declared, which is what #[repr(C)] asks for."
-  (let ((align (reduce #'max layouts :key #'second :initial-value 1))
-        (end 0))
-    (dolist (layout layouts)
-      (when in-order (setf end (round-up end (second layout))))
-      (incf end (first layout)))
-    (list (round-up end align) align (reduce #'max layouts :key #'third :initial-value 0))))
-
-(defun discriminant-layout (adt)
-  "The layout of an enum none of whose variants has fields: its discriminant,
-in the integer its #[repr] names, or else the smallest that holds them all."
-  (let* ((discs (mapcar #'variant-disc (adt-variants adt)))
-         (named (repr-integer (adt-repr adt)))
-         (size (cond (named (/ (int-bits named) 8))
-                     ((member "C" (adt-repr adt) :test #'string=) 4)
-                     ((null (cdr discs)) 0) ; nothing to tell apart
-                     (t (let ((lo (reduce #'min discs)) (hi (reduce #'max discs)))
-                          (find-if (lambda (bytes)
-                                     (let ((bits (* 8 bytes)))
-                                       (or (<= 0 lo hi (1- (ash 1 bits)))
-                                           (<= (- (ash 1 (1- bits))) lo hi (1- (ash 1 (1- bits)))))))
-                                   '(1 2 4 8)))))))
-    (list size (max size 1) (if (zerop size) 0 (- (ash 1 (* 8 size)) (length discs))))))
-
-(defun adt-layout (ty)
-  (let* ((adt (adt-of ty))
-         (repr (and adt (adt-repr adt))))
-    (cond ((or (null adt) (adt-view adt)) nil)
-          ((intersection repr '("packed" "align") :test #'string=) nil)
-          ((eq (adt-kind adt) :struct)
-           (let ((layouts (mapcar (lambda (field) (type-layout (field-type field))) (adt-fields adt))))
-             (and (every #'identity layouts)
-                  (struct-layout layouts (member "C" repr :test #'string=)))))
-          ((every (lambda (v) (eq (variant-style v) :unit)) (adt-variants adt))
-           (discriminant-layout adt))
-          (t nil))))
-
-(defun type-layout (ty)
-  "What rustc makes of the type TY: (size alignment niches), the first two
-in bytes. NICHES is how many bit patterns no value of TY ever has, which is
-where an Option of it puts its None. NIL for a type whose layout is not
-worked out here: an enum with fields, a closure, a trait object."
-  (let ((ty (prune ty)))
-    (flet ((pointer (to) (if (unsized-type-p to) (list 16 8 1) (list 8 8 1))))
-      (cond ((integral-type-p ty) (let ((n (/ (int-bits (final-int ty)) 8))) (list n n 0)))
-            ((numeric-type-p ty) (if (eq (final-float ty) :f32) (list 4 4 0) (list 8 8 0)))
-            ((eq ty :bool) (list 1 1 254))
-            ((eq ty :char) (list 4 4 (- (ash 1 32) #x110000)))
-            ((member ty '(:unit :never)) (list 0 1 0))
-            ((eq ty :string) (list 24 8 (ash 1 63)))
-            ((eq ty :c-string) (list 16 8 1)) ; (a Box of the bytes)
-            ((atom ty) nil)
-            (t (case (car ty)
-                 (:vec (list 24 8 (ash 1 63)))
-                 (:ref (pointer (third ty)))
-                 (:ptr (list (if (unsized-type-p (third ty)) 16 8) 8 0))
-                 (:box (pointer (second ty)))
-                 (:tuple (let ((layouts (mapcar #'type-layout (cdr ty))))
-                           (and (every #'identity layouts) (struct-layout layouts nil))))
-                 (:array (let ((elt (type-layout (second ty))) (n (third ty)))
-                           (and elt (integerp n)
-                                (list (* n (first elt)) (second elt) (if (plusp n) (third elt) 0)))))
-                 (:option (let ((inner (type-layout (second ty))))
-                            (and inner
-                                 (destructuring-bind (size align niches) inner
-                                   (if (plusp niches)
-                                       (list size align (1- niches))
-                                       (list (+ size align) align 254))))))
-                 (:adt (adt-layout ty))
-                 (:std (cond ((kept-inner ty) (type-layout (kept-inner ty)))
-                             ((number-inner ty) ; (0 is the one pattern that it never is)
-                              (let ((inner (type-layout (number-inner ty))))
-                                (and inner (list (first inner) (second inner) 1))))
-                             ;; (what may be anything has no pattern that it never is)
-                             ((or (place-inner ty) (eq (second ty) 'unsafe-cell))
-                              (let ((inner (type-layout (third ty))))
-                                (and inner (list (first inner) (second inner) 0))))
-                             (t nil)))
-                 (t nil)))))))
+;;; std::mem::size_of and friends: see layouts.lisp
 
 (defun layout-form (type name part &optional value)
   "How large a TYPE is, or how it is to be aligned: PART, #'FIRST or #'SECOND,

@@ -236,9 +236,10 @@ fast, since what it calls is settled when it is compiled.
 
 ## What had to be changed
 
-clrust runs [no build script](reference/crates.md#what-is-refused), which
-`thiserror` and what it stands on have as well, and there are crates that it
-does not compile yet. `prepare.py` and the stand-ins get around that:
+There are crates that clrust does not compile yet, and when this was made it
+ran [no build script](reference/crates.md#build-scripts), which `thiserror` and
+what it stands on have as well. It runs them now, but all that is told here was
+tried with these changes, which `prepare.py` makes:
 
 | | |
 | --- | --- |

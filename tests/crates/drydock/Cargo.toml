@@ -1,0 +1,22 @@
+[package]
+name = "drydock"
+version = "3.1.4"
+edition = "2021"
+build = "make/plan.rs"
+
+[features]
+default = ["lamps"]
+lamps = []
+deep-water = []
+
+[dependencies]
+winch = { path = "winch" }
+
+[build-dependencies]
+gantry = { path = "gantry", features = ["asks"] }
+
+[dev-dependencies]
+bilge = { path = "bilge" }
+
+[workspace]
+members = ["plain", "stove", "loud"]

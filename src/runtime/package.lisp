@@ -247,6 +247,7 @@
    #:hash-set-insert-dropping #:hash-set-remove-dropping #:held-error-value #:make-lock-cell
    #:cow-add #:cow-borrowed #:cow-borrowed-p #:cow-clone #:cow-owned #:cow-owned-p #:cow-value
    #:iter-behind-cows #:make-cow-borrowed #:make-cow-owned #:runtime-record #:shown-as #:shown-as-cow #:write-cow-debug
+   #:shown-as-first #:write-first-debug
    #:key-pointee #:make-weak-ref #:note-temp #:owning-closure #:owns-p #:rc-cell-strong #:rc-cell-value
    #:rc-cell-weak #:rc-as-object #:rc-clone #:rc-downgrade #:rc-get-mut #:rc-into-inner #:rc-make-mut
    #:rc-try-unwrap #:rc-unwrap-or-clone #:ref-cell #:ref-cell-replace #:ref-cell-swap

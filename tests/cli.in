@@ -49,6 +49,11 @@ build ebb.rs -o ebb
 eval fn reverse(n: u8) -> u8 { 255 - n } reverse(5)
 eval struct Tide { ebb: u8 } fn tide_ebb(t: &Tide) -> u8 { t.ebb + 1 } tide_ebb(&Tide { ebb: 1 })
 run turned-away/script
+run turned-away/founds
+run turned-away/melts
+run turned-away/splits
+run turned-away/shouts
+run turned-away/slurs
 run turned-away/absent
 run turned-away/program
 run turned-away/git

@@ -10,7 +10,9 @@ use crate::fs::{Metadata, ReadDir};
 use crate::hash::Hash;
 use crate::io;
 use crate::ops::{Deref, DerefMut};
+use crate::rc::Rc;
 use crate::str::FromStr;
+use crate::sync::Arc;
 
 #[lisp = "path"]
 pub struct Path;
@@ -99,6 +101,11 @@ impl PathBuf {
     #[lisp = "fs-path-set-extension"]
     pub fn set_extension<S: AsRef<OsStr>>(&mut self, extension: S) -> bool;
     pub fn clear(&mut self);
+    pub fn into_boxed_path(self) -> Box<Path> { Box::from(self) }
+}
+// (Rust has this one in the impl of Path, with a `self: Box<Self>`)
+impl Box<Path> {
+    pub fn into_path_buf(self) -> PathBuf { PathBuf::from(self) }
 }
 
 implement!(Debug, PartialEq, Eq, PartialOrd, Ord, Hash for Path);
@@ -114,6 +121,16 @@ impl<T: ?Sized + AsRef<OsStr>> From<&T> for PathBuf {}
 impl From<String> for PathBuf {}
 impl From<OsString> for PathBuf {}
 impl FromStr for PathBuf { type Err = Infallible; }
+impl From<Box<Path>> for PathBuf {}
+impl Clone for Box<Path> {}
+macro_rules! holders_of_a_path {
+    ($($holder:ident),+) => {$(
+        impl From<&Path> for $holder<Path> {}
+        impl From<&mut Path> for $holder<Path> {}
+        impl From<PathBuf> for $holder<Path> {}
+    )+};
+}
+holders_of_a_path!(Box, Rc, Arc);
 impl Borrow<Path> for PathBuf {}
 impl Deref for PathBuf { type Target = Path; }
 impl DerefMut for PathBuf {}

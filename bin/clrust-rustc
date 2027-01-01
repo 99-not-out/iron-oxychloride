@@ -1,0 +1,5 @@
+#!/bin/sh
+# clrust-rustc -- what a build script finds where it looks for rustc: clrust,
+# which says which rustc it goes by and whether a file compiles
+# (docs/reference/crates.md).
+exec "$(dirname "$0")/clrust" rustc "$@"

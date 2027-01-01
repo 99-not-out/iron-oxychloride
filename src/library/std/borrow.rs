@@ -127,6 +127,8 @@ macro_rules! named_and_cow {
         impl<'a> From<$own> for Cow<'a, $lent> {}
         impl From<Cow<'_, $lent>> for $own {}
         impl From<Cow<'_, $lent>> for Box<$lent> {}
+        impl From<Cow<'_, $lent>> for Rc<$lent> {}
+        impl From<Cow<'_, $lent>> for Arc<$lent> {}
     )+};
 }
 named_and_cow!(Path, PathBuf; OsStr, OsString);

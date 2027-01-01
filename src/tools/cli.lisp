@@ -237,6 +237,15 @@ exit code, which is 101 if a test failed, as it is of Rust's own test runner."
 
 (defun cli (&optional (command-line (cli-arguments)))
   "The entry point of the clrust command."
+  ;; (what these two are given is for clrust's own use: see build-scripts.lisp)
+  (let ((own (string-case (or (first command-line) "")
+               ("rustc" (lambda () (as-rustc (rest command-line))))
+               ("build-script" #'cli-build-script))))
+    (when own
+      (sb-ext:disable-debugger)
+      (let ((code (call-with-exit-code own)))
+        (flush-quietly)
+        (sb-ext:exit :code code :abort t))))
   (multiple-value-bind (args program-args) (split-command-line command-line)
     (cli-1 args program-args)))
 

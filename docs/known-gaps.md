@@ -387,14 +387,15 @@ programs, which is the most honest list of all.
 
 ## Crates
 
-- **A crate with a build script is refused.** Some build scripts only ask which
-  rustc this is, and those are refused with the rest. `proc-macro2` and `quote`
-  have one of that kind, and with them nearly every published
-  [`#[derive]`](reference/procedural-macros.md#the-crates-that-are-written-with-these)
-  is left out, and so most of what is on crates.io.
+- **A crate that is partly C is refused**, and so is one that is linked to a
+  library of the system's: clrust links nothing. Any other [build
+  script](reference/crates.md#build-scripts) is run. One that goes by the
+  version of rustc alone is told 1.100.1, and may turn on what clrust has not
+  got.
 - **[Crates](reference/crates.md) are not fetched, and not kept.** `cargo
   fetch` or `cargo vendor` gets them, and one from a git repository is not
-  looked for. Each run compiles again what it needs.
+  looked for. Each run compiles again what it needs, and runs its build
+  scripts again.
 - **Where there is no `Cargo.lock`, a choice of versions is not gone back
   on.** If one crate wants `=1.2.0` of another and a second one `1.2`, which
   are asked for in the wrong order, both versions are taken where cargo would
@@ -446,10 +447,9 @@ programs, which is the most honest list of all.
   Rust, in [`src/library/std.rs`](../src/library/std.rs) and a file for each
   of its modules under `src/library/std/`: that is the list. Of the 1,535
   stable functions that Rust's library has on the types and in the modules
-  that programs use most, 1,349 are there, 88 in a hundred; and of the 186
+  that programs use most, 1,352 are there, 88 in a hundred; and of the 183
   that are not, 71 are unsafe or about raw pointers. What is most missed of
-  the rest: `Wrapping` and `Saturating` of `std::num` (the numbers have
-  `wrapping_add` and its kin), the `kind()` of a `ParseIntError`, `Box::pin`
+  the rest: the `kind()` of a `ParseIntError`, `Box::pin`
   and `std::pin`, `Path::components`, `char::decode_utf16`, and the `_mut`
   forms of `first_chunk`, `as_chunks` and theirs, since an array is a row of
   its own here and not a part of a slice. A missing method is a compile error
@@ -465,7 +465,7 @@ programs, which is the most honest list of all.
   name.** A `use` of what Rust has nothing of is rustc's E0432, and so is any
   path that leads nowhere. Of what Rust has and clrust has not, some hundreds
   of names, the `use` is let through and what goes on to need it is refused,
-  in clrust's own words: ``the standard library's `std::num::Wrapping` is not
+  in clrust's own words: ``the standard library's `std::num::IntErrorKind` is not
   supported``. Of a few names the two do not say the same. [A check of the
   suite](contributing.md#the-test-suite) lists them. Five of the kinds of an
   `io::ErrorKind` that rustc keeps for its nightly build, such as

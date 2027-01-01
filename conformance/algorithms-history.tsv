@@ -4,3 +4,4 @@
 2026-12-31	512c80d+	306	310	More of the standard library, and a length in angle brackets: `as_chunks::<64>()`
 2026-12-31	3e75eb3+	307	310	const generics; lengths made with calls of the library
 2026-12-31	d361ef9+	309	310	raw pointers, each a place and not an address; transmute; what a struct of numbers is as bytes
+2027-01-01	be4a0cb+	310	310	

@@ -83,6 +83,11 @@ impl OsString {
     pub fn into_string(self) -> Result<String, OsString>;
     pub fn push<S: AsRef<OsStr>>(&mut self, more: S);
     pub fn clear(&mut self);
+    pub fn into_boxed_os_str(self) -> Box<OsStr> { Box::from(self) }
+}
+// (Rust has this one in the impl of OsStr, with a `self: Box<Self>`)
+impl Box<OsStr> {
+    pub fn into_os_string(self) -> OsString { OsString::from(self) }
 }
 
 implement!(Debug, PartialEq, Eq, PartialOrd, Ord, Hash for OsStr);
@@ -95,6 +100,17 @@ impl<T: ?Sized + AsRef<OsStr>> From<&T> for OsString {}
 impl From<String> for OsString {}
 impl From<PathBuf> for OsString {}
 impl FromStr for OsString { type Err = Infallible; }
+impl From<Box<OsStr>> for OsString {}
+impl Clone for Box<OsStr> {}
+impl Default for Box<OsStr> {}
+macro_rules! holders_of_os_text {
+    ($($holder:ident),+) => {$(
+        impl From<&OsStr> for $holder<OsStr> {}
+        impl From<&mut OsStr> for $holder<OsStr> {}
+        impl From<OsString> for $holder<OsStr> {}
+    )+};
+}
+holders_of_os_text!(Box, Rc, Arc);
 impl Borrow<OsStr> for OsString {}
 impl Deref for OsString { type Target = OsStr; }
 impl DerefMut for OsString {}

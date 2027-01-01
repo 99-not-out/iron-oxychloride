@@ -53,7 +53,7 @@ ciphers/rail_fence	pass
 ciphers/rot13	pass	
 ciphers/rsa_cipher	pass	
 ciphers/salsa	pass	
-ciphers/tea	fail	error: the standard library's `std::num::Wrapping` is not supported
+ciphers/tea	pass	
 ciphers/theoretical_rot13	pass	
 ciphers/transposition	pass	
 ciphers/trifid	pass	

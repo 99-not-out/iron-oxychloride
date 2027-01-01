@@ -378,7 +378,8 @@ Knot { keeps: 80 } 800
 `clrust test DIR` runs what `cargo test` would, and `--features` turns
 features on. The crates that the package needs are looked for beside it, in
 `vendor/`, and where cargo keeps what `cargo fetch` got: clrust fetches
-nothing itself. A crate that has a build script is refused.
+nothing itself. A [build script](reference/crates.md#build-scripts) is compiled
+and run, and a crate that is partly C is refused.
 [Crates](reference/crates.md) has the example, and the rest. A
 [procedural macro](reference/procedural-macros.md) of a crate is compiled and
 run while the program is compiled, as rustc does it, with all that you may do.
@@ -423,9 +424,8 @@ said it was, and SBCL compiles that to machine code.
 ## What differs from rustc and cargo
 
 - **Many crates cannot be used.** Those of a package are found and compiled,
-  [as cargo would have them](reference/crates.md), but not one that has a
-  build script, and most of what is on crates.io comes to need such a one
-  somewhere. [Three crates](conformance.md#crates) that need no other are among
+  [as cargo would have them](reference/crates.md), but not one that is partly
+  C, nor one that uses what clrust has not got. [Three crates](conformance.md#crates) that need no other are among
   what clrust is measured against.
 - **The standard library is a subset.** The common methods of the common
   types are there. One that is missing is a compile error that names it:

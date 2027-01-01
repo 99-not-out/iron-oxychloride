@@ -121,6 +121,7 @@ share.
 | a `match` | a `cond`, and whether it covers every case is checked as rustc checks it | [patterns](docs/reference/patterns.md) |
 | a crate | a package of its own, compiled once, with the features that `Cargo.toml` asks for | [crates](docs/reference/crates.md) |
 | `macro_rules!` | expanded as the program is read, and Lisp can ask what it wrote | [macros](docs/reference/macros.md) |
+| a `build.rs` | a program that is run before its crate is compiled | [build scripts](docs/reference/crates.md#build-scripts) |
 | a procedural macro | a Lisp function that the compiler calls | [procedural macros](docs/reference/procedural-macros.md) |
 | a `#[test]` | a function that is run when it is asked for | [tests](docs/reference/tests.md) |
 | `#[cfg]` | a question that Lisp answers | [cfg](docs/reference/cfg.md) |
@@ -144,12 +145,14 @@ what rustc does with the same source:
   These are the programs of the book
   [Rust by Example](https://doc.rust-lang.org/rust-by-example/): same output,
   same exit status, same panic message.
-- <!-- algorithms -->TheAlgorithms/Rust: the tests of 309 of 310 files run identically (99%)<!-- /algorithms -->.
+- <!-- algorithms -->TheAlgorithms/Rust: the tests of 310 of 310 files run identically (100%)<!-- /algorithms -->.
   [TheAlgorithms/Rust](https://github.com/TheAlgorithms/Rust) is a collection
   of algorithms by many hands, none of it written with clrust in mind.
 - <!-- crates -->Crates: the unit tests of 3 of 3 crates run identically (231 of 231 tests)<!-- /crates -->.
   These are three crates of [crates.io](https://crates.io) that need no
   other crate, each as it was published: strsim, heck and version-compare.
+  `serde` and `thiserror` compile as they are published as well, [with their
+  derives](docs/reference/procedural-macros.md#the-crates-that-are-written-with-these).
 - clrust's own tests are more than three hundred Rust programs, each run by
   both compilers, and more than a hundred and sixty that are full of mistakes, which
   clrust has to refuse with the errors that rustc gives, at the same lines

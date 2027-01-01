@@ -2112,7 +2112,9 @@ yes	type 0 0 std::num::FpCategory
 yes	type 0 1 std::num::NonZero
 yes	type 0 0 std::num::ParseFloatError
 yes	type 0 0 std::num::ParseIntError
+yes	type 0 1 std::num::Saturating
 yes	type 0 0 std::num::TryFromIntError
+yes	type 0 1 std::num::Wrapping
 yes	use std::ops::Add
 yes	use core::ops::Add
 no	use alloc::ops::Add

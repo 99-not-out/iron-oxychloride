@@ -432,10 +432,9 @@ one function call:
 - **A garbage collector.** `Drop` runs when Rust says it does, since clrust
   tracks owners for the types where that can be seen. Memory is freed when
   the collector gets to it.
-- **Part of Rust.** No `async`, no build scripts and so few of the crates
-  of crates.io, a subset of the standard library,
-  and a borrow checker that refuses only what it is sure of.
-  [Known gaps](known-gaps.md) is the list.
+- **Part of Rust.** No `async`, some of the crates of crates.io, a subset of
+  the standard library, and a borrow checker that refuses only what it is sure
+  of. [Known gaps](known-gaps.md) is the list.
 - **Rust's guarantees end where Lisp begins.** Everything above that lets
   Lisp reach into a Rust program also lets it break what Rust promised:
   [what Rust cannot promise here](lisp-interop.md#what-rust-cannot-promise-here).

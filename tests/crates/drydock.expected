@@ -1,0 +1,102 @@
+$ run .
+sill     31
+keelson   4
+gate     27
+KEEP CLEAR
+["modern", "cells", "three berths", "a feature"]
+0 drydock
+1 1
+2 1
+3 no CARGO_FEATURE_DEEP_WATER
+4 64
+5 default,lamps
+6 false
+7 true
+8 true
+9 true
+10 debug 0 true
+11 true
+12 true
+13 42
+14 hemp
+15 DRYDOCK
+true false None
+modern
+2 hemp, cable
+exit: 0
+$ run . --features deep-water --no-default-features
+sill     31
+keelson   4
+gate     27
+KEEP CLEAR
+["modern", "cells", "three berths", "a feature"]
+0 drydock
+1 1
+2 no CARGO_FEATURE_LAMPS
+3 1
+4 64
+5 deep-water
+6 true
+7 true
+8 true
+9 true
+10 debug 0 true
+11 true
+12 true
+13 42
+14 hemp
+15 DRYDOCK
+true false None
+modern
+2 hemp, cable
+exit: 0
+$ run . --release
+sill     31
+keelson   4
+gate     27
+KEEP CLEAR
+["modern", "cells", "three berths", "a feature"]
+0 drydock
+1 1
+2 1
+3 no CARGO_FEATURE_DEEP_WATER
+4 64
+5 default,lamps
+6 false
+7 true
+8 true
+9 true
+10 release 3 false
+11 true
+12 true
+13 42
+14 hemp
+15 DRYDOCK
+true false None
+modern
+2 hemp, cable
+exit: 0
+$ test .
+
+running 1 test
+test tests::the_script_was_here_first ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in no time
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in no time
+
+
+running 1 test
+test a_test_outside_has_them_too ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in no time
+
+exit: 0
+$ run plain
+None
+exit: 0
+$ check stove
+$ check loud

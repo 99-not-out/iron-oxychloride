@@ -1,0 +1,26 @@
+Cargo: 24 8, in an Option 24, beside a byte 32
+Tree: 16 8, in an Option 24, beside a byte 24
+Packed: 1 1, in an Option 1, beside a byte 2
+Tagged: 8 4, in an Option 8, beside a byte 12
+AsInC: 24 8, in an Option 24, beside a byte 32
+Hold: 56 8, in an Option 56, beside a byte 64
+Broad: 32 16, in an Option 32, beside a byte 48
+Option<Option<bool>>: 1 1, in an Option 1, beside a byte 2
+Option<Option<u8>>: 2 1, in an Option 2, beside a byte 3
+Result<u32, String>: 24 8, in an Option 24, beside a byte 32
+Result<u8, Infallible>: 1 1, in an Option 2, beside a byte 2
+Result<(), ()>: 1 1, in an Option 1, beside a byte 2
+Result<Option<u128>, [u64; 3]>: 48 16, in an Option 48, beside a byte 64
+HashMap<String, u8>: 48 8, in an Option 48, beside a byte 56
+BTreeMap<u8, Cargo>: 24 8, in an Option 32, beside a byte 32
+VecDeque<Cargo>: 32 8, in an Option 32, beside a byte 40
+Rc<Cargo>: 8 8, in an Option 8, beside a byte 16
+Rc<str>: 16 8, in an Option 16, beside a byte 24
+RefCell<Cargo>: 32 8, in an Option 40, beside a byte 40
+Cow<'static, str>: 24 8, in an Option 24, beside a byte 32
+PathBuf: 24 8, in an Option 24, beside a byte 32
+Duration: 16 8, in an Option 16, beside a byte 24
+*const Cargo: 8 8, in an Option 16, beside a byte 16
+85 18446744073709551615
+170 1365
+exit: 0

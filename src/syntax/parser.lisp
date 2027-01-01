@@ -92,6 +92,11 @@ above its definition.")
 name); and (:ALL) where one brings in all that there is of something. See
 NOTE-EXPORTED-MACROS and FIND-PROC-MACRO.")
 
+(defvar *stable-only* nil
+  "True where a `#![feature(..)]` is refused, as every rustc but a nightly one
+does: a program is asked about so, and not compiled (see AS-RUSTC). Elsewhere
+it is passed over.")
+
 (defvar *configured* nil
   "While an item is read that a derive of a procedural macro's stands on: a list
 of a list, of what its #[cfg]s and #[cfg_attr]s make of its tokens: each (from
@@ -1274,6 +1279,13 @@ it does not fit its type is noted, where that is not to refuse it. => NODE."
       (setf (gethash node *literal-lints*) (cdr said)))
     node))
 
+(defun refuse-feature (hash words)
+  "WORDS are those of an attribute of the crate's, after the `#` HASH: a
+`#![feature(..)]` is refused where it is to be (see *STABLE-ONLY*)."
+  (when (and *stable-only* (equal (first words) "feature"))
+    (error (token-error hash "`#![feature]` may not be used on the stable release channel"
+                        :code "E0554"))))
+
 (defun parse-attributes ()
   "Parse any #[...] attributes; each becomes a list of the words inside,
 e.g. #[derive(Debug, Clone)] => (\"derive\" \"Debug\" \"Clone\").
@@ -1312,6 +1324,7 @@ leaves the attributes it stands for when the condition holds."
                         (setf written (append (only-docs hash) written))
                         (loop while (and (accept-punct ",") (not (at-punct ")")))
                               do (let ((start *pos*) (words (attribute-words "," ")")))
+                                   (when (and holds inner) (refuse-feature hash words))
                                    (when (and holds words)
                                      (setf (gethash words *attribute-places*) (list *toks* start *pos* from))
                                      (push words made)
@@ -1327,6 +1340,7 @@ leaves the attributes it stands for when the condition holds."
                      (t (let ((words (mark hash (attribute-words "]"))))
                           ;; #![allow(..)] is about what it is written inside
                           (when inner
+                            (refuse-feature hash words)
                             (setf *lint-levels* (lint-levels-with (list words))))
                           (setf (gethash words *attribute-places*)
                                 (list *toks* from

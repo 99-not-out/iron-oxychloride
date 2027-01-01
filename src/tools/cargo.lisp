@@ -5,7 +5,8 @@
 ;;;; manifest gives, in a `vendor` directory beside the root's manifest, or
 ;;;; where cargo keeps what it has fetched. Features are resolved as cargo's
 ;;;; resolver 2 does it: those that only a build script, another machine or a
-;;;; test would ask for are not asked for. tests/crates.py holds the choices
+;;;; test would ask for are not asked for. (What a build script needs is looked
+;;;; for by itself: see build-scripts.lisp.) tests/crates.py holds the choices
 ;;;; made here to those of `cargo tree`.
 
 (in-package :clrust.compiler)
@@ -129,7 +130,8 @@ that is not out yet meets only what names one of the same three numbers."
   optional
   (default-features t)
   features
-  kind)                                 ; :NORMAL, or :DEV for one that only the tests need
+  kind)                                 ; :NORMAL; :DEV for one that only the tests need, and
+                                        ; :BUILD for one that only the build script does
 
 (defstruct pkg
   "A package: what its Cargo.toml says, and what is made of that."
@@ -139,6 +141,8 @@ that is not out yet meets only what names one of the same three numbers."
   dependencies                          ; its DEPs for this machine
   optional                              ; the keys of all that are optional, for any machine
   trouble                               ; why nothing can be made of it, if nothing can
+  root                                  ; the directory with the lock, where `target` is
+  told                                  ; what its build script said, when that was run
   ;; what is asked of it: see RESOLVE
   (enabled '())                         ; its features that are on
   (wanted '())                          ; the keys of the optional dependencies that are
@@ -258,11 +262,12 @@ version, or a table."
 
 (defun read-deps (manifest directory)
   "The dependencies that MANIFEST, of the package in DIRECTORY, has for this
-machine: those of its build script are not among them."
+machine."
   (let ((found '()))
     (flet ((these (table)
              (loop for (names kind) in '((("dependencies") :normal)
-                                         (("dev-dependencies" "dev_dependencies") :dev))
+                                         (("dev-dependencies" "dev_dependencies") :dev)
+                                         (("build-dependencies" "build_dependencies") :build))
                    do (dolist (name names)
                         (loop for (key . value) in (toml-pairs (toml-get table name))
                               do (push (read-dep key value kind directory) found))))))
@@ -302,12 +307,7 @@ machine: those of its build script are not among them."
                            (cargo-error "`~A` is no version, of `~A`"
                                         (toml-get manifest "package" "version") name))
               :dependencies (read-deps manifest directory)
-              :optional (optional-keys manifest)
-              :trouble
-              (let ((build (toml-get manifest "package" "build")))
-                (cond ((or (stringp build) (truth build)
-                           (and (null build) (file-in-p directory "build.rs")))
-                       "has a build script, which clrust does not run"))))))
+              :optional (optional-keys manifest))))
 
 (defun pkg-edition (pkg)
   (let ((edition (inherited (pkg-manifest pkg) (pkg-directory pkg) "package" "edition")))
@@ -456,7 +456,9 @@ the newest first. Those that are vendored are the only ones, if any is."
   (let ((name (sb-ext:native-namestring (or (ignore-errors (truename (directory-of directory)))
                                             (directory-of directory)))))
     (or (gethash name (lookout-packages lookout))
-        (setf (gethash name (lookout-packages lookout)) (read-package directory fetched)))))
+        (let ((pkg (read-package directory fetched)))
+          (setf (pkg-root pkg) (lookout-root lookout)
+                (gethash name (lookout-packages lookout)) pkg)))))
 
 (defun shown-directory (directory)
   (string-right-trim "/" (sb-ext:native-namestring (directory-of directory))))
@@ -580,8 +582,7 @@ of a dependency, the second only if something else asks for that."
           (t (turn-on pkg item)))))
 
 (defun dep-elsewhere-p (pkg key)
-  "Has the manifest of PKG the dependency KEY for another machine, or for its
-build script?"
+  "Has the manifest of PKG the dependency KEY for another machine?"
   (flet ((names-it-p (table)
            (cl:some (lambda (name) (nth-value 1 (gethash key (or (toml-get table name) (make-hash-table)))))
                     '("dependencies" "dev-dependencies" "build-dependencies"))))
@@ -591,10 +592,17 @@ build script?"
 
 (defun pkg-missing-p (pkg) (null (pkg-directory pkg)))
 
-(defun resolve-dependencies (root lookout dev)
+(defun followed-p (dep pkg root kinds)
+  "Is DEP, a dependency of PKG, one to look for where ROOT is to be compiled, and
+of its own dependencies those of KINDS are needed?"
+  (if (eq pkg root)
+      (and (member (dep-kind dep) kinds) t)
+      (eq (dep-kind dep) :normal)))
+
+(defun resolve-dependencies (root lookout kinds)
   "Find what ROOT needs, and what that needs, with the features that are asked
-of each: it is all in the PKGs then. With DEV, what ROOT needs for its tests
-too. It goes on until a round of all of them asks for nothing more."
+of each: it is all in the PKGs then. Of its own dependencies those of KINDS are
+needed. It goes on until a round of all of them asks for nothing more."
   (let ((count nil))
     (flet ((asked-for ()
              (loop for pkg being the hash-values of (lookout-packages lookout)
@@ -606,7 +614,7 @@ too. It goes on until a round of all of them asks for nothing more."
                             (unless (member pkg seen)
                               (push pkg seen)
                               (dolist (dep (pkg-dependencies pkg))
-                                (when (and (or (eq (dep-kind dep) :normal) (and dev (eq pkg root)))
+                                (when (and (followed-p dep pkg root kinds)
                                            (or (not (dep-optional dep))
                                                (member (dep-key dep) (pkg-wanted pkg) :test #'string=)))
                                   (let ((other (or (cdr (assoc dep (pkg-edges pkg)))
@@ -654,21 +662,26 @@ with something that it needs. A string."
       (visit root '())
       (loop for (nil . other) in (pkg-edges root) do (visit other '())))))
 
-(defun resolve-package (directory &key features no-default-features all-features dev)
+(defun resolve-package (directory &key features no-default-features all-features (kinds '(:normal)) root)
   "The package in DIRECTORY, a PKG, with all that it needs. FEATURES are the
-names of those of its own to turn on, beside its default ones. With DEV, what
-its tests need is among it, but for what cannot be had: that is left out, and
-is the second value, ((dep . why) ...)."
+names of those of its own to turn on, beside its default ones. KINDS says which
+of its dependencies are meant. What its tests need is among it if :DEV is, but
+for what cannot be had: that is left out, and is the second value, ((dep . why)
+...). ROOT is the directory with the lock, where that is not the package's own or
+its workspace's."
   (let* ((*manifests* (make-hash-table :test 'equal))
          (pkg (read-package directory)))
-    (multiple-value-bind (workspace up) (workspace-of directory)
-      (let* ((top (or up (truename (directory-of directory))))
-             (manifest (or workspace (pkg-manifest pkg)))
+    (multiple-value-bind (workspace up) (workspace-of (or root directory))
+      (let* ((top (or root up (truename (directory-of directory))))
+             (manifest (cond (workspace)
+                             (root (read-toml (file-in root "Cargo.toml")))
+                             (t (pkg-manifest pkg))))
              (lookout (make-lookout :root top :lock (read-lock top)
                                     :patches (mapcar #'cdr (toml-pairs (toml-get manifest "patch"))))))
         (setf (gethash (sb-ext:native-namestring (truename (directory-of directory)))
                        (lookout-packages lookout))
-              pkg)
+              pkg
+              (pkg-root pkg) top)
         (unless no-default-features (turn-on pkg "default"))
         (dolist (feature features) (turn-item-on pkg feature))
         (when all-features
@@ -676,7 +689,7 @@ is the second value, ((dep . why) ...)."
                 do (turn-on pkg name))
           (dolist (key (pkg-optional pkg))
             (when (nth-value 1 (pkg-feature pkg key)) (turn-on pkg key))))
-        (resolve-dependencies pkg lookout dev)
+        (resolve-dependencies pkg lookout kinds)
         (note-circle pkg)
         (let ((left-out '()))
           (when (pkg-trouble pkg) (cargo-error "`~A` ~A" (pkg-name pkg) (pkg-trouble pkg)))

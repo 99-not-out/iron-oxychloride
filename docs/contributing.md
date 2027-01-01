@@ -161,6 +161,7 @@ above as code. A few things are worth knowing before reading any one part:
 
 ```
 bin/clrust, bin/clrust-emacs    entry points
+bin/clrust-rustc                clrust for a build script that asks for rustc
 bench/                          nine programs to time, and run.py, which times them as rustc builds them and as clrust does
 conformance/                    the scores: against Rust by Example, the tests of TheAlgorithms/Rust, and those of three crates
 src/runtime/                    what compiled code calls at run time, and nothing of the compiler:
@@ -185,6 +186,7 @@ src/library/                    the standard library:
   proc_macro.rs                   the crate proc_macro, which is compiled when a macro crate first asks for it
   functions                       where a function of the library's is kept, and what a call of it becomes: defemit
   type-names                      std::any::type_name: where Rust's library has each type
+  layouts                         std::mem::size_of: how large rustc would make a value of each type
   builtins, builtins-*            the calls that are more than a call of one function: files and std::io; HashMap; the other collections; ranges; Rc and RefCell; std::time; threads and std::sync; OnceLock and LazyLock; std::process; std::ptr and what goes with it
   declare                         reads std.rs, when the compiler is built, and says what is wrong in it
 src/ownership/                  what is refused, and where a value is dropped:
@@ -200,6 +202,7 @@ src/tools/                      what a person or a program starts the compiler w
   driver                          loading, and the files of modules
   late                            what Lisp calls generic Rust by: types read off values, rust:call, rust:value, rust:do-each
   toml, cargo, crates             a package's Cargo.toml: reading it, choosing crates, versions and features, compiling each in its order
+  build-scripts                   a crate's build.rs: running it, obeying what it prints, and answering it as rustc would
   macroexpand                     what a macro call writes, shown as Rust
   repl, cli, emacs                the prompt, the command line, SLIME's entry points
 emacs/clrust.el, emacs/init.el  the minor mode, and the demo configuration
@@ -228,7 +231,7 @@ the command line is last.
 | | |
 | --- | --- |
 | `RUST` | the interface: the 61 names that a Lisp program uses, `rust:eval`, `rust:some`, `rust:*cfg*`. Nothing else is in it |
-| `CLRUST.RUNTIME` | what compiled Rust calls while it runs. What it exports is what compiled code may use: about 830 names, in one list in `src/runtime/package.lisp` |
+| `CLRUST.RUNTIME` | what compiled Rust calls while it runs. What it exports is what compiled code may use: about 1,100 names, in one list in `src/runtime/package.lisp` |
 | `CLRUST.COMPILER`, also called `CLRUST` | everything else: the compiler, the prompt, the command line, the editor's entry points |
 
 The compiler's package uses the other two, so `clrust::name` reaches the
@@ -242,7 +245,7 @@ at all of the compiler's, and the runtime loads with no compiler there.
 ## The test suite
 
 ```sh
-tests/run.sh             # 805 checks
+tests/run.sh             # 809 checks
 tests/run.sh NAME        # one Rust program, by its name
 tests/run.sh --rustc     # first write the expected output again, with rustc
 tests/run.sh --rustc NAME

@@ -771,6 +771,8 @@ yes	<OsString>::into_string	ffi	yes	fn Q() { let _: fn(OsString) -> Result<Strin
 yes	<OsString>::push	ffi	yes	fn Q<'s, S>() where S: AsRef<OsStr>, S: 's { let _: fn(&'s mut OsString, S) = <OsString>::push; }
 E0277	<OsString>::push without S: AsRef<OsStr>	ffi	no	fn Q<'s, S>() where S: 's { let _: fn(&'s mut OsString, S) = <OsString>::push; }
 yes	<OsString>::clear	ffi	yes	fn Q<'s>() { let _: fn(&'s mut OsString) = <OsString>::clear; }
+yes	<OsString>::into_boxed_os_str	ffi	yes	fn Q() { let _: fn(OsString) -> Box<OsStr> = <OsString>::into_boxed_os_str; }
+yes	<OsStr>::into_os_string	ffi	yes	fn Q() { let _: fn(Box<OsStr>) -> OsString = <OsStr>::into_os_string; }
 yes	<CStr>::from_bytes_with_nul	ffi	yes	fn Q<'e1>() { let _: fn(&'e1 [u8]) -> Result<&'e1 CStr, FromBytesWithNulError> = <CStr>::from_bytes_with_nul; }
 yes	<CStr>::from_bytes_until_nul	ffi	yes	fn Q<'e1>() { let _: fn(&'e1 [u8]) -> Result<&'e1 CStr, FromBytesUntilNulError> = <CStr>::from_bytes_until_nul; }
 yes	<CStr>::from_bytes_with_nul_unchecked	ffi	yes	fn Q<'e1>() { let _: unsafe fn(&'e1 [u8]) -> &'e1 CStr = <CStr>::from_bytes_with_nul_unchecked; }
@@ -3242,6 +3244,8 @@ E0277	<PathBuf>::set_file_name without S: AsRef<OsStr>	path	no	fn Q<'s, S>() whe
 yes	<PathBuf>::set_extension	path	yes	fn Q<'s, S>() where S: AsRef<OsStr>, S: 's { let _: fn(&'s mut PathBuf, S) -> bool = <PathBuf>::set_extension; }
 E0277	<PathBuf>::set_extension without S: AsRef<OsStr>	path	no	fn Q<'s, S>() where S: 's { let _: fn(&'s mut PathBuf, S) -> bool = <PathBuf>::set_extension; }
 yes	<PathBuf>::clear	path	yes	fn Q<'s>() { let _: fn(&'s mut PathBuf) = <PathBuf>::clear; }
+yes	<PathBuf>::into_boxed_path	path	yes	fn Q() { let _: fn(PathBuf) -> Box<Path> = <PathBuf>::into_boxed_path; }
+yes	<Path>::into_path_buf	path	yes	fn Q() { let _: fn(Box<Path>) -> PathBuf = <Path>::into_path_buf; }
 yes	<bool>::then_some	primitive	yes	fn Q<T>() { let _: fn(bool, T) -> Option<T> = <bool>::then_some; }
 yes	<bool>::then	primitive	yes	fn Q<T, F>() where F: FnOnce() -> T { let _: fn(bool, F) -> Option<T> = <bool>::then::<T, F>; }
 E0277	<bool>::then without F: FnOnce() -> T	primitive	no	fn Q<T, F>() { let _: fn(bool, F) -> Option<T> = <bool>::then::<T, F>; }

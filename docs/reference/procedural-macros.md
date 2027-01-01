@@ -155,21 +155,25 @@ not its tokens, and needs no crate.
 ## The crates that are written with these
 
 Nearly every published macro crate stands on `syn`, `quote` and
-`proc-macro2`, and the last two of those have a build script, as `serde` and
-`thiserror` have themselves. [clrust does not run
-those](crates.md#what-is-refused), so **as they are published, they are still
-refused**.
+`proc-macro2`. These compile as they are published, with their [build
+scripts](crates.md#build-scripts), and so do two of the best known crates that
+need them:
 
-What is in them is no obstacle. In copies where what the build script finds out
-was written in by hand, `syn`, `quote` and `proc-macro2` compile and run, and on
-top of them `thiserror-impl` 2.0.21 and `serde_derive` 1.0.229. A test program
-for each of the two derives, with a small stand-in for the crate that the derive
-belongs to, prints just what it prints when cargo builds it.
+```rust
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+```
 
-They take time. The program with `#[derive(Error)]` takes 6.5 seconds to
-compile, and the one with `#[derive(Serialize, Deserialize)]` 10: nearly all of
-it goes into `syn` and the derive, and that each time, since [nothing of a
-dependency is kept](../known-gaps.md#crates).
+With `serde` 1.0.229 and `thiserror` 2.0.21 from crates.io, three programs with
+derives of every kind were built by cargo and by clrust, and print the same,
+line by line: structs and enums that are read, written, renamed, flattened,
+tagged and defaulted, and errors with sources. Other macro crates have not been
+tried.
+
+They take time. The program with `#[derive(Error)]` takes 8 seconds to
+compile, and the one with `#[derive(Serialize, Deserialize)]` 17: nearly all of
+it goes into `syn`, the derive and `serde` itself, and that each time, since
+[nothing of a dependency is kept](../known-gaps.md#crates).
 
 ## What is different
 

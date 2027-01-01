@@ -1,0 +1,7 @@
+run .
+run . --features deep-water --no-default-features
+run . --release
+test .
+run plain
+check stove
+check loud

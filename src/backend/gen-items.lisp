@@ -102,6 +102,10 @@ for what is printed, and its type."
       (list expr (pointer-shown-form (gen expr) (ty-of expr) expr) :string)))
   ;; (a LazyLock is shown as one, whether or not it has made anything yet)
   (multiple-value-bind (form ty) (deref-all (gen expr) (ty-of expr) nil nil nil t)
+    ;; (a Wrapping shows as the number in it, and as braces have that)
+    (loop while (wrapper-inner ty)
+          do (setf form (list (field-accessor (first (adt-fields (adt-of ty)))) form)
+                   ty (wrapper-inner ty)))
     ;; (an iterator that `{:?}` prints is printed by its items, which are taken
     ;; from it here, once: see SHOWN-ITERATOR)
     (list expr (if (info expr :shown-iterator) `(iter-collect ,form) form) ty)))

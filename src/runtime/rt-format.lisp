@@ -587,6 +587,16 @@ that the impl goes on to is set in as far as its first."
       (get 'non-zero 'shown-as)
       (lambda (value type) (values value (third type))))
 
+(defun shown-as-first (value type)
+  "What a struct of the library's shows as that is nothing but what is in it, a
+`Wrapping<T>`; and the type of that."
+  (let ((field (first (adt-fields (type-adt type)))))
+    (values (funcall (field-accessor field) value) (field-type field))))
+
+(defun write-first-debug (value type stream indent)
+  (multiple-value-bind (value type) (shown-as-first value type)
+    (write-debug value type stream indent)))
+
 (defun write-debug (value type stream indent)
   (when (loc-p value) (setf value (loc-value value)))
   (if (keywordp type)
@@ -832,6 +842,9 @@ asked for."
          (number-string value (if (eq (car type) :ref) (third type) (second type)) how spec))
         ((and (consp type) (eq (car type) :dyn) (not (type-impl type how)))
          (number-string (dyn-value value) (dyn-type value) how spec))
+        ((and (consp type) (eq (car type) :adt) (get (second type) 'shown-as))
+         (multiple-value-bind (inner inner-type) (funcall (get (second type) 'shown-as) value type)
+           (number-string inner inner-type how spec)))
         ((and (consp type) (type-impl type how)) ; an impl of the program's own
          (with-output-to-string (s)
            (fmt-checked (funcall (type-impl type how) value (make-formatter s spec)))))

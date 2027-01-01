@@ -2248,12 +2248,14 @@ for that reason alone?"
            (setf ty (tv-ref ty))))
 
 (defun held-as-owned (held)
-  "A str, a CStr or a row that a Box, an Rc or an Arc holds is, when the program
-runs, the String, the CString or the Vec that owns it: the type of that, or NIL if
-HELD is none of them."
+  "A str, a CStr, an OsStr, a Path or a row that a Box, an Rc or an Arc holds is,
+when the program runs, the String, the CString, the OsString, the PathBuf or the
+Vec that owns it: the type of that, or NIL if HELD is none of them."
   (let ((held (prune held)))
     (cond ((eq held :str) :string)
           ((eq held :c-str) :c-string)
+          ((eq held :os-str) :os-string)
+          ((eq held :path) :path-buf)
           ((eq (type-head held) :slice) (list :vec (second held))))))
 
 (defun holder-of-one-p (ty)
@@ -2267,6 +2269,16 @@ Rc, a Cell, a Mutex?"
   (let ((ty (prune ty)))
     (and (eq (type-head ty) :adt)
          (eq (second ty) (adt-sym (gethash "NonNull" *builtin-types*))))))
+
+(defun wrapper-inner (ty)
+  "What number the type TY is one of in other clothes, when it is a `Wrapping<T>`
+or a `Saturating<T>`; and which of the two: `wrapping` or `saturating`."
+  (let ((ty (prune ty)))
+    (when (eq (type-head ty) :adt)
+      (loop for name in '("Wrapping" "Saturating")
+            for adt = (gethash name *builtin-types*)
+            when (and adt (eq (second ty) (adt-sym adt)))
+              return (values (prune (third ty)) (string-downcase name))))))
 
 (defun named-conversion (from to)
   "How a value of the type FROM becomes one of the type TO, where the impl of
@@ -3177,7 +3189,8 @@ impl either. => the impl, where it is the one."
 their references taken off, is carried out, where that is not the backend's
 to write as it does for numbers: (values :op what) or (values :library-op
 function), for the node of the operator to say."
-  (cond ((and (eq op :add) (eq (prune l) :string)) (values :op :concat))
+  (cond ((wrapper-inner l) (values :library-op (list :wrapped op)))
+        ((and (eq op :add) (eq (prune l) :string)) (values :op :concat))
         ((and (set-type-p l) (set-operator op)) (values :op (set-operator op)))
         (t (let ((function (nth-value 1 (time-operator op l r))))
              (and function (values :library-op function))))))
@@ -3201,6 +3214,7 @@ it for numbers, => true. NIL where nothing here carries it out."
                           (operator-method op left :r right :assign assign)
                           (operator-method op left)))))
     (cond (method (setf (info node :op-method) method))
+          ((and (null right) (wrapper-inner l)) (setf (info node :library-op) (list :wrapped op)))
           ((null right) numbers)
           ;; (`cow + "text"`: the one operator there is with a Cow on its left)
           ((and (eq op :add) (cow-inner (prune left))) (setf (info node :cow) t))

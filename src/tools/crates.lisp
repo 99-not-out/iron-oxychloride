@@ -28,12 +28,17 @@ of one crate says which it is: RUST.BITFLAGS@1.3.2."
                                  (and (consp entry) (equal (car entry) "feature"))))
              *cfg*))
 
+(defun package-cfg (pkg)
+  "What *CFG* is for a crate of PKG, but for what its build script said."
+  (append (loop for feature in (pkg-enabled pkg) collect (cons "feature" feature))
+          (without-program-cfg)))
+
 (defun call-with-package (pkg called thunk &key test)
   "Call THUNK where what is compiled is a crate of PKG that is called CALLED."
-  (let ((*cfg* (append (and test '("test"))
-                       (loop for feature in (pkg-enabled pkg) collect (cons "feature" feature))
-                       (without-program-cfg)))
-        (*crate-environment* (acons "CARGO_CRATE_NAME" called (pkg-environment pkg))))
+  (let* ((told (pkg-told pkg))
+         (*cfg* (append (and test '("test")) (and told (told-cfg told)) (package-cfg pkg)))
+         (*crate-environment* (acons "CARGO_CRATE_NAME" called
+                                     (append (and told (told-environment told)) (pkg-environment pkg)))))
     (funcall thunk)))
 
 (defparameter *proc-macro-file*
@@ -94,32 +99,49 @@ may name."
                                                    :name (shown-file-name file) :file file)))
     crate))
 
-(defun compile-dependencies (pkg &key library)
-  "Compile what PKG depends on, each crate after those that it needs itself; and
-with LIBRARY the library of PKG as well, if it has one. => what a crate of PKG
-may name: ((name . CRATE) ...)."
+(defun say-left-out (dep why)
+  "Say WHY the tests are compiled without DEP, which only they need. => NIL."
+  (format *error-output* "clrust: the tests are compiled without `~A`: ~A~%" (dep-key dep) why))
+
+(defun compile-dependencies (root &key library (kinds '(:normal :dev)))
+  "Compile what ROOT depends on, each crate after those that it needs itself and
+after its build script was run; and with LIBRARY the library of ROOT as well, if
+it has one. Of its own dependencies those of KINDS are meant, and its build
+script is run unless they are those of the script. => what a crate of ROOT may
+name: ((name . CRATE) ...)."
   (let ((made '()) (taken '()))
-    (labels ((externs-of (pkg dev)
+    (labels ((externs-of (pkg kinds)
                (append
                 (loop for (dep . other) in (reverse (pkg-edges pkg))
-                      when (or dev (eq (dep-kind dep) :normal))
-                      collect (cons (if (string= (dep-key dep) (dep-package dep))
-                                        (pkg-lib-name other)
-                                        (as-crate-name (dep-key dep)))
-                                    (compiled other)))
+                      for crate = (and (member (dep-kind dep) kinds)
+                                       (handler-case (compiled other)
+                                         ;; (the tests may do without, as far as they can)
+                                         (needs-c (e)
+                                           (unless (eq (dep-kind dep) :dev) (error e))
+                                           (say-left-out dep e))))
+                      when crate
+                        collect (cons (if (string= (dep-key dep) (dep-package dep))
+                                          (pkg-lib-name other)
+                                          (as-crate-name (dep-key dep)))
+                                      crate))
                 (and (proc-macro-named-p pkg) (list (cons "proc_macro" (proc-macro-crate))))))
+             (told (pkg)
+               (handler-case (ensure-told pkg)
+                 ;; (who needs it is said too)
+                 (needs-c () (error 'needs-c :message (trouble-with root)))))
              (compiled (pkg)
                (or (cdr (assoc pkg made))
-                   (let* ((externs (externs-of pkg nil))
-                          (crate (compile-library pkg externs taken)))
+                   (let* ((externs (externs-of pkg '(:normal)))
+                          (crate (compile-library (told pkg) externs taken)))
                      (push (cons pkg crate) made)
                      (push (package-name (crate-package crate)) taken)
                      crate))))
       ;; (what only its tests need may need PKG itself: its library, as others
       ;; have it, is compiled once then as well)
-      (let ((externs (externs-of pkg t)))
-        (if (and library (pkg-lib-file pkg))
-            (acons (pkg-lib-name pkg) (compiled pkg) externs)
+      (let ((externs (externs-of root kinds)))
+        (unless (member :build kinds) (told root))
+        (if (and library (pkg-lib-file root))
+            (acons (pkg-lib-name root) (compiled root) externs)
             externs)))))
 
 (defun load-crate (directory &key features (default-features t) (package *crate-package*))
@@ -224,10 +246,8 @@ failed. After one of these has failed the rest are left, unless NO-FAIL-FAST
 is true. LIB, BIN and TEST say to run no more than those of the library, or of
 the one program or file that is called so. => true if nothing failed."
   (multiple-value-bind (pkg left-out)
-      (apply #'resolve-package directory :dev t :allow-other-keys t options)
-    (loop for (dep . why) in left-out
-          do (format *error-output* "clrust: the tests are compiled without `~A`: ~A~%"
-                     (dep-key dep) why))
+      (apply #'resolve-package directory :kinds '(:normal :dev) :allow-other-keys t options)
+    (loop for (dep . why) in left-out do (say-left-out dep why))
     (let* ((some-only (or lib test bin))
            (library (pkg-lib-file pkg))
            ;; (its own library is the first of them, if it has one)

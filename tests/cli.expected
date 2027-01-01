@@ -149,7 +149,22 @@ $ clrust eval struct Tide { ebb: u8 } fn tide_ebb(t: &Tide) -> u8 { t.ebb + 1 } 
 note: `tide_ebb` and `Tide.ebb` would both be TIDE-EBB in Lisp; `tide_ebb` is, and `Tide.ebb` is TIDE-EBB~2
 exit: 0
 $ clrust run turned-away/script
-error: `scripted` has a build script, which clrust does not run
+error: `scripted` is linked with the library `hoist`, which is not of Rust: clrust links nothing (it is needed by `script`)
+exit: 1
+$ clrust run turned-away/founds
+error: `founds` has a part that is not of Rust, which its build script makes with `cc`: clrust links nothing
+exit: 1
+$ clrust run turned-away/melts
+error: failed to run custom build command for `melts v0.2.1`
+exit: 1
+$ clrust run turned-away/splits
+error: the build script of `splits v0.2.1` was not compiled:
+exit: 1
+$ clrust run turned-away/shouts
+error: shouts@0.2.1: this dock is shut
+exit: 1
+$ clrust run turned-away/slurs
+error: invalid output in build script of `slurs v0.2.1`: `cargo::rustc-cgf=wide`
 exit: 1
 $ clrust run turned-away/absent
 error: `no-such-crate-of-ours` "2.1" is not here: `cargo fetch` in `turned-away/absent` gets it

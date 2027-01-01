@@ -70,7 +70,7 @@ use std::ptr::NonNull;
 use std::marker::PhantomData;
 use std::net::{AddrParseError, IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, SocketAddrV4};
 use std::net::{SocketAddrV6, TcpListener, TcpStream, ToSocketAddrs};
-use std::num::{NonZero, ParseFloatError, ParseIntError, TryFromIntError};
+use std::num::{NonZero, ParseFloatError, ParseIntError, Saturating, TryFromIntError, Wrapping};
 use std::ops::{Add, AddAssign, BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign};
 use std::ops::{Deref, DerefMut};
 use std::ops::{Div, DivAssign, Index, IndexMut, Mul, MulAssign, Neg, Not, Range, RangeInclusive};
@@ -262,6 +262,13 @@ NonZero<i32>
 Option<NonZero<u32>>
 Reverse<i32>
 Reverse<f64>
+Wrapping<u8>
+Wrapping<i32>
+&Wrapping<u8>
+Wrapping<f64>
+Saturating<u8>
+Saturating<i32>
+&Saturating<i32>
 PhantomData<i32>
 PhantomData<File>
 Ordering
@@ -324,6 +331,10 @@ CString
 Box<CStr>
 Rc<CStr>
 Arc<CStr>
+Box<Path>
+Box<OsStr>
+Rc<Path>
+Arc<OsStr>
 NulError
 FromBytesWithNulError
 FromBytesUntilNulError
@@ -602,6 +613,23 @@ From<[(String, i32); 2]>
 From<[(i32, String); 2]>
 From<PathBuf>
 From<OsString>
+From<Box<Path>>
+From<Box<OsStr>>
+Add<Wrapping<u8>>
+Add<&'static Wrapping<u8>>
+Add<Saturating<i32>>
+AddAssign<u8>
+AddAssign<&'static u8>
+AddAssign<Wrapping<u8>>
+MulAssign<i32>
+Sum<Wrapping<u8>>
+Sum<&'static Wrapping<u8>>
+Product<Saturating<i32>>
+Shl<usize>
+Shr<usize>
+Shl<&'static usize>
+ShlAssign<usize>
+Shl<u8>
 From<&'static Path>
 From<&'static OsStr>
 From<io::ErrorKind>
