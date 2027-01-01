@@ -218,6 +218,7 @@ kept, and the rest of it is gone on with: see CONTAINING-ERRORS."
     (:impl (let ((impl (second entry)))
              (format nil "impl ~A for ~A" (impl-trait-string impl)
                      (type-string (timpl-self-type impl)))))
+    (:impl-fn (fsig-name (fourth (fourth entry))))
     (:object (object-functions-string (second entry)))
     (:object-type (let ((made (second entry)))
                     (format nil "~A of `~A`" (object-functions-string (object-methods-functions made))
@@ -227,7 +228,7 @@ kept, and the rest of it is gone on with: see CONTAINING-ERRORS."
   (ecase (first entry)
     (:fn (sixth entry))
     (:const (fifth entry))
-    ((:impl :object :object-type) (third entry))))
+    ((:impl :impl-fn :object :object-type) (third entry))))
 
 (defmacro with-instance-context ((entry) &body body)
   "Run BODY, which compiles ENTRY of *PENDING*, where its template was written."
@@ -236,19 +237,19 @@ kept, and the rest of it is gone on with: see CONTAINING-ERRORS."
             (*crate* (ecase (first ,e)
                        (:fn (gfn-crate (fourth ,e)))
                        (:const (gconst-crate (gvar-template (third ,e))))
-                       (:impl (timpl-crate (second ,e)))
+                       ((:impl :impl-fn) (timpl-crate (second ,e)))
                        ((:object :object-type) (object-functions-crate (entry-functions ,e)))))
             (*type-env* nil) (*self-type* nil) (*scope-bounds* nil)
             (*item-in-hand* (ecase (first ,e)
                               (:fn (second ,e))
                               (:const (gconst-item (gvar-template (third ,e))))
-                              (:impl (timpl-item (second ,e)))
+                              ((:impl :impl-fn) (timpl-item (second ,e)))
                               ((:object :object-type)
                                (trait-item (object-functions-trait (entry-functions ,e)))))))
        (with-source-context ((ecase (first ,e)
                                (:fn (gfn-source (fourth ,e)))
                                (:const (gconst-source (gvar-template (third ,e))))
-                               (:impl (timpl-source (timpl-template (second ,e))))
+                               ((:impl :impl-fn) (timpl-source (timpl-template (second ,e))))
                                ;; (the trait's own: see WITH-TRAIT-SCOPE)
                                ((:object :object-type) (source-context))))
          ,@body))))
@@ -289,6 +290,7 @@ NIL if it is an old instance that the template, redefined, no longer allows."
               (:const (let ((*type-env* (third (gvar-home (second entry)))))
                         (check-global (second entry) (gvar-self-type (second entry)))))
               (:impl (check-work (timpl-work (second entry))))
+              (:impl-fn (check-work (list (fourth entry))))
               (:object (check-object-defaults (second entry)))
               (:object-type (check-object-type (second entry))))))
         ;; a value used after it was moved: an error like any other for an
@@ -470,6 +472,7 @@ the entries of *PENDING* to compile with them."
                            (*self-type* (gvar-self-type gvar)))
                       (global gvar)))
             (:impl (work (timpl-work (second entry))))
+            (:impl-fn (work (list (fourth entry))))
             ;; (the generic functions come before any method on them)
             (:object
              (let ((made (second entry)))
@@ -1262,11 +1265,15 @@ generic function arrive one impl at a time, and add up."
             (remove-if-not (lambda (entry) (member (car entry) (get name 'lisp-code) :test #'eq))
                            (get name 'stale))))))
 
-(defun lisp-written-for (form compilation)
-  "What the compiler is at work on while Lisp compiles FORM, one of the
-definitions of COMPILATION: a string, as *ITEM-IN-HAND* has one."
-  (let ((group (find-if (lambda (group) (member form (cdr group))) (c-groups compilation))))
-    (format nil "Lisp compiled what was written~@[ for `~(~A~)`~]" (car group))))
+(defun what-lisp-is-for (compilation)
+  "A function that says of a form, one of the definitions of COMPILATION, what
+the compiler is at work on while Lisp compiles it: a string, as *ITEM-IN-HAND*
+has one."
+  (let ((written-for (make-hash-table :test 'eq)))
+    (loop for (name . forms) in (c-groups compilation)
+          do (dolist (form forms) (setf (gethash form written-for) name)))
+    (lambda (form)
+      (format nil "Lisp compiled what was written~@[ for `~(~A~)`~]" (gethash form written-for)))))
 
 (defun lisp-compiling-p (condition)
   "Was CONDITION signalled as Lisp compiled a definition, and not as the
@@ -1548,13 +1555,14 @@ be made, those that were are unmade, and the crate is as it was before."
   (with-crate-locked ((crate-for *crate-package*))
     (let ((*package* *crate-package*)
           (begun '())
-          (made nil))
+          (made nil)
+          (what-for (what-lisp-is-for compilation)))
       (unwind-protect
            (progn
              (dolist (form (c-definitions compilation))
                (when *debug-codegen* (print-lisp form *trace-output*))
                (push (cons form (unmaker form)) begun)
-               (install-form form (lisp-written-for form compilation)))
+               (install-form form (funcall what-for form)))
              (let ((changed (append (changed-signatures compilation)
                                     (define-late-functions (c-late compilation)))))
                (loop for (name . forms) in (c-groups compilation)
@@ -1901,7 +1909,9 @@ listening (as in `| head`) is no cause for comment."
                                               ;; thread that is on its way out with a panic:
                                               ;; and if what is dropped panics in its turn,
                                               ;; rustc's program gives up, and so does this.
-                                              (report "~A" p)
+                                              ;; (by the hook, if it has set one)
+                                              (ignore-errors (finish-output *standard-output*))
+                                              (report-thread-panic p)
                                               (when on-the-way-out (panic-in-cleanup))
                                               (setf on-the-way-out t
                                                     *panicking* t)

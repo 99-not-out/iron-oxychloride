@@ -1,0 +1,17 @@
+[package]
+name = "tokio"
+version = "1.54.1"
+edition = "2021"
+
+# (what there is of it is all there, whichever of these are asked for)
+[features]
+default = []
+full = []
+io-util = []
+macros = []
+net = []
+rt = []
+rt-multi-thread = []
+signal = []
+sync = []
+time = []

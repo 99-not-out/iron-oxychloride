@@ -63,12 +63,12 @@ use std::fs::{DirEntry, File, FileType, Metadata, OpenOptions};
 use std::collections::hash_map::DefaultHasher;
 use std::future::{Future, IntoFuture, Pending, Ready};
 use std::hash::{BuildHasher, BuildHasherDefault, Hash, Hasher, RandomState};
-use std::io::{self, BufRead, BufReader, BufWriter, Cursor, Read, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Cursor, Read, Seek, Write};
 use std::io::{Stderr, StderrLock, Stdin, StdinLock, Stdout, StdoutLock};
 use std::iter::{Product, Sum};
 use std::mem::{ManuallyDrop, MaybeUninit};
 use std::ptr::NonNull;
-use std::marker::PhantomData;
+use std::marker::{PhantomData, PhantomPinned};
 use std::net::{AddrParseError, IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, SocketAddrV4};
 use std::net::{SocketAddrV6, TcpListener, TcpStream, ToSocketAddrs};
 use std::num::{NonZero, ParseFloatError, ParseIntError, Saturating, TryFromIntError, Wrapping};
@@ -88,7 +88,7 @@ use std::slice::SliceIndex;
 use std::str::{FromStr, ParseBoolError, Utf8Error};
 use std::string::{FromUtf16Error, FromUtf8Error};
 use std::sync::atomic::{AtomicBool, AtomicI16, AtomicI32, AtomicI64, AtomicI8, AtomicIsize};
-use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, AtomicU8, AtomicUsize};
+use std::sync::atomic::{AtomicPtr, AtomicU16, AtomicU32, AtomicU64, AtomicU8, AtomicUsize};
 use std::sync::mpsc::{Receiver, RecvError, RecvTimeoutError, SendError, Sender, SyncSender};
 use std::sync::mpsc::{TryRecvError, TrySendError};
 use std::sync::{Arc, Barrier, BarrierWaitResult, Condvar, LazyLock, Mutex, MutexGuard, Once, OnceLock};
@@ -125,6 +125,8 @@ MaybeUninit<u8>
 MaybeUninit<String>
 UnsafeCell<i32>
 UnsafeCell<String>
+AtomicPtr<i32>
+AtomicPtr<String>
 Pin<Box<i32>>
 Pin<Box<String>>
 Pin<&mut String>
@@ -286,6 +288,7 @@ Saturating<u8>
 Saturating<i32>
 &Saturating<i32>
 PhantomData<i32>
+PhantomPinned
 PhantomData<File>
 Ordering
 DefaultHasher
@@ -419,6 +422,8 @@ ExitStatus
 ExitCode
 std::io::Empty
 std::io::Sink
+std::io::IoSlice<'static>
+std::io::IoSliceMut<'static>
 Child
 ChildStdin
 ChildStdout
@@ -455,6 +460,7 @@ Error
 Read
 BufRead
 Write
+Seek
 Add
 Sub
 Mul

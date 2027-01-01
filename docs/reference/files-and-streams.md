@@ -91,6 +91,121 @@ What follows from this:
   `String`, is taken as none, `with_capacity` or not.) Writers are another
   matter: see [what is missing](../known-gaps.md).
 
+## Readers and writers of the program's own
+
+`Read`, `BufRead`, `Write` and `Seek` are for any struct or enum to have. What
+a trait provides is there by what the impl says, and an impl may say it
+otherwise: a `write_all`, a `read_to_end` or a `stream_position` of its own is
+the one that is called, by the library too.
+
+```rust
+use std::io::{self, BufRead, Read, Seek, SeekFrom};
+
+// A tape that is read from where its head stands.
+struct Tape {
+    bytes: Vec<u8>,
+    head: usize,
+}
+
+impl Read for Tape {
+    fn read(&mut self, room: &mut [u8]) -> io::Result<usize> {
+        let count = self.fill_buf()?.read(room)?;
+        self.consume(count);
+        Ok(count)
+    }
+}
+
+impl BufRead for Tape {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        Ok(&self.bytes[self.head..])
+    }
+    fn consume(&mut self, count: usize) {
+        self.head += count;
+    }
+}
+
+impl Seek for Tape {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        let (from, by) = match to {
+            SeekFrom::Start(at) => (0, at as i64),
+            SeekFrom::Current(by) => (self.head, by),
+            SeekFrom::End(by) => (self.bytes.len(), by),
+        };
+        self.head = (from as i64 + by).clamp(0, self.bytes.len() as i64) as usize;
+        Ok(self.head as u64)
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut tape = Tape {
+        bytes: b"side a\nside b\n".to_vec(),
+        head: 0,
+    };
+    let mut line = String::new();
+    tape.read_line(&mut line)?;
+    println!("{line:?}, and the head is at {}", tape.stream_position()?);
+    tape.seek(SeekFrom::End(-2))?;
+    println!("{:?}", tape.by_ref().lines().next().transpose()?);
+    tape.rewind()?;
+    println!("{}", tape.lines().count());
+    Ok(())
+}
+```
+
+```
+"side a\n", and the head is at 7
+Some("b")
+2
+```
+
+## What an error was made of
+
+An `io::Error` keeps what it was given. `get_ref` and `get_mut` lend it,
+`into_inner` hands it over, and `downcast` does where it is of the type that is
+asked for. A `dyn Error` can be asked that too: it has `is`, `downcast_ref`,
+`downcast_mut` and, in a `Box`, `downcast`.
+
+```rust
+use std::error::Error;
+use std::fmt;
+use std::io;
+
+#[derive(Debug)]
+struct Leak(u32);
+
+impl fmt::Display for Leak {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{} litres lost", self.0)
+    }
+}
+
+impl Error for Leak {}
+
+fn pump(litres: u32) -> io::Result<u32> {
+    match litres {
+        0..=9 => Err(io::Error::other(Leak(10 - litres))),
+        _ => Ok(litres),
+    }
+}
+
+fn main() {
+    let e = pump(7).unwrap_err();
+    let leak = e.get_ref().and_then(|inner| inner.downcast_ref::<Leak>());
+    println!("{e}: {leak:?}");
+
+    let e: Box<dyn Error> = pump(4).unwrap_err().into();
+    match e.downcast::<io::Error>() {
+        Ok(e) => println!("{:?}, {:?}", e.kind(), e.into_inner()),
+        Err(other) => println!("something else: {other}"),
+    }
+}
+```
+
+```
+3 litres lost: Some(Leak(3))
+Other, Some(Leak(6))
+```
+
 ---
 
 [The other reference pages](README.md) · [Known gaps](../known-gaps.md) · [All the documentation](../README.md)

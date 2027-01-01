@@ -1,0 +1,12 @@
+[a thread] aground
+closed, panicking: true
+true Mutex { data: ["struck", "signed"], poisoned: false, .. } RwLock { data: 2, poisoned: false, .. }
+[a thread] with the lock
+true true
+[main] outside
+[main] inside a destructor
+caught true false
+caught true false
+[main] index out of bounds: the len is 2 but the index is 2
+closed, panicking: true
+exit: 101

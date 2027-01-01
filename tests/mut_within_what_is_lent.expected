@@ -1,0 +1,8 @@
+[Some(Lamp(1)), Some(Lamp(9)), Some(Lamp(5)), None]
+At(Berth { lamp: Some(Lamp(1)), depth: 5, name: "quay" })
+10 [Berth { lamp: Some(Lamp(1)), depth: 1, name: "quay!" }, Berth { lamp: Some(Lamp(1)), depth: 4, name: "quay!" }]
+4 [7, 2] (3, [1, 2])
+[3, 7]
+Lamp(2) Some(Lamp(1))
+quay!?
+exit: 0

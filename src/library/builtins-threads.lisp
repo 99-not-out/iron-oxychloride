@@ -144,7 +144,9 @@ what the type holds."
 (defemit "std::sync::atomic::AtomicBool::fetch_not" () (atomic order)
   `(atomic-change (old ,atomic ,order) (not old)))
 
-(defemit ("{atomic}::get_mut" "std::sync::atomic::AtomicBool::get_mut") () (atomic)
+(defemit ("{atomic}::get_mut" "std::sync::atomic::AtomicBool::get_mut"
+          "std::sync::atomic::AtomicPtr::get_mut")
+    () (atomic)
   `(let ((atomic ,atomic)) (locative (atomic-value atomic))))
 
 ;;; {:?} shows an atomic as what it holds.

@@ -74,14 +74,6 @@ values that it has."
           collect (cons (format nil "CARGO_CFG_~A" (as-variable name))
                         (format nil "~{~A~^,~}" (sort (copy-list values) #'string<))))))
 
-(defun processors ()
-  "How many processors this machine has to work with."
-  (max 1 (or (ignore-errors
-              (sb-alien:alien-funcall
-               (sb-alien:extern-alien "sysconf" (function sb-alien:long sb-alien:int))
-               #+darwin 58 #+linux 84 #-(or darwin linux) -1))
-             1)))
-
 (defun script-environment (pkg out)
   "What the build script of PKG finds in its environment, beside what is there
 already: ((name . value) ...), and no value for what is not to be there. OUT is

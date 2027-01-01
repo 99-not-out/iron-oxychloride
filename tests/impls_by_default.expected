@@ -1,0 +1,5 @@
+Shelf { things: ["rope", "tar"], door: Open }: 2 on an open shelf
+Shelf { things: [1, 2, 3], door: Locked("a bolt") }: 3 behind a bolt
+1 on an open shelf
+true false
+exit: 0

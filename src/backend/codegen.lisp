@@ -112,7 +112,9 @@ is only lent, and so is what it holds."
                                             ,(and (container-type-p held) t)
                                             ,@(when how `(',how)))))))
         ;; (a `&mut &[u8]` keeps the bytes' place itself)
-        (:io (if (locative-ref-p ty) form (io-object-form form (second coerce))))
+        (:io (cond ((and (ref-type-p (prune ty)) (placed-form form ty)))
+                   ((locative-ref-p ty) form)
+                   (t (io-object-form form (second coerce)))))
         ;; (a `&mut` to a closure is a locative: the closure is what is in it)
         (:lent-fn (lent-fn-form (values (deref-all form ty)) (peel ty)))
         (:upcast form)
@@ -362,10 +364,102 @@ as it was."
         ((null (cdr forms)) (first forms))
         (t `(progn ,@forms))))
 
+;;; Which variant of an enum a value is, where there are many. Asked one after
+;;; another, `(cond ((typep x 'a) ..) ((typep x 'b) ..) ..)`, each answer leaves
+;;; SBCL with one thing more that X is not, and what it does with all of them
+;;; grows much faster than they do: 80 variants took it 20 seconds. A TYPECASE of
+;;; nothing but structs is a jump, and so is a CASE of keywords.
+
+(defparameter *many-variants* 16
+  "How many variants may be asked for one after another: a chain reads better,
+and is no slower up to here.")
+
+(defun variant-test (test)
+  "Where TEST, one of COMPILE-PATTERN's, asks which variant something is, and
+no more: true, the form of that thing, and the variants that it may be, those
+that are structs and those that are keywords."
+  (if (atom test)
+      nil
+      (case (first test)
+        (typep (destructuring-bind (of type) (rest test)
+                 (and (consp type) (eq (first type) 'quote) (symbolp (second type))
+                      (values t of (list (second type)) '()))))
+        (eq (destructuring-bind (of key) (rest test)
+              (and (keywordp key) (values t of '() (list key)))))
+        (or (let ((form nil) (structs '()) (keywords '()))
+              (loop for part in (rest test)
+                    for first = t then nil
+                    do (multiple-value-bind (which of types keys) (variant-test part)
+                         (unless (and which (or first (equal of form)))
+                           (return-from variant-test nil))
+                         (setf form of
+                               structs (append structs types)
+                               keywords (append keywords keys))))
+              (values t form structs keywords))))))
+
+(defun of-many-variants (clauses)
+  "The form for CLAUSES, each (tests . body) as a COND would have them but with
+its tests in a list, where those at the head of them ask for many variants of
+one thing; or NIL."
+  (let ((thing nil) (seen '()) (structs '()) (keywords '()) (shared '()) (left clauses))
+    (flet ((unseen (variants)
+             (let ((new (set-difference (remove-duplicates variants) seen)))
+               (setf seen (append new seen))
+               (remove-if-not (lambda (variant) (member variant new)) variants))))
+      (loop
+        (destructuring-bind (&optional tests &rest body) (first left)
+          (multiple-value-bind (which of types keys)
+              (and (null (rest tests)) (variant-test (first tests)))
+            (unless (and which (or (null seen) (equal of thing)))
+              (return))
+            (setf thing of
+                  types (unseen types)
+                  keys (unseen keys))
+            ;; (what is done for either is written once: a pattern that is both has
+            ;; no names in it)
+            (when (and types keys (not (and (null (rest body)) (atom (first body)))))
+              (let ((name (make-symbol "SAME")))
+                (push `(,name () ,@body) shared)
+                (setf body `((,name)))))
+            (when types (push (cons types body) structs))
+            (when keys (push (cons keys body) keywords))
+            (pop left)))))
+    (when (> (length seen) *many-variants*)
+      (let ((others (cond ((null left) '())
+                          ((null (car (first left))) (cdr (first left)))
+                          (t (list (clauses-form left))))))
+        (when (and structs keywords others
+                   (not (and (null (cdr others)) (atom (first others)))))
+          (let ((name (make-symbol "OTHERS")))
+            (push `(,name () ,@others) shared)
+            (setf others `((,name)))))
+        (flet ((clauses (found wrap)
+                 (append (loop for (variants . body) in (reverse found)
+                               collect `(,(if (rest variants) (funcall wrap variants) (first variants))
+                                         ,@body))
+                         (and others `((t ,@others))))))
+          (let* ((of-structs (and structs `(typecase ,thing
+                                             ,@(clauses structs (lambda (types) `(or ,@types))))))
+                 (of-keywords (and keywords `(case ,thing ,@(clauses keywords #'identity))))
+                 (form (if (and structs keywords)
+                           `(if (symbolp ,thing) ,of-keywords ,of-structs)
+                           (or of-structs of-keywords))))
+            (if shared `(flet ,(reverse shared) ,form) form)))))))
+
+(defun clauses-form (clauses)
+  "CLAUSES, each (tests . body) with its tests in a list, as the COND that they
+are, or as what is better where they are many."
+  (or (of-many-variants clauses)
+      `(cond ,@(loop for (tests . body) in clauses
+                     collect `(,(and-form tests) ,@body)))))
+
 (defun and-form (tests)
   (cond ((null tests) t)
-        ((null (cdr tests)) (first tests))
-        (t `(and ,@tests))))
+        ((rest tests) `(and ,@(mapcar (lambda (test) (and-form (list test))) tests)))
+        ;; (`matches!(part, Part::Mast(_) | Part::Jib(_) | ..)`)
+        ((and (consp (first tests)) (eq (car (first tests)) 'or)
+              (of-many-variants (list (list tests t)))))
+        (t (first tests))))
 
 (defun wrap-form (ty form)
   "FORM reduced modulo 2^bits into the integer type TY."
@@ -415,7 +509,10 @@ too, and what it is given afterwards does not move the place."
                          (index (frozen (let ((*to-change* nil)) (gen-value (third e)))))
                          (reader (info e :index-impl))
                          (writer (info e :index-mut-impl)))
-                    (cond ((info e :map-index) `(hash-map-index ,obj ,index))
+                    (cond ((info e :map-index)
+                           (destructuring-bind (map by) (info e :map-index)
+                             `(hash-map-index ,obj ,(asked-key-form index (third map) (third by)
+                                                                    (btree-map-type-p map)))))
                           ((info e :deque-index) `(deque-ref ,obj ,index))
                           ((null reader) `(vref ,obj ,index))
                           ;; x[i] on a type of yours: `index` gives the element,
@@ -588,10 +685,10 @@ forms, and an alist of (var . value-form)."
                   (test `(or ,@(mapcar (lambda (alt) (and-form (first alt))) alts)))
                   (dolist (binding (second (first alts)))
                     (push (cons (car binding)
-                                `(cond ,@(mapcar (lambda (alt)
-                                                   (list (and-form (first alt))
-                                                         (cdr (assoc (car binding) (second alt)))))
-                                                 alts)))
+                                (clauses-form
+                                 (mapcar (lambda (alt)
+                                           (list (first alt) (cdr (assoc (car binding) (second alt)))))
+                                         alts)))
                           bindings))))
                (:p-tuple
                 (loop for p in (second pat)

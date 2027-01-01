@@ -434,6 +434,12 @@ some, and a Vec for others."
           ;; (the `I::Item` of a struct whose I is an IntoIterator, and a Vec)
           (and (null trait) (associated-type-by-nature self-type name (std-trait "IntoIterator")))))))
 
+(defun promised-iterator-p (ty)
+  "Is TY a type parameter, or something of one, that is asked to be an
+iterator where this is? It is one that a `for` goes through, then."
+  (and (member (type-head ty) '(:param :proj))
+       (promised-p ty (std-trait "Iterator"))))
+
 (defun associated-type-by-nature (self-type name trait)
   "The associated types that a type has with no impl to say so, which are
 those of the iterators (IMPLEMENTS-BY-NATURE-P): the Item of an iterator, and
@@ -460,6 +466,11 @@ what `IntoIterator` has of a Vec, of a reference to one, of a map."
                 (let ((item (gone-through-item self-type)) (own (iterator-impl self-type))
                       (behind (iterator-behind self-type)))
                   (cond (item (if (string= name "Item") item (list :iter item)))
+                        ;; (one that is asked to be an iterator, `I: Iterator`)
+                        ((promised-iterator-p self-type)
+                         (if (string= name "Item")
+                             (projection self-type "Item" (std-trait "Iterator"))
+                             self-type))
                         ;; (a type of the program's that is an iterator is its own)
                         (own (if (string= name "Item") (iterator-item-type own) self-type))
                         ;; and so is a `&mut` of an iterator, and a Box of one
@@ -660,9 +671,12 @@ here (the item then says which template it comes from)."
       ;; a value -- prints it, compares it -- it does by what the value is, and
       ;; would never come here.) And `impl IntoIterator for &Grid`, which is how
       ;; a `for` loop goes through a `&Grid`; and `impl PartialEq<Word> for
-      ;; &Name`, of two types, which is what `&name == word` asks for.
+      ;; &Name`, of two types, which is what `&name == word` asks for. And what
+      ;; is made of another thing may be a reference: `impl From<Found<'t>> for
+      ;; &'t str`.
       (when (and (eq (type-head self-type) :ref) (not template) (not library)
                  (trait-std trait) (not (operator-of-trait trait))
+                 (not (member trait (list (std-trait "From") (std-trait "TryFrom"))))
                  (not (and (eq trait (std-trait "IntoIterator"))
                            (eq (type-head (prune (third self-type))) :adt)))
                  (not (and (member trait (list (std-trait "PartialEq") (std-trait "PartialOrd")))
@@ -685,15 +699,12 @@ here (the item then says which template it comes from)."
         (rust-error item "`Iterator` can only be implemented for a struct or an enum here, not for `~A`"
                     (type-string self-type)))
       ;; rt-io.lisp finds a reader's `read` and a writer's `write` by what the
-      ;; object is, and only a struct says that of itself
-      (when (and (member trait (list (std-trait "Read") (std-trait "Write") (std-trait "fmt::Write")))
-                 (not (struct-type-p self-type))
+      ;; object is, and only a struct or an enum has any of its own there
+      (when (and (member trait (mapcar #'std-trait '("Read" "BufRead" "Write" "Seek" "fmt::Write")))
+                 (not (adt-definition self-type))
                  (not library))
-        (rust-error item "`~A` can only be implemented for a struct here, not for `~A`"
+        (rust-error item "`~A` can only be implemented for a struct or an enum here, not for `~A`"
                     (trait-known-as trait) (type-string self-type)))
-      (when (and (eq trait (std-trait "BufRead")) (not library))
-        (rust-error item "`BufRead` cannot be implemented here: implement `Read`, and wrap the ~
-                          reader in a `BufReader`"))
       (multiple-value-bind (args explicit) (trait-arguments trait trait-syn self-type)
         (let ((impl (make-timpl :trait trait :self-type self-type :args args
                                 :explicit-args explicit :item item
@@ -1236,8 +1247,13 @@ KNOWN, those that say something here, and an error of none."
                    (when bound (push bound bounds)))))))
       (loop for (name syns) in (getf (cdr item) :generics)
             do (add (list :param name) syns))
-      (loop for (subject-syn syns) in (getf (cdr item) :where)
-            do (add (resolve (resolve-type subject-syn)) syns)))
+      (let* ((where (getf (cdr item) :where))
+             ;; (which trait's `Item` an `I::Item` is, that something is asked of)
+             (*scope-bounds* (append bounds
+                                     (plain-bounds where (mapcar #'first (getf (cdr item) :generics)))
+                                     *scope-bounds*)))
+        (loop for (subject-syn syns) in where
+              do (add (resolve (resolve-type subject-syn)) syns))))
     (nreverse bounds)))
 
 (defun derived-impls-of (sym)
@@ -1653,8 +1669,10 @@ so? A trait object is an object of its traits, and of theirs; an iterator is
 taken to be what it may be (ITERATOR-IMPLEMENTS-P); what a `for` goes
 through is an `IntoIterator` (GONE-THROUGH-ITEM), for the iterators are not
 in the table: the type of one says what it yields and no more; and of `!`
-there is no value to ask anything of."
-  (or (eq ty :never)
+there is no value to ask anything of, though there is none to be made, either."
+  (or (and (eq ty :never)
+           (not (and (trait-std trait)
+                     (member (trait-name trait) '("Default" "FromStr") :test #'string=))))
       (case (type-head ty)
         (:dyn (and (member trait (trait-closure (second ty))) t))
         (:iter (iterator-implements-p trait (second ty)))
@@ -1667,7 +1685,7 @@ there is no value to ask anything of."
       (and (trait-std trait)
            (string= (trait-name trait) "IntoIterator")
            ;; (`impl<I: Iterator> IntoIterator for I`, of a type of the program's)
-           (or (gone-through-item ty) (iterator-impl ty)
+           (or (gone-through-item ty) (iterator-impl ty) (promised-iterator-p ty)
                (let ((inner (iterator-behind ty))) ; a `&mut` of one, or a Box
                  (and inner (or (eq (type-head inner) :iter) (iterator-impl inner)))))
            t)))
@@ -1863,11 +1881,15 @@ parameter that stands for an iterator is a parameter here, of that name.)"
   "Those of CANDIDATES, each of them of the TRAIT that is its, whose trait a
 bound promises of TY, where that is a type parameter: `T::read` is what `T: Read`
 says, as a struct's own `read` is what its `impl` says, whatever another trait
-gives to every type. All of them, where no bound says anything of them. (Of
-`T::Item` rustc takes a bound for no more than it takes an impl for.)"
+gives to every type. So are those of a trait object that the trait has which it
+is an object of, or one above that. All of them, where no bound says anything of
+them. (Of `T::Item` rustc takes a bound for no more than it takes an impl for.)"
   (or (and (type-parameter-p ty)
            (remove-if-not (lambda (candidate) (promised-impls (funcall trait candidate) ty))
                           candidates))
+      (and (eq (type-head (prune ty)) :dyn)
+           (let ((own (mapcar #'timpl-trait (object-impls ty))))
+             (remove-if-not (lambda (candidate) (member (funcall trait candidate) own)) candidates)))
       candidates))
 
 (defun trait-functions-by-path (node ty name trait)
@@ -2543,6 +2565,9 @@ CONVERSION-OF). Settles what the answer depends on."
         ;; an Rc, a Cell, a Mutex, From what it is to hold; an atomic number too
         ((and (holder-of-one-p to) (unify (third to) exact)) (list :holder))
         ((and (assoc to *atomic-types*) (unify (atomic-inner to) exact)) (list :holder))
+        ((and (eq (type-head to) :std) (eq (second to) 'atomic-ptr)
+              (unify (list :ptr t (third to)) exact))
+         (list :holder))
         ;; a NonNull, From a reference
         ((and (non-null-type-p to) (ref-type-p exact) (unify (third to) (third exact)))
          (list :non-null exact))
@@ -3454,8 +3479,10 @@ a function has. THEN is what is noted last."
              (unify (timpl-self-type impl) ty)
              (mapc #'unify (timpl-args impl) args)
              ;; (and what the impl asks says more of the type: that an
-             ;; `iter::empty()` is of a `&String`)
-             (when (type-vars-in ty)
+             ;; `iter::empty()` is of a `&String`; or of what the trait is given:
+             ;; that by an `impl<T, S: Gives<T>> Lends<T> for S` a Well is a
+             ;; `dyn Lends<u8>`)
+             (when (or (type-vars-in ty) (cl:some #'type-vars-in args))
                (settle-what-it-asks impl node (cond (at) (given node) (t (expr-start node))) nil))))
           (t (default-literal-types ty)))
     (let ((place (cond (at) (given node) (t (expr-start node)))))
@@ -3497,16 +3524,20 @@ a function has. THEN is what is noted last."
 (defun box-as-object-p (box target)
   "Is it the BOX itself that is to be an object of the type TARGET, and not
 what is in it? It is where it has the traits by an impl for the box, or for
-its own way of being one: `impl Shape for Box<Cube>`, `Deref`, `Any`."
+its own way of being one: `impl Shape for Box<Cube>`, `Deref`, `Any`. And it is
+where what is in it is an object that is none of the type TARGET: a `Box<dyn
+Gauge>` that is made a `Box<dyn Shown>`, for an `impl<G: Gauge> Shown for G`."
   (and (eq (car target) :dyn)
-       (not (eq (type-head (prune (second box))) :dyn))
        (every (lambda (sym given)
                 (let ((trait (get sym 'trait)) (args (car given)) (assoc (remove :unsaid (cdr given) :key #'cdr)))
                   (flet ((has (ty)
                            (implements ty trait (mapcar (lambda (arg) (of-itself arg ty)) args) assoc)))
                     (and (eq (has box) :yes)
                          (or (eq trait (std-trait "Any"))
-                             (eq (has (prune (second box))) :no)
+                             (let ((inner (prune (second box))))
+                               (if (eq (type-head inner) :dyn)
+                                   (not (or (member sym (second inner)) (upcast-p inner target)))
+                                   (eq (has inner) :no)))
                              (and (not (trait-std trait))
                                   (cl:some (lambda (impl)
                                              (and (eq (type-head (prune (timpl-self-type impl))) :box)
@@ -4284,6 +4315,7 @@ constant, or a function that is handed over."
   (dolist (entry work)
     (destructuring-bind (impl kind &rest data) entry
       (let ((*type-env* (work-env impl kind data))
+            (*trait-implemented* (timpl-trait impl))
             (*from-template* (or *from-template* (and (timpl-template impl) t))))
         (ecase kind
           (:fn

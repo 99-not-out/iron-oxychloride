@@ -31,7 +31,13 @@
 ;;; type that a literal of its kind is when nothing says (see FINISH-INFERENCE).
 ;;; SIZED: it stands for a type parameter of an impl that is not `?Sized`, and
 ;;; is no type that has no size: a trait object, a `str` or a slice.
-(defstruct (tv (:constructor %make-tv (id kind &optional sized))) id kind ref defaulted sized)
+;;; CALLED: the (:fn ..) that it has to be possible to call it as, where it
+;;; stands for the `F: Fn(..)` of an impl (see CLOSURE-PARAMETER-NAME).
+;;; HINTED: the (:fn ..) that a closure is checked as which is written for it,
+;;; where a closure is one of the things that it may be (see HINT-CLOSURES).
+(defstruct (tv (:constructor %make-tv (id kind &optional sized called)))
+  id kind ref defaulted sized called
+  (hinted nil))
 
 (defvar *tv-counter* 0)
 (defvar *tvs* nil "Inference variables made while checking the current body.")
@@ -43,9 +49,9 @@ what a closure gives back that never does, `|| panic!()`, and for what is made
 of a `panic!()`; and it is Infallible for what is made of a value of that
 type, since that is a type like any other.")
 
-(defun fresh (&optional (kind :any) sized)
+(defun fresh (&optional (kind :any) sized called)
   "A new inference variable. KIND is :any, :int ({integer}) or :float ({float})."
-  (let ((v (%make-tv (incf *tv-counter*) kind sized)))
+  (let ((v (%make-tv (incf *tv-counter*) kind sized called)))
     (push v *tvs*)
     v))
 
@@ -160,6 +166,26 @@ that differ in this alone are the same type."
     (when (eq (type-head ty) :box) (setf ty (prune (second ty))))
     (and (eq (type-head ty) :fn) (eq (fourth ty) :once))))
 
+(defun closure-parameter-name (ty)
+  "The name of the type parameter that TY stands for, where it is the `F: Fn(..)`
+of an impl. That may be a Box of a closure, or a reference to one, where the
+type that the impl is for has such a thing in F's place: so it is a parameter
+of the impl like any other, which is written as what it can be called as, with
+its name after the mark. (The `F: Fn(..)` of a function has none: what is given
+to a function there is called, and that is all.)"
+  (and (eq (type-head ty) :fn) (fifth ty)))
+
+(defun called-in (ty wanted)
+  "What is called where a TY is, a closure or a Box of one or a reference to
+one, if it may be called as WANTED is. NIL if it may not, or is none of these."
+  (let ((ty (prune ty)))
+    (case (type-head ty)
+      (:fn (and (not (unsafe-fn-type-p ty)) (called-as-p ty wanted) ty))
+      (:box (called-in (second ty) wanted))
+      (:ref (if (second ty)
+                (and (not (eq (fourth wanted) :shared)) (called-in (third ty) wanted))
+                (called-in (third ty) (list :fn (second wanted) (third wanted) :shared)))))))
+
 (defun boxed-fn (ty)
   "The `dyn Fn(..)` that TY is a Box of, or a Box of a Box. NIL of any other type."
   (let ((in (prune ty)))
@@ -211,7 +237,7 @@ a const parameter stands for? It is a Lisp integer, a Lisp character, or
   (let ((ty (prune ty)))
     (cond ((tv-p ty) nil)
           ((atom ty) t)
-          ((member (car ty) '(:param :proj)) nil)
+          ((or (member (car ty) '(:param :proj)) (closure-parameter-name ty)) nil)
           (t (every #'concrete-type-p (type-parts ty))))))
 
 ;;; Traits. (Before TYPE-STRING, which prints their names.)
@@ -284,6 +310,12 @@ a const parameter stands for? It is a Lisp integer, a Lisp character, or
   work                                  ; and what there is to compile for it
   use)                                  ; while those types are being inferred: the USE
 
+(defstruct held-back
+  "A method that the trait provides, of an impl that it may not be called of."
+  impl                                  ; the TIMPL, made from a template
+  work                                  ; what there is to compile for it: an entry of TIMPL-WORK
+  wanted)                               ; true once something calls it
+
 (defparameter *opaque-types*
   '((:path . "Path") (:path-buf . "PathBuf") (:os-str . "OsStr") (:os-string . "OsString")
     (:c-str . "CStr") (:c-string . "CString") (:nul-error . "NulError")
@@ -318,6 +350,7 @@ a const parameter stands for? It is a Lisp integer, a Lisp character, or
     (:command . "Command") (:stdio . "Stdio") (:exit-status . "ExitStatus")
     (:child-stdin . "ChildStdin") (:child-stdout . "ChildStdout") (:child-stderr . "ChildStderr")
     (:exit-code . "ExitCode") (:empty . "Empty") (:sink . "Sink")
+    (:io-slice . "IoSlice") (:io-slice-mut . "IoSliceMut")
     (:fmt-arguments . "Arguments")
     (:debug-struct . "DebugStruct") (:debug-tuple . "DebugTuple") (:debug-list . "DebugList")
     (:debug-set . "DebugSet") (:debug-map . "DebugMap")
@@ -335,7 +368,7 @@ builtins-io.lisp for what can be done with each.")
     :char-try-from-error :try-from-char-error
     :from-bytes-with-nul-error :from-bytes-until-nul-error
     :duration :instant :system-time :thread-id :type-id :location
-    :wait-timeout-result :recv-error :exit-status :exit-code :empty :sink :fmt-arguments
+    :wait-timeout-result :recv-error :exit-status :exit-code :empty :sink :io-slice :fmt-arguments
     :ipv4-addr :ipv6-addr :socket-addr-v4 :socket-addr-v6)
   "Those of *OPAQUE-TYPES* that are Copy. The suite holds the list to rustc
 \(tests/impls.lisp): a type of the library is Copy here if it is for rustc, and
@@ -369,6 +402,7 @@ program, and a Command shuts what it was given to hand on. See drops.lisp.")
     (lazy-lock "LazyLock" 1) (lazy-cell "LazyCell" 1) (local-key "LocalKey" 1)
     (discriminant "Discriminant" 1) (peek-mut "PeekMut" 1)
     (manually-drop "ManuallyDrop" 1) (maybe-uninit "MaybeUninit" 1) (unsafe-cell "UnsafeCell" 1)
+    (atomic-ptr "AtomicPtr" 1)
     (non-zero "NonZero" 1) (pin "Pin" 1) (async-block "AsyncBlock" 1))
   "The types of the standard library that are a thing of their own at run
 time and take type arguments: symbol, Rust name, how many; and the module
@@ -432,6 +466,7 @@ what it says: the library has another type of the same name somewhere.")
 (defparameter *written-with-path*
   '((:io-error . "std::io::Error") (:fmt-error . "std::fmt::Error") (:once . "std::sync::Once")
     (:location . "Location<'_>") (:thread-builder . "Builder") (:path-display . "std::path::Display<'_>")
+    (:io-slice . "IoSlice<'_>") (:io-slice-mut . "IoSliceMut<'_>")
     (:stdin-lock . "StdinLock<'_>") (:stdout-lock . "StdoutLock<'_>")
     (:stderr-lock . "StderrLock<'_>") (:thread-scope . "Scope<'_, '_>")
     (:panic-hook-info . "PanicHookInfo<'_>") (:formatter . "Formatter<'_>")
@@ -492,6 +527,8 @@ it was until then."
           ((assoc ty *written-with-module*) (cdr (assoc ty *written-with-module*)))
           ((assoc ty *atomic-types*)    ; (AtomicUsize is a name for this)
            (format nil "Atomic<~A>" (type-string (cdr (assoc ty *atomic-types*)))))
+          ((and (consp ty) (eq (second ty) 'atomic-ptr)) ; (and so is AtomicPtr)
+           (format nil "Atomic<~A>" (type-string (list :ptr t (third ty)))))
           ((opaque-type-p ty) (cdr (assoc ty *opaque-types*)))
           ((eq ty :unit) "()")
           ((eq ty :never) "!")
@@ -630,15 +667,31 @@ struct or enum whose type arguments were not known yet.")
 
 (defun occurs-in (v ty) (member v (type-vars-in ty)))
 
+(defun bind-called (v ty)
+  "V, which has to be something that can be called, is TY, if TY can be. One
+that is a closure is written as what V is called as, so that every closure is
+one type there."
+  (let* ((called (tv-called v))
+         (found (called-in ty called)))
+    (and found
+         (unify found called)
+         (not (occurs-in v ty))
+         (bind-ref v (if (eq (type-head (prune ty)) :fn) called ty)))))
+
 (defun bind-tv (v ty)
   (cond ((tv-p ty)
-         (cond ((and (eq (tv-kind v) :any)
+         (cond ((tv-called v)
+                (and (eq (tv-kind ty) :any)
+                     (or (null (tv-called ty)) (unify (tv-called v) (tv-called ty)))
+                     (bind-ref ty v)))
+               ((and (eq (tv-kind v) :any)
                      ;; (what is left is the one of which more is known)
                      (not (and (tv-sized v) (eq (tv-kind ty) :any) (not (tv-sized ty)))))
                 (bind-ref v ty))
                ((eq (tv-kind ty) :any) (bind-ref ty v))
                ((eq (tv-kind v) (tv-kind ty)) (bind-ref v ty))
                (t nil)))
+        ((tv-called v) (bind-called v ty))
         ((and (ecase (tv-kind v)
                 (:any (not (and (tv-sized v) (unsized-type-p ty))))
                 (:int (int-type-p ty))
@@ -707,7 +760,7 @@ to them when their owner is done with them, whatever they hold: see
 drops.lisp. (*DROPPED-OPAQUE-TYPES* has those that are not generic.)")
 
 (defparameter *cells*
-  '(cell ref-cell unsafe-cell once-cell once-lock mutex rw-lock sender sync-sender)
+  '(cell ref-cell unsafe-cell once-cell once-lock mutex rw-lock sender sync-sender atomic-ptr)
   "The generic types of the standard library that what they hold is changed
 in by whoever has a `&` to one: so that what a `Cell<T>` holds is a T for
 as long as the cell is there, and nothing that lives less long.")
@@ -747,8 +800,12 @@ which is nothing but a T here. TY is pruned."
 
 (defun pin-inner (ty)
   "The pointer that the type TY promises to leave where it is, when it is a
-`Pin<P>`, which is nothing but that pointer here: the P. TY is pruned."
-  (and (eq (type-head ty) :std) (eq (second ty) 'pin) (third ty)))
+`Pin<P>`, which is nothing but that pointer here: the P. So is an IoSlice the
+`&[u8]` that it was made of, and an IoSliceMut the `&mut [u8]`. TY is pruned."
+  (case ty
+    (:io-slice '(:ref nil (:slice :u8)))
+    (:io-slice-mut '(:ref t (:slice :u8)))
+    (t (and (eq (type-head ty) :std) (eq (second ty) 'pin) (third ty)))))
 
 (defun async-output (ty)
   "What the future TY gives, when it is an `async` block."
@@ -868,6 +925,7 @@ here it is the thing itself: the stream."
 For these, `&mut T` is simply the object. For everything else it is a locative."
   (let ((ty (prune ty)))
     (cond ((member ty '(:string :str :formatter)) t)
+          ((eq ty :io-slice-mut) nil)    ; (it is a pointer, as a Pin is)
           ((opaque-type-p ty) (not (member ty *copy-opaque-types*)))
           ((atom ty) nil)
           (t (case (car ty)
@@ -1004,6 +1062,10 @@ out of a place has to duplicate it to keep Rust's value semantics."
                                         ; stand for closures, or for an instance's types
   use                                   ; of a generic function at one call: the USE that
                                         ; will say which Lisp function SYM is
+  held-back                             ; of a method that is compiled when something calls it:
+                                        ; a HELD-BACK (see HOLD-BACK-DEFAULTS)
+  called                                ; true where something has been found to call it, while
+                                        ; it is not known of which impl it is
   flow                                  ; what its signature says of lifetimes: a FLOW, for the
                                         ; borrow checker; of a conversion a function that gives it
   promise                               ; of what a bound promises a type parameter: the impl

@@ -1,0 +1,16 @@
+3 2
+None
+gannet 2 true
+1
+None
+None None
+None Some(1)
+1
+false true
+2
+true true false 40
+true 1
+buoy 2 2
+true 3
+Some((Ballast, 9))
+exit: 0

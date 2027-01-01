@@ -4,7 +4,7 @@ use crate::borrow::{Borrow, BorrowMut};
 use crate::error::Error;
 use crate::fmt::{Debug, Display};
 use crate::hash::{Hash, Hasher};
-use crate::io::{BufRead, Read, Write};
+use crate::io::{BufRead, Read, Seek, Write};
 use crate::mem::MaybeUninit;
 use crate::ops::{Deref, DerefMut};
 use crate::pin::Pin;
@@ -69,5 +69,6 @@ impl<H: ?Sized + Hasher> Hasher for Box<H> {}
 impl<R: ?Sized + Read> Read for Box<R> {}
 impl<B: ?Sized + BufRead> BufRead for Box<B> {}
 impl<W: ?Sized + Write> Write for Box<W> {}
+impl<S: ?Sized + Seek> Seek for Box<S> {}
 
 unsupported! { type BoxedArrayIntoIter; }

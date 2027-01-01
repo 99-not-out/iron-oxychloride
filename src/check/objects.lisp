@@ -398,6 +398,10 @@ it is said."
                  ;; (an object that is an iterator has what each of them has)
                  (not (member (trait-known-as trait) *gone-through-traits* :test #'string=))
                  (or (null taking) (member (tmethod-self-kind tm) taking))
+                 ;; (on the pointer that the object is in, `self: Rc<Self>` is
+                 ;; called, and a `&self` is the pointer's own affair: an
+                 ;; `Arc<dyn Shape>` may be a Shape itself)
+                 (or (null *called-on*) (getf (cdr (tmethod-item tm)) :self-pointer))
                  (not (library-trait-fn trait name)))
         (rust-error node "the method `~A` cannot be called on a trait object: it has type ~
                           parameters of its own, so there is a version of it for each set of ~
@@ -684,6 +688,7 @@ type gets its methods, once it is known in full."
         (when (and (concrete-type-p actual) (concrete-type-p target))
           (dolist (impl (object-impls target))
             (let ((trait (timpl-trait impl)))
+              (want-all-held-back trait actual)
               (when (and (has-functions-p impl) (not (gf-trait-p trait)))
                 (type-made-object (object-functions-of trait (mapcar #'resolve (timpl-args impl)))
                                 actual))

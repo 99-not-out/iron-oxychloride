@@ -385,6 +385,33 @@ that; and whether an Rc or a Cow was among them."
         (multiple-value-bind (form inner) (deref-all form ty)
           (values form inner nil)))))
 
+(defun lends-by-impl-p (key)
+  "Has a program an `impl Borrow` of its own for the type KEY?"
+  (let ((key (prune key)))
+    (and (eq (type-head key) :adt)
+         (not (cow-inner key))
+         (find-if (lambda (impl) (could-unify (timpl-self-type impl) key))
+                  (program-impls-of (std-trait "Borrow") key))
+         t)))
+
+(defun asked-key-form (form key lent ordered)
+  "FORM is of a `&LENT` that a map or a set with keys of the type KEY is asked
+for one with. => what the runtime is to be handed: the same, but where it is an
+`impl Borrow<LENT> for KEY` of the program's that says what a key lends. ORDERED:
+the map or the set keeps an order."
+  (let ((key (resolve key)) (lent (resolve lent)))
+    (if (or (equal key lent) (not (lends-by-impl-p key)))
+        form
+        (let* ((impl (own-impl (std-trait "Borrow") key lent))
+               (method (and impl (gethash "borrow" (timpl-methods impl)))))
+          (setf *calls-functions* t)
+          (if (fsig-p method)
+              `(lent-key ,form (function ,(fsig-sym method))
+                         ,@(if ordered
+                               (list :order (held-order-fn :cmp lent lent))
+                               (list :equal (held-equal-fn lent lent) :hash (held-hash-fn lent))))
+              form)))))
+
 (defun key-order-fn (key)
   "A form for the order that a BTreeMap or a BTreeSet keeps keys of the type
 KEY in, the `cmp` of their type: HELD-ORDER-FN, but that what the map is
@@ -397,7 +424,8 @@ going by the value is the order."
               (y (make-symbol "Y")))
           `(lambda (,x ,y)
              ,(held-order-form :cmp (key-behind x key) inner (key-behind y key) inner)))
-        (held-order-fn :cmp key key))))
+        (let ((order (held-order-fn :cmp key key)))
+          (if (lends-by-impl-p key) `(lending-order ,order) order)))))
 
 (defun ordering-test-form (op form)
   "A form that is true when the order that FORM gives is what OP asks: :lt,

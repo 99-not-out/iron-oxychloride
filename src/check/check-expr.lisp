@@ -330,6 +330,7 @@ TARGS are the types of a turbofish on it."
   (let ((name (car (last path)))
         (module (and (cdr path) (nth (- (length path) 2) path))))
     (cond ((string= name "String") :string)
+          ((and (string= name "Error") (equal module "fmt")) :fmt-error)
           ((equal module "primitive")
            (or (type-name-keyword name) (and (string= name "str") :str)))
           ;; (these are types of the compiler's own: see TYPE-PARTS)
@@ -460,6 +461,20 @@ type."
             (info node :rewrite) closure)
       (check-expr closure expected))))
 
+(defun converts-what-is-wanted-p (sig expected)
+  "Is the function of SIG, which is handed over where EXPECTED is wanted, to be
+called there with something that it makes of another type first? Its type is
+that of a function that takes what it makes of it."
+  (let ((wanted (and expected (prune expected))) (conv (fsig-all-conv sig)))
+    (and (eq (type-head wanted) :fn)
+         (= (length (second wanted)) (length (fsig-all-params sig)))
+         (loop for given in (second wanted)
+               for param in (fsig-all-params sig)
+               for how = (pop conv)
+               thereis (and (member how '(:into :iter :error-payload))
+                            (not (tv-p (prune given)))
+                            (not (equal (resolve given) (resolve param))))))))
+
 (defun resolve-value-path (node segs &optional expected)
   "Type of a path used as a value (not a local variable); sets NODE's info.
 EXPECTED is the type that is wanted of it, if that is known."
@@ -468,6 +483,14 @@ EXPECTED is the type that is wanted of it, if that is known."
     (labels ((found (kind &rest more)
                (setf (info node :kind) kind)
                (loop for (k v) on more by #'cddr do (setf (info node k) v)))
+             (handed-over (sig)
+               ;; .map_err(io::Error::other), .map(Tag::new): one that takes an
+               ;; `impl Into<String>` makes that a String where it is called
+               (when (converts-what-is-wanted-p sig expected)
+                 (return-from resolve-value-path
+                   (path-as-closure node (length (fsig-all-params sig)) expected)))
+               (found :fn :fsig sig)
+               (fn-value-type sig))
              (shown ()
                ;; the path as it was written, for saying what is wrong with it
                (if (eq (car node) :path) (second node) (written-path segs)))
@@ -527,8 +550,7 @@ EXPECTED is the type that is wanted of it, if that is known."
                  (f (let ((sig (if (gfn-p f)  ; largest::<i32>, or just `largest`
                                    (use-gfn f node :targs (mapcar #'resolve-type-argument (third node)))
                                    f)))
-                      (found :fn :fsig sig)
-                      (fn-value-type sig)))
+                      (handed-over sig)))
                  ((and adt (eq (adt-kind adt) :struct) (member (adt-style adt) '(:unit :tuple)))
                   (when (and (eq (adt-style adt) :tuple) (constructor-private-p adt))
                     (say-constructor-private (name-loc node) adt))
@@ -565,9 +587,7 @@ EXPECTED is the type that is wanted of it, if that is known."
                            (sig (if (gfn-p f)
                                     (use-gfn f node :targs (mapcar #'resolve-type-argument (third node)))
                                     f)))
-                      (when sig
-                        (found :fn :fsig sig)
-                        (fn-value-type sig))))
+                      (and sig (handed-over sig))))
                    (t
                     (let* ((owner-type (path-owner-type segs (owner-arguments segs (fourth node))))
                            (owner (and (not (default-self-path-p (nth (- n 2) segs)))
@@ -592,7 +612,17 @@ EXPECTED is the type that is wanted of it, if that is known."
                                                             (decided-arguments node))
                                              (setf by impl)
                                              const))))
+                           ;; .map(String::from), .map(Arc::from): what the
+                           ;; conversions make of each, handed over
+                           (target (and (not method) (not const) (string= name "from")
+                                        (not (default-self-path-p (nth (- n 2) segs)))
+                                        (conversion-target (nth (- n 2) segs) owner-type
+                                                           (mapcar #'resolve-type (fourth node)))))
+                           ;; (the impls of a type of the library's are not
+                           ;; gone through for it: to look at the one that is
+                           ;; for what has a size would say that it has one)
                            (candidates (and owner-type (not method) (not const)
+                                            (or (not target) (eq (type-head target) :adt))
                                             (candidates-with
                                              (trait-functions-by-path node owner-type name decided)
                                              (decided-arguments node)))))
@@ -602,7 +632,7 @@ EXPECTED is the type that is wanted of it, if that is known."
                               ((and (not method) (not const) candidates (null (cdr candidates)))
                                (decide node (timpl-trait (car (first candidates))) 0 nil
                                        (timpl-args (car (first candidates)))))))
-                      (cond (method (found :fn :fsig method) (fn-value-type method))
+                      (cond (method (handed-over method))
                             ;; NonZeroU8::MAX, NonZero::<u8>::MAX
                             ((multiple-value-bind (type value) (library-constant-of owner-type name)
                                (when type
@@ -612,24 +642,15 @@ EXPECTED is the type that is wanted of it, if that is known."
                                    (found :global :gvar const) (gvar-type const))
                             ((and candidates (null (cdr candidates)))
                              (require-provided (cdr (first candidates)) (path-type-loc node))
-                             (found :fn :fsig (cdr (first candidates)))
-                             (fn-value-type (cdr (first candidates))))
+                             (handed-over (cdr (first candidates))))
                             ((and (null owner-type) (string= name "from")
                                   (eq (trait-before-last segs) (std-trait "From")))
                              ;; .map_err(From::from)
                              (let ((sig (from-function node (fresh) (node-loc node))))
                                (found :fn :fsig sig)
                                (fn-value-type sig)))
-                            ((and (string= name "from") (not (default-self-path-p (nth (- n 2) segs)))
-                                  (conversion-target (nth (- n 2) segs) owner-type
-                                                     (mapcar #'resolve-type (fourth node))))
-                             ;; .map(String::from), .map(PathBuf::from): what the
-                             ;; conversions make of each, handed over
-                             (let ((sig (from-function
-                                         node
-                                         (conversion-target (nth (- n 2) segs) owner-type
-                                                            (mapcar #'resolve-type (fourth node)))
-                                         (path-type-loc node))))
+                            (target
+                             (let ((sig (from-function node target (path-type-loc node))))
                                (found :fn :fsig sig)
                                (fn-value-type sig)))
                             ;; Clone::clone, u8::cmp, String::clone
@@ -1391,7 +1412,8 @@ runs.)"
 (defun trait-in-scope-p (trait)
   "Is TRAIT in scope where what is being checked is written: declared there,
 brought in by a `use`, by whatever name or by none (`as _`), or in the
-prelude? rustc looks for a method among those only."
+prelude; or is this inside an impl of it? rustc looks for a method among those
+only."
   (let ((item (trait-item trait))
         (name (shown-name (getf (cdr (trait-item trait)) :name))))
     (labels ((it-p (binding)
@@ -1404,7 +1426,8 @@ prelude? rustc looks for a method among those only."
                                     (glob-member use name :type)
                                     (use-target use :type))))
                         uses)))
-      (or (cl:some #'among-p (frames))
+      (or (and *trait-implemented* (eq trait *trait-implemented*))
+          (cl:some #'among-p (frames))
           (it-p (module-member (here) name :type))
           (among-p (module-uses (here)))
           (it-p (outside-member name :type nil))))))
@@ -1994,7 +2017,8 @@ rustc says so at AT, once the types of the body are right: a map is read by
         (trait (std-trait "IndexMut")))
     (when by
       (let ((impl (find-if (lambda (impl)
-                             (and (could-unify (timpl-self-type impl) (timpl-self-type by))
+                             (and (not (built-in-impl-p impl))
+                                  (could-unify (timpl-self-type impl) (timpl-self-type by))
                                   (could-unify (first (timpl-args impl)) (first (timpl-args by)))))
                            (impls-of trait (timpl-self-type by)))))
         (when impl
@@ -2265,7 +2289,8 @@ where that is known."
 `index` of that impl: of the one for an index of the type INDEX-TYPE, which
 it settles."
   (let* ((impl (find-if (lambda (impl)
-                          (and (could-unify (timpl-self-type impl) subject)
+                          (and (not (built-in-impl-p impl))
+                               (could-unify (timpl-self-type impl) subject)
                                (could-unify (first (timpl-args impl)) index-type)))
                         (impls-of (std-trait "Index") subject)))
          (method (and impl (gethash "index" (timpl-methods impl)))))
@@ -2284,7 +2309,7 @@ and a queue have their own ways; anything else is an element of a row."
          (index-type (prune index-type))
          (index (third node))
          (text (and (member subject '(:str :string :os-string)) t)))
-    (cond ((map-type-p subject) (setf (info node :map-index) t))
+    (cond ((map-type-p subject) (setf (info node :map-index) (list subject index-type)))
           ((deque-type-p subject) (setf (info node :deque-index) t))
           ;; (an index that is no range is a place in a row: of text, it is
           ;; what REQUIRE-INDEX refuses)
@@ -2339,9 +2364,17 @@ it (`String: Borrow<{integer}>`, of a map). True if something was said."
                (when (or fitting (not (promised-target ty)))
                  (return)))
               ((eq impls :unknown) (return))
-              (impls (setf subject ty
-                           fitting impls)
-                     (return)))))
+              (impls
+               (setf subject ty
+                     fitting impls)
+               ;; (an array is indexed by whatever its row is)
+               (when (eq (type-head ty) :array)
+                 (let* ((row (list :slice (second ty)))
+                        (its (operator-impls trait row)))
+                   (when (and (consp its) (notevery #'built-in-impl-p its))
+                     (setf subject row
+                           fitting its))))
+               (return)))))
     (flet ((by-impl (impl actual)
              ;; IMPL is the one for SUBJECT and this index: what it takes is
              ;; what the index is to be. ACTUAL: the index's type, where it
@@ -2396,10 +2429,17 @@ it (`String: Borrow<{integer}>`, of a map). True if something was said."
              (unknown-after-fault))
             ((null (cdr fitting)) (by-impl (first fitting) nil))
             (t
-             ;; several impls: the index says which
+             ;; several impls: the index says which. The library's for a row is
+             ;; for an index of any type, and asks more of it than its heading
+             ;; says: so one of the program's goes before it, `impl<T>
+             ;; Index<Id> for [T]`, unless nothing says what the index is
              (let* ((actual (written-index-type index))
-                    (for-it (find-if (lambda (impl) (heading-fits-p impl subject (list actual)))
-                                     fitting)))
+                    (for-it (flet ((fits-p (impl) (heading-fits-p impl subject (list actual))))
+                              (or (and (not (open-type-p actual))
+                                       (find-if (lambda (impl)
+                                                  (and (not (built-in-impl-p impl)) (fits-p impl)))
+                                                fitting))
+                                  (find-if #'fits-p fitting)))))
                (cond (for-it (by-impl for-it actual))
                      (t (say-unmet (expr-start index) subject trait (list actual))
                         (unknown-after-fault)))))))))

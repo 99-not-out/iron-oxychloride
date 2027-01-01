@@ -58,8 +58,9 @@ What follows from this:
 - **A key is found by what it lends.** A map with keys `Rc<Plot>` or
   `Box<Plot>` is asked with a `&Plot`, one with `String` keys with a `&str`,
   one with `Vec<u8>` keys with a `&[u8]`, and one with `PathBuf` keys with a
-  `&Path`. A key type's own `impl Borrow` is
-  [not gone by](../known-gaps.md#the-standard-library).
+  `&Path`. A key type with an `impl Borrow` of its own is asked for by what
+  that lends, and its `==` and `hash` (or its order, in a `BTreeMap`) are those
+  of what is lent.
 
 ## An entry is one of two
 

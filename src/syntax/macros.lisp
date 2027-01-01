@@ -1020,6 +1020,7 @@ keyword is a keyword all the same."
 (defstruct (rmacro (:constructor make-rmacro (name rules tok &aux (crate *crate*)))
                    (:constructor make-library-macro (name library &aux (crate *crate*))))
   name                                  ; "wheel"
+  (home (reverse *module-names*))       ; the names of the module that it is defined in
   crate                                 ; the CRATE that it is written in: what `$crate` is in it
   rules                                 ; its RULEs, in order; :INVALID if it was defined wrongly
   tok                                   ; the token of its name, where it is defined
@@ -1093,12 +1094,65 @@ those of others that it hands on."
   (declare (notinline crate-macro-exports crate-macros-handed-on))
   (append (crate-macro-exports crate) (crate-macros-handed-on crate)))
 
+(defun path-from-the-crate (path)
+  "PATH, which may start with `self` or `super`, as it is from the root of the
+crate: `super`, in a module that is there, is `crate`. Where the parser is says
+which module that is (*MODULE-NAMES*)."
+  (let ((home *module-names*) (rest path))
+    (when (equal (first rest) "self") (pop rest))
+    (loop while (and home (equal (first rest) "super")) do (pop rest) (pop home))
+    (if (or (eq rest path) (equal (first rest) "super"))
+        path
+        (cons "crate" (append (reverse home) rest)))))
+
+(defun macro-item (path name)
+  "The item of *MACRO-ITEMS* that the path PATH leads to, by the name NAME: the
+one that is in the module that PATH is the path of. Where none is, as where
+PATH goes by what a `use` has called a module, it is the one that comes
+nearest; and the second value is true if another comes as near."
+  (let* ((absolute (equal (first path) "crate"))
+         (wanted (if absolute (rest path) (append (reverse *module-names*) path)))
+         (best nil) (score -1) (unsure nil))
+    (flet ((score (home)
+             (cond ((equal home wanted) 1000)
+                   ((and (not absolute) (equal home path)) 999)
+                   ;; (`tools::weigh!`, after a `use crate::yard::tools;`)
+                   ((and (not absolute) (<= (length path) (length home))
+                         (equal (last home (length path)) path))
+                    500)
+                   (t (or (mismatch home wanted :test #'equal) 0)))))
+      (dolist (item *macro-items* (values best unsure))
+        (when (string= (first item) name)
+          (let ((its (score (third item))))
+            (cond ((> its score) (setf best item score its unsure nil))
+                  ((and (= its score) (not (equal (third item) (third best)))) (setf unsure t)))))))))
+
+(defun macro-of-item (item kind)
+  "The macro of KIND that ITEM, of *MACRO-ITEMS*, is: of those that have its
+name, the one that is defined in its module, or else in the nearest around it."
+  (destructuring-bind (made home) (rest item)
+    (if (rmacro-p made)
+        (and (eq (rmacro-kind made) kind) made)
+        (let ((best nil) (score -1))
+          (flet ((consider (place macro)
+                   (let ((its (if (eql (or (mismatch place home :test #'equal) (length place))
+                                       (length place))
+                                  (1+ (length place))
+                                  0)))
+                     (when (> its score) (setf best macro score its)))))
+            (dolist (macro *macros-defined*)
+              (when (and (eq (rmacro-kind macro) kind) (string= (rmacro-name macro) made))
+                (consider (rmacro-home macro) macro)))
+            (loop for (name place function) in *macros-ahead*
+                  do (when (string= name made) (consider place function))))
+          (if (functionp best) (funcall best) best)))))
+
 (defun macro-by-path (path name &optional kind)
   "The macro NAME, of KIND, by a path, of which PATH is the names before it: one that a
 crate gives which the path starts at; or one of this crate's own, if it is
-exported, or if a `use` made an item of it. (Which module that is in is not
-asked.)"
-  (let ((crate (crate-asked-for (first path))))
+exported, or if a `use` made an item of it. The second value is true of an
+item where another is as likely (see MACRO-ITEM)."
+  (let* ((path (path-from-the-crate path)) (crate (crate-asked-for (first path))))
     (flet ((named (macros) (macro-called name macros kind)))
       (if crate
           (or (named (macros-given-by crate))
@@ -1106,13 +1160,12 @@ asked.)"
               (and (cdr path)
                    (loop for other in (crates-in-sight crate)
                            thereis (named (macros-given-by other)))))
-          (let ((item (assoc name *macro-items* :test #'string=)))
-            (or (and item
-                     (not (library-root-p (first path)))
-                     (or (macro-called (cdr item) *macros-defined* kind)
-                         (let ((ahead (assoc (cdr item) *macros-ahead* :test #'string=)))
-                           (and ahead (funcall (cdr ahead))))))
-                (and (equal path '("crate")) (named *macro-exports*))))))))
+          (multiple-value-bind (item unsure)
+              (and (not (library-root-p (first path))) (macro-item path name))
+            (let ((macro (and item (macro-of-item item kind))))
+              (if macro
+                  (values macro unsure)
+                  (and (equal path '("crate")) (named *macro-exports*)))))))))
 
 (defun macros-brought (segs)
   "The macros that SEGS, the path of a `use`, names: one of each kind may have
@@ -1135,27 +1188,39 @@ among that called by the names that it gives them, from here on. PUB is :PUB
 where it hands them on."
   (loop for (segs alias glob) in imports
         do (flet ((bring (macro)
-                    (when (eq pub :pub) (push macro *macros-handed-on*))))
+                    (when (eq pub :pub) (push macro *macros-handed-on*)))
+                  (at-hand (name)
+                    ;; `use _weigh as weigh;`: one that is called by its name here
+                    (let ((macro (find-macro name)))
+                      (and macro (list macro)))))
              (if glob
                  (let ((crate (crate-asked-for (first segs))))
                    (when crate
                      (let ((macros (macros-given-by crate)))
                        (setf *macros-by-glob* (append macros *macros-by-glob*))
                        (mapc #'bring macros))))
-                 (dolist (macro (macros-brought segs))
-                   (progn
-                     (when alias
+                 (dolist (macro (if (cdr segs) (macros-brought segs) (at-hand (first segs))))
+                   (let ((called (or alias (car (last segs)))))
+                     ;; (which may have been made an item by another name)
+                     (unless (equal called (rmacro-name macro))
                        (setf macro (copy-rmacro macro)
-                             (rmacro-name macro) alias))
+                             (rmacro-name macro) called))
+                     ;; (it is an item by this; and where a macro wrote the `use`,
+                     ;; or it has a path, NOTE-EXPORTED-MACROS knows nothing of it)
+                     (push (list called macro (reverse *module-names*)) *macro-items*)
                      ;; (one of the library's that keeps its name has that
                      ;; everywhere; and a path leads to it from here on)
                      (when (not (equal (rmacro-name macro) (rmacro-library macro)))
                        (push macro *macro-scope*))
                      (when (or (rmacro-library macro) (rmacro-function macro))
-                       (let ((name (rmacro-name macro)))
-                         (push macro *macros-defined*)
-                         (push (cons name name) *macro-items*)))
+                       (push macro *macros-defined*))
                      (bring macro)))))))
+
+(defun which-macro-is-not-told (at from name)
+  "The call at the token AT, of the macro NAME by the path FROM, goes by what a
+`use` has called a module, and more than one module has a macro of that name."
+  (rust-error at "which macro `~{~A::~}~A!` is cannot be told here, where a `use` has given a module ~
+                  another name: call it by the path of the module itself" from name))
 
 (defun find-macro (name &optional from at)
   "The macro_rules! macro that NAME names where the parser is, if one does.
@@ -1170,7 +1235,11 @@ all the same, as rustc calls it."
            (or (named *macro-scope*)
                (and (zerop *module-depth*) (named *macro-exports*))
                (named *macros-by-glob*)))
-          ((consp from) (macro-by-path from name))
+          ((consp from)
+           (multiple-value-bind (macro unsure) (macro-by-path from name)
+             (when (and macro unsure at)
+               (which-macro-is-not-told at from name))
+             macro))
           ((eq from t)
            (let ((macro (named *macro-exports*)))
              (when (and macro at (eq (rmacro-export macro) :written))
@@ -1382,14 +1451,18 @@ MACRO-BY-PATH)."
          (inside '())                   ; the modules it is inside: each (name depth home)
          (declared '()))
     (labels ((tok (k) (svref toks (min k (1- n))))
+             (module-here () (append path (reverse (mapcar #'car inside))))
              (macro-at-p (k)
                (and (tok-is (tok k) :ident "macro_rules") (tok-is (tok (1+ k)) :punct "!")
                     (word-tok-p (tok (+ k 2))) (plain-bracket-p (tok (+ k 3)))))
              (macro-at (k attrs)
                ;; `macro_rules! name { ... }` at K, with ATTRS on it => where it ends
                (let ((end (tree-end toks (+ k 3)))
-                     (name-tok (tok (+ k 2))))
-                 (flet ((made () (define-macro (tok-val name-tok) name-tok toks (+ k 3) end (tok k))))
+                     (name-tok (tok (+ k 2)))
+                     (home (module-here)))
+                 (flet ((made ()
+                          (let ((*module-names* (reverse home)))
+                            (define-macro (tok-val name-tok) name-tok toks (+ k 3) end (tok k)))))
                    (cond ((null end))
                          ((attr-named attrs "macro_export")
                           (let ((macro (let ((*inner-macros-local* (inner-macros-local-p attrs)))
@@ -1397,7 +1470,7 @@ MACRO-BY-PATH)."
                             (setf (rmacro-export macro) t)
                             (push macro *macro-exports*)))
                          ;; (what is wrong with it is said where it is read)
-                         (t (push (cons (tok-val name-tok)
+                         (t (push (list (tok-val name-tok) home
                                         (lambda () (let ((*move-errors* (list nil))) (made))))
                                   *macros-ahead*))))
                  (or end n)))
@@ -1419,10 +1492,11 @@ MACRO-BY-PATH)."
                        do (let ((tok (tok k)))
                             (cond ((not (eq (tok-kind tok) :ident)))
                                   ((tok-is (tok (1+ k)) :kw "as")
-                                   (push (cons (tok-val (tok (+ k 2))) (tok-val tok)) *macro-items*))
+                                   (push (list (tok-val (tok (+ k 2))) (tok-val tok) (module-here))
+                                         *macro-items*))
                                   ((or (= (1+ k) end)
                                        (tok-is (tok (1+ k)) :punct ",") (tok-is (tok (1+ k)) :punct "}"))
-                                   (push (cons (tok-val tok) (tok-val tok)) *macro-items*)))
+                                   (push (list (tok-val tok) (tok-val tok) (module-here)) *macro-items*)))
                             ;; to what is after the next comma that is in no more brackets
                             (let ((deep 0))
                               (loop until (or (>= k end)

@@ -5,6 +5,7 @@ use crate::cell::{Cell, RefCell};
 use crate::fmt::Debug;
 use crate::hash::Hash;
 use crate::io;
+use crate::num::NonZero;
 use crate::time::Duration;
 
 #[lisp = "join-handle"]
@@ -127,4 +128,7 @@ pub fn park_timeout(time: Duration);
 #[lisp = "thread-panicking"]
 pub fn panicking() -> bool;
 
-unsupported! { type AccessError; fn available_parallelism, park_timeout_ms, sleep_ms; }
+#[lisp = "thread-parallelism"]
+pub fn available_parallelism() -> io::Result<NonZero<usize>>;
+
+unsupported! { type AccessError; fn park_timeout_ms, sleep_ms; }

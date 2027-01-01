@@ -1,3 +1,10 @@
+Some(4) Some(4)
+Some("sumps") Some(
+    "sumps",
+)
+None
+None
+[7, 8]
 13
 13 26 3
 oil at 13

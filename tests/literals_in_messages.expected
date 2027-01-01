@@ -1,0 +1,18 @@
+str    berth 7
+str    berth 7
+str    berth 31
+str    berth A~B of 12
+str    3 and 3 {}
+str    berth 4
+str    internal error: entered unreachable code: no berth 1
+str    not yet implemented: berth 2
+str    berth 8
+String berth 7
+String berth 1 7
+String berth  7
+String berth "A"
+String berth 1.5
+String berth true
+String berth c
+String berth -7
+exit: 0

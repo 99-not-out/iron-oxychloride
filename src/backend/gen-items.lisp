@@ -110,6 +110,20 @@ for what is printed, and its type."
     ;; from it here, once: see SHOWN-ITERATOR)
     (list expr (if (info expr :shown-iterator) `(iter-collect ,form) form) ty)))
 
+(defun piece-as-text (piece)
+  "PIECE of a format string, or the text of it if it is a `{}` whose argument
+is written out, `7` or `\"oak\"`: rustc makes such a one a part of the string,
+which shows in what a panic carries (see PANIC-WITH-TEXT)."
+  (or (and (consp piece)
+           (equal (third piece) '(:kind :display))
+           (let ((expr (second piece)))
+             (loop while (and (eq (car expr) :ref) (null (second expr)))
+                   do (setf expr (third expr)))
+             (case (car expr)
+               (:lit-int (format nil "~D" (second expr)))
+               (:lit-str (second expr)))))
+      piece))
+
 (defun gen-format (node)
   "For a formatting macro. Returns (values control-string argument-forms
 bindings literal-text), where LITERAL-TEXT is non-NIL when nothing is
@@ -117,7 +131,7 @@ interpolated. The arguments are evaluated in the order they are written,
 each of them once, whatever order the string uses them in and however often,
 and all of them before any is made into text, which shows what a later one
 did to it: where the argument forms alone would not do that, BINDINGS does."
-  (let* ((pieces (info node :format))
+  (let* ((pieces (mapcar #'piece-as-text (info node :format)))
          (control (make-string-output-stream))
          (args '()) (temps '())
          ;; (expr form type) for each argument, as they are written
@@ -251,6 +265,14 @@ did to it: where the argument forms alone would not do that, BINDINGS does."
           (if (cdr forms) `(progn ,@forms) (first forms)))
       (error (e) (rust-error node "cannot read the Lisp code in lisp!(...): ~A" e)))))
 
+(defun writer-in-place-form (expr)
+  "The form of EXPR, an enum of the program's that `write!` writes to, or what
+it is lent by: see PLACED-FORM."
+  (let ((ty (prune (ty-of expr))))
+    (if (ref-type-p ty)
+        (placed-form (gen expr) ty)
+        (placed-form (gen-locative expr) (list :ref t ty)))))
+
 (defgen (:macro name args &optional texts)
   (string-case name
     ("println" (gen-print node t t))
@@ -263,7 +285,9 @@ did to it: where the argument forms alone would not do that, BINDINGS does."
            `(to-string ,literal)
            (with-bindings bindings `(fmt ,control ,@arg-forms)))))
     (("write" "writeln")
-     (let ((target (cond ((not (eq (info node :io) :room)) (operand (first args)))
+     (let ((target (cond ((enum-in-boxes-p (behind-references (ty-of (first args))))
+                          (writer-in-place-form (first args)))
+                         ((not (eq (info node :io) :room)) (operand (first args)))
                          ((byte-room-ref-p (ty-of (first args))) (gen-locative (first args)))
                          (t (values (behind-form (gen (first args)) (ty-of (first args)))))))
            (newline (string= name "writeln"))
@@ -331,8 +355,8 @@ did to it: where the argument forms alone would not do that, BINDINGS does."
 ;;; ------------------------------------------------------------------
 ;;; Structs and enums
 
-(defun record-form (type-sym ctor fields predicate)
-  `(defstruct (,type-sym (:include rust-object) (:conc-name nil)
+(defun record-form (type-sym ctor fields predicate &optional (parent 'rust-object))
+  `(defstruct (,type-sym (:include ,parent) (:conc-name nil)
                          (:constructor ,ctor ,(mapcar #'field-accessor fields))
                          (:predicate ,predicate) (:copier nil))
      ,@(loop for f in fields
@@ -374,6 +398,25 @@ a variable of that name; tuple fields are positional."
                     lambda-list)
          ,@body))))
 
+(defun record-of-all-variants (adt records)
+  "The name of a struct that each of RECORDS includes, the structs of the
+variants of the enum ADT, where there are very many of them; else NIL."
+  ;; The type of the enum is then that struct, and not a union of as many as
+  ;; there are variants. SBCL compares each part of a union with every other,
+  ;; and does so for each thing of the type: a `match` of 160 variants took it
+  ;; more than a second, and five where there are keywords among them.
+  (and (> (length records) *many-variants*)
+       (notany (lambda (record) (get record 'runtime-record)) records)
+       (lisp-symbol (format nil "~A-VARIANT" (symbol-name (adt-sym adt)))
+                    :type (cons "what the variants are of" (adt-name adt)) (adt-item adt)
+                    :package (symbol-package (adt-sym adt)) :spare t)))
+
+(defun enum-type-form (adt keywords records)
+  "The DEFTYPE of the enum ADT: one of KEYWORDS, or a struct of RECORDS."
+  (let ((parts (append (and keywords `((member ,@keywords))) records)))
+    `(deftype ,(adt-sym adt) ()
+       ',(if (rest parts) `(or ,@parts) (or (first parts) '(member))))))
+
 (defun gen-adt (adt)
   "The forms defining the struct or enum ADT."
   (progn
@@ -397,7 +440,8 @@ a variable of that name; tuple fields are positional."
               (made (remove-if-not (lambda (v)
                                      (and (variant-sym v)
                                           (not (get (variant-sym v) 'runtime-record))))
-                                   (adt-variants adt))))
+                                   (adt-variants adt)))
+              (parent (record-of-all-variants adt records)))
          ;; The type comes after the structs that it is made of. One that holds
          ;; the enum itself, as `Neg(Box<Expr>)` does, would have SBCL work with
          ;; a union of structs that are not there yet, and the time that takes
@@ -405,12 +449,13 @@ a variable of that name; tuple fields are positional."
          ;; A type that is not there yet, and no more is known of it, costs
          ;; nothing.
          (append
+          (when parent
+            (list `(defstruct (,parent (:include rust-object) (:constructor nil)
+                                       (:predicate nil) (:copier nil)))))
           (loop for v in made
-                collect (record-form (variant-sym v) (variant-ctor v) (variant-fields v) nil))
-          (list `(deftype ,(adt-sym adt) ()
-                   ',(cond ((null records) `(member ,@keywords))
-                           ((null keywords) (if (cdr records) `(or ,@records) (first records)))
-                           (t `(or (member ,@keywords) ,@records)))))
+                collect (record-form (variant-sym v) (variant-ctor v) (variant-fields v) nil
+                                     (or parent 'rust-object)))
+          (list (enum-type-form adt keywords (if parent (list parent) records)))
           (loop for v in made
                 append (remove nil
                                  (list (and (drops-in-use-p)

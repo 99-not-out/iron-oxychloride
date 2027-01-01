@@ -341,14 +341,20 @@ other names, or is as many bytes of numbers. FORM, where the two are one here."
 
 (defun pointer-shown-form (form ty &optional expr)
   "What `{:p}` writes of FORM, a pointer of the type TY: a raw one, a
-reference, a Box or an Rc. EXPR is the expression that it is, if it is one. (Of
-a reference to a number, whose place cannot be told, it is some place.)"
-  (let* ((ty (prune ty))
+reference, a Box or an Rc, or a Pin of one. EXPR is the expression that it is,
+if it is one. (Of a reference to a number, whose place cannot be told, it is
+some place.)"
+  (let* ((ty (loop for pointer = (prune ty) then (prune (third pointer))
+                   while (std-kind-p pointer 'pin) ; (which is the pointer itself)
+                   finally (return pointer)))
          (to (case (type-head ty) ((:ref :ptr) (third ty)) (:fn :unit) (t (car (last ty)))))
          (pointer
            (case (type-head ty)
              (:ptr form)
              (:fn `(object-pointer ,form))
+             (:std (case (second ty)
+                     (atomic-ptr `(atomic-value ,form))
+                     (t (counted-pointer-form form))))
              (:adt `(,(field-accessor (first (adt-fields (adt-of ty)))) ,form)) ; a NonNull
              (:ref (if (and expr (eq (car expr) :ref) (place-expr-p (third expr)))
                        (place-pointer-form (third expr))

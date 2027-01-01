@@ -812,6 +812,10 @@ they were before any was written. Each is a value of its own there."
       (place-pointer-base pointer)
       (panic "`from_raw` was given a pointer that no `into_raw` made")))
 
+;; (a Pin shows as what its pointer is to does)
+(setf (get 'pin 'debug-writer)
+      (lambda (pointer type stream indent) (write-debug pointer (third type) stream indent)))
+
 (setf (get 'manually-drop 'debug-writer)
       (lambda (value type stream indent)
         (write-items stream indent "ManuallyDrop" "}"

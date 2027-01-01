@@ -78,6 +78,20 @@ says the method takes `&mut self`."
           ((and mut (not (dyn-box-heap box))) (locative (dyn-box-value box)))
           (t value))))
 
+;;; A reader or a writer of the program's own is called by what it implements,
+;;; which a struct says of itself. An enum does not: a variant with no fields is
+;;; a keyword, and `&mut self` is the place that the enum is in. So one that is
+;;; handed over to be read from or written to goes as a DYN-BOX, whether it is
+;;; to be a trait object or not.
+
+(defun own-function (object key)
+  "What the program has of its own for KEY that OBJECT, a struct of its own or
+a DYN-BOX, is to be called with first. NIL if it has none."
+  (cond ((dyn-box-p object)
+         (let* ((type (dyn-box-type object)) (own (and (consp type) (type-impl type key))))
+           (and own (lambda (box &rest arguments) (apply own (dyn-receiver box t) arguments)))))
+        (t (impl-of object key))))
+
 (defun dyn-beside (object mut)
   "What to pass where a method takes another `Self`, or with MUT a `&mut Self`,
 and OBJECT is given: a trait object, of the same type as the receiver."
@@ -255,12 +269,17 @@ gave an Err."
 
 (defun writer-write-str (writer string)
   "WRITER, a struct that implements fmt::Write, is given STRING. => its Result"
-  (funcall (or (impl-of writer :write-str) (error "~S is nothing that Rust can write to." writer))
+  (funcall (or (own-function writer :write-str) (error "~S is nothing that Rust can write to." writer))
            writer string))
 
 (defun writer-write-char (writer char)
-  (let ((own (impl-of writer :write-char)))
+  (let ((own (own-function writer :write-char)))
     (if own (funcall own writer char) (writer-write-str writer (string char)))))
+
+(defun lends-writer-p (box)
+  "Is what is in BOX, a DYN-BOX, something of the library's that is written to,
+and not an enum of the program's with a `write_str`?"
+  (not (own-function box :write-str)))
 
 (defmethod sb-gray:stream-write-string ((stream writer-stream) string &optional (start 0) end)
   (fmt-checked (writer-write-str (stream-writer stream)
@@ -284,22 +303,30 @@ implements fmt::Write. => Ok(()), or the Err that it gave"
     (rust-formatter (fmt-tried (progn (apply #'format (formatter-stream target) control args)
                                       (ok nil))))
     (string (with-output-to-string (out target) (apply #'format out control args)) (ok nil))
-    (dyn-box (apply #'fmt-write (dyn-value target) control args))
-    (t (fmt-tried (progn (apply #'format (make-instance 'writer-stream :writer target) control args)
-                         (ok nil))))))
+    ((and dyn-box (satisfies lends-writer-p)) (apply #'fmt-write (dyn-value target) control args))
+    (t (let ((own (own-function target :write-fmt)))
+         (if own
+             (funcall own target (to-string (apply #'format nil control args)))
+             (fmt-tried (progn (apply #'format (make-instance 'writer-stream :writer target)
+                                      control args)
+                               (ok nil))))))))
+
+(defun fmt-write-arguments (target text)
+  "Write::write_fmt of TEXT, which is what `format_args!` made."
+  (fmt-write target "~A" text))
 
 (defun fmt-write-str (target string)
   (typecase target
     (rust-formatter (fmt-tried (progn (write-string string (formatter-stream target)) (ok nil))))
     (string (push-str target string) (ok nil))
-    (dyn-box (fmt-write-str (dyn-value target) string))
+    ((and dyn-box (satisfies lends-writer-p)) (fmt-write-str (dyn-value target) string))
     (t (writer-write-str target string))))
 
 (defun fmt-write-char (target char)
   (typecase target
     (rust-formatter (fmt-tried (progn (write-char char (formatter-stream target)) (ok nil))))
     (string (vector-push-extend char target) (ok nil))
-    (dyn-box (fmt-write-char (dyn-value target) char))
+    ((and dyn-box (satisfies lends-writer-p)) (fmt-write-char (dyn-value target) char))
     (t (writer-write-char target char))))
 
 (defun fmt-pad (f string)
@@ -1034,8 +1061,10 @@ an identical description keeps the existing one (and its methods)."
                            (loop for v in variants
                                  for i from 0
                                  collect (destructuring-bind (&key name style sym ctor keyword disc default fields) v
-                                           ;; (a record of the runtime's own is whatever enum it is met as)
-                                           (when (and sym (not (get sym 'runtime-record)))
+                                           ;; (a record of the runtime's own is whatever enum it is met as,
+                                           ;; where that is one of many that were made from a generic one)
+                                           (when (and sym (not (and (or params instance-of)
+                                                                    (get sym 'runtime-record))))
                                              (setf (get sym 'variant-of) adt))
                                            ;; a unit variant is a bare keyword: note whose it may be
                                            (when keyword (pushnew (adt-sym adt) (get keyword 'rust-enums)))

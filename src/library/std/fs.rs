@@ -3,7 +3,7 @@
 use crate::ffi::OsString;
 use crate::fmt::Debug;
 use crate::hash::Hash;
-use crate::io::{self, Read, Write};
+use crate::io::{self, Read, Seek, Write};
 use crate::path::{Path, PathBuf};
 use crate::sync::Arc;
 
@@ -83,6 +83,7 @@ implement!(Debug, Clone for OpenOptions, Metadata);
 implement!(Debug, Clone, Copy, PartialEq, Eq, Hash for FileType);
 implement!(Read for File, &File, Arc<File>);
 implement!(Write for File, &File, Arc<File>);
+implement!(Seek for File, &File);
 
 #[lisp = "fs-read"]
 pub fn read<P: AsRef<Path>>(path: P) -> io::Result<Vec<u8>>;

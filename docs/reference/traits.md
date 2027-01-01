@@ -136,7 +136,7 @@ error[E0277]: the trait bound `{float}: Ord` is not satisfied
 
 [A check of the suite](../contributing.md#the-test-suite) asks the compiler
 about every pair of a type and a bound of the library's that rustc was asked
-about, more than 112,000 of them, and the two have to agree, but for the few
+about, more than 114,000 of them, and the two have to agree, but for the few
 that the check lists, each with its reason. [Known gaps](../known-gaps.md#generics-and-traits) says
 what is outside the table: closures, much of what is asked of an iterator,
 `Sized`, and `Send` and `Sync`.
@@ -320,15 +320,17 @@ The standard library's traits that a program can implement are `Display`,
 `AsRef`, `AsMut`, `Borrow`, `BorrowMut`, `ToOwned`, `Deref`, `DerefMut`,
 `Iterator`, `DoubleEndedIterator`, `ExactSizeIterator`, `IntoIterator`,
 `FromIterator`, `Extend`, `Sum`, `Product`, `Error`, `RangeBounds`,
-`fmt::Write`, the `Read` and `Write` of `std::io`, `Drop`, and the traits
-behind `{:x}`, `{:X}`, `{:b}`, `{:o}`, `{:e}` and `{:E}`. An impl of the
+`fmt::Write`, the `Read`, `BufRead`, `Write` and `Seek` of `std::io`, `Drop`,
+and the traits behind `{:x}`, `{:X}`, `{:b}`, `{:o}`, `{:e}` and `{:E}`. An impl of the
 program's is found wherever the library's own would be: by a bound, and by
 what the library calls it for, so that `.sum()` makes a `Load` where there is
 an `impl Sum for Load`, and `.extend(..)` and `.collect()` go to the program's
 `Extend` and `FromIterator`, and [through a `Deref`](#a-deref-of-the-programs)
 whatever the type has not itself. With
 `Error` come `Box<dyn Error>`, `?` converting an error through `From`, and
-`source()`. Printed with `~A`, a boxed error is its message.
+`source()`, and [asking an error what it
+is](files-and-streams.md#what-an-error-was-made-of). Printed with `~A`, a boxed
+error is its message.
 
 A closure is made into a trait object wherever one is asked for: a `Box<dyn
 Fn(u8) -> u8>`, a `&dyn Fn(u8) -> u8`, a `&mut dyn FnMut()`, an `Rc<dyn Fn(u8)

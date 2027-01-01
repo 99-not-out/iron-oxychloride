@@ -38,7 +38,7 @@ away: its value is what FIRST gave."
 (defun float-zero (ty) (if (eq (final-float ty) :f32) 0f0 0d0))
 
 (defun default-form (ty)
-  "A form for T::default(), or NIL if T has none."
+  "A form for T::default(), of a T that has one."
   (let ((ty (prune ty)))
     (cond ((integral-type-p ty) 0)
           ((numeric-type-p ty) (float-zero ty))
@@ -48,13 +48,16 @@ away: its value is what FIRST gave."
           ((eq ty :path-buf) '(make-fs-path ""))
           ((eq ty :c-string) ''#(0))
           ((eq ty :unit) nil)
-          ((member ty '(:duration :exit-code)) 0)
+          ((member ty '(:duration :exit-code :exit-status)) 0)
+          ((eq ty :fmt-error) :fmt-error)
           ((eq ty :sink) :sink)
           ((eq ty :empty) '(make-nothing-to-read))
           ((eq ty :default-hasher) '(make-default-hasher))
           ((eq ty :random-state) :random-state)
           ((atomic-inner ty) `(make-atomic ,(default-form (atomic-inner ty))))
-          ((atom ty) nil)
+          ((eq ty :condvar) '(make-condvar))
+          ((eq ty :once) '(make-once))
+          ((atom ty) (no-default-form ty))
           (t (case (car ty)
                (:vec '(make-vec))
                (:option :none)
@@ -88,8 +91,19 @@ away: its value is what FIRST gave."
                        ((manually-drop pin) (default-form (third ty)))
                        ((ref-cell cell unsafe-cell) `(make-ref-cell ,(default-form (third ty))))
                        ((mutex rw-lock) `(make-lock-cell ,(default-form (third ty))))
-                       ((once-cell once-lock) '(make-once-cell)))) ; that holds nothing yet
-               (t nil))))))
+                       (atomic-ptr '(make-atomic (null-pointer)))
+                       (cursor `(make-cursor ,(default-form (third ty))))
+                       ((once-cell once-lock) '(make-once-cell)) ; that holds nothing yet
+                       ;; one that is made by the default of what it holds
+                       (lazy-lock `(make-lazy (lambda () ,(default-form (third ty))) "LazyLock"))
+                       (lazy-cell `(make-lazy (lambda () ,(default-form (third ty))) "LazyCell"))
+                       (t (no-default-form ty))))
+               (t (no-default-form ty)))))))
+
+(defun no-default-form (ty)
+  "TY is said to implement Default (see src/library/std/), and what that gives
+is not written in DEFAULT-FORM: a mistake of the compiler's."
+  (rust-error nil "the default of `~A` is not known" (type-string ty)))
 
 (defun has-default-p (ty)
   "Does TY implement Default?"
@@ -1504,19 +1518,30 @@ form of the plist that says what stands after the colon."
 (defemit "std::fmt::DebugMap::entries" ((key "K") (value "V")) (builder items)
   `(debug-map-entries ,builder ,items ,(quoted-type key) ,(quoted-type value)))
 
-(defun behind-form (form type)
-  "FORM computes a value of the type TYPE. => (values form type) of what is
-behind whatever references it is lent by, and in whatever Boxes: `impl<R:
+(defun behind-form (form type &optional places)
+  "FORM computes a value of the type TYPE. => (values form type lent) of what
+is behind whatever references it is lent by, and in whatever Boxes: `impl<R:
 Read> Read for &mut R` reads what the `&mut` is to, and the runtime looks
 behind nothing. (A `&[u8]` that is lent to be read stays a place, where the
-bytes that are left are put, and so does a `&mut [u8]` that is written to.)"
-  (loop for ty = (prune type) then (prune (if (ref-type-p ty) (third ty) (second ty)))
+bytes that are left are put, and so does a `&mut [u8]` that is written to.)
+With PLACES, so does an enum that a `&mut` is to. LENT: is it behind one?"
+  (loop with lent = nil
+        for ty = (prune type) then (prune (if (ref-type-p ty) (third ty) (second ty)))
         while (or (eq (type-head ty) :box)
                   (and (ref-type-p ty)
                        (not (byte-slice-ref-p (third ty)))
                        (not (and (second ty) (byte-room-ref-p (third ty))))))
-        do (when (locative-ref-p ty) (setf form (through-form form)))
-        finally (return (values form ty))))
+        do (when (ref-type-p ty) (setf lent t))
+           (when (and (locative-ref-p ty)
+                      (not (and places (enum-in-boxes-p (third ty)))))
+             (setf form (through-form form)))
+        finally (return (values form ty lent))))
+
+(defun enum-in-boxes-p (ty)
+  "Is TY an enum, or a Box of one, which is the enum?"
+  (let ((ty (prune ty)))
+    (loop while (eq (type-head ty) :box) do (setf ty (prune (second ty))))
+    (and (eq (type-head ty) :adt) (not (struct-type-p ty)))))
 
 ;;; What a thing can be seen as: AsRef, Borrow, and what it dereferences to.
 
@@ -1739,8 +1764,8 @@ NEEDS-DROP-P.)"
                ((:tuple :array :slice :option :result) (cl:some #'owns-something-p (remove-if #'integerp (cdr ty))))
                (:ptr nil)
                (:std (or (not (member (second ty) '(cell ref-cell unsafe-cell once-cell manually-drop
-                                                    maybe-uninit pin)))
-                         (and (not (member (second ty) '(manually-drop maybe-uninit)))
+                                                    maybe-uninit pin atomic-ptr)))
+                         (and (not (member (second ty) '(manually-drop maybe-uninit atomic-ptr)))
                               (owns-something-p (third ty)))))
                (:adt (or (drop-impl-p ty)
                          (let ((adt (adt-of ty)))

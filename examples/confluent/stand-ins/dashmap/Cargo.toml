@@ -1,0 +1,4 @@
+[package]
+name = "dashmap"
+version = "6.1.0"
+edition = "2021"

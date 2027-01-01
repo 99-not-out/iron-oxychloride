@@ -425,6 +425,18 @@ says: here, if the thread is done, and by the thread when it is."
 ;;; (dropped by Lisp code, or as part of something whose type nobody gave)
 (setf (get 'join-handle 'dropped-by) (lambda (handle) (join-handle-release handle t)))
 
+(defun processors ()
+  "How many processors this machine has to work with."
+  (max 1 (or (ignore-errors
+              (sb-alien:alien-funcall
+               (sb-alien:extern-alien "sysconf" (function sb-alien:long sb-alien:int))
+               #+darwin 58 #+linux 84 #-(or darwin linux) -1))
+             1)))
+
+(defun thread-parallelism ()
+  "thread::available_parallelism()"
+  (ok (processors)))
+
 (defun thread-yield ()
   "thread::yield_now()"
   (yield-output)

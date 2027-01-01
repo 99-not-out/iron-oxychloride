@@ -1,0 +1,12 @@
+Crew { names: ["Ada", "Bo"], count: 2 aboard }
+Crew {
+    names: [
+        "Ada",
+        "Bo",
+    ],
+    count: 2 aboard,
+}
+1, 2, 3   4|  5
+[   mast] [mast  ] [ma] 4
+None false
+exit: 0

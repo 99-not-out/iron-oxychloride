@@ -573,6 +573,44 @@ RUST-EQUAL and RUST-HASH, which go by the value."
       (keyed-table equal hash t capacity builder build)
       (make-hash-table :test 'rust-set-equal :hash-function 'rust-hash :size (max capacity 7))))
 
+;;; What a key lends by an `impl Borrow` of the program's own, and that a table
+;;; is asked for a key with: `impl Borrow<str> for Name`, and `ages.get("ada")`.
+;;; It is no key, so it goes to the table with all that there is to know of it;
+;;; and the functions that a table with such keys is made with look for it.
+
+(defstruct (lent-key (:constructor lent-key (value lend &key equal hash order)) (:copier nil))
+  value
+  (lend nil :type function)             ; what a key lends: the `borrow` of its type
+  equal hash                            ; the `==` and the `hash` of what is lent
+  order)                                ; or its order, for a table that keeps one
+
+(defun lending-equal (equal)
+  "EQUAL, the `==` of two keys, for keys that lend."
+  (declare (type function equal))
+  (flet ((lent-equal (lent key)
+           (funcall (the function (lent-key-equal lent)) (lent-key-value lent)
+                    (funcall (lent-key-lend lent) key))))
+    (lambda (a b)
+      (cond ((lent-key-p a) (lent-equal a b))
+            ((lent-key-p b) (lent-equal b a))
+            (t (funcall equal a b))))))
+
+(defun lending-hash (hash)
+  "HASH, the `hash` of a key, for keys that lend."
+  (declare (type function hash))
+  (lambda (key state)
+    (if (lent-key-p key)
+        (funcall (the function (lent-key-hash key)) (lent-key-value key) state)
+        (funcall hash key state))))
+
+(defun lending-order (order)
+  "ORDER, the `cmp` of two keys, for keys that lend. (See ORDERING-BY.)"
+  (flet ((lent (key lent) (funcall (lent-key-lend lent) key)))
+    (lambda (a b)
+      (cond ((lent-key-p a) (ordering-by (lent-key-order a) (lent-key-value a) (lent b a)))
+            ((lent-key-p b) (ordering-by (lent-key-order b) (lent a b) (lent-key-value b)))
+            (t (ordering-by order a b))))))
+
 (defun hash-set-p (table)
   "Is the hash table TABLE a HashSet? An element of a set and the value it is
 kept under are one thing, with one owner; a key of a map and its value are two,
@@ -716,10 +754,22 @@ locative to where the map keeps it."
       (when found (table-remove key map))
       (option-of-entry value found))))
 
+(defun plain-key-p (key)
+  "Is KEY one that no program can tell from another that is equal to it?"
+  (or (stringp key) (symbolp key) (numberp key) (characterp key)))
+
+(defun some-key (map)
+  "One of the keys of MAP, which has some."
+  (if (hash-table-p map)
+      (loop for key being the hash-keys of map return key)
+      (svref (sorted-map-keys map) (sorted-map-start map))))
+
 (defun stored-key (map key)
   "The key of MAP that is equal to KEY: the map's own, which a program can
-tell from KEY when its `==` does not look at everything."
-  (cond ((or (stringp key) (symbolp key) (numberp key) (characterp key)) key) ; (none can tell)
+tell from KEY when its `==` does not look at everything, or when it is shared:
+a map of `Arc<str>`s is asked with a `&str`, and has an `Arc` to give."
+  (cond ((zerop (table-count map)) key)
+        ((and (plain-key-p key) (plain-key-p (some-key map))) key)
         ((hash-table-p map)
          (let ((test (hash-table-test map)))
            (loop for mine being the hash-keys of map

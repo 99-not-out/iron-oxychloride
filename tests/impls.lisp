@@ -288,11 +288,6 @@ is for a bound that says what an associated type is, which {E} then is.")
      "a slice is tried as an array by copying it: there is no array that is a part of another row")
     ("DerefMut" "LazyCell<i32>" "what a lazy cell has made is read through it, and not written")
     ("DerefMut" "LazyLock<i32>" "the same")
-    ("Any" "Box<dyn Error>"
-     "a reference to a Box of a trait object is that object's, and no `&dyn Any` is made of the Box")
-    ("Any" "Box<dyn Error + Send + Sync>" "the same")
-    ("Any" "Box<dyn Display>" "the same")
-    ("Any" "Box<dyn Future<Output = u8> + Unpin>" "the same")
     ("Extend<()>" "()" "nothing is put into nothing: `extend` is not there for `()`")
     ("Extend<(char, u8)>" "(String, Vec<u8>)"
      "a pair of collections is not extended by pairs: `unzip` is there for making one")

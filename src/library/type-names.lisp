@@ -73,7 +73,7 @@
     ("core::iter::traits::exact_size" "iter" "ExactSizeIterator")
     ("core::iter::traits::iterator" "iter" "Iterator")
     ("core::iter::traits::marker" "iter" "FusedIterator")
-    ("core::marker" "marker" "PhantomData" "Send" "Sync" "Unpin")
+    ("core::marker" "marker" "PhantomData" "Send" "Sync" "Unpin" "PhantomPinned")
     ("core::mem" "mem" "Discriminant")
     ("core::net::ip_addr" "net" "IpAddr" "Ipv4Addr" "Ipv6Addr")
     ("core::net::parser" "net" "AddrParseError")
@@ -223,7 +223,10 @@ lent there is lent for any lifetime, and that is written: `fn(&'_ str)`.")
                    (if name
                        (with (car name) (cddr ty) (cdr name))
                        (apply #'library (cddr ty)))))
-           (:std (apply #'library (arguments-shown ty)))
+           (:std (if (eq (second ty) 'atomic-ptr)
+                     (format nil "core::sync::atomic::Atomic<~A>"
+                             (type-in-full (list :ptr t (third ty))))
+                     (apply #'library (arguments-shown ty))))
            ((:vec :option :result) (apply #'library (cdr ty)))
            (t (type-string ty))))))))
 

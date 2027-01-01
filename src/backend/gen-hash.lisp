@@ -205,6 +205,8 @@ asked for a key with: see KEY-BEHIND, in gen-compare.lisp."
                       ,(held-equal-form (key-behind x key) inner (key-behind y key) inner))
                    `(lambda (,x ,state)
                       ,(held-hash-form (key-behind x key) inner state)))))
+          ((lends-by-impl-p key)
+           (list `(lending-equal ,(held-equal-fn key key)) `(lending-hash ,(held-hash-fn key))))
           ((or always (not (keyed-plainly-p key)))
            (list (held-equal-fn key key) (held-hash-fn key))))))
 

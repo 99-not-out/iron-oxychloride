@@ -812,10 +812,11 @@ literal NODE, which has FIELDS and a BASE to take the rest from."
           (t `(cond ,@(mapcar (lambda (c) `(,(car c) ,@(clause-forms (cdr c)))) clauses)
                     ,@(when rest `((t ,@(clause-forms rest)))))))))
 
-(defun guarded-test (tests bindings guard)
-  (and-form (if guard
-                (append tests (list (progn-form (bind-forms bindings (list (with-temps (gen guard)))))))
-                tests)))
+(defun guarded-tests (tests bindings guard)
+  "TESTS, and the GUARD of the arm that they are of, if it has one."
+  (if guard
+      (append tests (list (progn-form (bind-forms bindings (list (with-temps (gen guard)))))))
+      tests))
 
 (defgen (:if-let pat scrutinee then else)
   (call-with-scrutinee scrutinee
@@ -883,23 +884,25 @@ otherwise."
                     (t `(case ,subject ,@clauses (t (match-failed))))))
             (let ((exhausted nil) (last-arm (car (last arms))))
               (tidy-cond
-               `(cond ,@(loop for arm in arms
-                             collect
-                             (destructuring-bind (pat guard body) arm
-                               (multiple-value-bind (tests bindings) (compile-pattern-at pat m scrutinee)
-                                 (when (and (null tests) (null guard)) (setf exhausted t))
-                                 ;; when the arms cover every case, the last needs no test
-                                 (when (and exhaustive (eq arm last-arm) (null guard))
-                                   (setf tests nil exhausted t))
-                                 `(,(guarded-test tests bindings guard)
-                                   ,@(bind-forms bindings (clause-forms body) :owning t)))))
-                     ,@(unless exhausted '((t (match-failed))))))))))
+               (clauses-form
+                `(,@(loop for arm in arms
+                          collect
+                          (destructuring-bind (pat guard body) arm
+                            (multiple-value-bind (tests bindings) (compile-pattern-at pat m scrutinee)
+                              (when (and (null tests) (null guard)) (setf exhausted t))
+                              ;; when the arms cover every case, the last needs no test
+                              (when (and exhaustive (eq arm last-arm) (null guard))
+                                (setf tests nil exhausted t))
+                              `(,(guarded-tests tests bindings guard)
+                                ,@(bind-forms bindings (clause-forms body) :owning t)))))
+                  ,@(unless exhausted '((() (match-failed)))))))))))
     (cl:some (lambda (arm) (binds-whole-p (first arm))) arms)))
 
 (defun tidy-cond (form)
   "(cond (t x)) is x, and a two-way COND with single-form branches is an IF."
-  (let ((clauses (cdr form)))
-    (cond ((and (null (cdr clauses)) (eq (car (first clauses)) t))
+  (let ((clauses (and (eq (car form) 'cond) (cdr form))))
+    (cond ((null clauses) form)
+          ((and (null (cdr clauses)) (eq (car (first clauses)) t))
            (progn-form (cdr (first clauses))))
           ((and (= (length clauses) 2)
                 (eq (car (second clauses)) t)
@@ -912,7 +915,7 @@ otherwise."
   (call-with-scrutinee scrutinee
     (lambda (m)
       (multiple-value-bind (tests bindings) (compile-pattern pat m)
-        (guarded-test tests bindings guard)))))
+        (and-form (guarded-tests tests bindings guard))))))
 
 ;;; loops
 

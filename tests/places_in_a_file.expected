@@ -1,0 +1,32 @@
+[Start(3), End(-3), Current(0)] true
+4 "quick brown fox"
+16 "fox"
+10 10
+10 19
+Err((InvalidInput, "invalid seek to a negative or overflowing position"))
+24 ""
+"brown fox"
+"length: 4, body\0\0!"
+90 180
+5 199
+5
+before the tape begins
+90 89
+5 4
+4 5
+17
+"alpha\nbeta\ngamma\n"
+6
+10 "\ngamma\n"
+11 "gamma\n"
+Err(InvalidInput)
+17 17
+"alpha\n" 6
+"gamma\n"
+1
+"lpha\n" Some(66)
+7
+"ETA\n"
+22
+"ALPha\nBETA\ngamma\ndelta"
+exit: 0

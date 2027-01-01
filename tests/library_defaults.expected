@@ -1,0 +1,10 @@
+true
+oiled
+true
+true Condvar { .. }
+10 Error
+true
+Later { here: LazyCell(<uninit>), anywhere: LazyLock(<uninit>) }
+1 0
+Later { here: LazyCell(0), anywhere: LazyLock("") }
+exit: 0

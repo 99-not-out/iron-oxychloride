@@ -1,0 +1,1 @@
+E0373 4:5 closure may outlive the current function, but it borrows `row`, which is owned by the current function

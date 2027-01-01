@@ -157,7 +157,25 @@ impl Drop for Loud {
     }
 }
 
+/// What is in an Option that stays where it is.
+fn within_an_option() {
+    let mut level = Some(3);
+    if let Some(mut inside) = Pin::new(&mut level).as_pin_mut() {
+        *inside += 1;
+    }
+    println!("{:?} {:?}", level, Pin::new(&level).as_pin_ref());
+    let mut name = Some(String::from("sump"));
+    let mut pinned = Pin::new(&mut name);
+    pinned.as_mut().as_pin_mut().unwrap().push('s');
+    println!("{:?} {:#?}", pinned, pinned.as_ref().as_pin_ref());
+    pinned.set(None);
+    println!("{:?}", name);
+    println!("{:?}", Pin::new(&mut name).as_pin_mut());
+    println!("{:?}", vec![Pin::new(&7), Pin::new(&8)]);
+}
+
 fn main() {
+    within_an_option();
     let mut gauge = Gauge::new("oil", 10);
     let mut held = Pin::new(&mut gauge);
     println!("{}", held.as_mut().raise(3));

@@ -116,6 +116,7 @@ computes: see HOLDER-OF-ONE-P."
         `(make-atomic ,form)
         (ecase (second to)
           ((rc arc) `(make-rc ,form))
+          (atomic-ptr `(make-atomic ,form))
           ((cell ref-cell unsafe-cell) `(make-ref-cell ,form))
           ((mutex rw-lock) `(make-lock-cell ,form))
           ((once-cell once-lock) `(make-once-cell ,form))))))
@@ -389,10 +390,12 @@ METHOD of IMPL: the key to register it under."
                  ((and (is "Iterator") (string= method "next")) :iter-next)
                  ((and (is "Iterator") (string= method "size_hint")) :iter-hint)
                  ((and (is "DoubleEndedIterator") (string= method "next_back")) :iter-back)
-                 ;; rt-io.lisp reads and writes through these
-                 ((and (is "Read") (string= method "read")) :io-read)
-                 ((and (is "Write") (string= method "write")) :io-write)
-                 ((and (is "Write") (string= method "flush")) :io-flush))))))
+                 ((and (is "fmt::Write") (string= method "write_fmt")) :write-fmt)
+                 ;; rt-io.lisp reads and writes through these: `read_exact`
+                 ;; is :IO-READ-EXACT
+                 ((cl:some #'is *io-traits*)
+                  (intern (format nil "IO-~A" (substitute #\- #\_ (string-upcase method)))
+                          :keyword)))))))
 
 (defun hash-registration (sig gfn types)
   "SIG is the function made from GFN for TYPES. If it is the `hash` that a

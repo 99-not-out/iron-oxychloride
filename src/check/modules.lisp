@@ -1098,7 +1098,6 @@ here, if it names one of the library's and none of the crate's."
                 when (attr-named (getf (cdr item) :attrs) crate) collect crate)
           (module-unsupported module)
           (or (module-unsupported parent) (unsupported-p item)))
-    (link-module-package module)
     module))
 
 (defun add-use (module use)
@@ -1299,6 +1298,7 @@ module that it is in (see PLACE-ITEM), with its key for a name. The second value
         ;; (module namespace name) => what was declared by that name, as it
         ;; was read, and whether that was inside a function
         (declared (make-hash-table :test 'equal))
+        (modules nil)                   ; was a module declared?
         ;; (module . name) => true of a name that a block's item was given
         (given (make-hash-table :test 'equal)))
     ;; SOURCE is the text that an item is in, where that is the file of a
@@ -1397,6 +1397,7 @@ module that it is in (see PLACE-ITEM), with its key for a name. The second value
                              (rust-error item "`mod ~A;` is a module in a file of its own, which can ~
                                                only be found for a program that is in a file itself"
                                          (getf (cdr item) :name))))
+                      (setf modules t)
                       (let ((child (declare-module item module))
                             (source (or (getf (cdr item) :source) source)))
                         (with-source (source)
@@ -1446,6 +1447,7 @@ module that it is in (see PLACE-ITEM), with its key for a name. The second value
         (let ((source (and (crate-called *crate*)
                            (list *source-text* *source-name* *line-offset*))))
           (dolist (item items) (add item root nil nil source nil)))))
+    (when modules (link-module-packages *crate*))
     (values (append (nreverse flat) (nreverse nested)) (nreverse uses))))
 
 ;;; ------------------------------------------------------------------
@@ -1488,7 +1490,7 @@ not be named from where it is."
         ;; private module that has the macro's name is not what is named.)
         (when (and (not (use-decl-glob use))
                    (if (cdr segs)
-                       (macros-brought segs)
+                       (let ((*module-names* (reverse (module-path home)))) (macros-brought segs))
                        (macro-named-p (first segs))))
           (setf found t private nil))
         (when private
@@ -1676,15 +1678,20 @@ them, and the standard library, which is last."
       (walk (root-module crate)))
     (nreverse found)))
 
+(defparameter *most-local-nicknames* 511
+  "How many nicknames SBCL can look up in one package. It takes one more than
+that, and from then on fails to find any.")
+
 (defun add-local-nickname (nickname package in)
-  "Have NICKNAME mean PACKAGE to what is read in the package IN, unless it
-means something there already: another package's nickname there, or a package
-that is called that everywhere."
-  (unless (or (eq package in)
-              ;; (asked where no nickname is local)
-              (let ((*package* (find-package :keyword))) (find-package nickname))
-              (assoc nickname (sb-ext:package-local-nicknames in) :test #'string=))
-    (ignore-errors (sb-ext:add-package-local-nickname nickname package in))))
+  "Have NICKNAME mean PACKAGE to what is read in the package IN, if there is
+room, unless it means something there already: another package's nickname
+there, or a package that is called that everywhere."
+  (let ((there (sb-ext:package-local-nicknames in)))
+    (unless (or (>= (length there) *most-local-nicknames*)
+                (assoc nickname there :test #'string=)
+                ;; (asked where no nickname is local)
+                (let ((*package* (find-package :keyword))) (find-package nickname)))
+      (ignore-errors (sb-ext:add-package-local-nickname nickname package in)))))
 
 (defun ensure-module-package (module)
   "The package for MODULE, which is new: made if it is not there."
@@ -1695,19 +1702,28 @@ that is called that everywhere."
     (setf (gethash package *module-packages*) module)
     package))
 
-(defun link-module-package (module)
-  "Have the package of MODULE known by the module's path in the other
-packages of its crate, and theirs in it. This is seen to whenever a module is
-declared, and not only when its package is made: a DEFPACKAGE that is
-evaluated again, as it is when its file is compiled again, takes a package's
-local nicknames away."
-  (let ((package (module-package module))
-        (nickname (module-nickname module)))
-    (dolist (other (crate-modules (module-crate module)))
-      (when (and (module-package other) (not (eq other module)))
-        (add-local-nickname nickname package (module-package other))
-        (when (module-path other)
-          (add-local-nickname (module-nickname other) (module-package other) package))))))
+(defun link-module-packages (crate)
+  "Have the package of each module of CRATE known by the module's path in the
+packages of the crate. This is seen to whenever modules are declared, and not
+only when their packages are made: a DEFPACKAGE that is evaluated again, as it
+is when its file is compiled again, takes a package's local nicknames away."
+  ;; They are the same for all of these, and each that is added has SBCL write
+  ;; the package's whole table again. So that is done once, and the others that
+  ;; had what the first had before are given the table that it has now: of a
+  ;; crate with a thousand modules it took minutes. Where there are too many,
+  ;; it is the modules nearest to the crate that are known.
+  (let* ((modules (stable-sort (remove nil (crate-modules crate) :key #'module-package) #'<
+                               :key (lambda (module) (length (module-path module)))))
+         (done '()))                    ; (the table before . a package that had it)
+    (dolist (package (remove-duplicates (mapcar #'module-package modules)))
+      (let* ((before (sb-impl::package-%local-nicknames package))
+             (like (assoc before done)))
+        (cond (like (setf (sb-impl::package-%local-nicknames package)
+                          (sb-impl::package-%local-nicknames (cdr like))))
+              (t (dolist (module modules)
+                   (when (module-path module)
+                     (add-local-nickname (module-nickname module) (module-package module) package)))
+                 (push (cons before package) done)))))))
 
 (defvar *shown-public* '()
   "Symbols to show as exported from a module's package, though they are not:

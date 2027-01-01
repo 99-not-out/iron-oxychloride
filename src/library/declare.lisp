@@ -282,6 +282,27 @@ holds, and what goes by it looks there.)"
                   program's, and clrust does not carry that out yet"
                  (type-string of) (type-string lent))))
 
+(defun asked-by-what-is-lent (bound call params forms bounds)
+  "FORMS, the arguments of a CALL of a function of the library's with PARAMS for
+the types of its parameters, one of whose BOUNDS is BOUND, a `K: Borrow<Q>`:
+with the `&Q` that a map is asked for a key with as the runtime is to have it
+\(ASKED-KEY-FORM). Where K lends by an `impl` of the program's what is no such
+argument, the call is refused."
+  (destructuring-bind (lent) (bound-args bound)
+    (let ((key (subst-params (bound-subject bound) call))
+          (wanted (subst-params lent call))
+          (place (position (list :ref nil lent) params :test #'equal)))
+      (unless place (refuse-own-borrow key wanted))
+      (if place
+          (loop with ordered = (find-if (lambda (other)
+                                          (and (equal (bound-subject other) lent)
+                                               (string= (trait-name (bound-trait other)) "Ord")))
+                                        bounds)
+                for form in forms
+                for i from 0
+                collect (if (= i place) (asked-key-form form key wanted (and ordered t)) form))
+          forms))))
+
 (defun seeing-emitter (emit sig bounds)
   "EMIT, of a function with the signature SIG whose type parameters have
 BOUNDS, for the forms that it is handed: an argument that is asked for its
@@ -305,8 +326,7 @@ own that says otherwise: that is refused."
            (emit (if borrowed
                      (lambda (call &rest forms)
                        (dolist (bound borrowed)
-                         (refuse-own-borrow (subst-params (bound-subject bound) call)
-                                            (subst-params (first (bound-args bound)) call)))
+                         (setf forms (asked-by-what-is-lent bound call params forms bounds)))
                        (apply emit call forms))
                      emit))
            (seen (mapcar (lambda (param) (view-of (peel param))) params))
@@ -508,13 +528,13 @@ behind the references that the receiver is lent by (BEHIND-FORM)."
              (theirs (program-method trait args self name)))
         (cond (theirs (apply #'call-form theirs forms))
               (by-the-runtime
-               (multiple-value-bind (form behind)
-                   (behind-form (first forms) (if (eq kind :value) self
-                                                  (list :ref (eq kind :mut) self)))
-                 (let ((theirs (program-method trait args behind name)))
-                   (if theirs
-                       (apply #'call-form theirs form (rest forms))
-                       (apply emit call form (rest forms))))))
+               (let ((lent (if (eq kind :value) self (list :ref (eq kind :mut) self))))
+                 (multiple-value-bind (form behind) (behind-form (first forms) lent t)
+                   (let ((theirs (program-method trait args behind name)))
+                     (if theirs
+                         (apply #'call-form theirs form (rest forms))
+                         (apply emit call (or (placed-form (first forms) lent) form)
+                                (rest forms)))))))
               (t (apply emit call forms)))))))
 
 (defun declare-library-alias (item)

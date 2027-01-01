@@ -1,0 +1,12 @@
+level 1
+drained 1
+level 102
+drained 2
+false true
+103 3
+holds Some(4) false
+4 5 2
+(7)1 71
+drained 4
+drained 3
+exit: 0

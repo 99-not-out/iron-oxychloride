@@ -108,7 +108,18 @@ through: a `&&str` as a `&str`, a `&Rc<T>` as a `&T`, a `&mut T` as a `&T`?"
                       (not (could-unify ty wanted))
                       (coerces-p ty wanted))))
             ((and (eq (type-head ty) :box) (eq (type-head wanted) :box))
-             (loses-p (second ty) (second wanted)))))))
+             (loses-p (second ty) (second wanted)))
+            ;; (a `&mut T` as a `*mut T`, and either as a `*const T`)
+            ((ptr-type-p wanted)
+             (and (or (ref-type-p ty) (ptr-type-p ty))
+                  (or (second ty) (not (second wanted)))
+                  (not (could-unify ty wanted))
+                  (could-unify (third ty) (third wanted))))
+            ;; (an `Arc<Circle>` as an `Arc<dyn Shape>`)
+            ((and (rc-inner ty) (rc-inner wanted))
+             (and (pointer-alike-p ty wanted) (loses-p (rc-inner ty) (rc-inner wanted))))
+            ;; (a part of what a function returns, `-> (u8, impl Display)`)
+            (t (loses-p ty wanted))))))
 
 (defcheck (:tuple elements)
   (let* ((x (and expected (prune expected)))
@@ -437,6 +448,9 @@ that has it in an Option (values that :POLL-OPTION). NIL of any other type."
     (multiple-value-bind (ret returned) (and *fn-ret* (polled-result *fn-ret*))
       (when returned (setf (info node :returned) (cons returned *fn-ret*)))
       (let ((given (let ((*fn-ret* (or ret *fn-ret*))) (check-try node operand ty))))
+        ;; (`unknown(field)?;`, of a `fn unknown<X>(..) -> Result<X, E>`: what
+        ;; nothing says of the value is that there is none)
+        (when (open-type-p given) (push (cons (prune given) :never) *never-given*))
         (when polled
           (setf (info node :polled) polled)
           (setf given (poll-type (if (eq polled :poll-option) (list :option given) given))))
@@ -1217,7 +1231,7 @@ CONSTANT-NUMBER does."
                      (with-item-scope (impl)
                        (multiple-value-bind (env params)
                            (let ((*type-env* nil) (*self-type* nil)) (generic-scope impl))
-                         (let* ((bindings (fresh-bindings params))
+                         (let* ((bindings (fresh-bindings params env))
                                 (self (let ((*type-env* env) (*self-type* nil))
                                         (subst-params (resolve-type (getf (cdr impl) :type))
                                                       bindings))))
@@ -2163,7 +2177,8 @@ macro's own and one of its caller's are two labels."
 
 (defcheck (:closure params ret body &optional move)
   (let* ((*closure-depth* (1+ *closure-depth*))
-         (x (and expected (peel expected)))
+         (x (let ((x (and expected (peel expected))))
+              (or (and (tv-p x) (or (tv-called x) (tv-hinted x))) x)))
          (hints (and (eq (type-head x) :fn) (= (length (second x)) (length params)) x))
          (param-types (loop for (nil syn) in params
                             for i from 0

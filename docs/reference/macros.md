@@ -275,6 +275,38 @@ mod rig {
 6 8
 ```
 
+The path may begin with `self`, `super` or `crate`, as a function's may:
+
+```rust
+mod scales {
+    macro_rules! weigh {
+        ($sacks:expr) => {
+            $sacks.len() * 12
+        };
+    }
+    pub(crate) use weigh;
+    pub(crate) use weigh as heft;
+}
+
+mod store {
+    pub mod loft {
+        pub fn sacks() -> usize {
+            super::super::scales::weigh!(["oats", "rye"])
+        }
+    }
+}
+
+use scales::heft;
+
+fn main() {
+    println!("{} {}", store::loft::sacks(), heft!(["barley"]));
+}
+```
+
+```
+24 12
+```
+
 A macro that is exported is there for [another crate](crates.md) as well. With
 `#[macro_export(local_inner_macros)]` the macros that it calls are looked for
 in its own crate, without a `$crate::` before each. One of the library's can be given another name by its path, `use std::vec as

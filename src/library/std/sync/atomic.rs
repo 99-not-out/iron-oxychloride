@@ -91,6 +91,38 @@ impl AtomicBool {
     pub fn fetch_not(&self, order: Ordering) -> bool;
 }
 
+// A pointer that threads share.
+#[lisp = "atomic-ptr"]
+pub struct AtomicPtr<T>;
+impl<T> AtomicPtr<T> {
+    #[lisp = "make-atomic"]
+    pub fn new(p: *mut T) -> AtomicPtr<T>;
+    #[lisp = "atomic-load"]
+    pub fn load(&self, order: Ordering) -> *mut T;
+    #[lisp = "atomic-store"]
+    pub fn store(&self, p: *mut T, order: Ordering);
+    #[lisp = "atomic-swap"]
+    pub fn swap(&self, p: *mut T, order: Ordering) -> *mut T;
+    #[lisp = "atomic-pointer-exchange"]
+    pub fn compare_exchange(&self, current: *mut T, new: *mut T, done: Ordering,
+                            failed: Ordering) -> Result<*mut T, *mut T>;
+    #[lisp = "atomic-pointer-exchange"]
+    pub fn compare_exchange_weak(&self, current: *mut T, new: *mut T, done: Ordering,
+                                 failed: Ordering) -> Result<*mut T, *mut T>;
+    #[lisp = "atomic-fetch-update"]
+    pub fn fetch_update<F>(&self, done: Ordering, read: Ordering, change: F)
+        -> Result<*mut T, *mut T>
+    where
+        F: FnMut(*mut T) -> Option<*mut T>;
+    #[lisp = "atomic-value"]
+    pub fn into_inner(self) -> *mut T;
+    pub fn get_mut(&mut self) -> &mut *mut T;
+}
+impl<T> Debug for AtomicPtr<T> {}
+impl<T> crate::fmt::Pointer for AtomicPtr<T> {}
+impl<T> Default for AtomicPtr<T> {}
+impl<T> From<*mut T> for AtomicPtr<T> {}
+
 implement!(Debug, Default for AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize,
            AtomicU8, AtomicU16, AtomicU32, AtomicU64, AtomicUsize);
 implement!(Debug, Clone, Copy, PartialEq, Eq, Hash for Ordering);
@@ -108,7 +140,6 @@ impl From<u64> for AtomicU64 {}
 impl From<usize> for AtomicUsize {}
 
 unsupported! {
-    type AtomicPtr;
     fn compiler_fence, fence, spin_loop_hint;
     const ATOMIC_BOOL_INIT, ATOMIC_ISIZE_INIT, ATOMIC_USIZE_INIT;
 }

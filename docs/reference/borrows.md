@@ -73,7 +73,10 @@ What rustc refuses on these grounds is refused:
 - **Closures** (E0373, E0500, E0501, E0524). A closure borrows what its body
   uses, as much of it as Rust says and in the way that asks for most, for as
   long as the closure may be called. One that is handed back, as it is or
-  inside something else, may not have borrowed what the function owns.
+  inside something else, may not have borrowed what the function owns. Where
+  its body hands on a `text: &str` to what wants a `&str`, it is what `text`
+  refers to that is lent, and not `text`: `|| width(text)` can be handed back
+  without a `move`.
 - **Patterns.** `ref` and `ref mut`, and a pattern that is matched against
   what a reference refers to, borrow the part that they name.
 

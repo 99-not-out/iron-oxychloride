@@ -1,0 +1,4 @@
+[package]
+name = "dns-lookup"
+version = "4.0.2"
+edition = "2021"

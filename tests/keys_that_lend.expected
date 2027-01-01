@@ -1,0 +1,15 @@
+Some(36) None
+Some(85) 85
+85 -1
+Some((Name("ada"), 37)) false
+Some(37) Some((Name("grace"), 85)) 0
+Some(2) Some(1) 3
+Some(Berth { number: 3, note: "deep" }) false
+false Some(Berth { number: 3, note: "deep" })
+Some(2) 1 None
+Some(0) {Name("aft"): 1, Name("mid"): 2}
+true false
+Some(Row([1]))
+Some('b')
+None
+exit: 0

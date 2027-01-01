@@ -204,7 +204,7 @@ what it is to: `#<pointer to #<Buoy { depth: 6 }>>`.
 ## What is left out
 
 - **Memory that a program allocates itself** (`std::alloc`), unions, calls of
-  C, `AtomicPtr` and SIMD are refused by name.
+  C and SIMD are refused by name.
 - **Where a part of a text begins** cannot be told. A `&str` that was cut from
   another is a copy of it here, so `part.as_ptr() as usize - whole.as_ptr() as
   usize` is a panic, and so is any other way to ask: `==` where the two begin

@@ -25,7 +25,7 @@ pub trait Write {
     fn write_str(&mut self, text: &str) -> Result;
     #[provided] #[lisp = "fmt-write-char"]
     fn write_char(&mut self, c: char) -> Result;
-    #[provided] #[lisp = "fmt-write-str"]
+    #[provided] #[lisp = "fmt-write-arguments"]
     fn write_fmt(&mut self, args: Arguments<'_>) -> Result;
 }
 
@@ -174,7 +174,16 @@ pub fn format(args: Arguments<'_>) -> String;
 #[lisp = "fmt-write-str"]
 pub fn write(output: &mut dyn Write, args: Arguments<'_>) -> Result;
 
+// What a closure writes, as something that can be printed.
+pub struct FromFn<F>(F);
+pub fn from_fn<F: Fn(&mut Formatter<'_>) -> Result>(f: F) -> FromFn<F> { FromFn(f) }
+impl<F: Fn(&mut Formatter<'_>) -> Result> Display for FromFn<F> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> Result { (self.0)(f) }
+}
+impl<F: Fn(&mut Formatter<'_>) -> Result> Debug for FromFn<F> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> Result { (self.0)(f) }
+}
+
 unsupported! {
-    type FromFn, NumBuffer;
-    fn from_fn;
+    type NumBuffer;
 }

@@ -41,6 +41,7 @@
   (monitor (sb-thread:make-mutex :name "lock") :read-only t) ; had while BORROWS is looked at
   (given-back (sb-thread:make-waitqueue) :read-only t)       ; where they wait who want it
   (owner nil)                           ; the thread that has it to write
+  (late nil)                            ; that thread was on its way out with a panic already
   (poisoned nil))                       ; a thread panicked while it had it to write
 
 ;;; An error with something in it that goes back to whoever was refused: the
@@ -418,9 +419,13 @@ the key it has, and the one it was given goes."
       (when found (drop-as key how)))))
 
 (defun hash-map-remove-dropping (map key how)
-  (let ((mine (stored-key map key)))
-    (prog1 (hash-map-remove map key)
-      (drop-as mine how))))
+  "HashMap::remove, where a key is something that is dropped: the map's own
+goes, if it has one."
+  (let ((entry (hash-map-remove-entry map key)))
+    (cond ((some-p entry)
+           (drop-as (svref (some-value entry) 0) how)
+           (some (svref (some-value entry) 1)))
+          (t :none))))
 
 (defun hash-set-remove-dropping (set item how)
   (let ((old (hash-map-remove set item)))

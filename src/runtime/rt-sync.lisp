@@ -24,7 +24,8 @@ if it cannot be had now."
         (let ((borrows (ref-cell-borrows cell)))
           (cond ((if write (zerop borrows) (not (minusp borrows)))
                  (setf (ref-cell-borrows cell) (if write -1 (1+ borrows)))
-                 (when write (setf (lock-cell-owner cell) me))
+                 (when write (setf (lock-cell-owner cell) me
+                                   (lock-cell-late cell) *panicking*))
                  (return t))
                 ((not wait) (return nil))
                 ((eq (lock-cell-owner cell) me)
@@ -36,11 +37,13 @@ if it cannot be had now."
 
 (defun lock-release (cell)
   "A guard of CELL is dropped. The thread that had it to write, and is on its
-way out with a panic, leaves it poisoned."
+way out with a panic, leaves it poisoned; but not if it was on its way out
+when it asked for it, as what is dropped then may."
   (yield-output)
   (sb-thread:with-mutex ((lock-cell-monitor cell))
     (cond ((minusp (ref-cell-borrows cell))
-           (when *panicking* (setf (lock-cell-poisoned cell) t))
+           (when (and *panicking* (not (lock-cell-late cell)))
+             (setf (lock-cell-poisoned cell) t))
            (setf (ref-cell-borrows cell) 0
                  (lock-cell-owner cell) nil))
           (t (decf (ref-cell-borrows cell))))
@@ -530,6 +533,16 @@ and FAILURE of the other, which has only read."
                  (atomic-written success)
                  (return (ok old)))))))
 
+(defun atomic-pointer-exchange (atomic current new success failure)
+  "compare_exchange of an AtomicPtr: as ATOMIC-COMPARE-EXCHANGE, but that CURRENT
+may be another pointer to the place that the one in ATOMIC is to."
+  (loop (let ((old (atomic-value atomic)))
+          (let ((result (atomic-compare-exchange atomic (if (pointer-equal old current) old current)
+                                                 new success failure)))
+            ;; (one that has taken the place of OLD since may be to the same)
+            (when (or (ok-p result) (not (pointer-equal (err-value result) current)))
+              (return result))))))
+
 (defun atomic-fetch-update (atomic set-order fetch-order change)
   "fetch_update: CHANGE is given what ATOMIC holds, and gives an Option:
 what to put there, if anything. => Ok(what it held), or Err(what it holds)
@@ -569,6 +582,10 @@ of changing it."
       (lambda (c stream indent)
         (declare (ignore c indent))
         (write-string "Condvar { .. }" stream))
+      ;; (an AtomicPtr shows the pointer that is in it)
+      (get 'atomic-ptr 'debug-writer)
+      (lambda (atomic type stream indent)
+        (write-debug (atomic-value atomic) (list :ptr t (third type)) stream indent))
       (get :barrier 'debug-writer)
       (lambda (b stream indent)
         (declare (ignore b indent))

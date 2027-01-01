@@ -1,0 +1,14 @@
+7 7 (7, 7)
+Spoon(3) (Spoon(3), Spoon(3)) 1
+Drawer { first: Lent { held: Some(Spoon(3)) } } 1
+given back, true
+("grip", "grip") Lent { held: Some("grip") }
+given back, true
+("grip", "grip")
+[30, 22, 10] [70, 22, 10]
+8
+[4, 4]
+end
+DONG!
+(dong)
+exit: 0

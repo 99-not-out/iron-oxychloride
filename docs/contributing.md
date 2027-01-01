@@ -209,7 +209,7 @@ src/tools/                      what a person or a program starts the compiler w
   repl, cli, emacs                the prompt, the command line, SLIME's entry points
 emacs/clrust.el, emacs/init.el  the minor mode, and the demo configuration
 examples/                       demo.rs, live.rs, interop.rs, macros.lisp, solids.rs + solids.lisp, ring.rs, crew.rs, hold.rs;
-                                kafka/, which is for docs/kafka.md
+                                kafka/ and confluent/, which are for docs/kafka.md and docs/confluent.md
 ```
 
 and around those:
@@ -233,7 +233,7 @@ the command line is last.
 | | |
 | --- | --- |
 | `RUST` | the interface: the 61 names that a Lisp program uses, `rust:eval`, `rust:some`, `rust:*cfg*`. Nothing else is in it |
-| `CLRUST.RUNTIME` | what compiled Rust calls while it runs. What it exports is what compiled code may use: about 1,100 names, in one list in `src/runtime/package.lisp` |
+| `CLRUST.RUNTIME` | what compiled Rust calls while it runs. What it exports is what compiled code may use: about 1,200 names, in one list in `src/runtime/package.lisp` |
 | `CLRUST.COMPILER`, also called `CLRUST` | everything else: the compiler, the prompt, the command line, the editor's entry points |
 
 The compiler's package uses the other two, so `clrust::name` reaches the
@@ -247,7 +247,7 @@ at all of the compiler's, and the runtime loads with no compiler there.
 ## The test suite
 
 ```sh
-tests/run.sh             # 834 checks
+tests/run.sh             # 867 checks
 tests/run.sh NAME        # one Rust program, by its name
 tests/run.sh --rustc     # first write the expected output again, with rustc
 tests/run.sh --rustc NAME

@@ -144,6 +144,26 @@ other number is :UNCATEGORIZED.")
 
 (defun io-error-of-kind (kind) (make-io-error :kind kind))
 
+(defun io-error-of-reserve (e)
+  "`impl From<TryReserveError> for io::Error`: that there is no room is all it says."
+  (declare (ignore e))
+  (io-error-of-kind :out-of-memory))
+
+(defun io-error-inner (e)
+  "get_ref, get_mut and into_inner of the io::Error E: what the program made it
+of, as a `dyn Error`. A text that it was made of is one as well."
+  (let ((payload (io-error-payload e)))
+    (cond ((not (eq (io-error-repr e) :custom)) :none)
+          ((stringp payload) (some (make-dyn-box :string payload t)))
+          (t (some payload)))))
+
+(defun io-error-downcast (e type)
+  "io::Error::downcast: what E was made of, if that is of TYPE; or E."
+  (let ((found (if (eq (io-error-repr e) :custom)
+                   (dyn-downcast-box (io-error-payload e) type)
+                   nil)))
+    (if (ok-p found) found (err e))))
+
 (defun io-error-raw-os-error (e)
   (if (eq (io-error-repr e) :os) (some (io-error-code e)) :none))
 
@@ -753,17 +773,33 @@ that was lent is read as the one it stands for is."
   "Run BODY with READER, a variable, bound to what its value is read through."
   `(call-with-reader ,reader (lambda (,reader) ,@body)))
 
-;;; A struct of the program's own with an `impl Read` or an `impl Write` is
-;;; read from and written to by calling what it implements: REGISTER-IMPL
-;;; noted its `read`, `write` and `flush`. Everything else those traits
-;;; provide is done here in terms of them, as the standard library does it.
+;;; A struct or an enum of the program's own with an `impl Read`, a `BufRead`, a
+;;; `Write` or a `Seek` is read from and written to by calling what it
+;;; implements: REGISTER-IMPL noted that, by the name of each function, as
+;;; :IO-READ-EXACT. What those traits provide, and it has not written itself,
+;;; is done here in terms of the rest, as the standard library does it.
 
 (defun own-io (object key)
-  "OBJECT's own function for KEY -- :io-read, :io-write or :io-flush -- if it
-is a struct of the program's that implements Read or Write; or a socket, which
-rt-net.lisp reads from and writes to as such a struct does."
-  (cond ((typep object 'structure-object) (and (not (streamp object)) (impl-of object key)))
+  "OBJECT's own function for KEY, :io-read or :io-write-all say, if it is a
+struct or an enum of the program's that implements the trait; or a socket,
+which rt-net.lisp reads from and writes to as such a struct does. A reader that
+is only lent has what it stands for has."
+  (cond ((and (lent-p object) (not (member key '(:io-read :io-write :io-flush))))
+         (let ((own (own-io (lent-object object) key)))
+           (and own (lambda (lent &rest arguments) (apply own (lent-object lent) arguments)))))
+        ((typep object 'structure-object) (and (not (streamp object)) (own-function object key)))
         ((typep object 'sb-bsd-sockets:socket) (case key (:io-read 'tcp-read) (:io-write 'tcp-write)))))
+
+(defmacro or-its-own ((key object &rest arguments) &body body)
+  "What OBJECT, a variable, answers by its own function for KEY, with ARGUMENTS
+after it; and what BODY does, where it has none."
+  (let ((own (gensym "OWN")))
+    `(let ((,own (own-io ,object ,key)))
+       (if ,own (funcall ,own ,object ,@arguments) (progn ,@body)))))
+
+(defun io-answer (result)
+  "What is in RESULT, an io::Result, if it is an Ok: an Err is an IO-FAILURE."
+  (if (ok-p result) (ok-value result) (io-fail (err-value result))))
 
 (defun own-reader (reader)
   (or (own-io reader :io-read)
@@ -772,10 +808,7 @@ rt-net.lisp reads from and writes to as such a struct does."
 (defun own-read (reader buffer)
   "Have READER, a reader of the program's own, fill BUFFER, a Rust [u8], by
 its `read`. => how many bytes it gave; if it gave an Err, that is an IO-FAILURE"
-  (let ((result (funcall (own-reader reader) reader buffer)))
-    (if (ok-p result)
-        (ok-value result)
-        (io-fail (err-value result)))))
+  (io-answer (funcall (own-reader reader) reader buffer)))
 
 (defmacro retrying (&body body)
   "The value of BODY, which is run again for as long as it fails with
@@ -816,7 +849,7 @@ ErrorKind::Interrupted. The standard library does that wherever it calls a
   length)                               ; and how many were when that was last said
 
 (defun reader-inner (reader)
-  "What the BufReader READER was made around."
+  "What the BufReader READER was made around: a DYN-BOX, if that is an enum."
   (if (buffered-p reader) (buffered-inner reader) reader))
 
 (defun lend (object)
@@ -958,6 +991,15 @@ it grows. A reader that logs its calls shows the same log as under rustc.
           (return-from own-read-to-end (values (coerce out 'octets) (io-failure-error failure)))))
       (coerce out 'octets))))
 
+(defun rest-of-own (reader length capacity)
+  "OWN-READ-TO-END, for a caller that has Rust call `read_to_end`: READER may
+have one of its own."
+  (let ((own (own-io reader :io-read-to-end)))
+    (if own
+        (let* ((vec (make-vec 0)) (answer (funcall own reader vec)))
+          (values (octets-of vec) (and (err-p answer) (err-value answer))))
+        (own-read-to-end reader length capacity))))
+
 (defun vec-room (vec)
   "(values length capacity) of VEC, a Vec<u8>, as Rust would have them. A
 vector here is made with room for a few elements even when Rust's has none:
@@ -972,13 +1014,19 @@ one no larger than that is taken to be full."
 
 (defun own-write-all (writer bytes)
   "Write::write_all for a writer of the program's own: its `write`, until it
-has taken everything, each time with what it has not taken yet."
+has taken everything, each time with what it has not taken yet; or its own
+`write_all`, if it has one."
+  ;; Rust code is handed a [u8] as it knows one: a vector of anything
+  (when (typep bytes 'octets) (setf bytes (coerce bytes 'simple-vector)))
+  (if (own-io writer :io-write-all)
+      (io-answer (funcall (own-io writer :io-write-all) writer bytes))
+      (write-until-taken writer bytes)))
+
+(defun write-until-taken (writer bytes)
   (let ((write (or (own-io writer :io-write)
                    (error "~S is nothing that Rust can write to." writer)))
         (start 0)
         (end (length bytes)))
-    ;; Rust code is handed a [u8] as it knows one: a vector of anything
-    (when (typep bytes 'octets) (setf bytes (coerce bytes 'simple-vector)))
     (loop while (< start end)
           do (let ((result (funcall write writer (if (zerop start) bytes (slice bytes start nil)))))
                (cond ((err-p result)
@@ -999,9 +1047,14 @@ has taken everything, each time with what it has not taken yet."
                      (aref data pos))))))
     (stream
      (let ((under (settled-stream reader t)))
-       (if (eq (stream-flavor under) :chars)
-           (lambda () (char-stream-octet reader under))
-           (lambda () (read-byte reader nil nil)))))
+       (cond ((eq (stream-flavor under) :chars) (lambda () (char-stream-octet reader under)))
+             ;; (one that SBCL has no buffer of bytes for: see LENT-BY-STREAM)
+             ((gethash under *unread-octets*)
+              (lambda ()
+                (if (gethash under *unread-octets*)
+                    (char-stream-octet reader under)
+                    (read-byte reader nil nil))))
+             (t (lambda () (read-byte reader nil nil))))))
     (buffered
      (lambda ()
        (and (plusp (retrying (buffered-fill reader)))
@@ -1035,14 +1088,115 @@ has taken everything, each time with what it has not taken yet."
 end: OCTETS, or NIL when there is nothing left. Should a reader of the
 program's own fail part of the way, what it gave before that is still
 returned, and the io::Error is the second value."
-  (let ((out (make-octet-buffer)) (next (octet-source reader)) (failure nil))
+  (let ((out (make-octet-buffer)) (failure nil))
     (handler-case
-        (loop for byte = (funcall next)
-              while byte
-              do (vector-push-extend byte out)
-              until (= byte delimiter))
+        (if (lends-bytes-p reader)
+            (take-until reader delimiter (lambda (byte) (vector-push-extend byte out)))
+            (loop with next = (octet-source reader)
+                  for byte = (funcall next)
+                  while byte
+                  do (vector-push-extend byte out)
+                  until (= byte delimiter)))
       (io-failure (condition) (setf failure (io-failure-error condition))))
     (values (and (plusp (length out)) (coerce out 'octets)) failure)))
+
+;;; BufRead: what a reader lends of the bytes that it holds, and how many of
+;;; them were then taken. One of the program's own that has these is asked for
+;;; lines and the like by them, as the standard library asks.
+
+(defun lends-bytes-p (reader)
+  "Has READER, or what it was taken from, a `fill_buf` of the program's own?"
+  (if (limited-p reader)
+      (lends-bytes-p (limited-inner reader))
+      (and (own-io reader :io-fill-buf) t)))
+
+(defun take-until (reader delimiter function)
+  "Call FUNCTION with each byte that READER lends, up to and with the first
+DELIMITER, or to its end; and say how many were taken each time. => how many
+there were"
+  (let ((taken 0))
+    (loop
+      (let* ((bytes (retrying (lent-bytes reader)))
+             (end (position delimiter bytes))
+             (count (if end (1+ end) (length bytes))))
+        (dotimes (i count) (funcall function (aref bytes i)))
+        (take-bytes reader count)
+        (incf taken count)
+        (when (or end (zerop count)) (return taken))))))
+
+(defun lent-bytes (reader)
+  "BufRead::fill_buf: a row of the bytes that READER has at hand. It is asked
+for more if it has none, and the row is empty at its end only."
+  (flet ((left-in (bytes from) (slice bytes (min from (length bytes)) nil)))
+    (cond ((own-io reader :io-fill-buf)
+           (io-answer (funcall (own-io reader :io-fill-buf) reader)))
+          (t (typecase reader
+               (lent (lent-bytes (lent-object reader)))
+               (byte-reader (left-in (byte-reader-data reader) (byte-reader-pos reader)))
+               (buffered (buffered-fill reader)
+                         (slice (buffered-buffer reader) (buffered-pos reader) (buffered-filled reader)))
+               (limited (let ((limit (limited-limit reader)))
+                          (if (zerop limit)
+                              (vector)
+                              (let ((bytes (lent-bytes (limited-inner reader))))
+                                (if (> (length bytes) limit) (slice bytes 0 limit) bytes)))))
+               (stream (lent-by-stream (settled-stream reader t)))
+               ;; (the place of a `&[u8]`)
+               (t (loc-value reader)))))))
+
+(defun take-bytes (reader count)
+  "BufRead::consume: COUNT of the bytes that READER lent have been read."
+  (cond ((own-io reader :io-consume) (funcall (own-io reader :io-consume) reader count))
+        (t (typecase reader
+             (lent (take-bytes (lent-object reader) count))
+             (byte-reader (incf (byte-reader-pos reader) count))
+             (buffered (setf (buffered-pos reader)
+                             (min (+ (buffered-pos reader) count) (buffered-filled reader))))
+             (limited (let ((count (min count (limited-limit reader))))
+                        (decf (limited-limit reader) count)
+                        (take-bytes (limited-inner reader) count)))
+             (stream (taken-from-stream (settled-stream reader t) count))
+             (t (setf (loc-value reader) (slice (loc-value reader) count nil))))))
+  nil)
+
+;;; A Lisp stream has a buffer of its own, and SBCL's for a file, a pipe or a
+;;; terminal is one of bytes: what it has read of those and not handed on is
+;;; looked at where it is. Of any other stream the bytes that were looked at
+;;; are kept with those of *UNREAD-OCTETS*.
+
+(defconstant +most-lent+ 8192 "How many bytes a BufReader of Rust's holds.")
+
+(defun own-buffer-p (stream)
+  (and (typep stream 'sb-sys:fd-stream) (not (eq (stream-flavor stream) :chars))))
+
+(defun lent-by-stream (stream)
+  "The bytes that STREAM, a settled one, has at hand, as LENT-BYTES has them."
+  (if (own-buffer-p stream)
+      ;; (a byte is read, which fills the buffer if it has to be, and put back)
+      (if (read-byte stream nil nil)
+          (let* ((buffer (sb-impl::fd-stream-ibuf stream))
+                 (start (decf (sb-impl::buffer-head buffer)))
+                 (bytes (make-array (min +most-lent+ (- (sb-impl::buffer-tail buffer) start)))))
+            (dotimes (i (length bytes) bytes)
+              (setf (aref bytes i) (sb-sys:sap-ref-8 (sb-impl::buffer-sap buffer) (+ start i)))))
+          (vector))
+      (let ((held (or (gethash stream *unread-octets*)
+                      (loop with next = (octet-source stream)
+                            repeat +most-lent+
+                            for byte = (funcall next)
+                            while byte collect byte
+                            until (= byte 10)))))
+        (when held (setf (gethash stream *unread-octets*) held))
+        (coerce held 'simple-vector))))
+
+(defun taken-from-stream (stream count)
+  "COUNT of the bytes that STREAM, a settled one, was seen to have are read."
+  (if (own-buffer-p stream)
+      (when (plusp count) (incf (sb-impl::buffer-head (sb-impl::fd-stream-ibuf stream)) count))
+      (let ((left (nthcdr count (gethash stream *unread-octets*))))
+        (if left
+            (setf (gethash stream *unread-octets*) left)
+            (remhash stream *unread-octets*)))))
 
 (defun read-rest (reader &optional (length 0) (capacity 0))
   "All that is left of READER, as OCTETS. Should a reader of the program's
@@ -1061,7 +1215,8 @@ that the bytes are for, which decide how such a reader is asked for them."
          (prog1 (octets-of data (min (byte-reader-pos reader) (length data)))
            (setf (byte-reader-pos reader) (max (byte-reader-pos reader) (length data))))))
       (stream
-       (if (eq (stream-flavor (settled-stream reader t)) :chars)
+       (if (or (eq (stream-flavor (settled-stream reader t)) :chars)
+               (gethash (settled-stream reader t) *unread-octets*))
            (drain)
            ;; in pieces, each as large as the stream will fill
            (let ((buffer (make-array 65536 :element-type '(unsigned-byte 8)))
@@ -1079,7 +1234,7 @@ that the bytes are for, which decide how such a reader is asked for them."
          (setf (buffered-pos reader) 0
                (buffered-filled reader) 0)
          (multiple-value-bind (more failure)
-             (own-read-to-end (buffered-inner reader) (+ length (length held)) capacity)
+             (rest-of-own (buffered-inner reader) (+ length (length held)) capacity)
            (values (concatenate 'octets held more) failure))))
       (t (own-read-to-end reader length capacity)))))
 
@@ -1140,6 +1295,9 @@ to give at once. => how many bytes, which is 0 only at the end"
 
 (defun io-read-exact (reader buffer)
   "Read::read_exact: fill BUFFER, or fail."
+  (or-its-own (:io-read-exact reader buffer) (fill-exactly reader buffer)))
+
+(defun fill-exactly (reader buffer)
   (flet ((short () (io-fail (library-error :unexpected-eof "failed to fill whole buffer"))))
     (io-result
       (with-reader (reader)
@@ -1166,17 +1324,21 @@ to give at once. => how many bytes, which is 0 only at the end"
 
 (defun io-read-to-end (reader vec)
   "Read::read_to_end: the rest of READER onto the end of VEC, a Vec<u8>."
-  (io-result
-    (multiple-value-bind (octets failure)
-        (multiple-value-bind (length capacity) (vec-room vec)
-          (with-reader (reader) (read-rest reader length capacity)))
-      (loop for byte across octets do (vector-push-extend byte vec))
-      (when failure (io-fail failure))
-      (length octets))))
+  (or-its-own (:io-read-to-end reader vec)
+    (io-result
+      (multiple-value-bind (octets failure)
+          (multiple-value-bind (length capacity) (vec-room vec)
+            (with-reader (reader) (read-rest reader length capacity)))
+        (loop for byte across octets do (vector-push-extend byte vec))
+        (when failure (io-fail failure))
+        (length octets)))))
 
 (defun io-read-to-string (reader string)
   "Read::read_to_string: the rest of READER onto the end of STRING, if it is
 UTF-8; STRING is left as it was if not."
+  (or-its-own (:io-read-to-string reader string) (read-text-onto reader string)))
+
+(defun read-text-onto (reader string)
   (io-result
     ;; (a BufReader reads onto a String that is not empty by way of a vector
     ;; of its own, and adds nothing unless all went well)
@@ -1195,27 +1357,62 @@ UTF-8; STRING is left as it was if not."
 (defun io-read-all-text (reader)
   "io::read_to_string: all that is left of READER, as a String."
   (io-result
-    (multiple-value-bind (octets failure) (with-reader (reader) (read-rest reader 0 0))
-      (when failure (io-fail failure))
-      (to-string (utf8-text octets)))))
+    (if (own-io reader :io-read-to-string)
+        (let ((text (new-string)))
+          (io-answer (io-read-to-string reader text))
+          text)
+        (multiple-value-bind (octets failure) (with-reader (reader) (read-rest reader 0 0))
+          (when failure (io-fail failure))
+          (to-string (utf8-text octets))))))
 
 (defun io-read-line (reader string)
   "BufRead::read_line: the next line, newline and all, onto the end of
 STRING. => Ok(how many bytes), which is 0 at the end."
-  (io-result
-    (multiple-value-bind (text bytes failure) (with-reader (reader) (read-line-text reader))
-      (when text (push-str string text))
-      (when failure (io-fail failure))
-      (if text bytes 0))))
+  (or-its-own (:io-read-line reader string)
+    (io-result
+      (multiple-value-bind (text bytes failure) (with-reader (reader) (read-line-text reader))
+        (when text (push-str string text))
+        (when failure (io-fail failure))
+        (if text bytes 0)))))
 
 (defun io-read-until (reader delimiter vec)
   "BufRead::read_until"
-  (io-result
-    (multiple-value-bind (octets failure) (with-reader (reader) (read-until reader delimiter))
-      ;; (NIL at the end: nothing is added, and the answer is 0)
-      (loop for byte across (or octets #()) do (vector-push-extend byte vec))
-      (when failure (io-fail failure))
-      (length octets))))
+  (or-its-own (:io-read-until reader delimiter vec)
+    (io-result
+      (multiple-value-bind (octets failure) (with-reader (reader) (read-until reader delimiter))
+        ;; (NIL at the end: nothing is added, and the answer is 0)
+        (loop for byte across (or octets #()) do (vector-push-extend byte vec))
+        (when failure (io-fail failure))
+        (length octets)))))
+
+(defun io-skip-until (reader delimiter)
+  "BufRead::skip_until: READ-UNTIL, of which only how much it was is kept."
+  (or-its-own (:io-skip-until reader delimiter)
+    (io-result (take-until reader delimiter #'identity))))
+
+(defun io-fill-buf (reader) (io-result (lent-bytes reader)))
+
+(defun io-consume (reader count) (take-bytes reader count))
+
+(defun io-read-vectored (reader rows)
+  "Read::read_vectored: into each of ROWS, rows of bytes, in its turn. A reader
+of the program's own is asked to fill the first that is not empty, and no
+more, as the standard library does; and so is a socket, which might wait."
+  (or-its-own (:io-read-vectored reader rows)
+    (if (or (own-io reader :io-read) (buffered-p reader))
+        (io-read reader (or (find-if #'plusp rows :key #'length) (vector)))
+        (each-row rows (lambda (row) (io-read reader row))))))
+
+(defun each-row (rows function)
+  "Call FUNCTION with each of ROWS, until it has an Err or does less than all of
+one. => Ok(how much it did), or the Err where that was the first thing"
+  (let ((done 0))
+    (loop for row across rows
+          for answer = (funcall function row)
+          do (when (err-p answer) (return (if (zerop done) answer (ok done))))
+             (incf done (ok-value answer))
+             (when (< (ok-value answer) (length row)) (return (ok done)))
+          finally (return (ok done)))))
 
 (defun reading-iter (reader how next)
   "An iterator over what READER is read as. NEXT gives each item, and '%DONE
@@ -1243,11 +1440,14 @@ HOW: see READING-ITER."
    reader how
    (lambda ()
      (let ((line (io-result
-                   (multiple-value-bind (text bytes failure)
-                       (with-reader (reader) (read-line-text reader))
-                     (declare (ignore bytes))
-                     (when failure (io-fail failure))
-                     text))))
+                   (if (own-io reader :io-read-line)
+                       (let ((text (new-string)))
+                         (and (plusp (io-answer (io-read-line reader text))) text))
+                       (multiple-value-bind (text bytes failure)
+                           (with-reader (reader) (read-line-text reader))
+                         (declare (ignore bytes))
+                         (when failure (io-fail failure))
+                         text)))))
        (cond ((err-p line) line)
              ((null (ok-value line)) '%done)
              (t (let* ((text (ok-value line)) (end (length text)))
@@ -1264,14 +1464,17 @@ as an io::Result<Vec<u8>>. HOW: see READING-ITER."
    reader how
    (lambda ()
      (let ((piece (io-result
-                    (multiple-value-bind (octets failure)
-                        (with-reader (reader) (read-until reader delimiter))
-                      (when failure (io-fail failure))
-                      octets))))
+                    (if (own-io reader :io-read-until)
+                        (let ((vec (make-vec 0)))
+                          (and (plusp (io-answer (io-read-until reader delimiter vec))) vec))
+                        (multiple-value-bind (octets failure)
+                            (with-reader (reader) (read-until reader delimiter))
+                          (when failure (io-fail failure))
+                          octets)))))
        (cond ((err-p piece) piece)
              ((null (ok-value piece)) '%done)
              (t (let* ((octets (ok-value piece)) (end (length octets)))
-                  (when (= (aref octets (1- end)) delimiter) (decf end))
+                  (when (and (plusp end) (= (aref octets (1- end)) delimiter)) (decf end))
                   (ok (vec-from (subseq octets 0 end))))))))))
 
 (defun io-bytes (reader &optional how)
@@ -1325,7 +1528,8 @@ written: it takes whatever it is given."
 (defun write-octets (writer bytes)
   "Write BYTES, a Rust [u8], to WRITER."
   ;; (an object of a trait of the program's that has Write above it)
-  (when (dyn-box-p writer) (setf writer (dyn-box-value writer)))
+  (when (and (dyn-box-p writer) (not (own-io writer :io-write)))
+    (setf writer (dyn-box-value writer)))
   (let ((count (write-what-fits writer bytes)))
     (when count
       (when (< count (length bytes))
@@ -1371,6 +1575,13 @@ written: it takes whatever it is given."
       (write-octets writer (str-bytes string)))
   nil)
 
+(defun row-advance (place count)
+  "IoSlice::advance: the row at PLACE begins COUNT bytes further on."
+  (let ((row (loc-value place)))
+    (when (> count (length row)) (panic "advancing IoSlice beyond its length"))
+    (setf (loc-value place) (slice row count nil))
+    nil))
+
 (defun io-write (writer bytes)
   "Write::write => Ok(how many bytes were taken): all of them, but for a
 writer of the program's own and where there is only so much room."
@@ -1388,7 +1599,128 @@ writer of the program's own and where there is only so much room."
 
 (defun io-write-fmt (writer control &rest arguments)
   "write!(writer, ...) for a writer of std::io. => Ok(())"
-  (io-result (write-text writer (apply #'format nil control arguments))))
+  (let ((text (apply #'format nil control arguments)))
+    (or-its-own (:io-write-fmt writer (to-string text))
+      (io-result (write-text writer text)))))
+
+(defun io-write-arguments (writer text)
+  "Write::write_fmt of TEXT, which is what `format_args!` made."
+  (or-its-own (:io-write-fmt writer text) (io-result (write-text writer text))))
+
+(defun io-write-vectored (writer rows)
+  "Write::write_vectored: each of ROWS, rows of bytes, in its turn. A writer of
+the program's own that has only a `write` is given the first that is not empty,
+and no more, as the standard library does."
+  (or-its-own (:io-write-vectored writer rows)
+    (cond ((lent-p writer) (io-write-vectored (lent-object writer) rows))
+          ((and (own-io writer :io-write) (not (typep writer 'sb-bsd-sockets:socket)))
+           (io-write writer (or (find-if #'plusp rows :key #'length) (vector))))
+          (t (each-row rows (lambda (row) (io-write writer row)))))))
+
+;;; ------------------------------------------------------------------
+;;; Seek: another place in a file, or in bytes in memory
+
+;;; A SeekFrom is an enum of Rust's, and its variants are these whatever makes
+;;; one (`#[records]`, in src/library/std/io.rs).
+
+(defstruct (seek-record (:conc-name seek-) (:constructor nil) (:copier nil))
+  value)
+(defstruct (seek-start (:include seek-record) (:constructor make-seek-start (value))
+                       (:conc-name seek-) (:copier nil)))
+(defstruct (seek-end (:include seek-record) (:constructor make-seek-end (value))
+                     (:conc-name seek-) (:copier nil)))
+(defstruct (seek-current (:include seek-record) (:constructor make-seek-current (value))
+                         (:conc-name seek-) (:copier nil)))
+(dolist (record '(seek-start seek-end seek-current))
+  (setf (get record 'runtime-record) t))
+
+(defun io-seek (object to)
+  "Seek::seek: OBJECT goes to the place that TO, a SeekFrom, says. => Ok(that
+place, counted from the start)"
+  (or-its-own (:io-seek object to)
+    (typecase object
+      (lent (io-seek (lent-object object) to))
+      (buffered (seek-past-buffer object to))
+      (t (io-result
+           (etypecase object
+             (nothing-to-read 0)
+             (byte-reader (seek-in-bytes object to))
+             (limited (seek-in-limit object to))
+             (stream (seek-in-file (settled-stream object t) to))))))))
+
+(defun place-sought (to current end)
+  "The place that TO, a SeekFrom, says, from that which is the CURRENT one and
+the END: functions, of which the one that is wanted is called."
+  (+ (seek-value to)
+     (etypecase to
+       (seek-start 0)
+       (seek-current (funcall current))
+       (seek-end (funcall end)))))
+
+(defun seek-in-bytes (cursor to)
+  (let ((place (place-sought to (lambda () (byte-reader-pos cursor))
+                             (lambda () (length (byte-reader-data cursor))))))
+    (unless (<= 0 place (1- (expt 2 64)))
+      (io-fail (library-error :invalid-input "invalid seek to a negative or overflowing position")))
+    (setf (byte-reader-pos cursor) place)))
+
+(defun seek-in-file (stream to)
+  "The same, of STREAM, a File. What was written is then in the file."
+  (let ((place (place-sought to (lambda () (place-in-file stream))
+                             (lambda ()
+                               (let ((at (place-in-file stream)))
+                                 (file-position stream :end)
+                                 (prog1 (place-in-file stream) (file-position stream at)))))))
+    (when (minusp place) (io-fail (os-error 22)))       ; EINVAL
+    (or (file-position stream place) (io-fail (os-error 29))) ; ESPIPE
+    place))
+
+(defun place-in-file (stream)
+  (or (file-position stream) (io-fail (os-error 29))))
+
+(defun seek-past-buffer (reader to)
+  "The same, of READER, a BUFFERED: what it holds is let go, and was read from
+its reader already."
+  (let ((answer (io-seek (buffered-inner reader)
+                         (if (seek-current-p to)
+                             (make-seek-current (- (seek-value to) (buffered-held reader)))
+                             to))))
+    (when (ok-p answer) (setf (buffered-pos reader) 0 (buffered-filled reader) 0))
+    answer))
+
+(defun seek-in-limit (limited to)
+  "The same, of LIMITED, whose places are counted from where it was taken."
+  (let* ((length (limited-length limited))
+         (at (- length (limited-limit limited)))
+         (place (place-sought to (lambda () at) (lambda () length))))
+    (unless (<= 0 place length) (io-fail (io-error-of-kind :invalid-input)))
+    (unless (= place at)
+      (io-answer (io-seek-relative (limited-inner limited) (- place at)))
+      (setf (limited-limit limited) (- length place)))
+    place))
+
+(defun io-rewind (object)
+  "Seek::rewind"
+  (or-its-own (:io-rewind object)
+    (io-result (io-answer (io-seek object (make-seek-start 0))) nil)))
+
+(defun io-stream-position (object)
+  "Seek::stream_position"
+  (or-its-own (:io-stream-position object)
+    (if (buffered-p object)
+        (io-result (- (io-answer (io-stream-position (buffered-inner object)))
+                      (buffered-held object)))
+        (io-seek object (make-seek-current 0)))))
+
+(defun io-seek-relative (object by)
+  "Seek::seek_relative: within what a BUFFERED holds, nothing is let go."
+  (or-its-own (:io-seek-relative object by)
+    (let ((place (and (buffered-p object) (+ (buffered-pos object) by))))
+      (io-result
+        (if (and place (<= 0 place (buffered-filled object)))
+            (setf (buffered-pos object) place)
+            (io-answer (io-seek object (make-seek-current by))))
+        nil))))
 
 (defun read-chunk (reader size)
   "Up to SIZE bytes of READER, as soon as it has any: a vector of them, which
@@ -1429,7 +1761,9 @@ writer of the program's own can see. => Ok(how many bytes)"
                  ;; into a Vec<u8>: read to the end onto it
                  (multiple-value-bind (octets failure)
                      (multiple-value-bind (length capacity) (vec-room writer)
-                       (read-rest reader length capacity))
+                       (if (own-io reader :io-read-to-end)
+                           (rest-of-own reader length capacity)
+                           (read-rest reader length capacity)))
                    (pass-on octets)
                    (when failure (io-fail failure))))
                 (t
@@ -1754,6 +2088,12 @@ memory with nothing around them: a `&[u8]`, and not a Cursor?"
   (and (byte-reader-p value)
        (not (eq (and (consp type) (car type)) :std))))
 
+(defun write-wrapped (inner type stream indent)
+  "INNER, what a reader or a writer of the library's was made around, as `{:?}`
+shows it: a value of TYPE, which if it is an enum is in a DYN-BOX."
+  (write-debug (if (eq (and (consp type) (first type)) :dyn) inner (dyn-value inner))
+               type stream indent))
+
 (defun write-wrapper (name label)
   "How a BufReader or a BufWriter prints: around what it wraps."
   (lambda (value type stream indent)
@@ -1762,8 +2102,8 @@ memory with nothing around them: a `&[u8]`, and not a Cursor?"
                                      (if (bare-bytes-p value (third type))
                                          (write-debug (byte-reader-data value) '(:slice :u8)
                                                       stream indent)
-                                         (write-debug (reader-inner value) (third type)
-                                                      stream indent))))
+                                         (write-wrapped (reader-inner value) (third type)
+                                                        stream indent))))
                        (cons "buffer" (lambda (stream indent)
                                         (declare (ignore indent))
                                         ;; (only around a reader of the program's own is
@@ -1774,14 +2114,19 @@ memory with nothing around them: a `&[u8]`, and not a Cursor?"
                                             (write-string "0/8192" stream)))))
                  :braces t)))
 
+;; (a row that is one of several to be written, or read into, shows as the row)
+(dolist (type '(:io-slice :io-slice-mut))
+  (setf (get type 'debug-writer)
+        (lambda (row stream indent) (write-debug row '(:slice :u8) stream indent))))
+
 (defun write-limited (limited type stream indent)
   "How a Take prints."
   (flet ((shown (number)
            (lambda (stream indent) (declare (ignore indent)) (format stream "~D" number))))
     (write-items stream indent "Take" "}"
                  (list (cons "inner" (lambda (stream indent)
-                                       (write-debug (limited-from limited) (third type)
-                                                    stream indent)))
+                                       (write-wrapped (limited-from limited) (third type)
+                                                      stream indent)))
                        (cons "len" (shown (limited-length limited)))
                        (cons "limit" (shown (limited-limit limited))))
                  :braces t)))

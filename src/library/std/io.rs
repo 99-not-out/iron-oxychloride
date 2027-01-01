@@ -1,9 +1,14 @@
 // std::io: reading and writing.
 
+use crate::collections::TryReserveError;
 use crate::error;
-use crate::fmt::{Debug, Display};
+use crate::fmt::{Arguments, Debug, Display};
+use crate::fs::File;
 use crate::hash::Hash;
+use crate::mem;
+use crate::ops::{Deref, DerefMut};
 use crate::result;
+use crate::sync::Arc;
 
 pub trait Read {
     #[lisp = "io-read"]
@@ -14,6 +19,8 @@ pub trait Read {
     fn read_to_end(&mut self, buf: &mut Vec<u8>) -> Result<usize>;
     #[provided] #[lisp = "io-read-to-string"]
     fn read_to_string(&mut self, buf: &mut String) -> Result<usize>;
+    #[provided] #[lisp = "io-read-vectored"]
+    fn read_vectored(&mut self, rows: &mut [IoSliceMut<'_>]) -> Result<usize>;
     #[provided]
     fn bytes(self) -> impl Iterator<Item = Result<u8>> where Self: Sized;
     #[provided]
@@ -25,6 +32,10 @@ pub trait Read {
     fn chain<R: Read>(self, next: R) where Self: Sized;
 }
 pub trait BufRead: Read {
+    #[lisp = "io-fill-buf"]
+    fn fill_buf(&mut self) -> Result<&[u8]>;
+    #[lisp = "io-consume"]
+    fn consume(&mut self, amount: usize);
     #[provided] #[lisp = "io-read-line"]
     fn read_line(&mut self, buf: &mut String) -> Result<usize>;
     #[provided] #[lisp = "io-read-until"]
@@ -33,12 +44,7 @@ pub trait BufRead: Read {
     fn lines(self) -> impl Iterator<Item = Result<String>> where Self: Sized;
     #[provided]
     fn split(self, end: u8) -> impl Iterator<Item = Result<Vec<u8>>> where Self: Sized;
-    // (known by their names)
-    #[provided] #[unsupported]
-    fn fill_buf(&mut self) -> Result<&[u8]>;
-    #[provided] #[unsupported]
-    fn consume(&mut self, amount: usize);
-    #[provided] #[unsupported]
+    #[provided] #[lisp = "io-skip-until"]
     fn skip_until(&mut self, end: u8) -> Result<usize>;
 }
 pub trait Write {
@@ -48,9 +54,84 @@ pub trait Write {
     fn flush(&mut self) -> Result<()>;
     #[provided] #[lisp = "io-write-all"]
     fn write_all(&mut self, buf: &[u8]) -> Result<()>;
+    #[provided] #[lisp = "io-write-arguments"]
+    fn write_fmt(&mut self, args: Arguments<'_>) -> Result<()>;
+    #[provided] #[lisp = "io-write-vectored"]
+    fn write_vectored(&mut self, rows: &[IoSlice<'_>]) -> Result<usize>;
     #[provided]
     fn by_ref(&mut self) -> &mut Self where Self: Sized;
 }
+pub trait Seek {
+    #[lisp = "io-seek"]
+    fn seek(&mut self, to: SeekFrom) -> Result<u64>;
+    #[provided] #[lisp = "io-rewind"]
+    fn rewind(&mut self) -> Result<()>;
+    #[provided] #[lisp = "io-stream-position"]
+    fn stream_position(&mut self) -> Result<u64>;
+    #[provided] #[lisp = "io-seek-relative"]
+    fn seek_relative(&mut self, by: i64) -> Result<()>;
+}
+// (the runtime has the three, and makes one itself: see rt-io.lisp)
+#[records = "seek"]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeekFrom {
+    Start(u64),
+    End(i64),
+    Current(i64),
+}
+
+// A row of bytes, one of several that are written by one call, or read into.
+// (It is that row, as a Pin is its pointer.)
+#[lisp = "io-slice"]
+pub struct IoSlice<'a>;
+#[lisp = "io-slice-mut"]
+pub struct IoSliceMut<'a>;
+
+impl<'a> IoSlice<'a> {
+    pub fn new(row: &'a [u8]) -> IoSlice<'a>;
+    pub fn advance(&mut self, count: usize);
+    pub fn advance_slices(rows: &mut &mut [IoSlice<'a>], count: usize) {
+        let mut left = count;
+        let done = rows.iter().take_while(|row| {
+            let whole = row.len() <= left;
+            if whole {
+                left -= row.len();
+            }
+            whole
+        });
+        let done = done.count();
+        *rows = &mut mem::take(rows)[done..];
+        match rows.first_mut() {
+            Some(first) => first.advance(left),
+            None => assert!(left == 0, "advancing io slices beyond their length"),
+        }
+    }
+}
+impl<'a> IoSliceMut<'a> {
+    pub fn new(row: &'a mut [u8]) -> IoSliceMut<'a>;
+    pub fn advance(&mut self, count: usize);
+    pub fn advance_slices(rows: &mut &mut [IoSliceMut<'a>], count: usize) {
+        let mut left = count;
+        let done = rows.iter().take_while(|row| {
+            let whole = row.len() <= left;
+            if whole {
+                left -= row.len();
+            }
+            whole
+        });
+        let done = done.count();
+        *rows = &mut mem::take(rows)[done..];
+        match rows.first_mut() {
+            Some(first) => first.advance(left),
+            None => assert!(left == 0, "advancing io slices beyond their length"),
+        }
+    }
+}
+implement!(Debug for IoSlice<'_>, IoSliceMut<'_>);
+implement!(Clone, Copy for IoSlice<'_>);
+impl Deref for IoSlice<'_> { type Target = [u8]; }
+impl Deref for IoSliceMut<'_> { type Target = [u8]; }
+impl DerefMut for IoSliceMut<'_> {}
 
 #[lisp = "buf-reader"]
 pub struct BufReader<R: ?Sized>;
@@ -148,6 +229,14 @@ impl Error {
     pub fn kind(&self) -> ErrorKind;
     #[lisp = "io-error-raw-os-error"]
     pub fn raw_os_error(&self) -> Option<i32>;
+    // (what `new` was given: nothing of an error that the system made)
+    #[lisp = "io-error-inner"]
+    pub fn get_ref(&self) -> Option<&(dyn error::Error + Send + Sync + 'static)>;
+    #[lisp = "io-error-inner"]
+    pub fn get_mut(&mut self) -> Option<&mut (dyn error::Error + Send + Sync + 'static)>;
+    #[lisp = "io-error-inner"]
+    pub fn into_inner(self) -> Option<Box<dyn error::Error + Send + Sync>>;
+    pub fn downcast<E: error::Error + Send + Sync + 'static>(self) -> result::Result<E, Error>;
 }
 
 impl Stdin {
@@ -210,6 +299,7 @@ impl<T> Take<T> {
 implement!(Display, Debug for Error);
 impl error::Error for Error {}
 impl From<ErrorKind> for Error {}
+#[lisp = "io-error-of-reserve"] impl From<TryReserveError> for Error {}
 implement!(Display, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash for ErrorKind);
 
 implement!(Debug for Stdin, Stdout, Stderr, StdinLock, StdoutLock, StderrLock);
@@ -250,6 +340,13 @@ impl Write for Cursor<&mut Vec<u8>> {}
 impl Write for Cursor<&mut [u8]> {}
 impl<W: ?Sized + Write> Write for &mut W {}
 
+implement!(Seek for Empty, Arc<File>);
+impl<R: ?Sized + Seek> Seek for BufReader<R> {}
+impl<W: ?Sized + Write + Seek> Seek for BufWriter<W> {}
+impl<T: AsRef<[u8]>> Seek for Cursor<T> {}
+impl<T: Seek> Seek for Take<T> {}
+impl<S: ?Sized + Seek> Seek for &mut S {}
+
 pub fn stdin() -> Stdin;
 pub fn stdout() -> Stdout;
 pub fn stderr() -> Stderr;
@@ -262,8 +359,7 @@ pub mod prelude {
 }
 
 unsupported! {
-    trait IsTerminal, Seek;
-    type Chain, IntoInnerError, IoSlice, IoSliceMut, LineWriter, PipeReader, PipeWriter,
-         Repeat, SeekFrom, WriterPanicked;
+    trait IsTerminal;
+    type Chain, IntoInnerError, LineWriter, PipeReader, PipeWriter, Repeat, WriterPanicked;
     fn pipe, repeat;
 }

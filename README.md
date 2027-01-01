@@ -179,6 +179,7 @@ time, and [known gaps](docs/known-gaps.md) lists what is not there.
 | [What clrust adds to Rust](docs/beyond-rust.md) | the prompt, restarts, live redefinition, looking inside, and the rest of what a Lisp brings |
 | [Lisp and Rust together](docs/lisp-interop.md) | calling Rust from Lisp and Lisp from Rust, and how each Rust thing looks from Lisp |
 | [A Kafka client](docs/kafka.md) | somebody else's Rust library, compiled and then used from Rust and from Lisp |
+| [Confluent's Kafka client](docs/confluent.md) | the largest program that clrust has compiled: 108,000 lines of `async` Rust |
 | [Reference](docs/reference/README.md) | a page for each part of Rust: what it becomes, what Lisp sees of it, and what is left out |
 | [Conformance](docs/conformance.md) | the three scores against other people's Rust, and how they are measured |
 | [How fast it is](docs/performance.md) | benchmarks against rustc, and where the time goes |

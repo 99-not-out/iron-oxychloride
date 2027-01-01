@@ -71,9 +71,11 @@ is: each an RMACRO, the one that was defined last first.")
 called as `crate::name!`, and by their names in the crate's own module.")
 
 (defvar *macro-items* '()
-  "What a `use` of a macro's name alone makes of it, `pub(crate) use weigh;`: an
-item of the module, which a path leads to. Each is (name . the macro's own
-name), of any module: see NOTE-EXPORTED-MACROS.")
+  "What a `use` of a macro makes of it, `pub(crate) use weigh;`: an item of the
+module, which a path leads to. Each is (name macro module): the name that it
+has there; the RMACRO, or the macro's own name where that is all that has been
+read (see NOTE-EXPORTED-MACROS); and the names of the module, the outermost
+first. See MACRO-ITEM.")
 
 (defvar *crate-names* '()
   "The names that an `extern crate` gave to crates that have another, as (name
@@ -81,9 +83,9 @@ name), of any module: see NOTE-EXPORTED-MACROS.")
 `extern crate self as tool;`.")
 
 (defvar *macros-ahead* '()
-  "The macros of the crate that are not exported, found before it is read:
-(name . a function that gives the RMACRO). One that is an item may be called
-above its definition.")
+  "The macros of the crate that are not exported, found before it is read: each
+(name module function), FUNCTION being what gives the RMACRO. One that is an
+item may be called above its definition.")
 
 (defvar *module-depth* 0 "How many modules the parser is inside.")
 
@@ -1224,7 +1226,9 @@ by DERIVE-WORDS."
                (return (nreverse words)))
               ((and punct (member punct '("(" "[" "{") :test #'string=)) (incf depth))
               ((and punct (member punct '(")" "]" "}") :test #'string=)) (decf depth))
-              ((member (tok-kind tok) '(:ident :str :kw)) (push (tok-val tok) words)))
+              ((member (tok-kind tok) '(:ident :str :kw)) (push (tok-val tok) words))
+              ;; (the 16 of `#[repr(align(16))]`)
+              ((eq (tok-kind tok) :int) (push (format nil "~D" (car (tok-val tok))) words)))
         (next)))))
 
 (defun parse-cfg-condition ()
@@ -1444,6 +1448,9 @@ first `{ ... }`, unless a `;` comes sooner) or :IF (braces, then any `else`)."
   "Skip the item or statement that a #[cfg] leaves out. It has to be Rust's
 grammar and nothing more, and that covers things this parser has never heard
 of: so brackets are matched, and nothing else about it is looked at."
+  (when (at-group "item")               ; what a macro matched as one, to its end
+    (setf *pos* (tree-end *toks* *pos*))
+    (return-from skip-configured-out))
   (labels ((to-semicolon ()
              ;; a `}` here closes the block around a last expression with no `;`
              (loop until (or (at-punct "}") (tok-is (cur) :eof))

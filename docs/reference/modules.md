@@ -44,7 +44,8 @@ fn main() {
 A `mod` is a Lisp package, named after the crate's package and the module's
 path: `RUST-USER.QUARRY`, and `RUST-USER.QUARRY.YARD` for the module inside
 it. In the crate's own packages each is known by its path alone, a nickname
-that is local to them. So Lisp writes one colon where Rust writes two:
+that is local to them. (SBCL has room for 511 of these in a package. Of a crate
+with more modules, those with the shortest paths are known so.) So Lisp writes one colon where Rust writes two:
 
 ```lisp
 (rust:load "quarry.rs")

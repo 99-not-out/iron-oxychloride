@@ -1,0 +1,16 @@
+Some(Leak { litres: 3 }) false
+4 litres Custom { kind: Other, error: Leak { litres: 4 } }
+Some("4 litres")
+Custom { kind: Other, error: Worn(2) }
+Some(Worn(2))
+Err(Other)
+true true
+true
+true true
+true
+Some("salt")
+out of memory OutOfMemory
+a leak of 9 / worn by 4 / Stuck, a leak: false
+Ok(Leak { litres: 10 })
+only words, a leak: false "only words"
+exit: 0

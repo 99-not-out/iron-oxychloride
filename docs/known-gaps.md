@@ -121,7 +121,7 @@ programs, which is the most honest list of all.
   impls are declared in that table, beside the program's own and those that a
   `#[derive]` writes, and [a check of the
   suite](contributing.md#the-test-suite) holds it to rustc's answer for more
-  than 112,000 pairs of a type and a bound of the library's. A bound that is not
+  than 114,000 pairs of a type and a bound of the library's. A bound that is not
   met is rustc's E0277, with its first line and at its place. Iterators and
   closures are outside the table: a parameter that is bounded by `Iterator`,
   `IntoIterator` or one of the `Fn` traits [stands for the iterator or the
@@ -214,11 +214,13 @@ programs, which is the most honest list of all.
   closures](reference/traits.md#what-a-program-can-implement), and an operator
   or a comparison of the library's, and `IntoIterator`, for the two
   references: `impl Add for &Grid` is what `&a + &b` calls, and `Grid + Grid`
-  is then another impl's. No other trait of the library's can be: not
-  `Iterator`, `Extend` or `Write`. One that has no functions, a mark, can be
+  is then another impl's. `From` can be for a `&T` as well. No other trait of
+  the library's can be: not `Iterator`, `Extend` or `Write`. One that has no
+  functions, a mark, can be
   implemented for a type of the library's iterators, `impl<T> Trivial for
   std::slice::Iter<'_, T> {}`, and every iterator has the mark then, since
-  they are one type; one that has functions cannot. `dyn Shape` and
+  they are one type; one that has functions cannot, `impl<I: Iterator> Skips
+  for Peekable<I>`. `dyn Shape` and
   `dyn Shape + Send` are [one
   type](reference/traits.md#what-an-objects-type-implements), so that an impl for each is taken only where the two say the same. An `impl
   Shape for Box<T>` is called for what is known to be a `Box`, `boxed.area()`,
@@ -230,8 +232,7 @@ programs, which is the most honest list of all.
   for a `T: Shape`.) Of an `Rc<RefCell<dyn Trait>>`, and of an `Arc` of a
   `Mutex` or an `RwLock`, what is in the cell has to be a struct: a number, a
   tuple or an enum there is refused by name. So it is with a `Weak<dyn
-  Trait>`. `Iterator`, `fmt::Write` and the `Read` and `Write` of `std::io`
-  can be implemented by structs only. An object of a trait of yours that has
+  Trait>`. An object of a trait of yours that has
   `Iterator` above it, `Box<dyn Queue>`, is gone through by its `next`: a
   method that `Iterator` provides and the type has written again, an `nth` of
   its own, is not called through the object. Where a value [derefs
@@ -310,25 +311,26 @@ programs, which is the most honest list of all.
   `take(2).collect()`. Nor are the
   items of an iterator that was cloned, where they are not `Copy`: see
   [the clone of an iterator](#the-standard-library) below.
-- **And of a few other things.** An `impl Drop` for an enum that has a
-  variant without fields is refused: such a variant is a Lisp keyword, which
-  does not know what enum it belongs to. A closure that moves a field out
-  from behind a `Box` takes the whole `Box`, and `let _ = x;` in a `move`
-  closure still takes `x`. An `FnOnce` that is called as anything but a
-  variable or a field, the result of another call for one, is dropped at the
-  end of its statement or with its owner. A clone or a copy of a closure that
-  owns nothing shares the variables it took by value with the original, which
-  shows only if it changes them. A `map.entry(key)` that is never used does
-  not drop its key. Variables of the `rust>` prompt are never dropped. And
-  what was compiled before a crate had its first `Rc`, `impl Drop` or borrow
-  of a `RefCell`, at the prompt or by an earlier `rust:rust`, drops nothing
-  until it is compiled again. What was to be put in a place is not dropped
-  when the place is not to be had: the new value of `v[9] = value` where the
-  index is out of range, and of `*cell.borrow_mut() = value` where the cell
-  is lent. Nor is an error dropped by the `unwrap` or the `expect` that
-  panics with it, nor a constant that is only looked into, `LIMIT.0`. A
-  `Copy` type that writes its own `clone` has it called by `[mark; 2]` and
-  by `copied()`, where Rust copies.
+- **And of a few other things.** An `impl Drop` for an enum that has a variant
+  without fields is refused: such a variant is a Lisp keyword, which does not
+  know what enum it belongs to. A closure that moves a field out from behind a
+  `Box` takes the whole `Box`, and `let _ = x;` in a `move` closure still
+  takes `x`. An `FnOnce` that is called as anything but a variable or a field,
+  the result of another call for one, is dropped at the end of its statement
+  or with its owner. A clone or a copy of a closure that owns nothing shares
+  the variables it took by value with the original, which shows only if it
+  changes them. A `map.entry(key)` that is never used does not drop its key,
+  and one that is removed, `occupied.remove()`, or given another value, drops
+  the value alone. Variables of the `rust>` prompt are never dropped. And what
+  was compiled before a crate had its first `Rc`, `impl Drop` or borrow of a
+  `RefCell`, at the prompt or by an earlier `rust:rust`, drops nothing until
+  it is compiled again. What was to be put in a place is not dropped when the
+  place is not to be had: the new value of `v[9] = value` where the index is
+  out of range, and of `*cell.borrow_mut() = value` where the cell is lent.
+  Nor is an error dropped by the `unwrap` or the `expect` that panics with it,
+  nor a constant that is only looked into, `LIMIT.0`. A `Copy` type that
+  writes its own `clone` has it called by `[mark; 2]` and by `copied()`, where
+  Rust copies.
 
 ## Macros
 
@@ -525,10 +527,10 @@ programs, which is the most honest list of all.
   and an `Ordering` of the atomics, where they are clrust's own. (An `Instant`
   and a function have another
   number each time a program runs, under rustc as well.) And a map is asked
-  for a key by what the library's types lend, a `&str` for a `String` or a
-  `&Plot` for an `Rc<Plot>`, and not by what an `impl Borrow` of the
-  program's lends: `ages.get("ada")` of a `HashMap<Name, u32>` beside
-  `impl Borrow<str> for Name` is refused, as is the `join` of a row of them.
+  for a key by what its type lends, a `&str` for a `String` or what an `impl
+  Borrow` of the program's says. The `join` of a row goes by what the library's
+  types lend alone: `[Name(..), Name(..)].join("-")`, beside `impl Borrow<str>
+  for Name`, is refused.
 - **A range is a value where it is kept, and only an iterator where it is gone
   through.** `let beds = 2..6;` is a `Range`, as it is in Rust: a struct with
   its `start` and `end`, that can be kept in a field or a `Vec`, compared,
@@ -575,10 +577,12 @@ programs, which is the most honest list of all.
   the value of a line that is an iterator as `<iterator>`.) A closure is shown,
   as `<closure>`, where rustc has no `Debug` for one. And `{}` takes an
   iterator of `char`s, and shows the text.
-- `{:p}` is not there. Which characters `{:?}` shows by number, as it does
-  `'\u{a0}'`, is asked of SBCL's Unicode tables. Those of SBCL 2.6.11 and rustc
-  1.100 give the same answer for every character; a character that is new to
-  one of two other versions may be shown differently.
+- **What `format_args!` makes is text at once**, and `fmt::Arguments` has no
+  `as_str`, which says whether there was anything to put in.
+- Which characters `{:?}` shows by number, as it does `'\u{a0}'`, is asked of
+  SBCL's Unicode tables. Those of SBCL 2.6.11 and rustc 1.100 give the same
+  answer for every character; a character that is new to one of two other
+  versions may be shown differently.
 - `f.to_int_unchecked()` on a number that does not fit is undefined in Rust.
   Here it gives what rustc's code gives on the same kind of machine. On ARM64
   the conformance run compares that with rustc. For x86-64 it is written from
@@ -586,26 +590,23 @@ programs, which is the most honest list of all.
 
 ## Files, streams and the environment
 
-- **Files and streams stop short of** `Seek` (so of `seek`, `rewind` and
-  `SeekFrom`), `try_clone`, `LineWriter`, `Read::chain`, `as_raw_fd` and the
-  rest of `std::os`, and a file's permissions and times. A `BufReader` of a
-  `&[u8]` does not give it back (`get_ref`, `get_mut`, `into_inner`), and a
-  `Take` of one has no `get_mut`. A program cannot implement `BufRead`: it
-  implements `Read`, and wraps the reader in a `BufReader`. In Rust a
-  `VecDeque<u8>` is a reader and a writer, and here it is neither. A `File`
-  cannot be put in another's place through a reference: `*file =
+- **Files and streams stop short of** `try_clone`, `LineWriter`,
+  `Read::chain`, `as_raw_fd` and the rest of `std::os`, and a file's
+  permissions and times. A `BufReader` of a `&[u8]` does not give it back
+  (`get_ref`, `get_mut`, `into_inner`), and a `Take` of one has no `get_mut`.
+  In Rust a `VecDeque<u8>` is a reader and a writer, and here it is neither. A
+  `File` cannot be put in another's place through a reference: `*file =
   File::open(..)?`, where `file` is a `&mut File`, is an error when it runs.
   `write!` gives a writer of your own its text in one piece, where Rust gives
-  it part by part, and gives it to the writer's `write` even where its impl has
-  a `write_all` of its own.
+  it part by part.
 - **Of the network there is TCP.** `UdpSocket` is refused by name, and so are
   sockets that are files. [The page about it](reference/network.md#what-is-left-out)
   has what is left out of the addresses.
 - **Nothing is held back in a buffer**, since a `BufWriter` is not flushed
   when it goes out of scope. It passes every write straight on, and a
   `BufReader` around a file, a Lisp stream or bytes reads nothing ahead:
-  `{:?}` shows its buffer as `0/8192`, and `buffer()`, `capacity()`, and the
-  `fill_buf` and `consume` of `BufRead` are not there.
+  `{:?}` shows its buffer as `0/8192`, and `buffer()` and `capacity()` are not
+  there.
   `BufWriter::into_inner` has nothing left to write, and gives a
   `Result<W, io::Error>`. A writer of the program's own gets the same bytes
   as under rustc, in other portions: `write!` hands it the whole text in one

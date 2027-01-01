@@ -216,9 +216,10 @@ loop that does not. Nothing else is: only functions that wait are cut.
 
 ## What is left out
 
-- **tokio cannot be used**, nor a crate that needs it to compile: it stands on the
-  system's own calls, which clrust has no way to make. An executor that is
-  written over std alone has no such need. No crate of that kind has been tried.
+- **tokio cannot be used**: it stands on the system's own calls, which clrust has
+  no way to make. A crate that needs it compiles with another of that name in its
+  place, written over std alone. [Confluent's Kafka client](../confluent.md) does,
+  and the one that it uses has what that client asks for, and no more.
 - **`RawWaker` and its table** are not there. `Wake` does what they are for.
 - **No future is asked whether it is `Send`.** rustc refuses to send one to
   another thread that took an `Rc`, or has one in a variable across an `.await`.

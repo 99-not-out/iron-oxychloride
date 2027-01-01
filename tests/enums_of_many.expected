@@ -1,0 +1,37 @@
+0 ANCHOR true Some(0) Anchor { size: 1, of: "rohcna" } false rohcna0
+8 BOLLARD true Some(7) Bollard(9) false B
+5 CAPSTAN false Some(3) Capstan(6) false C
+13 DAVIT true Some(10) Davit { size: 14, of: "tivad" } false tivad10
+10 ENSIGN true Some(6) Ensign(11) false E
+7 FAIRLEAD true Some(2) Fairlead(8) false F
+15 GANGWAY true Some(9) Gangway { size: 16, of: "yawgnag" } false yawgnag9
+12 HALYARD false Some(5) Halyard(13) false H
+9 JIB true Some(1) Jib(10) false J
+17 KEEL true Some(8) Keel { size: 18, of: "leek" } false leek8
+14 LANYARD true Some(4) Lanyard(15) false L
+11 MAST true Some(0) Mast(12) false M
+19 NACELLE false Some(7) Nacelle { size: 20, of: "ellecan" } false ellecan7
+16 OAR true Some(3) Oar(17) false O
+24 PAINTER true Some(10) Painter(25) false P
+21 QUAY true Some(6) Quay { size: 22, of: "yauq" } false yauq6
+18 RUDDER true Some(2) Rudder(19) false Rudder(2)
+26 SEXTANT false Some(9) Sextant(27) false Sextant(9)
+23 TILLER true Some(5) Tiller { size: 5, of: "rellit" } true rellit5
+20 UPPERDECK true Some(1) Upperdeck(1) true Upperdeck(1)
+28 VANG true Some(1) Vang(8) true Vang(8)
+25 WINCH true Some(1) Winch { size: 4, of: "hcniw" } true hcniw4
+22 other 22 false Some(0) Yard(0) true Yard(0)
+30 other 30 true Some(1) Ballast(7) true Ballast(7)
+27 other 27 true Some(1) Cleat { size: 3, of: "taelc" } true taelc3
+35 other 35 true Some(1) Dodger(10) true Dodger(10)
+32 other 32 true Some(1) Forestay(6) true Forestay(6)
+29 other 29 false Some(1) Gaff { size: 2, of: "ffag" } true ffag2
+37 other 37 true Some(1) Hatch(9) true Hatch(9)
+34 other 34 true Some(1) Jackstay(10) false Jackstay(5)
+100 IDLE false Some(1) Sunk false Idle
+101 GONE false Some(1) Sunk false Lost
+102 GONE true Some(1) Sunk true Sunk
+102 other 102 false Some(1) Towed true Towed
+103 other 103 false None Moored true Moored
+104 other 104 false Some(1) Aground true Aground
+exit: 0

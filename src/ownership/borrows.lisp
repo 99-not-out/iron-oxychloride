@@ -2039,6 +2039,17 @@ goes on in after an `if` is made before those inside it.)"
                                (and (= (car a) (car b)) (< (cdr a) (cdr b)))))
                          :key #'car))))
 
+(defun lent-again (spot)
+  "The way to the place SPOT, a reference that the body of a closure reads, as
+far as it is taken for. Where it is known that a `&` is wanted, as by a `fn
+width(text: &str)` that is handed `text`, what the reference refers to is lent
+anew, as by `&*text`: the closure is lent that, and so nothing of the variable.
+It is the variable that `let t = text;` or `Some(text)` reads."
+  (let ((type (prune (spot-type spot))) (expr (spot-expr spot)))
+    (if (and expr (ref-type-p type) (not (second type)) (info expr :lent-again))
+        (append (spot-way spot) (list (make-leg :deref :shared type (third type))))
+        (spot-way spot))))
+
 (defun captures-of (closure accesses move)
   "What CLOSURE takes of the code around it, ACCESSES being what its body
 does with places, in the order written: CAPTUREs, in the order that the
@@ -2061,7 +2072,7 @@ the way that asks for most."
                              (:shared :shared)
                              ((:mut :write :update :reserve :activate :unique) :mut)
                              (:move :value))))
-                 (way (taken-way (spot-way spot) mode))
+                 (way (taken-way (if (eq kind :read) (lent-again spot) (spot-way spot)) mode))
                  (use (cond (inner (capture-use inner))
                             ((and (spot-expr spot) (expr-start (spot-expr spot))) (spot-expr spot))
                             (t site)))
@@ -2906,6 +2917,8 @@ code gives a type, and writes such a type as `{integer}`."
                           ((cell-ref cell-mut)
                            (fault (format nil "NonNull<~A>" (type-string inner)) want)
                            (fault "Cell<isize>" :sync))
+                          ;; (a pointer that is there to be shared)
+                          (atomic-ptr nil)
                           ((ref-cell cell unsafe-cell)
                            (if (eq want :sync)
                                (fault (type-string ty) :sync)

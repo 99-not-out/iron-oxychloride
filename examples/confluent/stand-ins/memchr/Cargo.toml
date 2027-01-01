@@ -1,0 +1,10 @@
+[package]
+name = "memchr"
+version = "2.8.0"
+edition = "2021"
+
+# (what there is of it is all there, whichever of these are asked for)
+[features]
+default = ["std"]
+alloc = []
+std = ["alloc"]

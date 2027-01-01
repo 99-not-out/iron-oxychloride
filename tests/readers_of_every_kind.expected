@@ -1,0 +1,48 @@
+"weir"
+"lock\n"
+"gate\n"
+"(dry)" ""
+[109, 105, 108, 108] [114, 97, 99, 101]
+[99, 101]
+Err(UnexpectedEof)
+[1, 1, 0, 1]
+["x", "y"]
+[]
+[116, 97, 105]
+"ailrace" true
+4
+"head"
+  shut after "10-20abc"
+Err("the sluice is shut")
+Err(BrokenPipe)
+true
+true
+["all stamp", "all 7", "flush", "all ab", "all c", "all copied"]
+[33, 33] [101, 110, 100]
+6 Some("exact")
+"one two\n"
+["fill 4", "consume 4", "fill 4", "consume 4"]
+4 [116, 104, 114, 101]
+2
+["fill 4", "consume 4", "fill 4", "consume 2"]
+""
+"four"
+["fill 4", "consume 1", "fill 4", "consume 4", "fill 0", "consume 0", "fill 0", "consume 0"]
+[97, 98, 99, 100]
+6
+[100, 101, 102]
+3
+"def"
+[103, 104]
+7
+[97, 103, 101]
+true
+"st\n"
+Some(115)
+[101, 99, 111]
+8
+"nd\nthird"
+[]
+"-draught:  9m"
+12
+exit: 0

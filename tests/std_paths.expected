@@ -1211,6 +1211,7 @@ yes	type 2 0 std::fmt::DebugTuple
 yes	trait 0 std::fmt::Display
 yes	type 0 0 std::fmt::Error
 yes	type 1 0 std::fmt::Formatter
+yes	type 0 1 std::fmt::FromFn
 yes	trait 0 std::fmt::LowerExp
 yes	trait 0 std::fmt::LowerHex
 yes	trait 0 std::fmt::Octal
@@ -1690,8 +1691,21 @@ unstable	use std::io::ErrorKind::Uncategorized
 unstable	use core::io::ErrorKind::Uncategorized
 unstable	use alloc::io::ErrorKind::Uncategorized
 yes	type 0 0 std::io::ErrorKind
+yes	type 1 0 std::io::IoSlice
+yes	type 1 0 std::io::IoSliceMut
 yes	type 0 1 std::io::Lines
 yes	trait 0 std::io::Read
+yes	trait 0 std::io::Seek
+yes	use std::io::SeekFrom::Start
+unstable	use core::io::SeekFrom::Start
+unstable	use alloc::io::SeekFrom::Start
+yes	use std::io::SeekFrom::End
+unstable	use core::io::SeekFrom::End
+unstable	use alloc::io::SeekFrom::End
+yes	use std::io::SeekFrom::Current
+unstable	use core::io::SeekFrom::Current
+unstable	use alloc::io::SeekFrom::Current
+yes	type 0 0 std::io::SeekFrom
 yes	type 0 0 std::io::Sink
 yes	type 0 1 std::io::Split
 yes	type 0 0 std::io::Stderr
@@ -1915,6 +1929,7 @@ yes	use core::marker::Unpin
 no	use alloc::marker::Unpin
 yes	trait 0 std::marker::Copy
 yes	type 0 1 std::marker::PhantomData
+yes	type 0 0 std::marker::PhantomPinned
 yes	trait 0 std::marker::Send
 yes	trait 0 std::marker::Sized
 yes	trait 0 std::marker::Sync
@@ -3806,6 +3821,7 @@ yes	type 0 0 std::sync::atomic::AtomicI32
 yes	type 0 0 std::sync::atomic::AtomicI64
 yes	type 0 0 std::sync::atomic::AtomicI8
 yes	type 0 0 std::sync::atomic::AtomicIsize
+yes	type 0 1 std::sync::atomic::AtomicPtr
 yes	type 0 0 std::sync::atomic::AtomicU16
 yes	type 0 0 std::sync::atomic::AtomicU32
 yes	type 0 0 std::sync::atomic::AtomicU64
@@ -4160,6 +4176,7 @@ no	use Copied
 yes	use Copy
 no	use Cow
 no	use CrossesDevices
+no	use Current
 no	use Cursor
 no	use Cycle
 no	use DIGITS
@@ -4202,6 +4219,7 @@ no	use EXE_EXTENSION
 no	use EXE_SUFFIX
 no	use Empty
 no	use EncodeUtf16
+no	use End
 no	use Entry
 no	use Enumerate
 yes	use Eq
@@ -4519,6 +4537,7 @@ no	use SplitPaths
 no	use SplitTerminator
 no	use SplitWhitespace
 no	use StaleNetworkFileHandle
+no	use Start
 no	use Stderr
 no	use StderrLock
 no	use Stdin

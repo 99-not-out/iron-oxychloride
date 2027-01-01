@@ -23,6 +23,9 @@ is wrong with an `impl Trait` there is said there. NIL in a closure.")
 (defvar *loops* nil "Enclosing loops: a list of LP structs.")
 (defvar *closure-depth* 0 "How many closures the code being checked is inside.")
 (defvar *self-type* nil "What `Self` means here.")
+(defvar *trait-implemented* nil
+  "The trait that the code being checked is in an impl of, if it is in one: its
+methods can be called there with no `use` of it.")
 (defvar *type-env* nil
   "Alist of the type names an impl brings into scope: the trait's type
 parameters and associated types. Inside `impl Mul<f64> for V2`, with
@@ -348,8 +351,11 @@ NODE's info under :COERCE, for GEN to carry out."
              ;; away: what it refers to is lent anew, as by `&mut *r`, or by
              ;; `&*r` if a `&` is what is wanted. (Nothing is done about that
              ;; at run time: the borrow checker is told.)
-             (when am
-               (setf (info node :reborrow) (if xm :mut :shared)))
+             ;; (So is what a `&` refers to: which only a closure can tell, by
+             ;; what it takes. See LENT-AGAIN, in borrows.lisp.)
+             (if am
+                 (setf (info node :reborrow) (if xm :mut :shared))
+                 (setf (info node :lent-again) t))
              ;; &&T -> &T: a reference to a shared reference does where the
              ;; reference itself is wanted, and at run time is the same thing.
              ;; (Where a number is wanted that has still to be given its type,
@@ -458,7 +464,7 @@ NODE's info under :COERCE, for GEN to carry out."
              (when (and am (not xm) (not looked-through) (not relent))
                (setf (info node :coerce) :shared))))
           ;; Pin<Box<T>> -> Pin<Box<dyn Trait>>, and of any other pointer
-          ((and (pin-inner a) (pin-inner x)
+          ((and (consp a) (consp x) (pin-inner a) (pin-inner x)
                 (let ((to (pointee x))) (and to (unsized-type-p to))))
            (coerce-to node (pin-inner a) (pin-inner x)))
           ((and (ref-type-p a) (ptr-type-p x)) ; &T -> *const T, &mut T -> *mut T
@@ -984,8 +990,10 @@ is in sight where it is written?"
   "The defaults of the type parameters of the generic definition ADT, from
 the one numbered FROM on, given the arguments ARGS for the ones before: a list
 as long as its parameters, with NIL where there is no default."
-  (destructuring-bind (&optional item crate) (get (adt-sym adt) 'generic-definition)
-    (let ((env '()) (types '()))
+  ;; (an impl may be of one that is no more than a name yet: what it was read as
+  ;; is all that is asked)
+  (let ((item (get (adt-sym adt) 'rust-item)))
+    (let ((env '()) (types '()) (crate (and item (item-crate item))))
       (loop for (name nil default const) in (and item (getf (cdr item) :generics))
             for i from 0
             do (let ((ty (cond ((< i from) (nth i args))
@@ -1325,11 +1333,12 @@ and APPLIED are RESOLVE-PATH-TYPE's. NIL if the library has none of the name."
                                     (list :option item) name syn)
                      (list :iter item)))
                   (("FromFn" "RepeatWith" "OnceWith")
-                   (arity 1)
-                   (let ((item (fresh)))
-                     (closure-gives (arg 0) '() (if (string= name "FromFn") (list :option item) item)
-                                    name syn)
-                     (list :iter item)))
+                   (unless (equal head "fmt") ; (std::fmt has a FromFn, which is none)
+                     (arity 1)
+                     (let ((item (fresh)))
+                       (closure-gives (arg 0) '() (if (string= name "FromFn") (list :option item) item)
+                                      name syn)
+                       (list :iter item))))
                   ("Zip" (arity 2) (list :iter (list :tuple (iterator-item (arg 0) name syn)
                                                      (iterator-item (arg 1) name syn)))))
                 (let ((adt (library-type-at segs)))
@@ -1988,7 +1997,8 @@ has for it, none of the program's own."
 a closure or an iterator is simply that type; any other makes the function
 generic, which the caller says it is ready for with GENERIC: the signature is
 then over (:param ...) types."
-  (multiple-value-bind (env type-params bounds) (generic-scope item)
+  (multiple-value-bind (env type-params bounds)
+      (let ((*self-type* self-type)) (generic-scope item))
     (when (and type-params (not generic))
       (rust-error item "`~A` cannot have type parameters of its own here (`~A`): only ones that stand ~
                         for closures or iterators, as in `F: Fn(i32) -> i32`, are supported for ~
@@ -2121,7 +2131,9 @@ is read, and nobody is in a module's to be surprised by it."
                     (path (format nil "~A::~A" (adt-name adt) mname)))
                (ecase (car member)
                  (:fn
-                  (multiple-value-bind (env own-params own-bounds) (generic-scope member)
+                  ;; (`F: FnOnce(&mut Self)`: what a parameter is may say Self)
+                  (multiple-value-bind (env own-params own-bounds)
+                      (let ((*self-type* self-type)) (generic-scope member))
                     (declare (ignore env))
                     (let* ((type-params (append impl-params own-params))
                            (entry
@@ -2406,6 +2418,7 @@ note is the negation's: -128 is an i8, though 128 is not."
   (dolist (v *tvs*)
     (unless (tv-ref v)
       (case (tv-kind v)
+        (:any (when (tv-called v) (setf (tv-ref v) (tv-called v))))
         (:int (setf (tv-ref v) :i32 (tv-defaulted v) t))
         (:float (setf (tv-ref v) :f64 (tv-defaulted v) t)))))
   (loop for (given . otherwise) in (shiftf *never-given* '())
@@ -2678,7 +2691,9 @@ TYPE: now, before what is in it is asked for."
             (setf (info pat :as-path) path)
             (check-pattern path ty mode)))
          (t
-          (let* ((mode (or by-ref mode))
+          ;; (one with a `mut` is the part itself, a copy of it, also where
+          ;; what is matched is lent)
+          (let* ((mode (or by-ref (if mut :move mode)))
                  (var-type (ecase mode
                              (:move ty)
                              (:ref (list :ref nil ty))

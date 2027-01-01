@@ -4,6 +4,7 @@ use crate::fmt::Debug;
 use crate::hash::Hash;
 use crate::iter::{Product, Sum};
 use crate::ops::{Deref, DerefMut};
+use crate::pin::Pin;
 
 #[lisp = "option"]
 pub enum Option<T> {
@@ -128,6 +129,14 @@ impl<T> Option<T> {
         if taking { self.take() } else { None }
     }
 
+    // (that there is one is looked at all the same)
+    pub unsafe fn unwrap_unchecked(self) -> T {
+        match self {
+            Some(value) => value,
+            None => panic!("`unwrap_unchecked` of `None`"),
+        }
+    }
+
     // It as it is, once what it holds has been looked at.
     pub fn inspect<F: FnOnce(&T)>(self, look: F) -> Option<T> {
         if let Some(held) = &self {
@@ -147,6 +156,12 @@ impl<T> Option<T> {
         T: Default,
     {
         self.get_or_insert_with(T::default)
+    }
+    pub fn as_pin_ref(self: Pin<&Self>) -> Option<Pin<&T>> {
+        self.get_ref().as_ref().map(|held| unsafe { Pin::new_unchecked(held) })
+    }
+    pub fn as_pin_mut(self: Pin<&mut Self>) -> Option<Pin<&mut T>> {
+        unsafe { self.get_unchecked_mut().as_mut().map(|held| Pin::new_unchecked(held)) }
     }
     // (a row of the one, or of none)
     #[lisp = "option-as-slice"]

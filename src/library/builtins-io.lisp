@@ -87,10 +87,10 @@ BufWriter::new(Vec::new()) is a Vec<u8>. Returns TY."
         while (and (ref-type-p at) (second at))
         thereis (byte-room-ref-p at)))
 
-(defparameter *io-traits* '("Read" "BufRead" "Write"))
+(defparameter *io-traits* '("Read" "BufRead" "Write" "Seek"))
 
 (defun io-traits-of (ty)
-  "Which of Read, BufRead and Write the type TY implements: their names."
+  "Which of Read, BufRead, Write and Seek the type TY implements: their names."
   (let ((ty (prune ty)))
     (and (not (tv-p ty))
          (loop for name in *io-traits*
@@ -124,6 +124,15 @@ for the trait object's own? A `&mut Tap` is, where a Tap needs dropping."
        (null (drop-descriptor actual))
        (needs-drop-p (io-core actual))))
 
+(defun placed-form (form actual)
+  "FORM computes a value of the type ACTUAL, or what it is lent by. Where that
+is an enum of the program's, which cannot be told by itself and is changed
+where it is: a form of it, or of its place, in a DYN-BOX, which has its type
+with it (OWN-FUNCTION, in rt-format.lisp). NIL of anything else."
+  (multiple-value-bind (form type lent) (behind-form form actual t)
+    (and (eq (type-head type) :adt) (not (struct-type-p type)) (not (library-symbol-p (second type)))
+         (dyn-form form type (not lent)))))
+
 (defun io-object-form (form actual)
   "FORM computes a value of the type ACTUAL, which is to be read from or
 written to. Bytes handed over to be read need their place in them kept; a
@@ -131,13 +140,16 @@ reader that is only lent is marked as that (LEND, in rt-io.lisp); anything
 else is ready as it is."
   (cond ((byte-slice-ref-p actual) `(make-byte-reader ,form))
         ((byte-room-ref-p actual) (writer-form form actual))
+        ((placed-form form actual))
         ((lent-io-p actual) `(lend ,form))
         (t form)))
 
 (defun reader-form (form actual)
   "FORM computes a reader of the type ACTUAL that a function takes whole: a
 form of what is read, behind whatever it is lent by (BEHIND-FORM)."
-  (if (byte-slice-ref-p actual) `(make-byte-reader ,form) (values (behind-form form actual))))
+  (cond ((byte-slice-ref-p actual) `(make-byte-reader ,form))
+        ((placed-form form actual))
+        (t (values (behind-form form actual)))))
 
 (defun writer-form (form actual)
   "FORM computes a writer of the type ACTUAL that a function takes whole: a
@@ -146,7 +158,7 @@ form of what is written to, behind whatever it is lent by (BEHIND-FORM). A
   (if (byte-room-ref-p actual)
       (let ((room (gensym "ROOM")))
         `(let ((,room ,form)) (locative ,room)))
-      (values (behind-form form actual))))
+      (or (placed-form form actual) (values (behind-form form actual)))))
 
 (defun cannot-write-error (node ty)
   "The error that rustc reports of NODE, which is of the type TY and was
@@ -234,15 +246,20 @@ told how, after ARGUMENTS, where there is something to do."
   stream)
 
 (defemit "std::io::copy" ((from "R") (to "W")) (reader writer)
-  `(io-copy ,(values (behind-form reader (list :ref t from))) ,(values (behind-form writer (list :ref t to)))))
+  (flet ((behind (form type)
+           (let ((lent (list :ref t type)))
+             (or (placed-form form lent) (values (behind-form form lent))))))
+    `(io-copy ,(behind reader from) ,(behind writer to))))
 (defemit "std::io::read_to_string" ((from "R")) (reader)
   ;; (the reader is its own, and is dropped when it has been read)
   (if (needs-drop-p from)
       (let ((all (gensym "READER")))
         `(let ((,all ,reader))
-           (prog1 (io-read-all-text ,all) ,(drop-form all from))))
+           (prog1 (io-read-all-text ,(or (placed-form all (list :ref nil from)) all))
+             ,(drop-form all from))))
       `(io-read-all-text ,(reader-form reader from))))
 
+(defemit "std::io::Error::downcast" ((ty "E")) (e) `(io-error-downcast ,e ,(type-behind ty)))
 (defemit "std::io::Error::other" () (cause) `(io-error-custom :other ,cause))
 (defemit "std::io::Error::last_os_error" () () '(os-error (sb-alien:get-errno)))
 
@@ -257,9 +274,16 @@ told how, after ARGUMENTS, where there is something to do."
 (defun lent-inside (form inner what)
   "FORM is what a buffer or a Cursor was made around, a value of the type
 INNER, which WHAT, the name of a function, lends to be changed."
-  (if (container-type-p inner)
-      form
-      (not-carried-out (format nil "`~A` of a `~A`" what (type-string inner)))))
+  (cond ((container-type-p inner) form)
+        ((and (not (ref-type-p (prune inner))) (placed-form form inner)) `(dyn-receiver ,form t))
+        (t (not-carried-out (format nil "`~A` of a `~A`" what (type-string inner))))))
+
+(defun from-within (form inner)
+  "FORM is what a buffer was made around, as READER-FORM or WRITER-FORM has it:
+a form of that as a value of the type INNER."
+  (cond ((not (placed-form form inner)) form)
+        ((ref-type-p (prune inner)) `(dyn-box-value ,form))
+        (t `(dyn-receiver ,form nil))))
 
 (defun reader-behind (reader inner what)
   "What the BufReader READER was made around, a value of the type INNER. One
@@ -269,19 +293,20 @@ that was made around bytes has moved along them, and has them no longer."
       `(reader-inner ,reader)))
 
 (defemit "std::io::BufReader::get_ref" ((inner "R")) (reader)
-  (reader-behind reader inner "get_ref"))
+  (from-within (reader-behind reader inner "get_ref") inner))
 (defemit "std::io::BufReader::into_inner" ((inner "R")) (reader)
-  (reader-behind reader inner "into_inner"))
+  (from-within (reader-behind reader inner "into_inner") inner))
 (defemit "std::io::BufReader::get_mut" ((inner "R")) (reader)
   (lent-inside (reader-behind reader inner "get_mut") inner "BufReader::get_mut"))
 
-(defemit ("std::io::Take::into_inner" "std::io::Take::get_ref") () (it) `(limited-from ,it))
+(defemit ("std::io::Take::into_inner" "std::io::Take::get_ref") ((inner "T")) (it)
+  (from-within `(limited-from ,it) inner))
 (defemit "std::io::Take::get_mut" ((inner "T")) (it)
   (lent-inside `(limited-from ,it) inner "Take::get_mut"))
 
 (defun writer-behind (writer inner)
   "What the BufWriter WRITER was made around, a value of the type INNER."
-  (if (byte-room-ref-p inner) `(loc-value ,writer) writer))
+  (if (byte-room-ref-p inner) `(loc-value ,writer) (from-within writer inner)))
 
 (defemit "std::io::BufWriter::get_ref" ((inner "W")) (writer) (writer-behind writer inner))
 (defemit "std::io::BufWriter::into_inner" ((inner "W")) (writer)
@@ -302,6 +327,13 @@ that was made around bytes has moved along them, and has them no longer."
 whether that is wanted, and the options are given back."
   `(defemit ,(format nil "std::fs::OpenOptions::~A" name) () (options on)
      `(let ((o ,options)) (setf (,',accessor o) ,on) o)))
+
+;;; A row of bytes that is one of several to be written, or read, at once. It
+;;; is that row (PIN-INNER).
+
+(defemit ("std::io::IoSlice::new" "std::io::IoSliceMut::new") () (row) row)
+(defemit ("std::io::IoSlice::advance" "std::io::IoSliceMut::advance") () (row count)
+  `(row-advance ,row ,count))
 
 (defoption "read" open-options-read)
 (defoption "write" open-options-write)

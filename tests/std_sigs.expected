@@ -707,6 +707,14 @@ yes	std::env::consts::OS	env::consts	yes	fn Q() { const HELD: &'static str = std
 yes	std::env::consts::ARCH	env::consts	yes	fn Q() { const HELD: &'static str = std::env::consts::ARCH; }
 yes	std::env::consts::FAMILY	env::consts	yes	fn Q() { const HELD: &'static str = std::env::consts::FAMILY; }
 yes	<Own>::source	error	yes	fn Q<'s, Own>() where Own: Error, Own: 's { let _: fn(&'s Own) -> Option<&'s dyn Error> = <Own>::source; }
+yes	<(dyn Error + 'static)>::is	error	yes	fn Q<'s, T>() where T: Error, T: 'static, T: 's { let _: fn(&'s (dyn Error + 'static)) -> bool = <(dyn Error + 'static)>::is::<T>; }
+E0277	<(dyn Error + 'static)>::is without T: Error	error	no	fn Q<'s, T>() where T: 'static, T: 's { let _: fn(&'s (dyn Error + 'static)) -> bool = <(dyn Error + 'static)>::is::<T>; }
+yes	<(dyn Error + 'static)>::downcast_ref	error	yes	fn Q<'s, T>() where T: Error, T: 'static, T: 's { let _: fn(&'s (dyn Error + 'static)) -> Option<&'s T> = <(dyn Error + 'static)>::downcast_ref::<T>; }
+E0277	<(dyn Error + 'static)>::downcast_ref without T: Error	error	no	fn Q<'s, T>() where T: 'static, T: 's { let _: fn(&'s (dyn Error + 'static)) -> Option<&'s T> = <(dyn Error + 'static)>::downcast_ref::<T>; }
+yes	<(dyn Error + 'static)>::downcast_mut	error	yes	fn Q<'s, T>() where T: Error, T: 'static, T: 's { let _: fn(&'s mut (dyn Error + 'static)) -> Option<&'s mut T> = <(dyn Error + 'static)>::downcast_mut::<T>; }
+E0277	<(dyn Error + 'static)>::downcast_mut without T: Error	error	no	fn Q<'s, T>() where T: 'static, T: 's { let _: fn(&'s mut (dyn Error + 'static)) -> Option<&'s mut T> = <(dyn Error + 'static)>::downcast_mut::<T>; }
+yes	<dyn Error>::downcast	error	yes	fn Q<T>() where T: Error, T: 'static { let _: fn(Box<dyn Error>) -> Result<Box<T>, Box<dyn Error>> = <dyn Error>::downcast::<T>; }
+E0277	<dyn Error>::downcast without T: Error	error	no	fn Q<T>() where T: 'static { let _: fn(Box<dyn Error>) -> Result<Box<T>, Box<dyn Error>> = <dyn Error>::downcast::<T>; }
 yes	std::f32::EPSILON	f32	yes	fn Q() { const HELD: f32 = std::f32::EPSILON; const _: () = assert!(HELD.to_bits() == 872415232); }
 yes	std::f32::INFINITY	f32	yes	fn Q() { const HELD: f32 = std::f32::INFINITY; const _: () = assert!(HELD.to_bits() == 2139095040); }
 yes	std::f32::MAX	f32	yes	fn Q() { const HELD: f32 = std::f32::MAX; const _: () = assert!(HELD.to_bits() == 2139095039); }
@@ -858,6 +866,8 @@ yes	<DebugMap<'a, 'b>>::finish	fmt	yes	fn Q<'a, 'b, 's>() where 'b: 'a, 'a: 's, 
 yes	<DebugMap<'a, 'b>>::finish_non_exhaustive	fmt	yes	fn Q<'a, 'b, 's>() where 'b: 'a, 'a: 's, 'b: 's { let _: fn(&'s mut DebugMap<'a, 'b>) -> Result = <DebugMap<'a, 'b>>::finish_non_exhaustive; }
 yes	std::fmt::format	fmt	yes	fn Q<'e1>() { let _: fn(Arguments<'e1>) -> String = std::fmt::format; }
 yes	std::fmt::write	fmt	yes	fn Q<'e1, 'e2>() { let _: fn(&'e1 mut dyn Write, Arguments<'e2>) -> Result = std::fmt::write; }
+yes	std::fmt::from_fn	fmt	yes	fn Q<F>() where F: Fn(&mut Formatter<'_>) -> Result { let _: fn(F) -> FromFn<F> = std::fmt::from_fn; }
+E0277	std::fmt::from_fn without F: Fn(&mut Formatter<'_>) -> Result	fmt	no	fn Q<F>() { let _: fn(F) -> FromFn<F> = std::fmt::from_fn; }
 yes	<File>::open	fs	yes	fn Q<P>() where P: AsRef<Path> { let _: fn(P) -> io::Result<File> = <File>::open; }
 E0277	<File>::open without P: AsRef<Path>	fs	no	fn Q<P>() { let _: fn(P) -> io::Result<File> = <File>::open; }
 yes	<File>::create	fs	yes	fn Q<P>() where P: AsRef<Path> { let _: fn(P) -> io::Result<File> = <File>::create; }
@@ -967,23 +977,46 @@ yes	<Own>::read	io	yes	fn Q<'e1, 's, Own>() where Own: Read, Own: 'e1, Own: 's {
 yes	<Own>::read_exact	io	yes	fn Q<'e1, 's, Own>() where Own: Read, Own: 'e1, Own: 's { let _: fn(&'s mut Own, &'e1 mut [u8]) -> Result<()> = <Own>::read_exact; }
 yes	<Own>::read_to_end	io	yes	fn Q<'e1, 's, Own>() where Own: Read, Own: 'e1, Own: 's { let _: fn(&'s mut Own, &'e1 mut Vec<u8>) -> Result<usize> = <Own>::read_to_end; }
 yes	<Own>::read_to_string	io	yes	fn Q<'e1, 's, Own>() where Own: Read, Own: 'e1, Own: 's { let _: fn(&'s mut Own, &'e1 mut String) -> Result<usize> = <Own>::read_to_string; }
+yes	<Own>::read_vectored	io	yes	fn Q<'e1, 'e2, 's, Own>() where Own: Read, 'e2: 'e1, Own: 'e1, Own: 'e2, Own: 's { let _: fn(&'s mut Own, &'e1 mut [IoSliceMut<'e2>]) -> Result<usize> = <Own>::read_vectored; }
 yes	<Own>::bytes	io	yes	fn Q<Own>(a0: Own) -> impl Iterator<Item = Result<u8>> where Own: Read, Own: Sized { let _: fn(Own) -> _ = <Own>::bytes; <Own>::bytes(a0) }
 yes	<Own>::by_ref	io	yes	fn Q<'s, Own>() where Own: Read, Own: Sized, Own: 's { let _: fn(&'s mut Own) -> &'s mut Own = <Own>::by_ref; }
 yes	<Own>::take	io	yes	fn Q<Own>() where Own: Read, Own: Sized { let _: fn(Own, u64) -> Take<Own> = <Own>::take; }
+yes	<Own>::fill_buf	io	yes	fn Q<'s, Own>() where Own: BufRead, Own: 's { let _: fn(&'s mut Own) -> Result<&'s [u8]> = <Own>::fill_buf; }
+yes	<Own>::consume	io	yes	fn Q<'s, Own>() where Own: BufRead, Own: 's { let _: fn(&'s mut Own, usize) = <Own>::consume; }
 yes	<Own>::read_line	io	yes	fn Q<'e1, 's, Own>() where Own: BufRead, Own: 'e1, Own: 's { let _: fn(&'s mut Own, &'e1 mut String) -> Result<usize> = <Own>::read_line; }
 yes	<Own>::read_until	io	yes	fn Q<'e1, 's, Own>() where Own: BufRead, Own: 'e1, Own: 's { let _: fn(&'s mut Own, u8, &'e1 mut Vec<u8>) -> Result<usize> = <Own>::read_until; }
 yes	<Own>::lines	io	yes	fn Q<Own>(a0: Own) -> impl Iterator<Item = Result<String>> where Own: BufRead, Own: Sized { let _: fn(Own) -> _ = <Own>::lines; <Own>::lines(a0) }
 yes	<Own>::split	io	yes	fn Q<Own>(a0: Own, a1: u8) -> impl Iterator<Item = Result<Vec<u8>>> where Own: BufRead, Own: Sized { let _: fn(Own, u8) -> _ = <Own>::split; <Own>::split(a0, a1) }
+yes	<Own>::skip_until	io	yes	fn Q<'s, Own>() where Own: BufRead, Own: 's { let _: fn(&'s mut Own, u8) -> Result<usize> = <Own>::skip_until; }
 yes	<Own>::write	io	yes	fn Q<'e1, 's, Own>() where Own: Write, Own: 'e1, Own: 's { let _: fn(&'s mut Own, &'e1 [u8]) -> Result<usize> = <Own>::write; }
 yes	<Own>::flush	io	yes	fn Q<'s, Own>() where Own: Write, Own: 's { let _: fn(&'s mut Own) -> Result<()> = <Own>::flush; }
 yes	<Own>::write_all	io	yes	fn Q<'e1, 's, Own>() where Own: Write, Own: 'e1, Own: 's { let _: fn(&'s mut Own, &'e1 [u8]) -> Result<()> = <Own>::write_all; }
+yes	<Own>::write_fmt	io	yes	fn Q<'e1, 's, Own>() where Own: Write, Own: 'e1, Own: 's { let _: fn(&'s mut Own, Arguments<'e1>) -> Result<()> = <Own>::write_fmt; }
+yes	<Own>::write_vectored	io	yes	fn Q<'e1, 'e2, 's, Own>() where Own: Write, 'e2: 'e1, Own: 'e1, Own: 'e2, Own: 's { let _: fn(&'s mut Own, &'e1 [IoSlice<'e2>]) -> Result<usize> = <Own>::write_vectored; }
 yes	<Own>::by_ref	io	yes	fn Q<'s, Own>() where Own: Write, Own: Sized, Own: 's { let _: fn(&'s mut Own) -> &'s mut Own = <Own>::by_ref; }
+yes	<Own>::seek	io	yes	fn Q<'s, Own>() where Own: Seek, Own: 's { let _: fn(&'s mut Own, SeekFrom) -> Result<u64> = <Own>::seek; }
+yes	<Own>::rewind	io	yes	fn Q<'s, Own>() where Own: Seek, Own: 's { let _: fn(&'s mut Own) -> Result<()> = <Own>::rewind; }
+yes	<Own>::stream_position	io	yes	fn Q<'s, Own>() where Own: Seek, Own: 's { let _: fn(&'s mut Own) -> Result<u64> = <Own>::stream_position; }
+yes	<Own>::seek_relative	io	yes	fn Q<'s, Own>() where Own: Seek, Own: 's { let _: fn(&'s mut Own, i64) -> Result<()> = <Own>::seek_relative; }
+yes	<IoSlice<'a>>::new	io	yes	fn Q<'a>() { let _: fn(&'a [u8]) -> IoSlice<'a> = <IoSlice<'a>>::new; }
+yes	<IoSlice<'a>>::advance	io	yes	fn Q<'a, 's>() where 'a: 's { let _: fn(&'s mut IoSlice<'a>, usize) = <IoSlice<'a>>::advance; }
+yes	<IoSlice<'a>>::advance_slices	io	yes	fn Q<'a, 'e1, 'e2>() where 'a: 'e2, 'e2: 'e1 { let _: fn(&'e1 mut &'e2 mut [IoSlice<'a>], usize) = <IoSlice<'a>>::advance_slices; }
+yes	<IoSliceMut<'a>>::new	io	yes	fn Q<'a>() { let _: fn(&'a mut [u8]) -> IoSliceMut<'a> = <IoSliceMut<'a>>::new; }
+yes	<IoSliceMut<'a>>::advance	io	yes	fn Q<'a, 's>() where 'a: 's { let _: fn(&'s mut IoSliceMut<'a>, usize) = <IoSliceMut<'a>>::advance; }
+yes	<IoSliceMut<'a>>::advance_slices	io	yes	fn Q<'a, 'e1, 'e2>() where 'a: 'e2, 'e2: 'e1 { let _: fn(&'e1 mut &'e2 mut [IoSliceMut<'a>], usize) = <IoSliceMut<'a>>::advance_slices; }
 yes	<Error>::new	io	yes	fn Q<I1>() where I1: Into<Box<dyn error::Error + Send + Sync>> { let _: fn(ErrorKind, I1) -> Error = <Error>::new; }
 yes	<Error>::other	io	yes	fn Q<I1>() where I1: Into<Box<dyn error::Error + Send + Sync>> { let _: fn(I1) -> Error = <Error>::other; }
 yes	<Error>::from_raw_os_error	io	yes	fn Q() { let _: fn(i32) -> Error = <Error>::from_raw_os_error; }
 yes	<Error>::last_os_error	io	yes	fn Q() { let _: fn() -> Error = <Error>::last_os_error; }
 yes	<Error>::kind	io	yes	fn Q<'s>() { let _: fn(&'s Error) -> ErrorKind = <Error>::kind; }
 yes	<Error>::raw_os_error	io	yes	fn Q<'s>() { let _: fn(&'s Error) -> Option<i32> = <Error>::raw_os_error; }
+yes	<Error>::get_ref	io	yes	fn Q<'s>() { let _: fn(&'s Error) -> Option<&'s (dyn error::Error + Send + Sync + 'static)> = <Error>::get_ref; }
+yes	<Error>::get_mut	io	yes	fn Q<'s>() { let _: fn(&'s mut Error) -> Option<&'s mut (dyn error::Error + Send + Sync + 'static)> = <Error>::get_mut; }
+yes	<Error>::into_inner	io	yes	fn Q() { let _: fn(Error) -> Option<Box<dyn error::Error + Send + Sync>> = <Error>::into_inner; }
+yes	<Error>::downcast	io	yes	fn Q<E>() where E: error::Error, E: Send, E: Sync, E: 'static { let _: fn(Error) -> result::Result<E, Error> = <Error>::downcast::<E>; }
+E0277	<Error>::downcast without E: error::Error	io	no	fn Q<E>() where E: Send, E: Sync, E: 'static { let _: fn(Error) -> result::Result<E, Error> = <Error>::downcast::<E>; }
+E0277	<Error>::downcast without E: Send	io	no	fn Q<E>() where E: error::Error, E: Sync, E: 'static { let _: fn(Error) -> result::Result<E, Error> = <Error>::downcast::<E>; }
+E0277	<Error>::downcast without E: Sync	io	no	fn Q<E>() where E: error::Error, E: Send, E: 'static { let _: fn(Error) -> result::Result<E, Error> = <Error>::downcast::<E>; }
 yes	<Stdin>::read_line	io	yes	fn Q<'e1, 's>() { let _: fn(&'s Stdin, &'e1 mut String) -> Result<usize> = <Stdin>::read_line; }
 yes	<Stdin>::lines	io	yes	fn Q() { let _: fn(Stdin) -> Lines<StdinLock<'static>> = <Stdin>::lines; }
 yes	<Stdin>::lock	io	yes	fn Q<'s>() { let _: fn(&'s Stdin) -> StdinLock<'static> = <Stdin>::lock; }
@@ -3176,6 +3209,7 @@ yes	<Option<T>>::is_none_or	option	yes	fn Q<T, F>() where F: FnOnce(T) -> bool {
 E0277	<Option<T>>::is_none_or without F: FnOnce(T) -> bool	option	no	fn Q<T, F>() { let _: fn(Option<T>, F) -> bool = <Option<T>>::is_none_or; }
 yes	<Option<T>>::take_if	option	yes	fn Q<'s, T, P>() where P: FnOnce(&mut T) -> bool, T: 's, P: 's { let _: fn(&'s mut Option<T>, P) -> Option<T> = <Option<T>>::take_if; }
 E0277	<Option<T>>::take_if without P: FnOnce(&mut T) -> bool	option	no	fn Q<'s, T, P>() where T: 's, P: 's { let _: fn(&'s mut Option<T>, P) -> Option<T> = <Option<T>>::take_if; }
+yes	<Option<T>>::unwrap_unchecked	option	yes	fn Q<T>() { let _: unsafe fn(Option<T>) -> T = <Option<T>>::unwrap_unchecked; }
 yes	<Option<T>>::inspect	option	yes	fn Q<T, F>() where F: FnOnce(&T) -> () { let _: fn(Option<T>, F) -> Option<T> = <Option<T>>::inspect; }
 E0277	<Option<T>>::inspect without F: FnOnce(&T) -> ()	option	no	fn Q<T, F>() { let _: fn(Option<T>, F) -> Option<T> = <Option<T>>::inspect; }
 yes	<Option<T>>::iter_mut	option	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s mut Option<T>) -> IterMut<'s, T> = <Option<T>>::iter_mut; }
@@ -3184,6 +3218,8 @@ E0277	<Option<T>>::map_or_default without U: Default	option	no	fn Q<T, U, F>() w
 E0277	<Option<T>>::map_or_default without F: FnOnce(T) -> U	option	no	fn Q<T, U, F>() where U: Default { let _: fn(Option<T>, F) -> U = <Option<T>>::map_or_default::<U, F>; }
 yes	<Option<T>>::get_or_insert_default	option	yes	fn Q<'s, T>() where T: Default, T: 's { let _: fn(&'s mut Option<T>) -> &'s mut T = <Option<T>>::get_or_insert_default; }
 E0277	<Option<T>>::get_or_insert_default without T: Default	option	no	fn Q<'s, T>() where T: 's { let _: fn(&'s mut Option<T>) -> &'s mut T = <Option<T>>::get_or_insert_default; }
+yes	<Option<T>>::as_pin_ref	option	yes	fn Q<'e1, T>() where T: 'e1 { let _: fn(Pin<&'e1 Option<T>>) -> Option<Pin<&'e1 T>> = <Option<T>>::as_pin_ref; }
+yes	<Option<T>>::as_pin_mut	option	yes	fn Q<'e1, T>() where T: 'e1 { let _: fn(Pin<&'e1 mut Option<T>>) -> Option<Pin<&'e1 mut T>> = <Option<T>>::as_pin_mut; }
 yes	<Option<T>>::as_slice	option	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s Option<T>) -> &'s [T] = <Option<T>>::as_slice; }
 yes	<Option<(A, B)>>::unzip	option	yes	fn Q<A, B>() { let _: fn(Option<(A, B)>) -> (Option<A>, Option<B>) = <Option<(A, B)>>::unzip; }
 yes	<Own>::from_bytes	os::unix::ffi	yes	fn Q<'e1, Own>() where Own: OsStrExt, Own: 'e1 { let _: fn(&'e1 [u8]) -> &'e1 Own = <Own>::from_bytes; }
@@ -3502,6 +3538,8 @@ yes	<Result<T, E>>::and_then	result	yes	fn Q<T, E, U, F>() where F: FnOnce(T) ->
 E0277	<Result<T, E>>::and_then without F: FnOnce(T) -> Result<U, E>	result	no	fn Q<T, E, U, F>() { let _: fn(Result<T, E>, F) -> Result<U, E> = <Result<T, E>>::and_then::<U, F>; }
 yes	<Result<T, E>>::or_else	result	yes	fn Q<T, E, F, O>() where O: FnOnce(E) -> Result<T, F> { let _: fn(Result<T, E>, O) -> Result<T, F> = <Result<T, E>>::or_else::<F, O>; }
 E0277	<Result<T, E>>::or_else without O: FnOnce(E) -> Result<T, F>	result	no	fn Q<T, E, F, O>() { let _: fn(Result<T, E>, O) -> Result<T, F> = <Result<T, E>>::or_else::<F, O>; }
+yes	<Result<T, E>>::unwrap_unchecked	result	yes	fn Q<T, E>() { let _: unsafe fn(Result<T, E>) -> T = <Result<T, E>>::unwrap_unchecked; }
+yes	<Result<T, E>>::unwrap_err_unchecked	result	yes	fn Q<T, E>() { let _: unsafe fn(Result<T, E>) -> E = <Result<T, E>>::unwrap_err_unchecked; }
 yes	<Result<T, E>>::and	result	yes	fn Q<T, E, U>() { let _: fn(Result<T, E>, Result<U, E>) -> Result<U, E> = <Result<T, E>>::and; }
 yes	<Result<T, E>>::or	result	yes	fn Q<T, E, F>() { let _: fn(Result<T, E>, Result<T, F>) -> Result<T, F> = <Result<T, E>>::or; }
 yes	<Result<T, E>>::map_or_default	result	yes	fn Q<T, E, U, F>() where U: Default, F: FnOnce(T) -> U { let _: fn(Result<T, E>, F) -> U = <Result<T, E>>::map_or_default::<U, F>; }
@@ -4037,6 +4075,16 @@ yes	<AtomicUsize>::fetch_sub	sync::atomic	yes	fn Q<'s>() { let _: fn(&'s AtomicU
 yes	<AtomicUsize>::fetch_max	sync::atomic	yes	fn Q<'s>() { let _: fn(&'s AtomicUsize, usize, Ordering) -> usize = <AtomicUsize>::fetch_max; }
 yes	<AtomicUsize>::fetch_min	sync::atomic	yes	fn Q<'s>() { let _: fn(&'s AtomicUsize, usize, Ordering) -> usize = <AtomicUsize>::fetch_min; }
 yes	<AtomicBool>::fetch_not	sync::atomic	yes	fn Q<'s>() { let _: fn(&'s AtomicBool, Ordering) -> bool = <AtomicBool>::fetch_not; }
+yes	<AtomicPtr<T>>::new	sync::atomic	yes	fn Q<T>() { let _: fn(*mut T) -> AtomicPtr<T> = <AtomicPtr<T>>::new; }
+yes	<AtomicPtr<T>>::load	sync::atomic	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s AtomicPtr<T>, Ordering) -> *mut T = <AtomicPtr<T>>::load; }
+yes	<AtomicPtr<T>>::store	sync::atomic	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s AtomicPtr<T>, *mut T, Ordering) = <AtomicPtr<T>>::store; }
+yes	<AtomicPtr<T>>::swap	sync::atomic	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s AtomicPtr<T>, *mut T, Ordering) -> *mut T = <AtomicPtr<T>>::swap; }
+yes	<AtomicPtr<T>>::compare_exchange	sync::atomic	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s AtomicPtr<T>, *mut T, *mut T, Ordering, Ordering) -> Result<*mut T, *mut T> = <AtomicPtr<T>>::compare_exchange; }
+yes	<AtomicPtr<T>>::compare_exchange_weak	sync::atomic	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s AtomicPtr<T>, *mut T, *mut T, Ordering, Ordering) -> Result<*mut T, *mut T> = <AtomicPtr<T>>::compare_exchange_weak; }
+yes	<AtomicPtr<T>>::fetch_update	sync::atomic	yes	fn Q<'s, T, F>() where F: FnMut(*mut T) -> Option<*mut T>, T: 's, F: 's { let _: fn(&'s AtomicPtr<T>, Ordering, Ordering, F) -> Result<*mut T, *mut T> = <AtomicPtr<T>>::fetch_update; }
+E0277	<AtomicPtr<T>>::fetch_update without F: FnMut(*mut T) -> Option<*mut T>	sync::atomic	no	fn Q<'s, T, F>() where T: 's, F: 's { let _: fn(&'s AtomicPtr<T>, Ordering, Ordering, F) -> Result<*mut T, *mut T> = <AtomicPtr<T>>::fetch_update; }
+yes	<AtomicPtr<T>>::into_inner	sync::atomic	yes	fn Q<T>() { let _: fn(AtomicPtr<T>) -> *mut T = <AtomicPtr<T>>::into_inner; }
+yes	<AtomicPtr<T>>::get_mut	sync::atomic	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s mut AtomicPtr<T>) -> &'s mut *mut T = <AtomicPtr<T>>::get_mut; }
 yes	<Sender<T>>::send	sync::mpsc	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s Sender<T>, T) -> Result<(), SendError<T>> = <Sender<T>>::send; }
 yes	<SyncSender<T>>::send	sync::mpsc	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s SyncSender<T>, T) -> Result<(), SendError<T>> = <SyncSender<T>>::send; }
 yes	<SyncSender<T>>::try_send	sync::mpsc	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s SyncSender<T>, T) -> Result<(), TrySendError<T>> = <SyncSender<T>>::try_send; }
@@ -4181,6 +4229,7 @@ yes	std::thread::yield_now	thread	yes	fn Q() { let _: fn() = std::thread::yield_
 yes	std::thread::park	thread	yes	fn Q() { let _: fn() = std::thread::park; }
 yes	std::thread::park_timeout	thread	yes	fn Q() { let _: fn(Duration) = std::thread::park_timeout; }
 yes	std::thread::panicking	thread	yes	fn Q() { let _: fn() -> bool = std::thread::panicking; }
+yes	std::thread::available_parallelism	thread	yes	fn Q() { let _: fn() -> io::Result<NonZero<usize>> = std::thread::available_parallelism; }
 yes	<Duration>::new	time	yes	fn Q() { let _: fn(u64, u32) -> Duration = <Duration>::new; }
 yes	<Duration>::from_secs	time	yes	fn Q() { let _: fn(u64) -> Duration = <Duration>::from_secs; }
 yes	<Duration>::from_millis	time	yes	fn Q() { let _: fn(u64) -> Duration = <Duration>::from_millis; }

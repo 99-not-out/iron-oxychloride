@@ -1,0 +1,5 @@
+# What `ambassador` uses of itertools, and nothing else of it.
+[package]
+name = "itertools"
+version = "0.10.5"
+edition = "2021"

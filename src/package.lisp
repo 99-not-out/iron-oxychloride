@@ -33,8 +33,9 @@
    #:%done #:char-rank #:condvar #:copy-adt #:copy-field #:copy-variant #:debug-writer
    #:drop-thread-locals #:end-on-exhaustion #:exhaustion-words #:field #:field-accessor
    #:field-index #:field-name #:field-type #:field-view #:find-adt #:float-constant-form
-   #:hash-set-p #:int-symbol #:iter-next #:lacking #:lazy #:lent #:loc-p #:make-adt #:once #:own-method #:panic-in-cleanup
-   #:rc-cell-p #:receiver-p #:ref-cell-p #:rust-enums #:settle-stack #:sorted-set-p
+   #:hash-set-p #:int-symbol #:iter-next #:lacking #:lazy #:lent #:loc-p #:make-adt
+   #:once #:own-method #:panic-in-cleanup #:processors #:rc-cell-p #:receiver-p #:ref-cell-p
+   #:report-thread-panic #:rust-enums #:settle-stack #:sorted-set-p
    #:utf8-length #:variant #:variant-ctor #:variant-default #:variant-disc #:variant-fields
    #:variant-index #:variant-keyword #:variant-name #:variant-of #:variant-style #:variant-sym
    #:variant-view #:write-debug #:write-escaped)

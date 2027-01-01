@@ -1,0 +1,6 @@
+Ok([1, 2])
+Err("lost")
+Ok("<8>")
+Err("none")
+Ok(4)
+exit: 0

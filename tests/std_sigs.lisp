@@ -367,13 +367,18 @@ that does: the parser keeps the `'b: 'a` of a function, and drops that of an
 (defun boxed-self (self)
   "What a function of an impl of SELF is found by in Rust: of `Box<[T]>` and
 of `Box<str>`, `[T]` and `str`, whose own impls have it with a `self:
-Box<Self>`; and so of a Path and of an OsStr."
+Box<Self>`; and so of a Path, of an OsStr and of a `dyn Error`."
   (let ((end (1- (length self))))
-    (if (or (member self '("Box<str>" "Box<Path>" "Box<OsStr>") :test #'string=)
+    (if (or (member self '("Box<str>" "Box<Path>" "Box<OsStr>" "Box<dyn Error>") :test #'string=)
             (and (> end 5) (string= (subseq self 0 5) "Box<[")
                  (char= (char self (1- end)) #\])))
         (subseq self 4 end)
         self)))
+
+(defun own-self (self)
+  "SELF, the type of an impl, as Rust's has it: what a `dyn Error` is can be
+asked where nothing in it is lent, and a `&'s dyn Error` is one that may be."
+  (if (string= self "dyn Error") "(dyn Error + 'static)" self))
 
 (defun question-text (impl fn path &key without more by)
   "The line of Rust that compiles if Rust's library has the function that FN
@@ -399,7 +404,7 @@ after which come those of BY."
          ;; what `Self` is: a lifetime that the impl leaves out of it is one
          ;; of the question's
          (*self* (and impl (let ((*where* :input) (*self* nil))
-                             (type-text (getf impl-plist :type)))))
+                             (own-self (type-text (getf impl-plist :type))))))
          (of-self *named*)
          (self (getf fn-plist :self))
          (self-lifetime (and (member self '(:ref :mut))

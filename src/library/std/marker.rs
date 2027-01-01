@@ -25,4 +25,7 @@ tuples!(Copy);
 long_tuples!(Copy);
 functions!(Copy);
 
-unsupported! { type PhantomPinned; }
+// (Nothing here moves what something points to, so there is nothing that it
+// keeps anyone from.)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct PhantomPinned;

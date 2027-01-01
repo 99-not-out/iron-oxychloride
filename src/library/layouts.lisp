@@ -182,20 +182,49 @@ the largest never has, and have what is in them beside the place of those."
             (- (ash 1 (* 8 tag)) (1+ (- hi lo)))
             0 tag (notany #'identity there))))
 
+(defun repr-number (repr word)
+  "The number that REPR, the words of a #[repr], gives WORD: the 16 of
+`align(16)`, and the 1 that a bare `packed` is. NIL where WORD is not there."
+  (let ((there (member word repr :test #'string=)))
+    (and there
+         (or (and (second there) (parse-integer (second there) :junk-allowed t)) 1))))
+
+(defun packed-layout (layout most)
+  "LAYOUT, that of a field of a struct that is packed, where nothing is aligned
+to more than MOST."
+  (destructuring-bind (size align &rest more) layout
+    (list* size (min align most) more)))
+
+(defun aligned-layout (layout least)
+  "LAYOUT, of something that is aligned to LEAST at the least."
+  (and layout
+       (destructuring-bind (size align &rest more) layout
+         (let ((align (max align least)))
+           (list* (round-up size align) align more)))))
+
 (defun adt-layout (ty)
   (let* ((adt (adt-of ty))
-         (repr (and adt (adt-repr adt))))
+         (repr (and adt (adt-repr adt)))
+         (most (repr-number repr "packed"))
+         (least (or (repr-number repr "align") 1)))
     (cond ((or (null adt) (adt-view adt)) nil)
           ((cow-inner ty) (enum-of (list :ref nil (cow-inner ty)) (cow-owns ty)))
-          ((intersection repr '("packed" "align") :test #'string=) nil)
           ((eq (adt-kind adt) :struct)
            (let ((layouts (layouts-of (mapcar #'field-type (adt-fields adt)))))
-             (and (listp layouts) (struct-layout layouts (member "C" repr :test #'string=)))))
+             (and (listp layouts)
+                  (aligned-layout
+                   (struct-layout (if most
+                                      (mapcar (lambda (field) (packed-layout field most)) layouts)
+                                      layouts)
+                                  (member "C" repr :test #'string=))
+                   least))))
           (t (let ((variants (mapcar (lambda (variant)
                                        (layouts-of (mapcar #'field-type (variant-fields variant))))
                                      (adt-variants adt))))
                (and (every #'listp variants)
-                    (enum-layout variants (mapcar #'variant-disc (adt-variants adt)) repr)))))))
+                    (aligned-layout
+                     (enum-layout variants (mapcar #'variant-disc (adt-variants adt)) repr)
+                     least)))))))
 
 (defun layouts-of (types)
   "The layouts of TYPES; or :UNKNOWN, if one of them is not worked out."
@@ -260,7 +289,7 @@ not known which.)"
     (:io-error (layout 8 8 1))
     (:waker (layout 16 8 1))            ; (a pointer, and one to a table of functions)
     (:context (layout 32 8 1))
-    (:random-state (layout 16 8))
+    ((:random-state :io-slice :io-slice-mut) (layout 16 8))
     (:default-hasher (layout 72 8))
     (t (let ((inner (and (assoc ty *atomic-types*) (atomic-inner ty))))
          (and inner (without-niche (type-layout inner)))))))
@@ -276,6 +305,7 @@ not known which.)"
           ((place-inner ty) (hidden (third ty)))
           (t (case (second ty)
                ((unsafe-cell cell) (hidden (third ty)))
+               (atomic-ptr (layout 8 8))
                (once-cell (hidden (list :option (third ty))))
                (ref-cell (let ((held (hidden (third ty)))) ; (beside how it is lent)
                            (and held (struct-layout (list (layout 8 8) held) nil))))

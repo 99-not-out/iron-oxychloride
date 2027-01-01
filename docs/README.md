@@ -18,6 +18,7 @@ Start with the [README](../README.md) for what clrust is and how to run it.
 | [What clrust adds to Rust](beyond-rust.md) | a prompt, panics that can be answered, a program that can be changed while it runs, everything open to look at, and what all that costs |
 | [Lisp and Rust together](lisp-interop.md) | compiling Rust from Lisp, calling each from the other, how each Rust thing looks from Lisp, and what Rust can no longer promise |
 | [A Kafka client](kafka.md) | somebody else's Rust library, used from a Rust program and from a Lisp one |
+| [Confluent's Kafka client](confluent.md) | the largest program that clrust has compiled, 108,000 lines of `async` Rust, and what stands in for tokio |
 | [Reference](reference/README.md) | a page for each part of Rust: what it becomes, what Lisp sees of it, what is left out |
 
 ## How good it is

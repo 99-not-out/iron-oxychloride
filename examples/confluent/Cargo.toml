@@ -1,0 +1,25 @@
+[package]
+name = "ferry"
+version = "0.1.0"
+edition = "2024"
+description = "There and back over Confluent's Kafka client: see docs/confluent.md"
+
+[dependencies]
+confluent-kafka = { path = "../../build/confluent-kafka" }
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+
+# what clrust does not compile of what the client needs, or not yet
+[patch.crates-io]
+bytes = { path = "stand-ins/bytes" }
+crc32c = { path = "stand-ins/crc32c" }
+crc32fast = { path = "stand-ins/crc32fast" }
+dashmap = { path = "stand-ins/dashmap" }
+dns-lookup = { path = "stand-ins/dns-lookup" }
+futures-util = { path = "stand-ins/futures-util" }
+indexmap = { path = "stand-ins/indexmap" }
+itertools = { path = "stand-ins/itertools" }
+memchr = { path = "stand-ins/memchr" }
+rand = { path = "stand-ins/rand" }
+tokio = { path = "stand-ins/tokio" }
+tokio-util = { path = "stand-ins/tokio-util" }
+uuid = { path = "stand-ins/uuid" }

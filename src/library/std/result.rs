@@ -66,6 +66,19 @@ impl<T, E> Result<T, E> {
             Err(error) => mend(error),
         }
     }
+    // (that it is the other one is looked at all the same)
+    pub unsafe fn unwrap_unchecked(self) -> T {
+        match self {
+            Ok(value) => value,
+            Err(_) => panic!("`unwrap_unchecked` of an `Err`"),
+        }
+    }
+    pub unsafe fn unwrap_err_unchecked(self) -> E {
+        match self {
+            Ok(_) => panic!("`unwrap_err_unchecked` of an `Ok`"),
+            Err(error) => error,
+        }
+    }
     pub fn and<U>(self, other: Result<U, E>) -> Result<U, E> {
         match self {
             Ok(_) => other,

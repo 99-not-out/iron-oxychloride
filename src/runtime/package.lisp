@@ -164,11 +164,11 @@
    #:float-ordering #:known-ordering #:option-compare #:ordering-chain #:ref-cell-ordering
    #:result-compare #:seq-compare #:sorted-maps-compare
    ;; --- rt-format.lisp: {} and {:?}, and trait objects
-   #:debug-float #:display-float #:dyn-box #:dyn-impl #:dyn-receiver
+   #:debug-float #:display-float #:dyn-box #:dyn-box-value #:dyn-impl #:dyn-receiver
    #:dyn-beside #:dyn-again #:error-source #:fmt-pad
    #:debug-begin #:debug-entries #:debug-entry #:debug-field #:debug-finish #:debug-key
    #:debug-map-entries #:debug-map-entry #:debug-value #:fmt-as #:fmt-failed #:fmt-pad-integral
-   #:fmt-tried #:fmt-write #:fmt-write-char #:fmt-write-str #:format-float #:format-int #:format-text #:formatter-spec
+   #:fmt-tried #:fmt-write #:fmt-write-arguments #:fmt-write-char #:fmt-write-str #:format-float #:format-int #:format-text #:formatter-spec
    #:number-string #:text-for-to-string
    #:make-dyn-box #:dyn-is #:dyn-downcast #:dyn-downcast-box #:dyn-type-id #:type-id-of
    #:panic-any #:resume-unwind #:set-panic-hook #:take-panic-hook #:panic-carried #:panic-with-text
@@ -191,9 +191,12 @@
    #:fs-create-dir #:fs-create-dir-all #:fs-exists #:fs-file-type #:fs-hard-link
    #:fs-meta-file-type #:fs-meta-size #:fs-metadata #:fs-read #:fs-read-dir #:fs-read-link
    #:fs-read-to-string #:fs-remove-dir #:fs-remove-dir-all #:fs-remove-file #:fs-rename
-   #:fs-symlink #:fs-symlink-metadata #:fs-write #:io-bytes #:io-copy #:io-error-custom
+   #:fs-symlink #:fs-symlink-metadata #:fs-write #:io-bytes #:io-copy #:io-error-custom #:io-error-downcast #:io-error-inner #:io-error-of-reserve
    #:io-error-kind #:io-error-of-kind #:io-error-raw-os-error #:io-flush #:io-lines #:io-read
-   #:io-read-all-text #:io-read-exact #:io-read-line #:io-read-to-end #:io-read-to-string
+   #:io-consume #:io-fill-buf #:io-read-all-text #:io-read-exact #:io-read-line #:io-read-to-end
+   #:io-read-to-string #:io-read-vectored #:io-rewind #:io-seek #:io-seek-relative #:io-skip-until
+   #:io-stream-position #:io-write-arguments #:io-write-vectored #:make-seek-current #:make-seek-end
+   #:make-seek-start #:row-advance #:seek-current #:seek-end #:seek-start #:seek-value
    #:io-read-until #:io-split #:io-write #:io-write-all #:io-write-fmt #:lend #:make-byte-reader
    #:make-cursor #:make-open-options #:open-options-append #:open-options-create
    #:open-options-create-new #:open-options-open #:open-options-read #:open-options-truncate
@@ -222,6 +225,7 @@
    ;; --- rt-hash.lisp: HashMap, HashSet, BTreeMap and BTreeSet
    #:entry-and-modify #:entry-key #:entry-or-insert #:entry-or-insert-with #:hash-map-clear
    #:hash-map-contains-key #:hash-map-drain #:hash-map-extend #:hash-map-get
+   #:lent-key #:lending-equal #:lending-hash #:lending-order
    #:hash-map-get-key-value #:hash-map-get-mut #:hash-map-index #:hash-map-insert #:hash-map-iter
    #:hash-map-iter-mut #:hash-map-keys #:hash-map-remove #:hash-map-remove-entry
    #:hash-map-retain #:hash-map-values #:hash-map-values-mut #:hash-set-difference
@@ -243,7 +247,7 @@
    #:call-borrowing #:call-borrowing-mut #:cell-borrow #:cell-borrow-mut #:cell-try-borrow
    #:cell-try-borrow-mut #:clone-as #:drop-all #:drop-as #:dropping-unless #:guard-value
    #:cell-guard-cell #:guard-part #:guard-part-if #:guard-part-mut #:guard-part-mut-if #:guard-parts
-   #:guard-parts-mut #:discriminant #:manually-drop #:maybe-uninit #:non-zero #:unsafe-cell
+   #:guard-parts-mut #:discriminant #:manually-drop #:maybe-uninit #:non-zero #:pin #:unsafe-cell
    #:hash-map-clear-dropping #:hash-map-insert-dropping #:hash-map-remove-dropping
    #:hash-set-insert-dropping #:hash-set-remove-dropping #:held-error-value #:make-lock-cell
    #:cow-add #:cow-borrowed #:cow-borrowed-p #:cow-clone #:cow-owned #:cow-owned-p #:cow-value
@@ -269,9 +273,10 @@
    #:local-key #:local-key-set #:make-local-key #:make-thread-builder #:rust-thread-id
    #:rust-thread-name #:scope-spawn #:thread-builder-named #:thread-builder-spawn
    #:thread-finished-p #:thread-join #:thread-panicking #:thread-park #:thread-spawn
-   #:thread-unpark #:thread-yield
+   #:thread-parallelism #:thread-unpark #:thread-yield
    ;; --- rt-sync.lisp: std::sync: Mutex, RwLock, Condvar, Barrier, the atomics
    #:atomic #:atomic-change #:atomic-compare-exchange #:atomic-fetch-update #:atomic-load
+   #:atomic-pointer-exchange #:atomic-ptr
    #:atomic-ordering #:atomic-store #:atomic-swap #:atomic-value #:barrier-wait #:channel-pair
    #:channel-send #:condvar-notify #:condvar-wait #:condvar-wait-timeout #:condvar-wait-while
    #:lock-clear-poison #:lock-into-inner #:lock-poisoned-p #:lock-result #:lock-try #:make-atomic
