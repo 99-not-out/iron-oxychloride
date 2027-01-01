@@ -6780,6 +6780,49 @@ fn bare() -> HashMap<Wall, u8> { HashMap::new() }
                                  (sb-posix:getenv "OUT_DIR")))))
        '(7 "modern cells three berths a feature" nil))
 
+;;; What is kept of the crates that a package needs (docs/adr/0036), in a Lisp
+;;; that goes on: the script of `rope` writes a line for each time that it is run.
+
+(defun run-mooring (&rest options)
+  "What the program of tests/crates/mooring prints second, and how often the
+crates that it needs have been compiled."
+  (let ((log (scratch "ropes.log")))
+    (sb-posix:setenv "ROPE_LOG" (sb-ext:native-namestring log) 1)
+    (unwind-protect
+         (let ((said (with-output-to-string (*standard-output*)
+                       (with-target (lambda ()
+                                      (apply #'rust:run (beside "crates/mooring/") :package "MOORED" options))))))
+           (cl:list (with-input-from-string (in said) (read-line in) (read-line in))
+                    (with-open-file (in log) (loop while (read-line in nil) count t))))
+      (sb-posix:unsetenv "ROPE_LOG"))))
+
+(check "the crates that a package needs are compiled once in a session"
+       (cl:list (run-mooring) (run-mooring))
+       '(("50 of 10" 1) ("50 of 10" 1)))
+
+(check "and again when they are to be others"
+       (cl:list (run-mooring :features '("wide")) (run-mooring :features '("wide")) (run-mooring))
+       '(("100 of 20" 2) ("100 of 20" 2) ("50 of 10" 3)))
+
+(check "or when what one of them asked of the environment is another"
+       (progn (sb-posix:setenv "ROPE_MADE_FOR" "7" 1)
+              (unwind-protect (run-mooring) (sb-posix:unsetenv "ROPE_MADE_FOR")))
+       '("35 of 7" 4))
+
+(check "or when another crate was compiled in the place of one of them"
+       (let ((rope (scratch "rope/")))
+         (cl:list (run-mooring)
+                  (progn
+                    (ensure-directories-exist (merge-pathnames "src/" rope))
+                    (with-open-file (out (merge-pathnames "Cargo.toml" rope) :direction :output)
+                      (format out "[package]~%name = \"rope\"~%version = \"3.0.0\"~%"))
+                    (with-open-file (out (merge-pathnames "src/lib.rs" rope) :direction :output)
+                      (format out "pub const MADE_FOR: u8 = 3;~%"))
+                    (rust:load-crate rope :package "MOORED")
+                    (rust:eval "rope::MADE_FOR" :package "MOORED"))
+                  (run-mooring)))
+       '(("50 of 10" 5) 3 ("50 of 10" 6)))
+
 (check "one that is linked with a library is refused, and says which"
        (turned-away "scripted")
        "`scripted` is linked with the library `hoist`, which is not of Rust: clrust links nothing")

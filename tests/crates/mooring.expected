@@ -1,0 +1,63 @@
+$ tree .
+bollard v0.1.0|
+fibre v0.2.4|
+mooring v0.1.0|
+rope v1.2.0|
+splice v0.3.1|
+exit: 0
+$ run .
+Cleat { bow: 2, stern: 3 } holds 5
+50 of 10
+Some(3) unsigned
+3 strands hold 50
+[] ""
+exit: 0
+$ run . -- to the quay
+Cleat { bow: 2, stern: 3 } holds 5
+50 of 10
+Some(3) unsigned
+3 strands hold 50
+["to", "the", "quay"] ""
+exit: 0
+$ run . --features wide
+Cleat { bow: 2, stern: 3 } holds 5
+100 of 20
+Some(3) unsigned
+3 strands hold 100
+[] ""
+exit: 0
+$ run . -- slip
+Cleat { bow: 2, stern: 3 } holds 5
+50 of 10
+Some(3) unsigned
+3 strands hold 50
+["slip"] ""
+exit: 101
+$ test .
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in no time
+
+
+running 2 tests
+test a_line_is_as_strong_as_its_strands ... ok
+test the_longest_of_none ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in no time
+
+exit: 0
+$ test . --features wide
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in no time
+
+
+running 2 tests
+test a_line_is_as_strong_as_its_strands ... ok
+test the_longest_of_none ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in no time
+
+exit: 0

@@ -23,7 +23,7 @@ bin/clrust expand FILE.rs         # print the Lisp it compiles to
 bin/clrust eval 'RUST'            # one expression or some statements
 bin/clrust test DIR               # a package of cargo's, given as a file is; run, build and expand too
 
-tests/run.sh                      # the whole suite: 809 checks, a minute and a half
+tests/run.sh                      # the whole suite: 811 checks, a minute and a half
 tests/run.sh NAME                 # one Rust program of the suite, or the packages of tests/crates/NAME
 tests/run.sh --rustc NAME         # write NAME's expected output again, from rustc
 sbcl --noinform --non-interactive --load tests/interop.lisp    # the Lisp-side checks alone
@@ -32,6 +32,7 @@ python3 tests/impls.py            # write tests/impls.expected again, from rustc
 python3 tests/std_sigs.py         # the same for tests/std_sigs.expected: the library's signatures
 python3 tests/std_paths.py        # the same for tests/std_paths.expected: the library's paths
 python3 tests/docs.py             # every link between the pages
+tests/kept.sh                     # what is kept of the crates that a package needs, alone
 tests/emacs.sh                    # the Emacs side; only on a machine doing nothing else
 ```
 
@@ -48,7 +49,7 @@ After a build, `grep -a -c WARNING build/image.log` must print 0.
 | `src/backend/`: `codegen`, `gen-*` | the tree to Lisp forms |
 | `src/library/`: `std.rs`, `std/`, `proc_macro.rs`, `functions`, `builtins*.lisp`, `layouts`, `type-names`, `declare` | the standard library: its modules, types, traits, impls and functions, declared in Rust and read when the compiler is built; and what a call of a function becomes, where its declaration does not say so |
 | `src/runtime/`: `runtime`, `rt-*` | what compiled code calls when it runs; it needs nothing of the compiler |
-| `src/tools/`: `driver`, `late`, `toml`, `cargo`, `build-scripts`, `crates`, `repl`, `cli`, `emacs`, `macroexpand` | loading, what Lisp calls generic Rust by, `Cargo.toml`, the crates that a package needs and their build scripts, the prompt, the command line, the editor's entry points |
+| `src/tools/`: `driver`, `late`, `toml`, `cargo`, `build-scripts`, `kept`, `crates`, `repl`, `cli`, `emacs`, `macroexpand` | loading, what Lisp calls generic Rust by, `Cargo.toml`, the crates that a package needs, their build scripts and what is kept of them, the prompt, the command line, the editor's entry points |
 | `src/runtime/package.lisp`, `src/package.lisp` | the three packages: `RUST`, the 61 names that a Lisp program uses; `CLRUST.RUNTIME`, whose exports are what compiled code may use; `CLRUST.COMPILER`, also called `CLRUST`, the rest |
 | `tests/` | `*.rs` valid programs; `refuse/` programs that rustc refuses; `unit/` programs with tests; `crates/` packages of cargo's; `interop.lisp`; `repl.in`; `cli.in` |
 | `conformance/`, `bench/` | the three scorers and their reports; the benchmarks |

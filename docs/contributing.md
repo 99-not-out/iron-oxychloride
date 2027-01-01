@@ -203,6 +203,7 @@ src/tools/                      what a person or a program starts the compiler w
   late                            what Lisp calls generic Rust by: types read off values, rust:call, rust:value, rust:do-each
   toml, cargo, crates             a package's Cargo.toml: reading it, choosing crates, versions and features, compiling each in its order
   build-scripts                   a crate's build.rs: running it, obeying what it prints, and answering it as rustc would
+  kept                            the crates of a package, once compiled: saving them, and going on from there
   macroexpand                     what a macro call writes, shown as Rust
   repl, cli, emacs                the prompt, the command line, SLIME's entry points
 emacs/clrust.el, emacs/init.el  the minor mode, and the demo configuration
@@ -245,7 +246,7 @@ at all of the compiler's, and the runtime loads with no compiler there.
 ## The test suite
 
 ```sh
-tests/run.sh             # 809 checks
+tests/run.sh             # 811 checks
 tests/run.sh NAME        # one Rust program, by its name
 tests/run.sh --rustc     # first write the expected output again, with rustc
 tests/run.sh --rustc NAME
@@ -308,6 +309,12 @@ what is asked of them, a line for each time: to run one, to test one, with
 which features, or which crates one needs. `--rustc` asks cargo, offline.
 `tests/crates.lisp` asks clrust what `cargo tree` says. The packages in
 `tests/crates/turned-away/` are refused, by lines of `tests/cli.in`.
+
+`tests/kept.sh` runs one of those packages, `mooring`, again and again, and
+looks at [what is kept](reference/crates.md#what-is-kept-between-runs) of
+it: whether its crates are compiled again when something has changed that
+matters to them, and only then. One of them has a build script that writes a
+line to a file each time that it is run.
 
 `tests/interop.lisp`
 covers what rustc cannot: calls in both directions, restarts, macros

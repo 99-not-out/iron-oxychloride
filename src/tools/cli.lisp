@@ -238,6 +238,9 @@ exit code, which is 101 if a test failed, as it is of Rust's own test runner."
 (defun cli (&optional (command-line (cli-arguments)))
   "The entry point of the clrust command."
   ;; (what these two are given is for clrust's own use: see build-scripts.lisp)
+  (when (equal (first command-line) "keep-crates") ; (and this one: see kept.lisp)
+    (sb-ext:disable-debugger)
+    (cli-keep-crates))
   (let ((own (string-case (or (first command-line) "")
                ("rustc" (lambda () (as-rustc (rest command-line))))
                ("build-script" #'cli-build-script))))
@@ -247,7 +250,8 @@ exit code, which is 101 if a test failed, as it is of Rust's own test runner."
         (flush-quietly)
         (sb-ext:exit :code code :abort t))))
   (multiple-value-bind (args program-args) (split-command-line command-line)
-    (cli-1 args program-args)))
+    (let ((*command-line* command-line))
+      (cli-1 args program-args))))
 
 (defun cli-1 (args program-args)
   (let* ((release (find "--release" args :test #'string=))
@@ -286,7 +290,10 @@ exit code, which is 101 if a test failed, as it is of Rust's own test runner."
                                  (let ((file (source-file "repl" file)))
                                    (if (package-directory-p file)
                                        (load-crate-with file (cli-file-options "repl" file))
-                                       (load file))))))))
+                                       (load file)))
+                                 ;; (from here on it would show if this began again)
+                                 (setf *command-line* nil))))))
+                  (setf *command-line* nil)
                   (when (zerop code)
                     (repl :debugger interactive :banner interactive))
                   code)))
@@ -319,7 +326,9 @@ exit code, which is 101 if a test failed, as it is of Rust's own test runner."
     (flush-quietly)
     (sb-ext:exit :code (if (integerp code) code 0) :abort t)))
 
-(defun save-image (path)
-  "Save this Lisp, compiler and all, as the executable behind bin/clrust."
+(defun save-image (path &key (mark (format nil "~(~36R~)" (random (expt 2 128) (make-random-state t)))))
+  "Save this Lisp, compiler and all, as the executable behind bin/clrust. MARK
+is what it is known by: see *CLRUST-MARK*."
   (stacks-for-saving)
+  (setf *clrust-mark* mark)
   (sb-ext:save-lisp-and-die path :executable t :toplevel #'cli :save-runtime-options t))

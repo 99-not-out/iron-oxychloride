@@ -710,9 +710,7 @@ its (see *MACROS-OF-MODULES*). By any other path, a list, it has none."
 that the variable has as this is compiled: a string, or the option of one."
   (let* ((start (cur)) (args (comma-list (close) (parse-expr)))
          (value (and (eq (first (first args)) :lit-str)
-                     (let ((name (second (first args))))
-                       (or (cdr (assoc name *crate-environment* :test #'string=))
-                           (uiop:getenv name))))))
+                     (environment-value (second (first args))))))
     (flet ((wrong (where fmt &rest args)
              (keep-expansion-error (token-error where (apply #'format nil fmt args)))
              (poisoned at))

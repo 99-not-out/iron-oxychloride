@@ -91,6 +91,7 @@
                (:file "tools/toml")
                (:file "tools/cargo")
                (:file "tools/build-scripts")
+               (:file "tools/kept")
                (:file "tools/crates")
                (:file "tools/macroexpand")
                (:file "tools/repl")

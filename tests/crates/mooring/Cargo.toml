@@ -1,0 +1,12 @@
+[package]
+name = "mooring"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+wide = ["rope/wide"]
+
+[dependencies]
+bollard = { path = "bollard" }
+rope = "1.2"
+splice = "0.3"

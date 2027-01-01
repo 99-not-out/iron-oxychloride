@@ -47,6 +47,17 @@ machine. To turn a feature on, bind it with (\"feature\" . \"NAME\") added.
   "What the manifest of the crate that is being compiled gives `env!` and
 `option_env!` to see, as cargo gives it: ((\"CARGO_PKG_VERSION\" . \"1.4.2\") ...).")
 
+(defvar *environment-asked* '()
+  "What `env!` and `option_env!` found in the environment of this process, and
+not in *CRATE-ENVIRONMENT*: ((name . value) ...), and no value where there was none.")
+
+(defun environment-value (name)
+  "What NAME is, for the Rust that is being compiled."
+  (cond ((cdr (assoc name *crate-environment* :test #'string=)))
+        (t (let ((value (uiop:getenv name)))
+             (pushnew (cons name value) *environment-asked* :test #'equal)
+             value))))
+
 (defun cfg-holds-p (condition)
   "Does CONDITION, as PARSE-CFG-CONDITION read it, hold under *CFG*?"
   (ecase (car condition)

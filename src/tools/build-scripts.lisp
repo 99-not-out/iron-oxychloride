@@ -22,6 +22,7 @@
   "What the build script of a package said."
   (cfg '())                             ; as *CFG* has it
   (environment '())                     ; what is there for `env!`, OUT_DIR among it
+  (asked '())                           ; what it is to be run again for: see ENVIRONMENT-NOW
   (metadata '()))                       ; ((key . value) ...), for the scripts of those that need it
 
 (define-condition needs-c (cargo-error) ()
@@ -118,16 +119,20 @@ the directory for what it writes."
                                   (cargo-error "`bin/~A` is not in `~A`, and a build script needs it"
                                                name (shown-directory home))))))
 
+(defun target-directory (pkg)
+  "Where what is made of the package that PKG is compiled for goes."
+  (let ((target (uiop:getenv "CARGO_TARGET_DIR")))
+    (directory-of (if (plusp (length target)) target (file-in (pkg-root pkg) "target/")))))
+
 (defun script-directory (pkg)
   "Where what the build script of PKG writes is kept: under `target/clrust` of
 the package that is being compiled, and one for each choice of features."
-  (let ((target (uiop:getenv "CARGO_TARGET_DIR")))
-    (directory-of
-     (file-in (if (plusp (length target)) (directory-of target) (file-in (pkg-root pkg) "target/"))
-              (format nil "clrust/~A-~A-~(~36R~)/" (pkg-name pkg) (pkg-version-text pkg)
-                      (sxhash (format nil "~A ~A ~{~A~^,~}"
-                                      (sb-ext:native-namestring (pkg-directory pkg)) *overflow-checks*
-                                      (sort (copy-list (pkg-enabled pkg)) #'string<))))))))
+  (directory-of
+   (file-in (target-directory pkg)
+            (format nil "clrust/~A-~A-~(~36R~)/" (pkg-name pkg) (pkg-version-text pkg)
+                    (sxhash (format nil "~A ~A ~{~A~^,~}"
+                                    (sb-ext:native-namestring (pkg-directory pkg)) *overflow-checks*
+                                    (sort (copy-list (pkg-enabled pkg)) #'string<)))))))
 
 ;;; ------------------------------------------------------------------
 ;;; What it says
@@ -166,6 +171,13 @@ directory for what it wrote."
                  ("rustc-env" (multiple-value-bind (name value) (split value line)
                                 (push (cons name value) (told-environment told))))
                  ("rustc-link-lib" (linked value))
+                 ("rerun-if-env-changed" (push (list :variable value) (told-asked told)))
+                 ("rerun-if-changed"
+                  ;; (what is in the package itself is as it was, and the way to
+                  ;; what is not begins with `/` or goes up)
+                  (when (or (uiop:string-prefix-p "/" value) (search ".." value))
+                    (push (list :file (sb-ext:native-namestring (file-in (pkg-directory pkg) value)))
+                          (told-asked told))))
                  ("rustc-flags" (loop for (word next) on (remove "" (split-at #\Space value) :test #'string=)
                                       when (uiop:string-prefix-p "-l" word)
                                         do (linked (if (string= word "-l") (or next "") (subseq word 2)))))
@@ -199,6 +211,7 @@ directory for what it wrote."
                  (multiple-value-bind (key value) (split (subseq line 6) line)
                    (note key value line nil)))))))
     (when refused (cargo-error "build script of `~A` logged errors" (shown-package pkg)))
+    (setf (told-asked told) (environment-now (told-asked told)))
     told))
 
 ;;; ------------------------------------------------------------------

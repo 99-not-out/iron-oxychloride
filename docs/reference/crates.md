@@ -254,6 +254,43 @@ $ bin/clrust run hoist
 error: `hoist` has a part that is not of Rust, which its build script makes with `cc`: clrust links nothing
 ```
 
+## What is kept between runs
+
+The crates that come from elsewhere, those that cargo fetched or that are in
+`vendor/`, are compiled once. This package has three:
+
+```
+$ time bin/clrust run mooring
+clrust: compiling 3 crates that `mooring` needs
+Cleat { bow: 2, stern: 3 } holds 5
+50 of 10
+Some(3) unsigned
+3 strands hold 50
+[] ""
+1.351 seconds
+$ time bin/clrust run mooring
+Cleat { bow: 2, stern: 3 } holds 5
+50 of 10
+Some(3) unsigned
+3 strands hold 50
+[] ""
+0.120 seconds
+```
+
+The clrust that has compiled them is saved, and `run`, `test`, `build`, `expand`
+and `repl` go on from there. The package itself, and a crate that it has by its
+`path`, are compiled each time.
+
+They are compiled again when something about them is another than it was: a
+version, a feature, `--release`, clrust itself, or what one of them asked of the
+environment, with `env!` or with `rerun-if-env-changed` in its build script.
+Editing a file in `vendor/` is not noticed, as it is not by cargo.
+
+It is all in `target/clrust/kept/` of the package, or in `$CARGO_TARGET_DIR`: an
+image is of 72 MB or more, and there are four of a package at most. They can be
+deleted at any time, and `cargo clean` does so. Where nothing can be written,
+that is said, and the crates are compiled each time.
+
 ## From Lisp
 
 ```lisp
@@ -266,10 +303,11 @@ error: `hoist` has a part that is not of Rust, which its build script makes with
 returns its Lisp package. That one is `RUST.` and the crate's name; each
 module is a package under it; and what is `pub` is exported. `:features`, a
 list of names, and `:default-features nil` are what the options are at the
-command line. Rust that is compiled into `RUST-USER` from then on, or into
-what `:package` says, can name the crate: `harbour::moors(..)`. Two versions
-of one crate can both be there, and the second to come has its version in
-the name of its package.
+command line. What the crate needs from elsewhere is compiled once in each
+session, and nothing of it is kept for the next. Rust that is compiled into `RUST-USER`
+from then on, or into what `:package` says, can name the crate:
+`harbour::moors(..)`. Two versions of one crate can both be there, and the
+second to come has its version in the name of its package.
 
 [A Kafka client](../kafka.md) does this with a library of somebody else's, from
 fetching it to a Lisp program that uses it.
@@ -281,7 +319,4 @@ fetching it to a Lisp program that uses it.
 - **A dependency from a git repository**: put it in a directory, and give its
   `path`.
 
-A dependency is compiled each time that a program which needs it is run, and
-its build script is run each time. An
-executable that `clrust build DIR` makes has it in it.
 [Known gaps](../known-gaps.md#crates) has the rest.

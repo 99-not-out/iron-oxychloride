@@ -45,6 +45,7 @@ it.
 | [0033](0033-a-trait-object-type-has-impls-of-its-own.md) | A trait object type has impls and functions of its own | 2026-12-31 |
 | [0034](0034-a-procedural-macro-is-compiled-and-called.md) | A procedural macro is compiled, and called by the compiler | 2026-12-31 |
 | [0035](0035-a-build-script-is-run.md) | A build script is run | 2027-01-01 |
+| [0036](0036-what-a-package-needs-is-compiled-once-and-kept.md) | What a package needs is compiled once, and kept | 2027-01-01 |
 | [0037](0037-a-raw-pointer-is-a-place-not-an-address.md) | A raw pointer is a place, not an address | 2026-12-31 |
 | [0038](0038-a-tcp-stream-is-an-sbcl-socket.md) | A TCP stream is an SBCL socket | 2026-12-31 |
 | [0039](0039-what-sbcl-has-is-used.md) | What SBCL has is used before anything is written | 2026-12-31 |

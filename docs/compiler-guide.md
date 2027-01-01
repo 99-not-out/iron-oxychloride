@@ -378,8 +378,10 @@ Knot { keeps: 80 } 800
 `clrust test DIR` runs what `cargo test` would, and `--features` turns
 features on. The crates that the package needs are looked for beside it, in
 `vendor/`, and where cargo keeps what `cargo fetch` got: clrust fetches
-nothing itself. A [build script](reference/crates.md#build-scripts) is compiled
-and run, and a crate that is partly C is refused.
+nothing itself. They are compiled once, and
+[kept](reference/crates.md#what-is-kept-between-runs) for the next time. A
+[build script](reference/crates.md#build-scripts) is compiled and run, and a
+crate that is partly C is refused.
 [Crates](reference/crates.md) has the example, and the rest. A
 [procedural macro](reference/procedural-macros.md) of a crate is compiled and
 run while the program is compiled, as rustc does it, with all that you may do.

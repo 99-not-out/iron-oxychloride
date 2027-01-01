@@ -170,10 +170,11 @@ line by line: structs and enums that are read, written, renamed, flattened,
 tagged and defaulted, and errors with sources. Other macro crates have not been
 tried.
 
-They take time. The program with `#[derive(Error)]` takes 8 seconds to
-compile, and the one with `#[derive(Serialize, Deserialize)]` 17: nearly all of
-it goes into `syn`, the derive and `serde` itself, and that each time, since
-[nothing of a dependency is kept](../known-gaps.md#crates).
+They take time, once. The program with `#[derive(Error)]` takes 10 seconds when it
+is first run, and the one with `#[derive(Serialize, Deserialize)]` 20: nearly all
+of it goes into `syn`, the derive and `serde` itself. Those are
+[kept](crates.md#what-is-kept-between-runs), and after that the one takes 0.3
+seconds and the other 1.5.
 
 ## What is different
 

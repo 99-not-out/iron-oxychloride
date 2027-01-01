@@ -403,7 +403,17 @@ trait; and what is no value of Rust's is what CLOS says it is."
     (defmethod no-applicable-method ((generic (eql function)) &rest args)
       (if (eq (type-said-by (if (loc-p (first args)) (loc-value (first args)) (first args))) :_)
           (call-next-method)
-          (late-call late args)))))
+          ;; (asked for by its name: this form holds the last method that it
+          ;; made, and would hold LATE, and the crate that it is of)
+          (late-call (get sym 'late) args)))))
+
+(defun forget-for-all-types (sym)
+  "Nothing calls SYM any more: take back what DEFINE-FOR-ALL-TYPES did for it,
+if it did. (Lisp would hold the function for as long as it runs.)"
+  (let ((function (and (fboundp sym) (fdefinition sym))))
+    (when (typep function 'generic-function)
+      (let ((method (find-method #'no-applicable-method '() (list (list 'eql function)) nil)))
+        (when method (remove-method #'no-applicable-method method))))))
 
 (defun define-late-functions (names)
   "Give each of NAMES, which are *LATE-NAMES*, its function. Returns an entry

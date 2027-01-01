@@ -1088,6 +1088,7 @@ type parameters of its impl."
   repl-moves                                 ; which of them have nothing in them: see moves.lisp
   (names (make-hash-table :test 'equal))     ; what is named -> its Lisp name, and back: see names.lisp
   drops                                      ; has it an Rc or an `impl Drop`? See drops.lisp
+  kept                                       ; the KEPT-CRATE that it was last compiled as: see kept.lisp
   macros                                     ; the macro_rules! macros that what is compiled next
                                              ; may call by name, the latest first: see macros.lisp
   macro-exports                              ; and those that it may call as `crate::name!`

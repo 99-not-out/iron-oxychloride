@@ -79,6 +79,7 @@ may name."
   (setf (crate-called crate) called
         (crate-externs crate) externs
         (crate-edition crate) (pkg-edition pkg)
+        (crate-kept crate) nil
         ;; (what a crate of its own needs drops for is not looked into: see drops.lisp)
         (crate-drops crate) t)
   crate)
@@ -103,13 +104,20 @@ may name."
   "Say WHY the tests are compiled without DEP, which only they need. => NIL."
   (format *error-output* "clrust: the tests are compiled without `~A`: ~A~%" (dep-key dep) why))
 
-(defun compile-dependencies (root &key library (kinds '(:normal :dev)))
+(defun compile-dependencies (root &key library (kinds '(:normal)) (only nil only-p))
   "Compile what ROOT depends on, each crate after those that it needs itself and
 after its build script was run; and with LIBRARY the library of ROOT as well, if
-it has one. Of its own dependencies those of KINDS are meant, and its build
-script is run unless they are those of the script. => what a crate of ROOT may
-name: ((name . CRATE) ...)."
-  (let ((made '()) (taken '()))
+it has one. Of its own dependencies those of KINDS are meant, as it was resolved
+with, and its build script is run unless they are those of the script. => what a crate of ROOT may
+name: ((name . CRATE) ...).
+What does not change is not compiled again: see kept.lisp. With ONLY, a list of
+packages, no others are compiled, and nothing of ROOT itself."
+  (let* ((fetched (packages-to-keep root kinds))
+         (kept (progn (unless only-p (go-on-from-what-is-kept root kinds fetched))
+                      (compiled-before fetched)))
+         (made '())
+         (taken (loop for (nil . there) in kept
+                      collect (package-name (crate-package (kept-crate-crate there))))))
     (labels ((externs-of (pkg kinds)
                (append
                 (loop for (dep . other) in (reverse (pkg-edges pkg))
@@ -131,11 +139,22 @@ name: ((name . CRATE) ...)."
                  (needs-c () (error 'needs-c :message (trouble-with root)))))
              (compiled (pkg)
                (or (cdr (assoc pkg made))
+                   (let ((there (cdr (assoc pkg kept))))
+                     (when there
+                       (setf (pkg-told pkg) (kept-crate-told there))
+                       (kept-crate-crate there)))
                    (let* ((externs (externs-of pkg '(:normal)))
-                          (crate (compile-library (told pkg) externs taken)))
+                          (crate (if (member pkg fetched)
+                                     (compile-once (told pkg) externs taken)
+                                     (compile-library (told pkg) externs taken))))
                      (push (cons pkg crate) made)
                      (push (package-name (crate-package crate)) taken)
                      crate))))
+      (when only-p
+        (dolist (pkg only)
+          ;; (one that is not to be had is met again, and said, where it is asked for)
+          (handler-case (compiled pkg) (needs-c () nil)))
+        (return-from compile-dependencies nil))
       ;; (what only its tests need may need PKG itself: its library, as others
       ;; have it, is compiled once then as well)
       (let ((externs (externs-of root kinds)))
@@ -247,13 +266,13 @@ is true. LIB, BIN and TEST say to run no more than those of the library, or of
 the one program or file that is called so. => true if nothing failed."
   (multiple-value-bind (pkg left-out)
       (apply #'resolve-package directory :kinds '(:normal :dev) :allow-other-keys t options)
-    (loop for (dep . why) in left-out do (say-left-out dep why))
     (let* ((some-only (or lib test bin))
            (library (pkg-lib-file pkg))
            ;; (its own library is the first of them, if it has one)
-           (externs (compile-dependencies pkg :library t))
+           (externs (compile-dependencies pkg :library t :kinds '(:normal :dev)))
            (root (truename (pkg-directory pkg)))
            (failed nil))
+      (loop for (dep . why) in left-out do (say-left-out dep why))
       (flet ((run-target (target what externs)
                (when (and failed (not no-fail-fast)) (return-from test-package nil))
                (format *error-output* "~&     Running ~A~%"

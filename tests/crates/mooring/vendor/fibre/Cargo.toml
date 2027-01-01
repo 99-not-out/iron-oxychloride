@@ -1,0 +1,4 @@
+[package]
+name = "fibre"
+version = "0.2.4"
+edition = "2021"

@@ -2003,6 +2003,8 @@ image is gone afterwards."
   (let ((output (pathname output)))
     (format *error-output* "clrust: writing ~A~%" (shown-file-name output))
     (finish-output *error-output*)
+    (forget-macro-crates (crate-for *crate-package*))
+    (forget-what-was-read)
     (stacks-for-saving)
     (apply #'sb-ext:save-lisp-and-die output
            :executable t :toplevel #'main-toplevel :save-runtime-options t

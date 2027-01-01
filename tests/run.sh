@@ -41,6 +41,8 @@
 #                                              of each and its features
 #    The options are cargo's, and it is cargo that says what the answer is.
 #    Both work on a copy, since cargo writes a Cargo.lock beside a manifest.
+#    tests/kept.sh then checks what clrust keeps of such a package between runs:
+#    when the crates that it needs are compiled again, and when they are not.
 # 4. tests/interop.lisp checks what rustc cannot: calls between Lisp and Rust,
 #    restarts, macros, redefinition. tests/contract.lisp finds what compiled
 #    code uses of the runtime, in the Lisp of the programs here (those of
@@ -278,13 +280,16 @@ if ! "$here/bin/clrust" eval '()' > /dev/null 2> "$tmp/image.err" < /dev/null; t
   cat "$tmp/image.err"; echo "the compiler could not be made ready"; exit 1
 fi
 
-# The library's impls against rustc's take half a minute: that check is started
-# here, goes on beside the programs, and is looked at when all the rest is over.
+# The library's impls against rustc's take half a minute, and what is kept of a
+# package a quarter of one: those checks are started here, go on beside the
+# programs, and are looked at when all the rest is over.
 longer=$((seconds * 5))
 if [ -z "$only" ]; then
   limited "$tmp/impls.late" "$longer" "${SBCL:-sbcl}" --noinform --non-interactive \
     --load "$here/tests/impls.lisp" > "$tmp/impls.out" 2>&1 < /dev/null &
   impls=$!
+  limited "$tmp/kept.late" "$longer" "$here/tests/kept.sh" > "$tmp/kept.out" 2>&1 < /dev/null &
+  kept=$!
 fi
 
 for src in $sources; do
@@ -626,6 +631,13 @@ if [ -z "$only" ]; then
     fi
   else
     echo "skip scorer and docs (there is no python3)"
+  fi
+
+  if wait "$kept"; then
+    grep "^ok" "$tmp/kept.out"; pass=$((pass + 1))
+  else
+    [ -f "$tmp/kept.late" ] && echo "FAIL kept (not over after $longer seconds)"
+    head -60 "$tmp/kept.out"; fail=$((fail + 1))
   fi
 
   # the library's impls against rustc's, which went on beside all of that: each

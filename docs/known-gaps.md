@@ -392,10 +392,14 @@ programs, which is the most honest list of all.
   script](reference/crates.md#build-scripts) is run. One that goes by the
   version of rustc alone is told 1.100.1, and may turn on what clrust has not
   got.
-- **[Crates](reference/crates.md) are not fetched, and not kept.** `cargo
-  fetch` or `cargo vendor` gets them, and one from a git repository is not
-  looked for. Each run compiles again what it needs, and runs its build
-  scripts again.
+- **[Crates](reference/crates.md) are not fetched.** `cargo fetch` or `cargo
+  vendor` gets them, and one from a git repository is not looked for.
+- **[What is kept of them](reference/crates.md#what-is-kept-between-runs) is
+  kept for one package**, and not shared by two that need the same. A Lisp that
+  is running, and so Emacs, cannot use it: it compiles them once in each
+  session, and again after another package was compiled that has the same crates
+  with other features. What the build script of a crate that is given by its
+  `path` needs is compiled each time.
 - **Where there is no `Cargo.lock`, a choice of versions is not gone back
   on.** If one crate wants `=1.2.0` of another and a second one `1.2`, which
   are asked for in the wrong order, both versions are taken where cargo would
