@@ -1127,6 +1127,7 @@ parser to call. Those that are defined meanwhile are gone afterwards."
          (*macros-handed-on* '())
          (*recursion-limit* (crate-recursion-limit crate))
          (*macros-defined* '())
+         (*names-used* '())
          (*macro-items* '())
          (*crate-names* '())
          (*macros-ahead* '())

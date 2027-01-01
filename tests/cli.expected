@@ -151,9 +151,6 @@ exit: 0
 $ clrust run turned-away/script
 error: `scripted` has a build script, which clrust does not run
 exit: 1
-$ clrust run turned-away/derive
-error: `derived` is a procedural macro, and clrust has none
-exit: 1
 $ clrust run turned-away/absent
 error: `no-such-crate-of-ours` "2.1" is not here: `cargo fetch` in `turned-away/absent` gets it
 exit: 1

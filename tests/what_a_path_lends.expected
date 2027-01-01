@@ -1,0 +1,22 @@
+Ok(13)
+Ok(9)
+Ok(8)
+Ok(6)
+Err(OutOfInk(2))
+fragile|1200|-|up| 6
+Ok(25)
+Ok(24)
+Ok(20)
+Ok(17)
+Ok(9)
+Err(OutOfInk(11))
+glass|7|T042|88|-|ends|T042| 9 8
+4 4 5
+<T042>
+<4>
+8
+Ok(42)
+Err("W: number too large to fit in target type")
+true
+100
+exit: 0

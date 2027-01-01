@@ -2,7 +2,9 @@
 
 `macro_rules!` is here as Rust has it. A macro is matched against the tokens
 of its call and writes Rust in the call's place, while the program is being
-read.
+read. The other kind, which is a Rust function in a crate of its own and has
+`#[derive(..)]`s and attributes as well, has [a page to
+itself](procedural-macros.md).
 
 ```rust
 struct Light {
@@ -273,8 +275,9 @@ mod rig {
 6 8
 ```
 
-A macro that is exported is there for [another crate](crates.md) as well. One
-of the library's can be given another name by its path, `use std::vec as
+A macro that is exported is there for [another crate](crates.md) as well. With
+`#[macro_export(local_inner_macros)]` the macros that it calls are looked for
+in its own crate, without a `$crate::` before each. One of the library's can be given another name by its path, `use std::vec as
 row;`.
 
 A doc comment is an attribute to a macro, as it is in Rust: `/// One.` matches

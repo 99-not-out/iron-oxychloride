@@ -1,0 +1,361 @@
+$ run .
+[5, 5, 5] [6, 6, 6]
+5 5
+'#' Alone 6:5 "/// It's a \"ship\"."
+Bracket 6:5 to 6:23
+  name doc 6:5 "/// It's a \"ship\"."
+  '=' Alone 6:5 "/// It's a \"ship\"."
+  literal " It\'s a \"ship\"." 6:5 "/// It's a \"ship\"."
+'#' Alone 9:5 "#"
+Bracket 9:6 to 9:38
+  name acid 9:7 "acid"
+  Parenthesis 9:11 to 9:37
+    name hull 9:12 "hull"
+    '=' Alone 9:17 "="
+    literal "oak" 9:19 "\"oak\""
+    ',' Alone 9:24 ","
+    name mast 9:26 "mast"
+    ':' Joint 9:30 ":"
+    ':' Alone 9:31 ":"
+    name tall 9:32 "tall"
+'#' Alone 10:5 "/** and\n    a block */"
+Bracket 10:5 to 11:15
+  name doc 10:5 "/** and\n    a block */"
+  '=' Alone 10:5 "/** and\n    a block */"
+  literal " and\n    a block " 10:5 "/** and\n    a block */"
+'#' Alone 12:5 "#"
+Bracket 12:6 to 12:49
+  name acid 12:23 "acid"
+  Parenthesis 12:27 to 12:32
+    name one 12:28 "one"
+'#' Alone 12:5 "#"
+Bracket 12:6 to 12:49
+  name acid 12:34 "acid"
+  Parenthesis 12:38 to 12:47
+    name two 12:39 "two"
+    '=' Alone 12:43 "="
+    literal 2 12:45 "2"
+'#' Alone 14:5 "#"
+Bracket 14:6 to 14:25
+  name derive 14:7 "derive"
+  Parenthesis 14:13 to 14:24
+    name PartialEq 14:14 "PartialEq"
+'#' Alone 15:5 "#"
+Bracket 15:6 to 15:24
+  name allow 15:7 "allow"
+  Parenthesis 15:12 to 15:23
+    name dead_code 15:13 "dead_code"
+name pub 16:5 "pub"
+name struct 16:9 "struct"
+name Ship 16:16 "Ship"
+'<' Alone 16:20 "<"
+'\'' Joint 16:21 "'a"
+name a 16:21 "'a"
+',' Alone 16:23 ","
+name T 16:25 "T"
+':' Alone 16:26 ":"
+name Copy 16:28 "Copy"
+'+' Alone 16:33 "+"
+'\'' Joint 16:35 "'a"
+name a 16:35 "'a"
+'>' Alone 16:37 ">"
+name where 17:5 "where"
+name T 18:9 "T"
+':' Alone 18:10 ":"
+name Sized 18:12 "Sized"
+',' Alone 18:17 ","
+Brace 19:5 to 30:6
+  '#' Alone 23:9 "/// There to stay."
+  Bracket 23:9 to 23:27
+    name doc 23:9 "/// There to stay."
+    '=' Alone 23:9 "/// There to stay."
+    literal " There to stay." 23:9 "/// There to stay."
+  name r#type 25:9 "r#type"
+  ':' Alone 25:15 ":"
+  '&' Alone 25:17 "&"
+  '\'' Joint 25:18 "'a"
+  name a 25:18 "'a"
+  Bracket 25:21 to 25:27
+    name T 25:22 "T"
+    ';' Alone 25:23 ";"
+    literal 3 25:25 "3"
+  ',' Alone 25:27 ","
+  '#' Alone 26:9 "#"
+  Bracket 26:10 to 26:22
+    name cfg 26:11 "cfg"
+    Parenthesis 26:14 to 26:21
+      name all 26:15 "all"
+      Parenthesis 26:18 to 26:20
+  '#' Alone 27:9 "#"
+  Bracket 27:10 to 27:16
+    name acid 27:11 "acid"
+  name pub 28:9 "pub"
+  Parenthesis 28:12 to 28:19
+    name crate 28:13 "crate"
+  name b 28:20 "b"
+  ':' Alone 28:21 ":"
+  name Vec 28:23 "Vec"
+  '<' Alone 28:26 "<"
+  name Vec 28:27 "Vec"
+  '<' Alone 28:30 "<"
+  name u8 28:31 "u8"
+  '>' Joint 28:33 ">"
+  '>' Joint 28:34 ">"
+  ',' Alone 28:35 ","
+  name c 29:9 "c"
+  ':' Alone 29:10 ":"
+  name fn 29:12 "fn"
+  Parenthesis 29:14 to 29:18
+    name u8 29:15 "u8"
+  '-' Joint 29:19 "-"
+  '>' Alone 29:20 ">"
+  name i32 29:22 "i32"
+  ',' Alone 29:25 ","
+
+#[allow(dead_code)] #[repr(u8)] pub enum Hold { Fore = 3 + 4, #[cfg(all())] Aft, }
+#[allow(dead_code)] pub enum Cargo { Box {}, Crate(i8), Sack, }
+[x + 1, "k"] [#[allow(dead_code)] #[acid::same_item] pub(super) fn sail(#[allow(unused)] to: &str) -> u8 { let _ = to; 7 }] 7
+name a 95:32 "a"
+'-' Joint 95:33 "-"
+'>' Alone 95:34 ">"
+name b 95:35 "b"
+',' Alone 95:36 ","
+'-' Alone 95:38 "-"
+literal 1.5e3f32 95:39 "1.5e3f32"
+literal "x\n" 95:48 "\"x\\n\""
+literal 'c' 95:54 "'c'"
+literal b"z" 95:58 "b\"z\""
+name a 95:63 "a"
+'.' Joint 95:64 "."
+'.' Joint 95:65 "."
+'=' Alone 95:66 "="
+name b 95:67 "b"
+'&' Joint 95:69 "&"
+'&' Alone 95:70 "&"
+name c 95:72 "c"
+',' Alone 95:73 ","
+'\'' Joint 95:75 "'life"
+name life 95:75 "'life"
+'&' Joint 95:81 "&"
+'&' Alone 95:82 "&"
+name x 95:83 "x"
+name x 95:85 "x"
+'>' Joint 95:86 ">"
+'>' Joint 95:87 ">"
+'=' Alone 95:88 "="
+literal 1 95:89 "1"
+Bracket 96:9 to 96:14
+  literal 1 96:10 "1"
+  ',' Alone 96:11 ","
+  literal 2 96:12 "2"
+Brace 96:15 to 96:19
+  name a 96:16 "a"
+  ';' Alone 96:17 ";"
+'$' Alone 96:20 "$"
+name y 96:21 "y"
+name r#fn 96:23 "r#fn"
+name é 97:9 "é"
+Parenthesis 97:10 to 97:13
+  name λ 97:11 "λ"
+'+' Alone 97:13 "+"
+name x 97:15 "x"
+
+name a 98:34 "a"
+'#' Alone 98:36 "/// what \"it\" is"
+Bracket 98:36 to 98:52
+  name doc 98:36 "/// what \"it\" is"
+  '=' Alone 98:36 "/// what \"it\" is"
+  literal " what \"it\" is" 98:36 "/// what \"it\" is"
+'#' Alone 99:9 "//! and isn't"
+'!' Alone 99:9 "//! and isn't"
+Bracket 99:9 to 99:22
+  name doc 99:9 "//! and isn't"
+  '=' Alone 99:9 "//! and isn't"
+  literal " and isn\'t" 99:9 "//! and isn't"
+name b 100:9 "b"
+
+a->b {c}{ d } f(x, y) :: <T> ; 'a : x.y.z | a -> b { c } { d } f(x, y) :: < T > ; 'a : x.y.z
+name name 103:28 "name"
+Parenthesis 103:33 to 103:39
+  name tree 103:34 "tree"
+None
+  literal 1 103:40 "1"
+  '+' Alone 103:42 "+"
+  literal 2 103:44 "2"
+',' Alone 72:29 ","
+None
+  name Vec 103:47 "Vec"
+  '<' Alone 103:50 "<"
+  name u8 103:51 "u8"
+  '>' Joint 103:53 ">"
+',' Alone 72:34 ","
+None
+  name a 103:56 "a"
+  ':' Joint 103:57 ":"
+  ':' Alone 103:58 ":"
+  name b 103:59 "b"
+',' Alone 72:38 ","
+None
+  Brace 103:62 to 103:67
+    literal 1 103:64 "1"
+name x 103:69 "x"
+name y 103:71 "y"
+
+$crate :: x | $crate :: x
+"a.b(c)": [a.b(c)] TokenStream [Ident { ident: "a" }, Punct { ch: '.', spacing: Alone }, Ident { ident: "b" }, Group { delimiter: Parenthesis, stream: TokenStream [Ident { ident: "c" }] }]
+"{a;}": [{ a; }] TokenStream [Group { delimiter: Brace, stream: TokenStream [Ident { ident: "a" }, Punct { ch: ';', spacing: Alone }] }]
+"{ }": [{}] TokenStream [Group { delimiter: Brace, stream: TokenStream [] }]
+"x::<Y>()": [x ::< Y > ()] TokenStream [Ident { ident: "x" }, Punct { ch: ':', spacing: Joint }, Punct { ch: ':', spacing: Joint }, Punct { ch: '<', spacing: Alone }, Ident { ident: "Y" }, Punct { ch: '>', spacing: Alone }, Group { delimiter: Parenthesis, stream: TokenStream [] }]
+"&'a mut T": [& 'a mut T] TokenStream [Punct { ch: '&', spacing: Alone }, Punct { ch: '\'', spacing: Joint }, Ident { ident: "a" }, Ident { ident: "mut" }, Ident { ident: "T" }]
+"#[a] fn f() -> u8 { 1 }": [#[a] fn f() -> u8 { 1 }] TokenStream [Punct { ch: '#', spacing: Alone }, Group { delimiter: Bracket, stream: TokenStream [Ident { ident: "a" }] }, Ident { ident: "fn" }, Ident { ident: "f" }, Group { delimiter: Parenthesis, stream: TokenStream [] }, Punct { ch: '-', spacing: Joint }, Punct { ch: '>', spacing: Alone }, Ident { ident: "u8" }, Group { delimiter: Brace, stream: TokenStream [Literal { kind: Integer, symbol: "1", suffix: None }] }]
+"a=>b": [a => b] TokenStream [Ident { ident: "a" }, Punct { ch: '=', spacing: Joint }, Punct { ch: '>', spacing: Alone }, Ident { ident: "b" }]
+"a = > b": [a = > b] TokenStream [Ident { ident: "a" }, Punct { ch: '=', spacing: Alone }, Punct { ch: '>', spacing: Alone }, Ident { ident: "b" }]
+"-1": [- 1] TokenStream [Punct { ch: '-', spacing: Alone }, Literal { kind: Integer, symbol: "1", suffix: None }]
+"1.5e3": [1.5e3] TokenStream [Literal { kind: Float, symbol: "1.5e3", suffix: None }]
+"'x' 'y": ['x' 'y] TokenStream [Literal { kind: Char, symbol: "x", suffix: None }, Punct { ch: '\'', spacing: Joint }, Ident { ident: "y" }]
+"(": this file contains an unclosed delimiter LexError("this file contains an unclosed delimiter")
+")": unexpected closing delimiter: `)` LexError("unexpected closing delimiter: `)`")
+"r#type _ self": [r#type _ self] TokenStream [Ident { ident: "r#type" }, Ident { ident: "_" }, Ident { ident: "self" }]
+"a /* c */ b": [a b] TokenStream [Ident { ident: "a" }, Ident { ident: "b" }]
+"b'a' c\"z\" r#\"q\"#": [b'a' c"z" r#"q"#] TokenStream [Literal { kind: Byte, symbol: "a", suffix: None }, Literal { kind: CStr, symbol: "z", suffix: None }, Literal { kind: StrRaw(1), symbol: "q", suffix: None }]
+"": [] TokenStream []
+"a,b": [a, b] TokenStream [Ident { ident: "a" }, Punct { ch: ',', spacing: Alone }, Ident { ident: "b" }]
+"!x": [! x] TokenStream [Punct { ch: '!', spacing: Alone }, Ident { ident: "x" }]
+"a!(b)": [a! (b)] TokenStream [Ident { ident: "a" }, Punct { ch: '!', spacing: Alone }, Group { delimiter: Parenthesis, stream: TokenStream [Ident { ident: "b" }] }]
+"$x": [$x] TokenStream [Punct { ch: '$', spacing: Alone }, Ident { ident: "x" }]
+"x..=y": [x ..= y] TokenStream [Ident { ident: "x" }, Punct { ch: '.', spacing: Joint }, Punct { ch: '.', spacing: Joint }, Punct { ch: '=', spacing: Alone }, Ident { ident: "y" }]
+"if a{b}else{c}": [if a { b } else { c }] TokenStream [Ident { ident: "if" }, Ident { ident: "a" }, Group { delimiter: Brace, stream: TokenStream [Ident { ident: "b" }] }, Ident { ident: "else" }, Group { delimiter: Brace, stream: TokenStream [Ident { ident: "c" }] }]
+"'a: loop{}": ['a : loop {}] TokenStream [Punct { ch: '\'', spacing: Joint }, Ident { ident: "a" }, Punct { ch: ':', spacing: Alone }, Ident { ident: "loop" }, Group { delimiter: Brace, stream: TokenStream [] }]
+"1.": [1.] TokenStream [Literal { kind: Float, symbol: "1.", suffix: None }]
+"1..2": [1 .. 2] TokenStream [Literal { kind: Integer, symbol: "1", suffix: None }, Punct { ch: '.', spacing: Joint }, Punct { ch: '.', spacing: Alone }, Literal { kind: Integer, symbol: "2", suffix: None }]
+"x.0": [x.0] TokenStream [Ident { ident: "x" }, Punct { ch: '.', spacing: Alone }, Literal { kind: Integer, symbol: "0", suffix: None }]
+"é": [é] TokenStream [Ident { ident: "é" }]
+"a >>= b": [a >>= b] TokenStream [Ident { ident: "a" }, Punct { ch: '>', spacing: Joint }, Punct { ch: '>', spacing: Joint }, Punct { ch: '=', spacing: Alone }, Ident { ident: "b" }]
+"|| a && b": [|| a && b] TokenStream [Punct { ch: '|', spacing: Joint }, Punct { ch: '|', spacing: Alone }, Ident { ident: "a" }, Punct { ch: '&', spacing: Joint }, Punct { ch: '&', spacing: Alone }, Ident { ident: "b" }]
+"/// it's \"so\"\nfn": [#[doc = " it\'s \"so\""] fn] TokenStream [Punct { ch: '#', spacing: Alone }, Group { delimiter: Bracket, stream: TokenStream [Ident { ident: "doc" }, Punct { ch: '=', spacing: Alone }, Literal { kind: Str, symbol: " it\\'s \\\"so\\\"", suffix: None }] }, Ident { ident: "fn" }]
+"//! inner\n": [# ! [doc = " inner"]] TokenStream [Punct { ch: '#', spacing: Alone }, Punct { ch: '!', spacing: Alone }, Group { delimiter: Bracket, stream: TokenStream [Ident { ident: "doc" }, Punct { ch: '=', spacing: Alone }, Literal { kind: Str, symbol: " inner", suffix: None }] }]
+"a+=-1": [a +=- 1] TokenStream [Ident { ident: "a" }, Punct { ch: '+', spacing: Joint }, Punct { ch: '=', spacing: Joint }, Punct { ch: '-', spacing: Alone }, Literal { kind: Integer, symbol: "1", suffix: None }]
+"a+ =b": [a + = b] TokenStream [Ident { ident: "a" }, Punct { ch: '+', spacing: Alone }, Punct { ch: '=', spacing: Alone }, Ident { ident: "b" }]
+"Vec<Vec<u8>>": [Vec < Vec < u8 >>] TokenStream [Ident { ident: "Vec" }, Punct { ch: '<', spacing: Alone }, Ident { ident: "Vec" }, Punct { ch: '<', spacing: Alone }, Ident { ident: "u8" }, Punct { ch: '>', spacing: Joint }, Punct { ch: '>', spacing: Alone }]
+"..": [..] TokenStream [Punct { ch: '.', spacing: Joint }, Punct { ch: '.', spacing: Alone }]
+"...": [...] TokenStream [Punct { ch: '.', spacing: Joint }, Punct { ch: '.', spacing: Joint }, Punct { ch: '.', spacing: Alone }]
+"x ? . y": [x ? .y] TokenStream [Ident { ident: "x" }, Punct { ch: '?', spacing: Alone }, Punct { ch: '.', spacing: Alone }, Ident { ident: "y" }]
+"<-": [<-] TokenStream [Punct { ch: '<', spacing: Joint }, Punct { ch: '-', spacing: Alone }]
+"'static+": ['static +] TokenStream [Punct { ch: '\'', spacing: Joint }, Ident { ident: "static" }, Punct { ch: '+', spacing: Alone }]
+"1": 1 Literal { kind: Integer, symbol: "1", suffix: None }
+"-1": -1 Literal { kind: Integer, symbol: "-1", suffix: None }
+"- 1": comment or whitespace after minus
+"1u8": 1u8 Literal { kind: Integer, symbol: "1", suffix: Some("u8") }
+"-1.5f32": -1.5f32 Literal { kind: Float, symbol: "-1.5", suffix: Some("f32") }
+"x": not a literal
+"\"a\\n\"": "a\n" Literal { kind: Str, symbol: "a\\n", suffix: None }
+"'c'": 'c' Literal { kind: Char, symbol: "c", suffix: None }
+"b'c'": b'c' Literal { kind: Byte, symbol: "c", suffix: None }
+"b\"c\"": b"c" Literal { kind: ByteStr, symbol: "c", suffix: None }
+"1 2": comment or whitespace around literal
+"": not a literal
+"true": not a literal
+"r\"x\"": r"x" Literal { kind: StrRaw(0), symbol: "x", suffix: None }
+"r##\"x\"##": r##"x"## Literal { kind: StrRaw(2), symbol: "x", suffix: None }
+"'a": not a literal
+"-x": not a literal
+"1_000": 1_000 Literal { kind: Integer, symbol: "1_000", suffix: None }
+"0xff_u8": 0xff_u8 Literal { kind: Integer, symbol: "0xff_", suffix: Some("u8") }
+"0b11": 0b11 Literal { kind: Integer, symbol: "0b11", suffix: None }
+" 1": comment or whitespace around literal
+"1 ": comment or whitespace around literal
+"c\"x\"": c"x" Literal { kind: CStr, symbol: "x", suffix: None }
+"1e3": 1e3 Literal { kind: Float, symbol: "1e3", suffix: None }
+"2.0": 2.0 Literal { kind: Float, symbol: "2.0", suffix: None }
+"3f64": 3f64 Literal { kind: Integer, symbol: "3", suffix: Some("f64") }
+"br\"b\"": br"b" Literal { kind: ByteStrRaw(0), symbol: "b", suffix: None }
+"-\"a\"": non-numeric literal may not be negated
+a: Ident { ident: "a" }
+a: r#a
+_: Ident { ident: "_" }
+_: panics: `_` cannot be a raw identifier
+r#a: panics: `"r#a"` is not a valid identifier
+r#a: panics: `"r#a"` is not a valid identifier
+3x: panics: `"3x"` is not a valid identifier
+3x: panics: `"3x"` is not a valid identifier
+: panics: `""` is not a valid identifier
+: panics: `""` is not a valid identifier
+a b: panics: `"a b"` is not a valid identifier
+a b: panics: `"a b"` is not a valid identifier
+self: Ident { ident: "self" }
+self: panics: `self` cannot be a raw identifier
+Self: Ident { ident: "Self" }
+Self: panics: `Self` cannot be a raw identifier
+é: Ident { ident: "é" }
+é: r#é
+'a: panics: `"'a"` is not a valid identifier
+'a: panics: `"'a"` is not a valid identifier
+true: Ident { ident: "true" }
+true: r#true
+a-b: panics: `"a-b"` is not a valid identifier
+a-b: panics: `"a-b"` is not a valid identifier
+fn: Ident { ident: "fn" }
+fn: r#fn
+sign: Punct { ch: '+', spacing: Joint }
+sign: Punct { ch: '\'', spacing: Joint }
+sign: Punct { ch: '#', spacing: Joint }
+sign: panics: unsupported character `'a'`
+sign: panics: unsupported character `'('`
+sign: panics: unsupported character `'"'`
+sign: panics: unsupported character `'_'`
+sign: Punct { ch: '~', spacing: Joint }
+sign: panics: unsupported character `'\\'`
+1.0 1f64 1.5 1.5f64 -2.0 -2f64 1000000000000000000000000000000.0 1000000000000000000000000000000f64 0.0000001 0.0000001f64 0.1 0.1f64 179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000.0 179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f64 1.0 1f32 -0.25 -0.25f32 34000000000.0 34000000000f32 
+nan: panics: Invalid float literal NaN
+inf: panics: Invalid float literal -inf
+3u8 Literal { kind: Integer, symbol: "3", suffix: Some("u8") }
+18446744073709551615 Literal { kind: Integer, symbol: "18446744073709551615", suffix: None }
+-3 Literal { kind: Integer, symbol: "-3", suffix: None }
+9usize Literal { kind: Integer, symbol: "9", suffix: Some("usize") }
+-1i8 Literal { kind: Integer, symbol: "-1", suffix: Some("i8") }
+-8 Literal { kind: Integer, symbol: "-8", suffix: None }
+"a\"b'c\n\té\u{200b}\\\0\u{7f}\u{1b}" Literal { kind: Str, symbol: "a\\\"b'c\\n\\té\\u{200b}\\\\\\0\\u{7f}\\u{1b}", suffix: None }
+"\r${x}e\u{301}" Literal { kind: Str, symbol: "\\r${x}e\\u{301}", suffix: None }
+"\u{301}" Literal { kind: Str, symbol: "\\u{301}", suffix: None }
+"" Literal { kind: Str, symbol: "", suffix: None }
+b"a\"b'\n\0\xff\\\r\t" Literal { kind: ByteStr, symbol: "a\\\"b'\\n\\0\\xff\\\\\\r\\t", suffix: None }
+b'\'' Literal { kind: Byte, symbol: "\\'", suffix: None }
+b'"' Literal { kind: Byte, symbol: "\"", suffix: None }
+b'\xc8' Literal { kind: Byte, symbol: "\\xc8", suffix: None }
+c"a\"b'\n\xff\\é" Literal { kind: CStr, symbol: "a\\\"b'\\n\\xff\\\\é", suffix: None }
+'a' '\'' '"' '\n' 'é' '\0' '\\' '\u{301}' '\u{200b}' 
+[{ a b }] [{}] Group { delimiter: Brace, stream: TokenStream [Ident { ident: "a" }, Ident { ident: "b" }] }
+[[a b]] [[]] Group { delimiter: Bracket, stream: TokenStream [Ident { ident: "a" }, Ident { ident: "b" }] }
+[(a b)] [()] Group { delimiter: Parenthesis, stream: TokenStream [Ident { ident: "a" }, Ident { ident: "b" }] }
+[a b] [] Group { delimiter: None, stream: TokenStream [Ident { ident: "a" }, Ident { ident: "b" }] }
+true TokenStream [] []
+a b += 1 (5, Some(5))
+["b Ident { ident: \"b\" }", "+ Punct { ch: '+', spacing: Joint }", "= Punct { ch: '=', spacing: Alone }", "1 Literal { kind: Integer, symbol: \"1\", suffix: None }"]
+r#type true
+true false
+a a b += 1 true
+true
+exit: 0
+$ check faults
+E---- 3:17 proc-macro derive panicked
+E---- 6:1 custom attribute panicked
+E---- 10:5 proc macro panicked
+E---- 14:8 this is no name for "it"
+E---- 16:10 expected identifier, found `;`
+E---- 16:10 proc-macro derive produced unparsable tokens
+E---- 20:19 macro expansion ignores `2` and any tokens following
+E0433 24:20 cannot find `Nothing` in `acid`
+E---- 28:10 cannot find derive macro `Unheard` in this scope
+E0433 31:7 cannot find `nothing` in `acid`
+$ check slips
+E0425 3:10 cannot find value `nowhere` in this scope
+E0425 7:37 cannot find value `words` in this scope
+E0277 13:8 cannot add `String` to `u32`
+E0277 17:33 cannot multiply `u32` by `&str`
+E0277 22:7 cannot divide `u32` by `{float}`
+E0425 26:25 cannot find function `halved` in this scope
+E0369 30:13 cannot multiply `Whole` by `{integer}`
+$ check spent
+E0382 6:9 borrow of moved value: `text`
+E0382 13:15 borrow of moved value: `row`
+E0382 19:32 borrow of moved value: `text`

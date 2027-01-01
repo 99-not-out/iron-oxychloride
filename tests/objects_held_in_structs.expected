@@ -1,0 +1,20 @@
+a 14 54
+b 14 42
+crate a is broken up
+the tin of 40 is opened
+one is gone
+crate b is broken up
+11 d
+f
+crate f is broken up
+crate e is broken up
+9
+crate g is broken up
+9 9
+Some("Ada") 2
+Some("Cob") Some("Bee")
+None ["Bee", "Cob"]
+0
+crate c is broken up
+crate d is broken up
+exit: 0

@@ -291,13 +291,15 @@ constants are found by."
 
 (defun path-for-builtins (segs)
   "SEGS, the path of a constant, as it would be written for the built-in type
-that its owner stands for, where that is `Self` or an alias: `Word::MAX` is
-`u64::MAX` after `type Word = u64`."
+that its owner stands for, where that is `Self`, an alias or a type that an
+impl gives its trait: `Word::MAX` is `u64::MAX` after `type Word = u64`, and so
+is `Self::Value::MAX` where `type Value = u64`."
   (let* ((n (length segs))
          (owner-name (and (> n 1) (nth (- n 2) segs))))
     (if (and owner-name
              (or (and (string= owner-name "Self") *self-type*)
-                 (alias-at owner-name)))
+                 (alias-at owner-name)
+                 (associated-type-named owner-name)))
         (builtin-path segs (type-named owner-name))
         segs)))
 
@@ -715,14 +717,14 @@ with items of the type ITEM."
                      (when (second ty) (setf (info arg :coerce) (list :lent-items inner))))
                     ((and (second ty) (iterator-impl inner)) ; a `&mut` of one of yours
                      (let ((impl (iterator-impl inner)))
-                       (must-unify arg item (iterator-item-type impl))
+                       (must-unify arg item (item-given impl arg))
                        (setf (info arg :coerce) (list :iter impl))))
                     ((fit-gone-into arg ty item)) ; impl IntoIterator for &Locker
                     (t (rust-error arg "`~A` is not an iterator" (type-string ty))))))
       (t (let ((impl (iterator-impl ty)))  ; a type of yours with `impl Iterator`
            (multiple-value-bind (kind held) (and (not impl) (range-kind ty))
              (cond (impl
-                    (must-unify arg item (iterator-item-type impl))
+                    (must-unify arg item (item-given impl arg))
                     (setf (info arg :coerce) (list :iter impl)))
                    ((fit-gone-into arg ty item)) ; or with `impl IntoIterator`
                    ((and kind (stepped-type-p held)) ; a `Range<T>` that is a value of its own
@@ -739,7 +741,7 @@ stands. True if so."
   (let ((impl (into-iterator-impl ty)))
     (when impl
       (unify (timpl-self-type impl) ty)
-      (must-unify arg item (iterator-item-type impl))
+      (must-unify arg item (item-given impl arg))
       (setf (info arg :coerce) (list :into-iter impl))
       t)))
 
@@ -2508,7 +2510,10 @@ once the type is known. => the type of what comes of it."
 
 (defcheck (:ref mut operand &optional raw)
   (let* ((x (and expected (prune expected)))
-         (inner (check-expr operand nil (and (ref-type-p x) (third x)))))
+         (inner (check-expr operand nil (and (ref-type-p x)
+                                             ;; (no expression is a `Lid<dyn Shape>`)
+                                             (not (holds-unsized-p (third x)))
+                                             (third x)))))
     (when mut
       (let ((problem (and (place-expr-p operand) (place-problem operand))))
         (when problem (not-to-be-changed node operand problem :borrow)))

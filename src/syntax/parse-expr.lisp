@@ -416,11 +416,16 @@ that a statement begins with, which rustc reads as it reads a name there."
      (parse-path-expr (cur) nil t))
     ((accept-open-angle)
      ;; <Type as Trait>::name, a path that says which impl it means;
-     ;; <Type as Trait>::name::<T>, when the function has type parameters too
+     ;; <Type as Trait>::name::<T>, when the function has type parameters too;
+     ;; <Type as Trait>::Part::name, which is <<Type as Trait>::Part>::name
      (let* ((ty (parse-type))
             (trait (and (accept-kw "as") (parse-type))))
        (expect-close-angle)
        (expect-punct "::")
+       (loop while (and (at-ident) (tok-is (la) :punct "::") (tok-is (la 2) :ident))
+             do (setf ty (mark tok (list :t-qpath ty trait (expect-ident)))
+                      trait nil)
+                (expect-punct "::"))
        (let* ((named (cur))
               (name (expect-ident))
               (targs nil))

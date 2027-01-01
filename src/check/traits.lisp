@@ -341,22 +341,23 @@ is where that is written: in `where u64: From<Self>` it is not the u64."
   "The type names that `impl Trait<Args> for Type` brings into scope: the
 trait's parameters, its associated types, and those of its supertraits'
 impls (IndexMut speaks of Self::Output, which is Index's). That is for what
-the trait wrote, a default method. OWN: for what the impl block says itself,
-where the names of the trait's parameters mean nothing: the `T` of
+the trait wrote, a default method, where the names of the impl's parameters
+mean nothing: the `Error` of `type Error: Error;` is a trait, whatever an
+`impl<Error> Seq for Held<Error>` calls so. OWN: for what the impl block says
+itself, where the names of the trait's parameters mean nothing: the `T` of
 `impl<T> From<Vec<T>> for Stack<T>` is the impl's own, and the `T` of
 `impl From<u32> for T` is a type of the program's, and neither is the `T`
 of `From<T>`."
   (let* ((trait (timpl-trait impl))
          (self-type (timpl-self-type impl))
          (theirs (trait-env trait (timpl-args impl)))
-         (rest (append (assoc-env (timpl-assoc impl))
-                       (timpl-env impl))) ; impl<T> ...: what T is
+         (named (assoc-env (timpl-assoc impl)))
          (supers '()))
     (dolist (super (trait-supers trait))
       (unless (marker-bound-p super)
         (let* ((super-trait (super-trait trait super))
                ;; (`trait IndexMut<Idx>: Index<Idx>`: the trait's own words)
-               (given (let ((*type-env* (append theirs rest)) (*self-type* self-type))
+               (given (let ((*type-env* (append theirs named)) (*self-type* self-type))
                         (mapcar (lambda (arg) (resolve (resolve-type-argument arg)))
                                 (remove :t-binding (third super) :key #'car))))
                (super-impl (find-if (lambda (candidate)
@@ -366,8 +367,8 @@ of `From<T>`."
           (when super-impl
             (setf supers (append supers (assoc-env (timpl-assoc super-impl))))))))
     (if own
-        (append rest supers)
-        (append theirs rest supers))))
+        (append named (timpl-env impl) supers) ; impl<T> ...: what T is
+        (append theirs named supers))))
 
 (defun work-env (impl kind data)
   "IMPL-ENV for the function or the constant that an entry of an impl's work
@@ -667,8 +668,8 @@ here (the item then says which template it comes from)."
                               supported: such a variant is a Lisp keyword, which does not know ~
                               what enum it belongs to")))
         (setf (crate-drops *crate*) t)) ; see drops.lisp
-      (when (and (eq trait (std-trait "Iterator")) (not (struct-type-p self-type)) (not library))
-        (rust-error item "`Iterator` can only be implemented for a struct here, not for `~A`"
+      (when (and (eq trait (std-trait "Iterator")) (not (adt-definition self-type)) (not library))
+        (rust-error item "`Iterator` can only be implemented for a struct or an enum here, not for `~A`"
                     (type-string self-type)))
       ;; rt-io.lisp finds a reader's `read` and a writer's `write` by what the
       ;; object is, and only a struct says that of itself
@@ -3364,7 +3365,11 @@ a function has. THEN is what is noted last."
     (cond ((and candidates (null (cdr candidates)))
            (let ((impl (first candidates)))
              (unify (timpl-self-type impl) ty)
-             (mapc #'unify (timpl-args impl) args)))
+             (mapc #'unify (timpl-args impl) args)
+             ;; (and what the impl asks says more of the type: that an
+             ;; `iter::empty()` is of a `&String`)
+             (when (type-vars-in ty)
+               (settle-what-it-asks impl node (cond (at) (given node) (t (expr-start node))) nil))))
           (t (default-literal-types ty)))
     (let ((place (cond (at) (given node) (t (expr-start node)))))
       (flet ((verify ()
@@ -3435,7 +3440,7 @@ implement the trait."
                   (must-unify node (second target) (second actual))
                   t)
                  (impl
-                  (must-unify node (second target) (iterator-item-type impl))
+                  (must-unify node (second target) (item-given impl node))
                   (setf (info node :coerce) (list :iter impl))
                   t)
                  ((and kind (stepped-type-p item)) ; a `Range<T>` that is a value of its own
@@ -3728,7 +3733,7 @@ type has several of the trait. TARGS: those that it gives the function."
                             (if (and (ref-type-p ty) (not (eq (tmethod-self-kind tm) :value)))
                                 (prune (third ty))
                                 ty)))
-                (self (if (and (ref-type-p as-it-is) (not (second as-it-is))
+                (self (if (and (ref-type-p as-it-is)
                                (trait-function-candidates as-it-is name trait))
                           as-it-is
                           (peel recv-type)))
@@ -3774,7 +3779,7 @@ type has several of the trait. TARGS: those that it gives the function."
                  (trait-method-the-long-way
                   node trait name (tmethod-self-kind tm)
                   (names-self-p (getf (cdr (tmethod-item tm)) :params))
-                  args expected recv-type)))
+                  args (made-by-the-path trait given expected) recv-type)))
              (when (eq (type-head self) :dyn) (refuse-generic-method node self name nil))
              (unsatisfied recv self (rest args)))
            (coerce-to recv recv-type (first (fsig-all-params sig)))
@@ -3888,6 +3893,20 @@ the call."
                              corresponding `impl` type")
                t))))
     (fsig-ret sig)))
+
+(defun made-by-the-path (trait given expected)
+  "What a call of TRAIT's method, by a path that gives the trait the types
+GIVEN, is to give: `Into::<u32>::into(n)` and `<u8 as Into<u32>>::into(n)` say
+what is made of n, and those of TryInto what is tried. Else EXPECTED, which is
+what the call stands where it is wanted."
+  (cond ((null given) expected)
+        ((eq trait (std-trait "Into")) (first given))
+        ((eq trait (std-trait "TryInto"))
+         (let ((made (list :result (first given) (fresh))))
+           ;; (and how that may fail is known where the two are the same)
+           (when (and expected (could-unify made expected)) (unify made expected))
+           made))
+        (t expected)))
 
 (defun written-trait-arguments (trait trait-syn self)
   "What TRAIT-SYN, in `<T as Trait<..>>::name`, gives TRAIT, where the type is SELF."
@@ -4015,12 +4034,13 @@ from here on."
               (check-library-default node self (and trait (node-loc ty-syn)))))
           ;; <u64 as From<u32>>::from(n), <u8 as TryFrom<i64>>::try_from(n): what
           ;; the conversions make of n, which is of the type that the trait is
-          ;; written with; and <[u8; 4]>::try_from(slice), of a type that no path names
+          ;; written with; and <[u8; 4]>::try_from(slice), <S as Held>::Row::from(n),
+          ;; of a type of the library's that no path names
           (when (and args (null (rest args))
                      (or (and (eq trait (std-trait "From")) (string= name "from"))
                          (and (eq trait (std-trait "TryFrom")) (string= name "try_from"))
-                         (and (null trait) (eq (type-head (prune self)) :array)
-                              (string= name "try_from"))))
+                         (and (null trait) (not (eq (car ty-syn) :t-path)) (not (own-type-p self))
+                              (member name '("from" "try_from") :test #'string=))))
             (let ((sig (if (string= name "from")
                            (from-function node self (node-loc ty-syn))
                            (try-from-function node self (node-loc ty-syn))))
@@ -4061,10 +4081,7 @@ from here on."
                       (find trait (method-givers name) :key #'car))
                  (return-from check-qualified-call
                    (method-by-path node callee self name args
-                                   ;; (`<u8 as Into<u32>>::into(n)` says what is made of n)
-                                   (if (and given (eq trait (std-trait "Into")))
-                                       (first given)
-                                       expected)))))))
+                                   (made-by-the-path trait given expected)))))))
           ;; <[u8]>::to_owned(&bytes): of a type that no path names
           (let ((sig (and (null trait)
                           (library-trait-use node self name (mapcar #'resolve-type-argument targs)))))

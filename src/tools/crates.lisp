@@ -36,6 +36,38 @@ of one crate says which it is: RUST.BITFLAGS@1.3.2."
         (*crate-environment* (acons "CARGO_CRATE_NAME" called (pkg-environment pkg))))
     (funcall thunk)))
 
+(defparameter *proc-macro-file*
+  (macrolet ((the-file ()
+               (namestring (merge-pathnames "../library/proc_macro.rs"
+                                            (or *compile-file-truename* *load-truename*)))))
+    (the-file))
+  "The file of the crate `proc_macro`.")
+
+(defparameter *proc-macro-source*
+  (with-open-file (in *proc-macro-file* :external-format :utf-8)
+    (let ((text (make-string (file-length in))))
+      (subseq text 0 (read-sequence text in))))
+  "The text of src/library/proc_macro.rs as it was when the compiler was loaded.")
+
+(defun proc-macro-crate ()
+  "The crate `proc_macro`, which the macros of a crate are written with: it is
+compiled where the first crate is that asks for it."
+  (let ((crate (crate-for "RUST.PROC-MACRO")))
+    (unless (crate-called crate)
+      (let ((*cfg* (without-program-cfg)) (*crate-environment* '()) (*lisp-callers* nil))
+        (process *proc-macro-source* :package (crate-package crate)
+                                     :name "src/library/proc_macro.rs")
+        (setf (crate-called crate) "proc_macro")))
+    crate))
+
+(defun proc-macro-named-p (pkg)
+  "Is a crate of PKG to be given `proc_macro`? One of procedural macros is, and
+one whose first file asks for it, as rustc has it: that may be a library that
+such macros are written with."
+  (or (pkg-macros-p pkg)
+      (let ((file (pkg-lib-file pkg)))
+        (and file (search "extern crate proc_macro" (read-file file)) t))))
+
 (defun make-crate-ready (crate pkg called externs)
   "CRATE is about to be compiled, from PKG: say what it is, and which crates it
 may name."
@@ -68,12 +100,14 @@ with LIBRARY the library of PKG as well, if it has one. => what a crate of PKG
 may name: ((name . CRATE) ...)."
   (let ((made '()) (taken '()))
     (labels ((externs-of (pkg dev)
-               (loop for (dep . other) in (reverse (pkg-edges pkg))
-                     when (or dev (eq (dep-kind dep) :normal))
-                     collect (cons (if (string= (dep-key dep) (dep-package dep))
-                                       (pkg-lib-name other)
-                                       (as-crate-name (dep-key dep)))
-                                   (compiled other))))
+               (append
+                (loop for (dep . other) in (reverse (pkg-edges pkg))
+                      when (or dev (eq (dep-kind dep) :normal))
+                      collect (cons (if (string= (dep-key dep) (dep-package dep))
+                                        (pkg-lib-name other)
+                                        (as-crate-name (dep-key dep)))
+                                    (compiled other)))
+                (and (proc-macro-named-p pkg) (list (cons "proc_macro" (proc-macro-crate))))))
              (compiled (pkg)
                (or (cdr (assoc pkg made))
                    (let* ((externs (externs-of pkg nil))

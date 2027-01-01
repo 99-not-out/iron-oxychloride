@@ -357,8 +357,8 @@ thing looks from Lisp.
 
 To the compiler, Rust source is a tree of s-expressions. A macro that is
 written in Lisp is handed such trees and returns one, so it can do what a
-procedural macro does, with nothing to build and the whole language to do it
-in:
+[procedural macro](reference/procedural-macros.md) does, with no crate to make
+and the whole language to do it in:
 
 ```lisp
 (rust:define-rust-macro square (x) `(:binary :mul ,x ,x))
@@ -432,7 +432,7 @@ one function call:
 - **A garbage collector.** `Drop` runs when Rust says it does, since clrust
   tracks owners for the types where that can be seen. Memory is freed when
   the collector gets to it.
-- **Part of Rust.** No `async`, no procedural macros and so few of the crates
+- **Part of Rust.** No `async`, no build scripts and so few of the crates
   of crates.io, a subset of the standard library,
   and a borrow checker that refuses only what it is sure of.
   [Known gaps](known-gaps.md) is the list.

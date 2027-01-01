@@ -80,6 +80,20 @@ itself."
 asked for more: a trait object, an iterator, another type by way of Into."
   (converted-form form (info node :coerce) (ty-of node)))
 
+(defun held-form (form how lent)
+  "FORM, of a struct, as HOW, (from to how), says: see HELD-AS-OBJECT. LENT: it
+is only lent, and so is what it holds."
+  (destructuring-bind (from to how) how
+    (let ((fields (adt-fields (adt-of (resolve from)))) (it (gensym "HELD")))
+      `(let ((,it ,form))
+         (,(adt-ctor (adt-of (resolve to)))
+          ,@(loop for (field . more) on fields
+                  for form = `(,(field-accessor field) ,it)
+                  for type = (field-type field)
+                  collect (if more
+                              form
+                              (converted-form form how (if lent (list :ref nil type) type)))))))))
+
 (defun converted-form (form coerce ty)
   "FORM, of a value of the type TY, as COERCE asks for it: see CONVERT-FORM."
   (if (consp coerce)
@@ -99,9 +113,11 @@ asked for more: a trait object, an iterator, another type by way of Into."
         ;; (a `&mut` to a closure is a locative: the closure is what is in it)
         (:lent-fn (lent-fn-form (values (deref-all form ty)) (peel ty)))
         (:upcast form)
+        ;; (a struct, as one that does not know what it holds: HELD-AS-OBJECT)
+        (:held (held-form form (rest coerce) (ref-type-p (prune ty))))
         ;; (an array in a Box, as a row of any length: see ARRAY-AS-ROW)
         (:row `(vec-from ,form))
-        (:iter (user-iter-form form (second coerce)))
+        (:iter (user-iter-form form (second coerce) (locative-ref-p ty)))
         (:into-iter (into-iter-form form (second coerce)))
         ;; a `Range<T>` that is a value of its own: see builtins-ranges.lisp
         (:range-iter (range-iter-form (values (deref-all form ty)) (second coerce)))
@@ -613,8 +629,11 @@ forms, and an alist of (var . value-form)."
                                   (and (null (info pat :variant)) path)
                                   (info pat :fields))))))
                (:p-struct
-                (when (info pat :variant)
-                  (test `(typep ,obj ',(variant-sym (info pat :variant)))))
+                (let ((variant (info pat :variant)))
+                  ;; (`Cold {}` is the `Cold` that has nothing in it)
+                  (cond ((null variant))
+                        ((variant-keyword variant) (test `(eq ,obj ,(variant-keyword variant))))
+                        (t (test `(typep ,obj ',(variant-sym variant))))))
                 (loop for (nil fpat) in (third pat)
                       do (let ((*pattern-path* (and path (null (info pat :variant))
                                                     (append path (list (info fpat :field))))))

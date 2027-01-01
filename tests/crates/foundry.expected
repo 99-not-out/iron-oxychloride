@@ -1,0 +1,21 @@
+$ run .
+Bar(metal=<tin>, mass=4kg) Bar
+Pair(0=Bar(metal=<tin>, mass=4kg), 1=[1kg 2kg])
+Cold()
+Warm(0=40kg)
+Hot(r#type=<white>, degrees=900kg)
+Order { what: "bell", how_many: 3 }
+Ingot { metal: "zinc", weight: 2 } Ingot { metal: "", weight: 0 }
+Slab { thick: 1 }
+blow: the bellows
+double: called
+glow: by default
+9 *
+7 3 ["Iron", "Tin"]
+Cast(inside=[5kg]) 80
+small large odd
+[7, 7, 7] 21 43 0
+2121 20
+("foundry", true, true)
+Inner(deep=1kg) Melt(0=3kg)
+exit: 0

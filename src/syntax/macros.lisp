@@ -111,6 +111,8 @@ where the first was written apart from the second?"
          nil)
         ;; `println!`: but `if !x`
         ((and (word-tok-p a) (punct-is b "!") (not (fragment-tok-p a)) (not (reserved-word-p a))) nil)
+        ;; `$x`
+        ((and (punct-is a "$") (word-tok-p b)) nil)
         ;; `#[attr]`
         ((and (punct-is a "#") (punct-is b "[")) nil)
         (t t)))))
@@ -1023,7 +1025,15 @@ keyword is a keyword all the same."
   tok                                   ; the token of its name, where it is defined
   export                                ; #[macro_export] stands on it: T, or :WRITTEN if a macro wrote it
   prompt                                ; it was defined at the prompt, among the prompt's variables
-  library)                              ; "println", of a name that a `use` gave to the library's own
+  library                               ; "println", of a name that a `use` gave to the library's own
+  ;; of a procedural one (see proc-macros.lisp): :DERIVE or :ATTRIBUTE, and NIL
+  ;; of one that is called as `name!(..)`; and the name of its function
+  kind function)
+
+(defun macro-called (name macros &optional kind)
+  "The first of MACROS that is called NAME and is of KIND: see RMACRO-KIND."
+  (find-if (lambda (macro) (and (eq (rmacro-kind macro) kind) (string= (rmacro-name macro) name)))
+           macros))
 
 (defun library-macro-meant (macro)
   "The name that the library has for MACRO, where a `use` of one of the
@@ -1083,13 +1093,13 @@ those of others that it hands on."
   (declare (notinline crate-macro-exports crate-macros-handed-on))
   (append (crate-macro-exports crate) (crate-macros-handed-on crate)))
 
-(defun macro-by-path (path name)
-  "The macro NAME by a path, of which PATH is the names before it: one that a
+(defun macro-by-path (path name &optional kind)
+  "The macro NAME, of KIND, by a path, of which PATH is the names before it: one that a
 crate gives which the path starts at; or one of this crate's own, if it is
 exported, or if a `use` made an item of it. (Which module that is in is not
 asked.)"
   (let ((crate (crate-asked-for (first path))))
-    (flet ((named (macros) (find name macros :key #'rmacro-name :test #'string=)))
+    (flet ((named (macros) (macro-called name macros kind)))
       (if crate
           (or (named (macros-given-by crate))
               ;; (`hull::plank::weigh!`, after a `pub extern crate plank;`)
@@ -1099,21 +1109,25 @@ asked.)"
           (let ((item (assoc name *macro-items* :test #'string=)))
             (or (and item
                      (not (library-root-p (first path)))
-                     (or (find (cdr item) *macros-defined* :key #'rmacro-name :test #'string=)
+                     (or (macro-called (cdr item) *macros-defined* kind)
                          (let ((ahead (assoc (cdr item) *macros-ahead* :test #'string=)))
                            (and ahead (funcall (cdr ahead))))))
                 (and (equal path '("crate")) (named *macro-exports*))))))))
 
-(defun macro-brought (segs)
-  "The macro that SEGS, the path of a `use`, names; or NIL. One of the
-library's has nothing in it but its name there."
+(defun macros-brought (segs)
+  "The macros that SEGS, the path of a `use`, names: one of each kind may have
+the name. One of the library's has nothing in it but its name there."
   (let* ((name (car (last segs)))
          (from (macro-from (butlast segs) name)))
-    (cond ((null (cdr segs)) nil)
-          ((or (null from) (and (stringp from) (library-macro-p name from)))
-           (make-library-macro name name))
-          ((consp from) (macro-by-path from name))
-          ((eq from t) (macro-by-path '("crate") name)))))
+    (flet ((by (path)
+             (loop for kind in '(nil :derive :attribute)
+                   for macro = (macro-by-path path name kind)
+                   when macro collect macro)))
+      (cond ((null (cdr segs)) '())
+            ((or (null from) (and (stringp from) (library-macro-p name from)))
+             (list (make-library-macro name name)))
+            ((consp from) (by from))
+            ((eq from t) (by '("crate")))))))
 
 (defun bring-macros-in (imports pub)
   "IMPORTS are what a `use` brings in, each (path alias glob): have the macros
@@ -1128,8 +1142,8 @@ where it hands them on."
                      (let ((macros (macros-given-by crate)))
                        (setf *macros-by-glob* (append macros *macros-by-glob*))
                        (mapc #'bring macros))))
-                 (let ((macro (macro-brought segs)))
-                   (when macro
+                 (dolist (macro (macros-brought segs))
+                   (progn
                      (when alias
                        (setf macro (copy-rmacro macro)
                              (rmacro-name macro) alias))
@@ -1137,7 +1151,7 @@ where it hands them on."
                      ;; everywhere; and a path leads to it from here on)
                      (when (not (equal (rmacro-name macro) (rmacro-library macro)))
                        (push macro *macro-scope*))
-                     (when (rmacro-library macro)
+                     (when (or (rmacro-library macro) (rmacro-function macro))
                        (let ((name (rmacro-name macro)))
                          (push macro *macros-defined*)
                          (push (cons name name) *macro-items*)))
@@ -1151,7 +1165,7 @@ said to be the standard library's, whose macros no program's are. AT is the toke
 starts at, if this is asked in order to call it: one that a macro wrote is
 not to be called by the crate's path, and that is said there. It is called
 all the same, as rustc calls it."
-  (flet ((named (macros) (find name macros :key #'rmacro-name :test #'string=)))
+  (flet ((named (macros) (macro-called name macros)))
     (cond ((null from)
            (or (named *macro-scope*)
                (and (zerop *module-depth*) (named *macro-exports*))
@@ -1258,6 +1272,15 @@ that is wrong with the program."
        (member (tok-val tok) '("(" "[" "{") :test #'string=)
        t))
 
+(defvar *inner-macros-local* nil
+  "True while a macro is defined that says `#[macro_export(local_inner_macros)]`:
+each macro that it calls by a name alone is its own crate's, as if `$crate::`
+stood before the name.")
+
+(defun inner-macros-local-p (attrs)
+  "Does `#[macro_export(local_inner_macros)]` stand among ATTRS?"
+  (and (member "local_inner_macros" (rest (attr-named attrs "macro_export")) :test #'equal) t))
+
 (defun parse-macro-rules (attrs)
   "macro_rules! name { (pattern) => { what to write }; ... }, with the cursor
 at `macro_rules`. From here on the macro can be called by its name, to the end
@@ -1281,7 +1304,8 @@ is only skimming."
         ;; (one that is exported was found before the program was read: see
         ;; NOTE-EXPORTED-MACROS)
         (let ((macro (or (find name-tok *macro-exports* :key #'rmacro-tok)
-                         (define-macro name name-tok *toks* open end start))))
+                         (let ((*inner-macros-local* (inner-macros-local-p attrs)))
+                           (define-macro name name-tok *toks* open end start)))))
           (setf (rmacro-prompt macro) *at-prompt*)
           (push macro *macro-scope*)
           (push macro *macros-defined*)
@@ -1368,7 +1392,8 @@ MACRO-BY-PATH)."
                  (flet ((made () (define-macro (tok-val name-tok) name-tok toks (+ k 3) end (tok k))))
                    (cond ((null end))
                          ((attr-named attrs "macro_export")
-                          (let ((macro (made)))
+                          (let ((macro (let ((*inner-macros-local* (inner-macros-local-p attrs)))
+                                         (made))))
                             (setf (rmacro-export macro) t)
                             (push macro *macro-exports*)))
                          ;; (what is wrong with it is said where it is read)
@@ -1381,6 +1406,14 @@ MACRO-BY-PATH)."
                ;; `use {a, b as c};` => where it ends
                (let ((end (or (position-if (lambda (tok) (tok-is tok :punct ";")) toks :start k) n))
                      (k (1+ k)))
+                 (loop for i from k below end
+                       do (cond ((tok-is (tok i) :punct "*") (pushnew '(:all) *names-used* :test #'equal))
+                                ((tok-is (tok i) :kw "as")
+                                 (push (cons (tok-val (tok (1+ i))) (tok-val (tok (1- i)))) *names-used*))
+                                ((and (eq (tok-kind (tok i)) :ident)
+                                      (not (tok-is (tok (1+ i)) :punct "::"))
+                                      (not (tok-is (tok (1- i)) :kw "as")))
+                                 (push (cons (tok-val (tok i)) (tok-val (tok i))) *names-used*))))
                  (when (tok-is (tok k) :punct "{") (incf k))
                  (loop while (< k end)
                        do (let ((tok (tok k)))
@@ -1637,9 +1670,10 @@ the rest of the pattern is looked at as rustc looks at it."
 (defun parse-transcriber (toks i end names)
   "What a rule writes, which stands in TOKS from I to END, as a list: as
 PARSE-MATCHER's, but that (:var name token) is `$name`, for a NAME among
-NAMES, those of the rule's pattern; and (:crate dollar token) is `$crate`.
-What is wrong with it is noted (see DEFINITION-ERROR)."
-  (let ((out '()))
+NAMES, those of the rule's pattern; and (:crate dollar token) is `$crate`,
+which a name that is called may be taken to have before it (see
+*INNER-MACROS-LOCAL*). What is wrong with it is noted (see DEFINITION-ERROR)."
+  (let ((out '()) (from i))
     (loop while (< i end)
           do (let ((tok (svref toks i))
                    (next (and (< (1+ i) end) (svref toks (1+ i)))))
@@ -1686,7 +1720,21 @@ What is wrong with it is noted (see DEFINITION-ERROR)."
                                 (svref toks (1- close)))
                           out)
                     (setf i close)))
-                 (t (push (list :tok tok) out)
+                 (t (when (and *inner-macros-local*
+                               (tok-is tok :ident) (not (tok-is tok :ident "macro_rules"))
+                               next (tok-is next :punct "!")
+                               (< (+ i 2) end) (plain-bracket-p (svref toks (+ i 2)))
+                               (not (and (> i from) (tok-is (svref toks (1- i)) :punct "::"))))
+                      (flet ((there (kind val)
+                               (let ((new (copy-tok tok)))
+                                 (setf (tok-kind new) kind
+                                       (tok-val new) val
+                                       (tok-pos new) nil
+                                       (tok-end new) nil)
+                                 new)))
+                        (push (list :crate (there :punct "$") (there :ident "crate")) out)
+                        (push (list :tok (there :punct "::")) out)))
+                    (push (list :tok tok) out)
                     (incf i)))))
     (nreverse out)))
 
@@ -2498,7 +2546,8 @@ what the parser read. Only a `tt`, an `ident` and a lifetime are put in bare."
 (defun doc-tokens (doc like)
   "The tokens of the attribute that DOC is, a comment among the TOK-DOCS of LIKE:
 `#[doc = r\" What it says\"]`, each of them where the comment is."
-  (destructuring-bind (inner text line col) doc
+  (destructuring-bind (inner text line col start end) doc
+    (declare (ignore start end))
     (let* ((marks (loop for at = (position #\" text) then (position #\" text :start (1+ at))
                         while at
                         maximize (- (or (position #\# text :start (1+ at) :test #'char/=)
@@ -2531,6 +2580,15 @@ is the attribute that it stands for."
                                   tok))
               'simple-vector)))
 
+(defun call-start (toks open name-tok)
+  "The token that the call of a macro begins with whose bracket is at OPEN in
+TOKS: its name, NAME-TOK, or what comes first of the path to it."
+  (let ((i (- open 2)))
+    (loop while (and (>= i 2) (tok-is (svref toks (1- i)) :punct "::") (word-tok-p (svref toks (- i 2))))
+          do (decf i 2))
+    (when (and (>= i 1) (tok-is (svref toks (1- i)) :punct "::")) (decf i))
+    (if (>= i 0) (svref toks i) name-tok)))
+
 (defun expand-call (macro name-tok toks open end)
   "The tokens that MACRO writes for the call whose name is the token
 NAME-TOK, and which it is given what stands in TOKS between the bracket at
@@ -2538,6 +2596,11 @@ OPEN and the one before END. NIL for a macro that was defined wrongly, of
 which enough has been said."
   (when (eq (rmacro-rules macro) :invalid)
     (return-from expand-call nil))
+  (when (rmacro-function macro)
+    (return-from expand-call
+      (proc-macro-written macro (call-start toks open name-tok) (svref toks (1- end))
+                          (append (coerce (subseq toks (1+ open) (1- end)) 'list)
+                                  (only-docs (svref toks (1- end)))))))
   (when (>= *expansion-depth* *recursion-limit*)
     (matching-error name-tok "recursion limit reached while expanding `~A!`" (rmacro-name macro)))
   (let* ((given (with-doc-attributes toks (1+ open) (1- end)))
@@ -2835,5 +2898,6 @@ says, or else after its file."
 has taken the place of."
   (let ((seen '()))
     (loop for macro in macros
-          unless (member (rmacro-name macro) seen :test #'string=)
-            collect (progn (push (rmacro-name macro) seen) macro))))
+          for called = (cons (rmacro-kind macro) (rmacro-name macro))
+          unless (member called seen :test #'equal)
+            collect (progn (push called seen) macro))))

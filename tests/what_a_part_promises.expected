@@ -1,0 +1,7 @@
+Ok(64)
+{name=Petrel;quay=north;deep=yes;afloat=yes;last=yes;more=none;}
+Err(Full("yes"))
+{name=Petrel;quay=north;deep=yes;afloat=
+Err(Full("north"))
+{name=Petrel;quay=
+exit: 0

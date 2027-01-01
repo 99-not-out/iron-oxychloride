@@ -1041,6 +1041,7 @@ compiled."
          (*macros-handed-on* (crate-macros-handed-on *crate*))
          (*recursion-limit* (crate-recursion-limit *crate*))
          (*macros-defined* '())
+         (*names-used* '())
          (*macro-items* '())
          (*crate-names* '())
          (*macros-ahead* '())

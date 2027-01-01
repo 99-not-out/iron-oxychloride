@@ -87,6 +87,16 @@ above its definition.")
 
 (defvar *module-depth* 0 "How many modules the parser is inside.")
 
+(defvar *names-used* '()
+  "What a `use` anywhere in the crate has been seen to bring in, each (called .
+name); and (:ALL) where one brings in all that there is of something. See
+NOTE-EXPORTED-MACROS and FIND-PROC-MACRO.")
+
+(defvar *configured* nil
+  "While an item is read that a derive of a procedural macro's stands on: a list
+of a list, of what its #[cfg]s and #[cfg_attr]s make of its tokens: each (from
+to tokens), places in *TOKS* and what is there instead.")
+
 (defvar *macros-by-glob* '()
   "The macros of other crates that a `use plank::*;` brought in, or a
 `#[macro_use] extern crate plank;`: they are called by their names where no
@@ -683,6 +693,7 @@ that name."
 (defmacro with-expansion ((toks) &body body)
   "Run BODY with the parser reading TOKS, the tokens that a macro wrote."
   `(let ((*toks* ,toks) (*pos* 0) (*no-struct* nil) (*expansion* t) (*said-there* nil)
+         (*configured* nil)
          (*generic-lifetimes* nil) (*where-lifetimes* nil) (*type-outlives* nil)
          (*self-lifetime* nil) (*self-hygiene* nil))
      ,@body))
@@ -1111,6 +1122,24 @@ it -> the paths that it names, each as it was written: the list of a path's
 names, which knows where each of them stands (see SEGMENT-LOC) and whether
 `::` was in front (see ROOTED-P).")
 
+(define-node-table *attribute-places*
+  "An attribute, as the list of words that PARSE-ATTRIBUTES makes of it -> where
+its tokens are: (toks from to at). AT is where its `#` is, which is the first of
+them unless it is out of a `cfg_attr`. See ATTRIBUTE-TOKENS.")
+
+(define-node-table *attributes-written*
+  "The attributes that PARSE-ATTRIBUTES gives, where more was there than they: a
+list of them and, each in its place, of tokens with what was documented in
+front of a #[cfg] or a #[cfg_attr].")
+
+(defun note-configured (from to &optional tokens)
+  "From FROM to TO, *TOKS* is to have TOKENS: see *CONFIGURED*."
+  (when *configured* (push (list from to tokens) (car *configured*))))
+
+(defun note-left-out (from)
+  "A #[cfg] leaves out the field or the variant from FROM to the cursor."
+  (note-configured from (if (at-punct ",") (1+ *pos*) *pos*)))
+
 (defun derive-paths (attr)
   "The paths that ATTR, a `#[derive(...)]` of an item, names, as they were
 written. NIL for one that no parser read."
@@ -1203,7 +1232,7 @@ not(..), all(.., ..) or any(.., ..). CFG-HOLDS-P answers it."
                                     (describe-tok value)))
                       (list :is name (tok-val value)))))
              ;; (a macro may have been given it: `target_has_atomic = $width`)
-             (if (at-group "literal") (in-group (value)) (value))))
+             (if (or (at-group "literal") (at-group "expr")) (in-group (value)) (value))))
           ((string= name "true") (list :lit t))
           ((string= name "false") (list :lit nil))
           (t (list :flag name)))))
@@ -1253,10 +1282,11 @@ A #[cfg(...)] is answered here and now. One that holds leaves nothing behind;
 one that does not leaves (\"cfg-off\"), and whoever asked for the attributes
 then leaves out what they stand on (see CFG-OFF-P). #[cfg_attr(condition, ...)]
 leaves the attributes it stands for when the condition holds."
-  (let ((attrs '()))
+  (let ((attrs '()) (written '()))
     (loop while (attribute-start-p)
-          do (let ((hash (next))
-                   (inner (accept-punct "!")))
+          do (let* ((from *pos*)
+                    (hash (next))
+                    (inner (accept-punct "!")))
                (expect-punct "[")
                (when (at-group "meta") (next)) ; what a macro matched as one: read as if written here
                (cond ((and inner (at-ident "recursion_limit") (tok-is (la) :punct "=")
@@ -1270,6 +1300,7 @@ leaves the attributes it stands for when the condition holds."
                       (next)
                       (next)
                       (let ((holds (cfg-holds-p (parse-cfg-condition))))
+                        (setf written (append (only-docs hash) written))
                         (accept-punct ",")
                         (expect-punct ")")
                         ;; #![cfg(...)] is about the whole crate, and that is here regardless
@@ -1277,20 +1308,39 @@ leaves the attributes it stands for when the condition holds."
                      ((and (at-ident "cfg_attr") (tok-is (la) :punct "("))
                       (next)
                       (next)
-                      (let ((holds (cfg-holds-p (parse-cfg-condition))))
+                      (let ((holds (cfg-holds-p (parse-cfg-condition))) (made '()))
+                        (setf written (append (only-docs hash) written))
                         (loop while (and (accept-punct ",") (not (at-punct ")")))
-                              do (let ((words (attribute-words "," ")")))
-                                   (when (and holds words) (push (mark hash words) attrs))))
-                        (expect-punct ")")))
+                              do (let ((start *pos*) (words (attribute-words "," ")")))
+                                   (when (and holds words)
+                                     (setf (gethash words *attribute-places*) (list *toks* start *pos* from))
+                                     (push words made)
+                                     (push words written)
+                                     (push (mark hash words) attrs))))
+                        (expect-punct ")")
+                        (when *configured*
+                          (note-configured from (1+ (position-if (lambda (tok) (tok-is tok :punct "]"))
+                                                                 *toks* :start *pos*))
+                                           (append (only-docs hash)
+                                                   (mapcan #'attribute-tokens (reverse made)))))))
                      ;; (where it stands is kept: see STRAY-TEST)
                      (t (let ((words (mark hash (attribute-words "]"))))
                           ;; #![allow(..)] is about what it is written inside
                           (when inner
                             (setf *lint-levels* (lint-levels-with (list words))))
+                          (setf (gethash words *attribute-places*)
+                                (list *toks* from
+                                      (1+ (position-if (lambda (tok) (tok-is tok :punct "]"))
+                                                       *toks* :start *pos*))
+                                      from))
+                          (push words written)
                           (push words attrs))))
                (when (eq (tok-kind (cur)) :group-close) (next))
                (expect-punct "]")))
-    (nreverse attrs)))
+    (setf attrs (nreverse attrs))
+    (when (and attrs (cl:some #'tok-p written))
+      (setf (gethash attrs *attributes-written*) (nreverse written)))
+    attrs))
 
 (defun cfg-off-p (attrs)
   "Did a #[cfg(...)] among ATTRS not hold?"
@@ -1362,10 +1412,16 @@ of: so brackets are matched, and nothing else about it is looked at."
                       (skip-balanced)))
            (through-braces ()
              ;; true once a `{ ... }` has gone by, false when a `;` comes first
-             (loop
+             (loop with item = nil
+               do
                (cond ((or (at-punct "}") (tok-is (cur) :eof)) (return nil))
                      ((accept-punct ";") (return nil))
-                     ((at-kw-of "if" "while" "match" "for")
+                     ;; (the `for` of an item is none that goes round: `impl Gauge
+                     ;; for ! { .. }`, `where F: for<'a> Fn(&'a T) -> ! { .. }`)
+                     ((at-kw-of "impl" "fn" "struct" "enum" "trait" "mod" "extern")
+                      (setf item t)
+                      (next))
+                     ((and (not item) (at-kw-of "if" "while" "match" "for"))
                       (next)
                       (return (through-condition)))
                      ((at-punct "{") (skip-balanced) (return t))
@@ -1639,6 +1695,13 @@ the types: see CHECK-TEST-RESULT.)"
            "functions used as tests can not have any non-lifetime generic parameters"))))
 
 (defun parse-item (&optional (attrs (parse-attributes)) inner)
+  "One item, with the attributes in front of it, or what the procedural macros
+among those make of it: see PARSE-ITEM-PLAINLY."
+  (if (and attrs (not *skim*) (not (cfg-off-p attrs)) (proc-macros-in-sight-p))
+      (parse-item-with-macros attrs inner)
+      (parse-item-plainly attrs inner)))
+
+(defun parse-item-plainly (attrs inner)
   "One item, with the attributes in front of it. NIL for an item that a
 #[cfg] leaves out, and for a #[test] in a build that is not for testing.
 
@@ -1933,8 +1996,11 @@ MACRO-CALL-AHEAD. One by any other path cannot be made here.)"
            (cond
              ;; (in the library's own text a function is declared, and what
              ;; a call of it becomes is said elsewhere: docs/adr/0025)
-             ((at-kw "fn") (parse-fn attrs pub :signature-only (and *library-text* :maybe)
-                                               :unsafe unsafe))
+             ((at-kw "fn")
+              (let ((function (parse-fn attrs pub :signature-only (and *library-text* :maybe)
+                                                  :unsafe unsafe)))
+                (when (and attrs (not *skim*)) (note-proc-macro attrs function))
+                function))
              ((at-kw "struct") (parse-struct attrs pub))
              ((at-kw "enum") (parse-enum attrs pub))
              ((at-kw "impl") (prog1 (parse-impl attrs unsafe) (visibility-not-permitted start reach)))
@@ -2216,12 +2282,14 @@ where rustc says what a `#[derive]` cannot do with it."
   (let ((*said-there* t))
     (remove nil
             (comma-list ("}")
-              (let* ((attrs (parse-attributes))
+              (let* ((from *pos*)
+                     (attrs (parse-attributes))
                      (start (cur))
                      (pub (parse-visibility))
                      (name (expect-ident)))
                 (expect-punct ":")
                 (let ((ty (parse-type)))
+                  (when (cfg-off-p attrs) (note-left-out from))
                   (and (not (cfg-off-p attrs)) (mark start (list name ty pub)))))))))
 
 (defun parse-tuple-fields ()
@@ -2231,10 +2299,12 @@ name is."
   (let ((i -1))
     (remove nil
             (comma-list (")")
-              (let* ((attrs (parse-attributes))
+              (let* ((from *pos*)
+                     (attrs (parse-attributes))
                      (start (cur))
                      (pub (parse-visibility))
                      (ty (parse-type)))
+                (when (cfg-off-p attrs) (note-left-out from))
                 (and (not (cfg-off-p attrs))
                      (mark start (list (princ-to-string (incf i)) ty pub))))))))
 
@@ -2283,7 +2353,8 @@ is left out (see lifetimes.lisp)."
                     ;; (rustc reads on to the `}` when a variant is wrong,
                     ;; before it says so: which comes to the same)
                     (let ((*said-there* t)) (comma-list ("}")
-                      (let* ((vattrs (parse-attributes))
+                      (let* ((from *pos*)
+                             (vattrs (parse-attributes))
                              (vtok (cur))
                              (vname (expect-ident))
                              (variant
@@ -2297,6 +2368,7 @@ is left out (see lifetimes.lisp)."
                                       (t (list :name vname :style :unit :fields nil)))
                                 ;; #[default] marks the variant that #[derive(Default)] makes
                                 (list :attrs vattrs))))
+                        (when (cfg-off-p vattrs) (note-left-out from))
                         ;; (a variant is where its name is)
                         (and (not (cfg-off-p vattrs)) (mark vtok variant))))))))
       (named-item
@@ -2363,8 +2435,13 @@ may write some of them, and may have matched some as items."
                         (off (or (cfg-off-p attrs) (test-off-p attrs))))
                    ;; (a function of a type is no test)
                    (unless (cfg-off-p attrs) (stray-test attrs))
-                   (if off
-                       (skip-configured-out)
+                   (cond
+                     (off (skip-configured-out))
+                     ((member-by-macro-p attrs)
+                      (setf items (revappend (parse-member-by-macro
+                                              attrs (lambda () (parse-impl-members trait #'nothing-begins-p)))
+                                             items)))
+                     (t
                        (let* ((start *pos*)
                               (pub (parse-visibility))
                               (reach *pos*))
@@ -2395,7 +2472,7 @@ may write some of them, and may have matched some as items."
                                                                     trait (describe-tok itok))))))
                                         items)
                                   ;; (said of a member that was read)
-                                  (when trait (visibility-not-permitted start reach)))))))))
+                                  (when trait (visibility-not-permitted start reach))))))))))
     (nreverse items)))
 
 (defun parse-trait-params ()
@@ -2450,8 +2527,13 @@ says the same: `where K: Hash + Eq`."
                    (setf items (revappend (parse-trait-members #'at-group-end) items)))
                  (let ((member-attrs (parse-attributes)) (itok (cur)))
                    (unless (cfg-off-p member-attrs) (stray-test member-attrs))
-                   (if (or (cfg-off-p member-attrs) (test-off-p member-attrs))
-                       (skip-configured-out)
+                   (cond
+                     ((or (cfg-off-p member-attrs) (test-off-p member-attrs)) (skip-configured-out))
+                     ((member-by-macro-p member-attrs)
+                      (setf items (revappend (parse-member-by-macro
+                                              member-attrs (lambda () (parse-trait-members #'nothing-begins-p)))
+                                             items)))
+                     (t
                        ;; (what says who may name a member is read, to be refused)
                        (let* ((start *pos*)
                               (pub (parse-visibility))
@@ -2480,7 +2562,7 @@ says the same: `where K: Hash + Eq`."
                                                      (t (rust-error itok "expected `fn`, `const` or `type` in a trait, found ~A"
                                                                     (describe-tok itok))))))
                                         items)
-                                  (visibility-not-permitted start reach))))))))
+                                  (visibility-not-permitted start reach)))))))))
     (nreverse items)))
 
 (defun parse-module (attrs pub tok)

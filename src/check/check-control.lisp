@@ -1965,14 +1965,14 @@ is a body that rustc asks nothing more of, and so T.)"
                     (when impl
                       (setf (info iter :coerce) (list :iter impl))
                       (how :iter)
-                      (iterator-item-type impl))))
+                      (item-given impl iter))))
                 (gone-into (ty)         ; a type of yours with `impl IntoIterator`
                   (let ((impl (into-iterator-impl ty)))
                     (when impl
                       (unify (timpl-self-type impl) ty)
                       (setf (info iter :coerce) (list :into-iter impl))
                       (how :iter)
-                      (iterator-item-type impl))))
+                      (item-given impl iter))))
                 (promised (ty)          ; what a bound says is gone through: `&'a C: IntoIterator`
                   (let ((item (promised-item ty)))
                     (when item

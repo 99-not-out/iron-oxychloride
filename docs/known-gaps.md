@@ -188,11 +188,13 @@ programs, which is the most honest list of all.
   literals, constants, arithmetic and the library: `Ebb = 1 << 4`. A `const fn`
   of the program's in one is refused, and so is another variant's number,
   `Flow = Tide::Ebb as isize + 1`.
-- **A struct of yours does not lose sight of what it holds.** A
-  `Box<Lid<Slate>>` is not taken for a `Box<Lid<dyn Shape>>`, where `Lid` is a
-  `struct Lid<T: ?Sized>(T)`: it is `mismatched types`. Of the library's types
+- **A struct of yours loses sight of what it holds in a `Box` or behind a `&`
+  alone.** There a `Box<Lid<Slate>>` is taken for a `Box<Lid<dyn Shape>>`, where
+  `Lid` is a `struct Lid<T: ?Sized>(T)`. Behind a `&mut`, in an `Rc` and in an
+  `Arc` that is refused, and says so. Where `Lid` has no `?Sized`, or has its T
+  in two fields, rustc refuses what is let through here. Of the library's types
   a `Box`, an `Rc`, an `Arc`, a `Weak`, and a `RefCell`, a `Mutex` or an
-  `RwLock` in one of those do. And of the statics only a struct, an array or a
+  `RwLock` in one of those do as they do in Rust. And of the statics only a struct, an array or a
   tuple may [lead back to
   itself](compiler-guide.md#statics-that-lead-to-each-other): an enum that
   does is refused.
@@ -336,9 +338,9 @@ programs, which is the most honest list of all.
   takes `use vec as list;` too. `include!` is read where an expression, an
   item or a statement is, and not as a pattern or a type; what is wrong with
   the types of an expression that it brings in is pointed at the `include!`,
-  and not in the file. There are no procedural macros: `#[derive]` knows the
-  library's nine traits, and a macro that needs more than `macro_rules!` can
-  be [written in Lisp](lisp-interop.md#macros-written-in-lisp). What a macro
+  and not in the file. What a [procedural
+  macro](reference/procedural-macros.md#what-is-different) is told and does is
+  rustc's but for three small things. What a macro
   matches as a fragment has to be Rust that clrust reads, so syntax that is
   missing here is missing in a call's arguments too, unless it is only passed
   on as `tt`. Where a call is wrong rustc sometimes reads on and says more, or
@@ -385,9 +387,11 @@ programs, which is the most honest list of all.
 
 ## Crates
 
-- **A crate with a build script is refused**, and so is a procedural macro.
-  Some build scripts only ask which rustc this is, and those are refused with
-  the rest. That leaves out most of what is on crates.io.
+- **A crate with a build script is refused.** Some build scripts only ask which
+  rustc this is, and those are refused with the rest. `proc-macro2` and `quote`
+  have one of that kind, and with them nearly every published
+  [`#[derive]`](reference/procedural-macros.md#the-crates-that-are-written-with-these)
+  is left out, and so most of what is on crates.io.
 - **[Crates](reference/crates.md) are not fetched, and not kept.** `cargo
   fetch` or `cargo vendor` gets them, and one from a git repository is not
   looked for. Each run compiles again what it needs.

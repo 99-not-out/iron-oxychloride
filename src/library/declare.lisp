@@ -44,6 +44,7 @@ declaration keeps are gone with it, and not carried in every image."
          (*macros-by-glob* '())
          (*macros-handed-on* '())
          (*macros-defined* '())
+         (*names-used* '())
          (*macro-items* '())
          (*crate-names* '())
          (*macros-ahead* '())
@@ -719,6 +720,10 @@ the reading needed."
   ;; Which call of a macro wrote what is said of a mistake in a program's
   ;; text: in the library's there is none left to make.
   (forget-written-locs)
+  ;; An attribute knows the tokens of the file that it is in, for the macro of
+  ;; a crate that may be given them: and there is none in the library.
+  (clrhash *attribute-places*)
+  (clrhash *attributes-written*)
   ;; And the tables that are keyed on a node made room for that text three
   ;; times over, and would keep it.
   (sb-ext:gc :full t)

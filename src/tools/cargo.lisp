@@ -305,16 +305,18 @@ machine: those of its build script are not among them."
               :optional (optional-keys manifest)
               :trouble
               (let ((build (toml-get manifest "package" "build")))
-                (cond ((or (truth (toml-get manifest "lib" "proc-macro"))
-                           (truth (toml-get manifest "lib" "proc_macro")))
-                       "is a procedural macro, and clrust has none")
-                      ((or (stringp build) (truth build)
+                (cond ((or (stringp build) (truth build)
                            (and (null build) (file-in-p directory "build.rs")))
                        "has a build script, which clrust does not run"))))))
 
 (defun pkg-edition (pkg)
   (let ((edition (inherited (pkg-manifest pkg) (pkg-directory pkg) "package" "edition")))
     (if (and (stringp edition) (digits-p edition)) (parse-integer edition) 2015)))
+
+(defun pkg-macros-p (pkg)
+  "Is the library of PKG one of procedural macros?"
+  (or (truth (toml-get (pkg-manifest pkg) "lib" "proc-macro"))
+      (truth (toml-get (pkg-manifest pkg) "lib" "proc_macro"))))
 
 (defun as-crate-name (name) (substitute #\_ #\- name))
 

@@ -11,12 +11,14 @@
   (setf *calls-functions* t)
   `(,(fsig-sym sig) ,@arguments))
 
-(defun user-iter-form (form impl)
+(defun user-iter-form (form impl &optional place)
   "FORM is a value whose type has the Iterator impl IMPL: the same thing as
-one of the runtime's own iterators. It can be gone through from its end where
-the type is a DoubleEndedIterator as well, and knows how long it is where it is
-an ExactSizeIterator. What is in an object is asked for its functions when it
-runs (REGISTRY-KEY)."
+one of the runtime's own iterators. An enum is no object that stays the same
+while it is gone through, and what its functions are given is where it is: that
+is what FORM computes if PLACE is true, of a `&mut`. The iterator can be gone
+through from its end where the type is a DoubleEndedIterator as well, and knows
+how long it is where it is an ExactSizeIterator. What is in an object is asked
+for its functions when it runs (REGISTRY-KEY)."
   (setf *calls-functions* t)
   (when (eq (type-head (timpl-self-type impl)) :dyn)
     (flet ((above (name)
@@ -25,15 +27,22 @@ runs (REGISTRY-KEY)."
         `(object-iter ,form ,(above "DoubleEndedIterator") ,(above "ExactSizeIterator")))))
   (flet ((method (impl name)
            (let ((sig (and impl (gethash name (timpl-methods impl)))))
-             (and (fsig-p sig) `#',(fsig-sym sig))))
+             (and (fsig-p sig) (fsig-sym sig) `#',(fsig-sym sig))))
          (as-well (name)
-           (first (trait-impls-for (std-trait name) (timpl-self-type impl)))))
-    (let ((back (method (as-well "DoubleEndedIterator") "next_back"))
-          (hint (method impl "size_hint")))
-      `(user-iter ,(method impl "next") ,form
-                  ,@(and back `(:back ,back))
-                  ,@(and hint `(:hint ,hint))
-                  ,@(and hint (as-well "ExactSizeIterator") '(:exact t))))))
+           (let ((also (first (trait-impls-for (std-trait name) (timpl-self-type impl)))))
+             (and also (impl-made also)))))
+    (let* ((back (method (as-well "DoubleEndedIterator") "next_back"))
+           (hint (method impl "size_hint"))
+           (kept (and (not place) (not (container-type-p (timpl-self-type impl)))
+                      (gensym "ITER")))
+           (made `(user-iter ,(method impl "next") ,(if kept `(locative ,kept) form)
+                             ,@(and back `(:back ,back))
+                             ;; (what it is now, which is what `&self` is given)
+                             ,@(cond ((null hint) '())
+                                     ((container-type-p (timpl-self-type impl)) `(:hint ,hint))
+                                     (t `(:hint (lambda (found-at) (,(second hint) (loc-value found-at))))))
+                             ,@(and hint (as-well "ExactSizeIterator") '(:exact t)))))
+      (if kept `(let ((,kept ,form)) ,made) made))))
 
 (defun into-iter-call (form impl)
   "FORM is a value whose type has the IntoIterator impl IMPL: a form that

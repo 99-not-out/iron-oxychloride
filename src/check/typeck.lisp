@@ -369,7 +369,11 @@ NODE's info under :COERCE, for GEN to carry out."
                (flet ((leave-pointers ()
                         (when (plusp layers)
                           (push (list :deref from (and xm t) layers) steps))))
-                 (loop until (or (tv-p xi) (member (type-head xi) '(:dyn :iter)))
+                 ;; (what has no size is made no trait object, and is looked
+                 ;; through for the one that is in it)
+                 (loop until (or (tv-p xi)
+                                 (and (member (type-head xi) '(:dyn :iter))
+                                      (not (and (eq (type-head xi) :dyn) (holds-unsized-p ai)))))
                        do (cond ((eq (type-head ai) :box)
                                  (when (eq (type-head xi) :box) (return))
                                  (setf ai (prune (second ai))
@@ -415,6 +419,12 @@ NODE's info under :COERCE, for GEN to carry out."
                                (eq (type-head ai) :box)
                                (eq (type-head (prune (second ai))) :dyn))
                       (setf (info node :coerce) (list :deref a)))
+                    (return-from coerce-to t))
+                   ((held-as-object node ai xi (cons a x)) ; &Lid<T> -> &Lid<dyn Trait>
+                    (when xm
+                      (rust-error node "`~A` as `~A` is not supported: of these, only one in a Box ~
+                                        or behind a `&` loses sight of what it holds"
+                                  (type-string a) (type-string x)))
                     (return-from coerce-to t))
                    ((unify ai xi))
                    ((and (or unboxed (eq (type-head ai) :box)) ; &Box<&T> -> &T
@@ -462,8 +472,54 @@ NODE's info under :COERCE, for GEN to carry out."
                 (unsize-coercion node (prune (second a)) (prune (second x)) (cons a x))))
           ((shared-as-object node a x)) ; Rc<T> -> Rc<dyn Trait>
           ((array-as-row node a x))     ; Box<[T; 3]> -> Box<[T]>, and of an Rc
+          ((and (eq (type-head x) :box) (eq (type-head a) :box) ; Box<Lid<T>> -> Box<Lid<dyn Trait>>
+                (held-as-object node (prune (second a)) (prune (second x)) (cons a x))))
           ((unify a x))
           (t (type-mismatch node x a)))))
+
+(defun holds-unsized-p (ty)
+  "Has TY, which is no reference, no size of its own, since what it holds last
+has none: a `ManuallyDrop<dyn Trait>`, a `Lid<[u8]>`?"
+  (let* ((ty (prune ty))
+         (adt (and (eq (type-head ty) :adt)
+                   (find-if (lambda (arg) (or (unsized-type-p arg) (holds-unsized-p arg))) (cddr ty))
+                   (adt-of ty)))
+         (held (or (kept-inner ty)
+                   (and adt (eq (adt-kind adt) :struct) (adt-fields adt)
+                        (field-type (car (last (adt-fields adt))))))))
+    (and held (or (unsized-type-p held) (holds-unsized-p held)))))
+
+(defun held-as-object (node actual wanted cast)
+  "NODE, a Box or a reference, is to a struct of the type ACTUAL, and WANTED is
+the same struct of a type that has no size, `Lid<Slate>` and `Lid<dyn Shape>`.
+True if what it holds last is the one, and can be the other. The two are two
+structs here, each with functions of its own, so another is made with what is in
+the first: which is right for a Box, which is given away, and for a `&`, while
+nothing changes. CAST is as for UNSIZE-COERCION."
+  (labels ((how (from to)
+             ;; what is made of a value of the type FROM that is a part: :AS-IS,
+             ;; or a coercion as GEN is told of one; NIL if FROM does not do for TO
+             (let ((from (prune from)) (to (prune to)))
+               (cond ((eq (type-head to) :dyn)
+                      (and (not (open-type-p from))
+                           (unsize-coercion node from to cast)
+                           (shiftf (info node :coerce) nil)))
+                     ((eq (type-head to) :slice)
+                      (and (eq (type-head from) :array) (unify (second from) (second to)) :as-is))
+                     ((and (kept-inner from) (kept-inner to)) (how (kept-inner from) (kept-inner to)))
+                     (t (within from to)))))
+           (within (from to)
+             (when (and (eq (type-head from) :adt) (eq (type-head to) :adt)
+                        (eq (second from) (second to))
+                        (holds-unsized-p to) (not (holds-unsized-p from)))
+               (let ((last (lambda (ty) (field-type (car (last (adt-fields (adt-of ty))))))))
+                 (loop for (theirs . ours) in (mapcar #'cons (cddr from) (cddr to))
+                       unless (or (unsized-type-p ours) (holds-unsized-p ours))
+                         do (must-unify node ours theirs))
+                 (let ((how (how (funcall last from) (funcall last to))))
+                   (and how (list :held from to how)))))))
+    (let ((found (within (prune actual) (prune wanted))))
+      (when found (setf (info node :coerce) found) t))))
 
 (defun shared-as-object (node actual wanted)
   "NODE is of the type ACTUAL, an `Rc<T>`, an `Arc<T>` or a Weak of one, and
@@ -472,6 +528,11 @@ or a lock between: `Rc<RefCell<dyn Trait>>`. => true if T is one, and what it
 takes is noted for GEN. A struct is its own trait object, so it takes nothing:
 the two are one cell."
   (when (and (counted-pointer-p actual) (counted-pointer-p wanted) (eq (second actual) (second wanted)))
+    (when (and (holds-unsized-p (third wanted)) (not (holds-unsized-p (third actual)))
+               (eq (type-head (prune (third wanted))) :adt))
+      (rust-error node "`~A` as `~A` is not supported: of these, only one in a Box or behind a `&` ~
+                        loses sight of what it holds"
+                  (type-string actual) (type-string wanted)))
     (let* ((from (prune (third actual))) (to (prune (third wanted)))
            (cell (and (eq (type-head from) :std) (eq (type-head to) :std)
                       (eq (second from) (second to))
@@ -2098,22 +2159,34 @@ is read, and nobody is in a module's to be surprised by it."
 (defun leave-open-p (bounds)
   "Do BOUNDS, those of an `impl Trait`, leave a type open: has one of their
 traits an associated type that is not said, as `impl ToSocketAddrs` does not
-say its `Iter`?"
-  (flet ((open-p (bound)
-           (and (not (marker-bound-p bound))
-                (set-difference (mapcar #'car (open-types (trait-named bound)))
-                                (mapcar #'second (bindings-of bound))
-                                :test #'string=))))
+say its `Iter`; or a method, of a trait of the program's, that has type
+parameters of its own, which no object has?"
+  (labels ((generic-p (trait)
+             (and (not (trait-std trait))
+                  (or (cl:some (lambda (member)
+                                 (and (eq (car member) :fn) (generic-method-p member)))
+                               (getf (cdr (trait-item trait)) :items))
+                      (cl:some (lambda (super)
+                                 (and (not (marker-bound-p super))
+                                      (generic-p (super-trait trait super))))
+                               (trait-supers trait)))))
+           (open-p (bound)
+             (and (not (marker-bound-p bound))
+                  (let ((trait (trait-named bound)))
+                    (or (set-difference (mapcar #'car (open-types trait))
+                                        (mapcar #'second (bindings-of bound))
+                                        :test #'string=)
+                        (generic-p trait))))))
     ;; (a trait that there is not is spoken of where the bound is looked at)
     (handler-case (cl:some #'open-p bounds)
       (rust-compile-error () nil))))
 
 (defun name-open-parameters (item)
   "Make each parameter of the functions of ITEM that is an `impl Trait`, and
-that leaves a type of the trait open, the type parameter with no name that it
-is in Rust. An object of the trait would do for one that leaves nothing open,
-and takes one Lisp function for all; but what a method of this one gives
-depends on what was handed over. The parser cannot tell the two apart, since
+that leaves a type open (see LEAVE-OPEN-P), the type parameter with no name
+that it is in Rust. An object of the trait would do for one that leaves nothing
+open, and takes one Lisp function for all; but what a method of this one gives
+or takes depends on what was handed over. The parser cannot tell the two apart, since
 it knows no traits: the rest of what UNNAMED-PARAMETERS does is done there."
   (flet ((name-in (fn)
            (multiple-value-bind (params more)

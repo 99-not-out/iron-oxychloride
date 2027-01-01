@@ -447,7 +447,7 @@ is still there, so that every other line has the number it has in the file.
                   (own (if block #\* #\/)))
              (when (or (eql mark #\!)
                        (and (eql mark own) (not (eql after own))))
-               (push (list (char= mark #\!) (subseq src (+ start 3) end) l c) docs))))
+               (push (list (char= mark #\!) (subseq src (+ start 3) end) l c start pos) docs))))
          (looking-at (s)
            (let ((end (+ pos (length s))))
              (and (<= end n) (string= s src :start2 pos :end2 end))))

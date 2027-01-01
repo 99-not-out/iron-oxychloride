@@ -378,9 +378,10 @@ Knot { keeps: 80 } 800
 `clrust test DIR` runs what `cargo test` would, and `--features` turns
 features on. The crates that the package needs are looked for beside it, in
 `vendor/`, and where cargo keeps what `cargo fetch` got: clrust fetches
-nothing itself. A crate that has a build script, or that is a procedural
-macro, is refused. [Crates](reference/crates.md) has the example, and the
-rest.
+nothing itself. A crate that has a build script is refused.
+[Crates](reference/crates.md) has the example, and the rest. A
+[procedural macro](reference/procedural-macros.md) of a crate is compiled and
+run while the program is compiled, as rustc does it, with all that you may do.
 
 ## Trying a line
 
@@ -423,15 +424,15 @@ said it was, and SBCL compiles that to machine code.
 
 - **Many crates cannot be used.** Those of a package are found and compiled,
   [as cargo would have them](reference/crates.md), but not one that has a
-  build script or is a procedural macro, and most of what is on crates.io
-  comes to need one of those somewhere. [Three crates](conformance.md#crates)
-  that need no other are among what clrust is measured against.
+  build script, and most of what is on crates.io comes to need such a one
+  somewhere. [Three crates](conformance.md#crates) that need no other are among
+  what clrust is measured against.
 - **The standard library is a subset.** The common methods of the common
   types are there. One that is missing is a compile error that names it:
   nothing is quietly different. [Known gaps](known-gaps.md#the-standard-library)
   lists what there is.
-- **No `async`, no procedural macros.** `macro_rules!` is
-  there, and `#[derive]` for the standard traits. A [raw
+- **No `async`.** Macros are there, `macro_rules!` and [those that are
+  functions](reference/procedural-macros.md). A [raw
   pointer](reference/pointers.md) is a place and not an address, and code that
   uses one to be quick is slower for it.
 - **What something generic moves is checked when it is used**, for each set

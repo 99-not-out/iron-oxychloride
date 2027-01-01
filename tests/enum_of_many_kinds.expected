@@ -1,0 +1,11 @@
+7 Some(17)
+Add(Int(2), Mul(Int(3), Int(5))) false
+8 Some(16)
+None
+2 None Not(Bool(true))
+2 None Same(Text("a"), Hole)
+3 None And(Unit, Or(Hole, Unit))
+3 None Call("f", [Return(None), Return(Some(Int(1)))])
+2 None At(Row([]), Int(0))
+2 None If { test: Hole, then: Hole, other: None }
+exit: 0

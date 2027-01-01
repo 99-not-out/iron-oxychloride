@@ -50,6 +50,7 @@
                (:file "syntax/macros")
                (:file "ownership/lifetimes")
                (:file "check/types")
+               (:file "syntax/proc-macros")
                (:file "check/names")
                (:file "check/modules")
                (:file "library/functions")

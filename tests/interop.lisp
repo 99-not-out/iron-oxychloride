@@ -6755,6 +6755,29 @@ fn bare() -> HashMap<Wall, u8> { HashMap::new() }
          (error (e) (princ-to-string e)))
        "`scripted` has a build script, which clrust does not run")
 
+;;; Procedural macros (docs/adr/0034), from Lisp
+
+(defpackage :smithy (:use :cl))
+(rust:load-crate (beside "crates/foundry/ladle/") :package "SMITHY")
+(rust:load-crate (beside "crates/foundry/mould/") :package "SMITHY")
+
+(check "a derive of a crate that was loaded is one that Rust may use from then on"
+       (cl:list (rust:eval "#[derive(ladle::Pour)] struct Ingot { #[pour(name = \"mass\")] kg: u32, metal: String }
+                            ladle::Pour::pour(&Ingot { kg: 3, metal: \"tin\".to_string() })"
+                           :package "SMITHY")
+                (rust:eval "<Ingot as ladle::Pour>::KIND" :package "SMITHY"))
+       '("Ingot(mass=3kg, metal=<tin>)" "Ingot"))
+
+(check "and so is a macro that is called"
+       (rust:eval "mould::total!(1, 2, 39)" :package "SMITHY")
+       42)
+
+(check "what it writes is checked as what anybody writes is, and said where it was asked for"
+       (handler-case (rust:eval "#[derive(ladle::Pour)] struct Bare(f32);" :package "SMITHY")
+         (error (e) (let ((text (princ-to-string e)))
+                      (cl:list (and (search "E0277" text) t) (and (search "1:10" text) t)))))
+       '(t t))
+
 ;;; ------------------------------------------------------------------
 ;;; Trait objects whose traits are given types (docs/adr/0032), and what is
 ;;; implemented for an object's type (docs/adr/0033), from Lisp

@@ -26,7 +26,7 @@
   ;; have a use for. A name that is missing here is a warning when the
   ;; compiler is built, of a function or a variable that is not defined.
   (:import-from :clrust.runtime
-   #:**main-thread** #:**program-owns-process** #:*error-kinds* #:*panicking* #:*this-thread*
+   #:**main-thread** #:**program-owns-process** #:*error-kinds* #:*more-environment* #:*panicking* #:*this-thread*
    #:*thread-locals* #:*type-writer* #:+duration-max+ #:adt #:adt-consts #:adt-copy-p #:adt-ctor
    #:adt-derives #:adt-fields #:adt-functions #:adt-instance-of #:adt-instances #:adt-kind #:adt-methods
    #:adt-name #:adt-params #:adt-promised #:adt-repr #:adt-shape #:adt-style #:adt-sym #:adt-variants #:adt-view

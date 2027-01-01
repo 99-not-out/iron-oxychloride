@@ -1,0 +1,10 @@
+[package]
+name = "foundry"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+ladle = { path = "ladle" }
+mould = { path = "mould" }
+
+[workspace]

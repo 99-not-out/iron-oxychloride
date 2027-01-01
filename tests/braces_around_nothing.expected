@@ -1,0 +1,17 @@
+Cold is Cold, cold: true
+Warming(100) is Warming, cold: false
+Warming(250) is Warming, cold: false
+Warming(400) is Warming, cold: false
+Firing { heat: 400 } is Firing, cold: false
+Bare is Bare, cold: false
+Round is Round, cold: false
+true
+both cold
+one, cold
+the second is out
+at work
+Shelf true
+Empty
+["cup", "bowl", "jug"]
+16 9 4 1
+exit: 0

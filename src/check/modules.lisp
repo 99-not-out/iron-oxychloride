@@ -1481,7 +1481,7 @@ not be named from where it is."
         ;; private module that has the macro's name is not what is named.)
         (when (and (not (use-decl-glob use))
                    (if (cdr segs)
-                       (macro-brought segs)
+                       (macros-brought segs)
                        (macro-named-p (first segs))))
           (setf found t private nil))
         (when private

@@ -56,7 +56,8 @@ compiler of its own.
 Rust source
    |  lexer                     tokens
    |  parser, parse-expr        the tree; #[cfg] is answered here (cfg), and
-   |                            macro_rules! is expanded here (macros)
+   |                            macro_rules! is expanded here (macros), and the
+   |                            macros that are functions are called (proc-macros)
    v
 a tree of s-expressions         (:binary :div (:path ("feet") nil) (:lit-int 6 nil))
    |  declare-items             what there is: types, traits, impls, modules
@@ -170,6 +171,7 @@ src/syntax/                     Rust source to s-expressions:
   nodes                           the kinds of node that the tree has, each declared once with its fields
   lexer, parser, parse-expr       the tree
   macros                          macro_rules!: matching a call, writing its tokens
+  proc-macros                     procedural macros: calling one, its tokens there and back, and what src/library/proc_macro.rs asks of the compiler
   cfg                             what #[cfg] asks: rust:*cfg*, from Lisp's *features*
 src/check/                      type inference and checking:
   types, typeck, check-*          the types, and the checker
@@ -180,6 +182,7 @@ src/check/                      type inference and checking:
   unsafety                        what only unsafe code may do: what rustc refuses as E0133
 src/library/                    the standard library:
   std.rs, std/                    what it has, declared in Rust, a file for each module: traits, types, impls, functions
+  proc_macro.rs                   the crate proc_macro, which is compiled when a macro crate first asks for it
   functions                       where a function of the library's is kept, and what a call of it becomes: defemit
   type-names                      std::any::type_name: where Rust's library has each type
   builtins, builtins-*            the calls that are more than a call of one function: files and std::io; HashMap; the other collections; ranges; Rc and RefCell; std::time; threads and std::sync; OnceLock and LazyLock; std::process; std::ptr and what goes with it
@@ -239,7 +242,7 @@ at all of the compiler's, and the runtime loads with no compiler there.
 ## The test suite
 
 ```sh
-tests/run.sh             # 791 checks
+tests/run.sh             # 805 checks
 tests/run.sh NAME        # one Rust program, by its name
 tests/run.sh --rustc     # first write the expected output again, with rustc
 tests/run.sh --rustc NAME

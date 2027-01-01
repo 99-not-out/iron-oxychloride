@@ -599,6 +599,7 @@ or what the program's `Into` made of it."
          (cond ((atom coerce) (drop-descriptor ty))
                ;; (a trait object knows how it is dropped)
                ((member (first coerce) '(:dyn :upcast)) t)
+               ((eq (first coerce) :held) (drop-descriptor (third coerce)))
                ((eq (first coerce) :shared-dyn) '(:rc t))
                (t nil)))))
 

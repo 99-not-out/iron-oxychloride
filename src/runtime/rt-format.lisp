@@ -162,15 +162,28 @@ program says of every object of a trait comes before what is in one."
 as one of our iterators: USER-ITER of what its type was registered with. BACK
 and EXACT say that the trait has DoubleEndedIterator and ExactSizeIterator above
 it as well."
-  (let ((object (if (dyn-box-p object) (dyn-box-value object) object)))
-    (if (iter-p object)
-        object
-        (user-iter (fdefinition (or (impl-of object :iter-next)
-                                    (error "~S is no iterator of Rust's." object)))
-                   object
-                   :back (and back (fdefinition (impl-of object :iter-back)))
-                   :hint (let ((hint (impl-of object :iter-hint))) (and hint (fdefinition hint)))
-                   :exact exact))))
+  (let ((box (and (dyn-box-p object) object))
+        (value (dyn-value object)))
+    (if (iter-p value)
+        value
+        (flet ((impl (key)
+                 ;; (the type says it: a plain variant of an enum is a keyword)
+                 (type-impl (dyn-type object) key)))
+          (user-iter (fdefinition (or (impl :iter-next)
+                                      (error "~S is no iterator of Rust's." value)))
+                     ;; (what is in a box of its own is an enum, and another
+                     ;; variant of it may be put there. One that was lent is in
+                     ;; its own place, and the box has that)
+                     (cond ((null box) object)
+                           ((loc-p (dyn-box-value box)) (dyn-box-value box))
+                           (t (locative (dyn-box-value box))))
+                     :back (and back (fdefinition (impl :iter-back)))
+                     :hint (let ((hint (impl :iter-hint)))
+                             (and hint
+                                  (if box
+                                      (lambda (place) (funcall hint (loc-value place)))
+                                      (fdefinition hint))))
+                     :exact exact)))))
 
 (defun register-impl (type-sym key function)
   "Record that the Rust type named TYPE-SYM has its own FUNCTION for KEY:

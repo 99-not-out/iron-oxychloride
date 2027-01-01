@@ -1423,6 +1423,21 @@ missing, at NODE, as rustc says it."
                             (lacking-p (bound-trait bound)))
                    (say-unmet (name-loc node) ty (bound-trait bound) '()))))))))
 
+(defun iterator-place (form sig node)
+  "FORM computes what the call NODE of SIG, a function that every iterator has,
+is made on, which is an iterator of the program's. => (values form place): PLACE is
+true if the form is of where that is, and not of what is there. That is what a
+`&mut self` is given; and a `self` that a `&mut` stands for is the `&mut`, which
+is an iterator as well: `lent.take(2)` leaves the rest in `*lent`."
+  (case (fsig-self-kind sig)
+    (:mut (values form t))
+    (:value (if (and (eq (car node) :method-call)
+                     (locative-ref-p (ty-of (second node)))
+                     (eq (type-head form) 'loc-value))
+                (values (second form) t)
+                (values form nil)))
+    (t (values form nil))))
+
 (defun iterator-method (ty name node &optional targs kinds)
   "The function NAME that every iterator has, for TY, a type that is an
 iterator as well as what else it is: a range, or a type of the program's that
@@ -1432,7 +1447,7 @@ type that an iterator is here, and what it is called on is made that."
     (let* ((impl (and (not kind) (iterator-impl ty) (own-iterator-has-p ty name node)
                       (iterator-impl ty)))
            (item (cond (kind (and (stepped-type-p item) item))
-                       (impl (iterator-item-type impl))))
+                       (impl (item-given impl node))))
            (sig (and item (library-method (list :iter item) name node targs kinds))))
       (when (and sig (fsig-self-kind sig))
         (when kind (note-range-struct ty))
@@ -1441,7 +1456,8 @@ type that an iterator is here, and what it is called on is made that."
                 (fsig-emit sig)
                 (cond (kind (range-method-emitter ty name emit))
                       (t (lambda (it &rest forms)
-                           (apply emit (user-iter-form it impl) forms))))))
+                           (multiple-value-bind (it place) (iterator-place it sig node)
+                             (apply emit (user-iter-form it impl place) forms)))))))
         sig))))
 
 ;;; Trait impls
@@ -1583,12 +1599,15 @@ of one that cannot be written out for it."
 (defun promised-template (impl tm own bounds)
   "The same for a method that has type parameters OWN of its own, of which
 BOUNDS are asked: a GFN. One of those may have the name of a type parameter
-that IMPL speaks of."
+that IMPL speaks of, or of one that is in sight where the method is called,
+and what is asked of the one is not asked of the other."
   (let* ((trait (timpl-trait impl))
          (item (tmethod-item tm))
          (self (timpl-self-type impl))
          (name (format nil "~A::~A" (trait-name trait) (tmethod-name tm)))
          (theirs (append (params-named-in self)
+                         (loop for bound in *scope-bounds*
+                               append (params-named-in (bound-subject bound)))
                          (loop for (nil . ty) in *type-env*
                                unless (stringp ty) append (params-named-in ty))))
          (both (intersection own theirs :test #'string=))
@@ -1667,15 +1686,20 @@ is checked as written."
 
 (defun said-by-bound (subject trait name args)
   "What a bound in scope says that the associated type NAME of SUBJECT, a type
-parameter or something of one, is: the char of `I: Iterator<Item = char>`. NIL
-where none says."
-  (dolist (bound *scope-bounds*)
-    (when (and (eq (bound-trait bound) trait)
-               (bound-assoc bound)
-               (or (null args) (equal (bound-args bound) args))
-               (equal (bound-subject bound) subject))
-      (let ((said (assoc name (bound-assoc bound) :test #'string=)))
-        (when said (return (cdr said)))))))
+parameter or something of one, is: the char of `I: Iterator<Item = char>`. Or
+what the trait says that SUBJECT is an associated type of: for a `Q: Encoder`,
+where that has a `type Map: Table<Error = Self::Error>`, the `Error` of a
+`Q::Map` is the `Error` of Q. NIL where none says."
+  (flet ((said (bounds)
+           (dolist (bound bounds)
+             (when (and (eq (bound-trait bound) trait)
+                        (bound-assoc bound)
+                        (or (null args) (equal (bound-args bound) args))
+                        (equal (bound-subject bound) subject))
+               (let ((said (assoc name (bound-assoc bound) :test #'string=)))
+                 (when said (return (cdr said))))))))
+    (or (said *scope-bounds*)
+        (and (eq (type-head subject) :proj) (said (implied-bounds subject))))))
 
 (defun promises-of (bound)
   "The impls that BOUND, `T: Trait`, promises its subject: one of the trait,
@@ -2537,14 +2561,10 @@ about is not known well enough to say; an error if it is not met."
                 ;; (what the impl asks in its turn, of types that are not
                 ;; known yet, is said where this is when it turns out not to
                 ;; hold: a `Vec<_>` that is to be Ord, of a `Vec<Chert>`)
-                (let ((its (timpl-use impl)))
-                  (when (and its (null (use-node its)))
-                    (setf (use-node its) node
-                          (use-said-at its) (unmet-place use bound)))
-                  (note-chosen impl)
-                  ;; (and what it says of the types is known from here on, as it
-                  ;; is to rustc: of `rows.concat()`, what the rows are of)
-                  (when its (settle-bounds-of its finally)))
+                (note-chosen impl)
+                ;; (and what it says of the types is known from here on, as it
+                ;; is to rustc: of `rows.concat()`, what the rows are of)
+                (settle-what-it-asks impl node (unmet-place use bound) finally)
                 (loop for (name . ty) in (bound-assoc bound)
                       do (let ((theirs (cdr (assoc name (timpl-assoc impl) :test #'string=))))
                            (when (and theirs (not (unify ty theirs)))
@@ -2586,6 +2606,25 @@ it can, and the rest of what the impl asks is left for later."
                        (when (solve-bound bound use finally) (setf progress t)))
                      (use-bounds use)))
     progress))
+
+(defun settle-what-it-asks (impl node said-at finally)
+  "IMPL is the one that is meant, of something in the expression NODE: what it
+asks in its turn is settled as far as it can be, and where that does not hold it
+is said at SAID-AT."
+  (let ((its (timpl-use impl)))
+    (when its
+      (unless (use-node its)
+        (setf (use-node its) node
+              (use-said-at its) said-at))
+      (settle-bounds-of its finally))))
+
+(defun item-given (impl node)
+  "The type of what is gone through by IMPL, an impl of Iterator or of
+IntoIterator, for the expression NODE. What the impl asks may be what tells it:
+`impl<T, A: Iterator<Item = T>> Iterator for Both<A>`."
+  (let ((item (prune (iterator-item-type impl))))
+    (when (tv-p item) (settle-what-it-asks impl node node nil))
+    item))
 
 (defun require-of-call (node bounds &optional (at :method) notes)
   "NODE is a call of a method of the library that asks BOUNDS of the types
@@ -2719,6 +2758,20 @@ is what asks for it."
                (pending item sig)))))
         ((schedule-p (car made)) (pending (cdr made) (car made)))
         (t (car made))))))
+
+(defun impl-made (impl)
+  "IMPL is that of a type that is known, and all is checked. Where it has a
+parameter that the type alone does not tell, and what the impl asks does,
+`impl<T, A: Iterator<Item = T>> Iterator for Both<A>`, it is one that is only
+to be looked at: the one that is made of it."
+  (if (timpl-use impl)
+      (progn
+        (settle-what-it-asks impl nil nil nil)
+        (let ((types (mapcar (lambda (binding) (resolve (cdr binding))) (timpl-bindings impl))))
+          (if (every #'concrete-type-p types)
+              (impl-instance (timpl-template impl) types)
+              impl)))
+      impl))
 
 (defun impl-instance (template types &key lenient)
   "The impl made from TEMPLATE, `impl<T> Trait for Wrapper<T>`, for TYPES."

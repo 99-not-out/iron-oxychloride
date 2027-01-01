@@ -1646,11 +1646,19 @@ looked for from.)"
       ;; (and where PRINC looks, which is under the name of what it is given)
       (getf (get 'var-error-not-unicode 'rust-impls) :display) 'var-error-display)
 
+(defvar *more-environment* '()
+  "What is in the environment besides, for what runs now: ((NAME . VALUE) ...).
+It comes before what the process has. A procedural macro is told so which
+package it is called in.")
+
 (defun env-octets (name)
   "The bytes that the environment has for the variable NAME, or NIL. (One with
 a NUL in it, or that is not all Unicode, is the name of none here.)"
   (when (or (find (code-char 0) name) (strange-text-p name))
     (return-from env-octets nil))
+  (let ((more (assoc name *more-environment* :test #'string=)))
+    (when more
+      (return-from env-octets (sb-ext:string-to-octets (cdr more) :external-format :utf-8))))
   (let ((found (sb-alien:alien-funcall
                 (sb-alien:extern-alien "getenv" (function sb-sys:system-area-pointer
                                                           (sb-alien:c-string :external-format :utf-8)))
@@ -1676,10 +1684,14 @@ VarError>. A name with a NUL in it is the name of no variable."
 
 (defun env-vars ()
   "std::env::vars: the name of each variable that there is, with what it is set to."
-  (loop for entry in (sb-ext:posix-environ)
-        for cut = (position #\= entry :start (min 1 (length entry)))
-        when cut
-          collect (vector (to-string (subseq entry 0 cut)) (to-string (subseq entry (1+ cut))))))
+  (append
+   (loop for (name . value) in *more-environment*
+         collect (vector (to-string name) (to-string value)))
+   (loop for entry in (sb-ext:posix-environ)
+         for cut = (position #\= entry :start (min 1 (length entry)))
+         for name = (and cut (subseq entry 0 cut))
+         when (and cut (not (assoc name *more-environment* :test #'string=)))
+           collect (vector (to-string name) (to-string (subseq entry (1+ cut)))))))
 
 (defun env-set-var (name value)
   "std::env::set_var, which panics where the system will not have it."

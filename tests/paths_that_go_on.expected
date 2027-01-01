@@ -1,0 +1,12 @@
+Ok(-128) Err("128 is not in -128..=127")
+Ok(4000000000) Err("-1 is not in 0..=4294967295")
+Ok(1.5) Ok(0.125)
+[7] [] [1, 2]
+32 6
+Ok(9)
+Shed
+Ok(5)
+Ok("eas")
+Ok("eks")
+Err("the row is at its end")
+exit: 0

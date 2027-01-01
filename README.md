@@ -121,6 +121,7 @@ share.
 | a `match` | a `cond`, and whether it covers every case is checked as rustc checks it | [patterns](docs/reference/patterns.md) |
 | a crate | a package of its own, compiled once, with the features that `Cargo.toml` asks for | [crates](docs/reference/crates.md) |
 | `macro_rules!` | expanded as the program is read, and Lisp can ask what it wrote | [macros](docs/reference/macros.md) |
+| a procedural macro | a Lisp function that the compiler calls | [procedural macros](docs/reference/procedural-macros.md) |
 | a `#[test]` | a function that is run when it is asked for | [tests](docs/reference/tests.md) |
 | `#[cfg]` | a question that Lisp answers | [cfg](docs/reference/cfg.md) |
 | a use after a move | refused, in rustc's words | [moves](docs/reference/moves.md) |

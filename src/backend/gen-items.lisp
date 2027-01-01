@@ -388,19 +388,28 @@ a variable of that name; tuple fields are positional."
                                          (adt-name adt) (adt-item adt)))))
         (derived-forms adt)))
       (:enum
-       (let ((keywords (remove nil (mapcar #'variant-keyword (adt-variants adt))))
-             (records (remove nil (mapcar #'variant-sym (adt-variants adt)))))
+       (let* ((keywords (remove nil (mapcar #'variant-keyword (adt-variants adt))))
+              (records (remove nil (mapcar #'variant-sym (adt-variants adt))))
+              (made (remove-if-not (lambda (v)
+                                     (and (variant-sym v)
+                                          (not (get (variant-sym v) 'runtime-record))))
+                                   (adt-variants adt))))
+         ;; The type comes after the structs that it is made of. One that holds
+         ;; the enum itself, as `Neg(Box<Expr>)` does, would have SBCL work with
+         ;; a union of structs that are not there yet, and the time that takes
+         ;; doubles with each of them: 14 variants took a quarter of a minute.
+         ;; A type that is not there yet, and no more is known of it, costs
+         ;; nothing.
          (append
+          (loop for v in made
+                collect (record-form (variant-sym v) (variant-ctor v) (variant-fields v) nil))
           (list `(deftype ,(adt-sym adt) ()
                    ',(cond ((null records) `(member ,@keywords))
                            ((null keywords) (if (cdr records) `(or ,@records) (first records)))
                            (t `(or (member ,@keywords) ,@records)))))
-          (loop for v in (adt-variants adt)
-                when (and (variant-sym v) (not (get (variant-sym v) 'runtime-record)))
-                  append (remove nil
-                                 (list (record-form (variant-sym v) (variant-ctor v)
-                                                    (variant-fields v) nil)
-                                       (and (drops-in-use-p)
+          (loop for v in made
+                append (remove nil
+                                 (list (and (drops-in-use-p)
                                             (drop-plan-form (variant-sym v) (variant-fields v)))
                                        (and (not (getf (adt-functions adt) :clone))
                                             (clone-plan-form (variant-sym v) (variant-fields v)))

@@ -614,6 +614,14 @@ it was made from, if it is one that is worked out when the program runs."
         (t `(range-iter ,(gen lo) ,(gen hi)))))
 
 (defgen (:struct-lit segs fields base &optional targs)
+  (let ((variant (info node :variant)))
+    ;; (`Cold {}` is the `Cold` that has nothing in it)
+    (or (and variant (variant-keyword variant))
+        (struct-literal-form node fields base))))
+
+(defun struct-literal-form (node fields base)
+  "The form that makes the struct, or the variant with something in it, of the
+literal NODE, which has FIELDS and a BASE to take the rest from."
   (let* ((adt (info node :adt))
          (variant (info node :variant))
          (defs (if variant (variant-fields variant) (adt-fields adt)))
@@ -955,7 +963,9 @@ so is the receiving end of a channel."
          (kind (and (eq how :hash-iter) (prune (second coerce)))))
     (flet ((plain ()
              ;; (what is behind a `&mut` has been made an iterator already)
-             (let ((items (if (eq how :lent-items)
+             (let ((items (if (or (eq how :lent-items)
+                                  ;; (of an enum, that is given where it is)
+                                  (and (eq how :iter) (locative-ref-p whole)))
                               (gen-value iter)
                               (deref-all (gen-value iter) whole))))
                ;; `for x in row.iter_mut()`, where each `x` is a place

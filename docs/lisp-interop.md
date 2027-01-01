@@ -656,8 +656,9 @@ placed it in its module by then, and has written in it where it is:
 [the page](reference/syntax-tree.md#items) says what. A macro hands such an
 item back as it found it.
 
-So a Lisp macro can do what a procedural macro does in Rust, with the whole
-of Lisp to do it in and nothing to build first. `examples/macros.lisp` has
+So a Lisp macro can do what a [procedural
+macro](reference/procedural-macros.md) does in Rust, with the whole of Lisp to
+do it in and no crate to make first. `examples/macros.lisp` has
 both kinds there are: `square!` and `unless!`, which are handed trees and
 hand one back, and a `defmacro` that writes the text of a Rust function for
 each line of a table of units.

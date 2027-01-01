@@ -212,7 +212,9 @@ fetching it to a Lisp program that uses it.
   error: `built` has a build script, which clrust does not run
   ```
 
-- **A procedural macro**, `#[derive(Serialize)]` among them.
+  Most crates of [procedural macros](procedural-macros.md) come to need such a
+  one, `serde` and its `#[derive(Serialize)]` among them. A macro crate that
+  does not is compiled, and its macros are called.
 - **A dependency from a git repository**: put it in a directory, and give its
   `path`.
 
