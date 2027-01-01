@@ -291,6 +291,11 @@
    #:lazy-lock #:make-lazy #:make-once #:make-once-cell #:once-call #:once-cell
    #:once-clone #:once-completed-p #:once-equal #:once-get #:once-get-mut #:once-get-or-init #:once-lock #:once-set
    #:once-take
+   ;; --- rt-futures.lisp: std::task
+   #:make-waker #:waker #:waker-noop #:waker-wake-up #:waker-wake-up-by-ref #:waker-will-wake
+   ;; --- rt-async.lisp: what an `async` block is
+   #:async-block #:async-block-resume #:async-block-take #:async-lambda #:await #:await-poll
+   #:make-async-block #:task-context #:async-block-gives
    ;; --- rt-process.lisp: std::process and std::env
    #:%make-process-child #:%make-process-output #:child-id #:child-kill #:child-stderr
    #:child-stdin #:child-stdout #:child-try-wait #:child-wait #:child-wait-with-output #:command

@@ -26,10 +26,20 @@ programs, which is the most honest list of all.
 
 ## The language
 
-- **No `async`**, and of `unsafe` Rust no unions, no functions of C's and no
-  memory that a program allocates itself. [Raw pointers](reference/pointers.md)
+- **Of `unsafe` Rust there are no unions, no functions of C's and no memory that
+  a program allocates itself.** [Raw pointers](reference/pointers.md)
   are there, and each is a place and not an address: what is undefined in Rust
   is a panic, and a few things that Rust defines are one as well.
+- **`async` is there, and tokio is not**, which stands on the system's own calls.
+  A few things about futures are taken that rustc
+  refuses: one that took an `Rc`, or holds one across an `.await`, where it has to
+  be `Send`;
+  a `Pin::new` of what is not `Unpin` (E0277), and what is written to through the
+  `Pin` of it; an `async fn` that waits for itself without a `Box` (E0733); and
+  of what an `.await` gives, that it is used after what the future was lent has
+  been changed (E0502). An `impl AsyncFn()` is not given a closure that returns a
+  future of another kind than an `async` block. [What is left
+  out](reference/async.md#what-is-left-out) has the list.
 - **A `const { .. }` block is run where it stands**, each time that the program
   gets there, and not once when it is compiled. What it gives is the same. But
   `const { assert!(..) }` that fails is a panic when it runs, where rustc
@@ -58,8 +68,8 @@ programs, which is the most honest list of all.
   time, as it is to a call, where rustc has moved it (E0382).
 - **A method takes `self`, a reference to it, or a `Box`, an `Rc` or an `Arc`
   of it**, and that by reference as well: `self: Rc<Self>`, `self: &Arc<Self>`.
-  A `self: Pin<&mut Self>` is not there, as `Pin` is not, nor is a box in a
-  box, `self: Box<Rc<Self>>`.
+  So is `self: Pin<&mut Self>`, and a `Pin` of any of those. A box in a box is
+  not, `self: Box<Rc<Self>>`.
 - **A number that does not fit its type is refused as rustc's lint refuses
   it**, ``literal out of range for `u8` ``, and let through by
   `#[allow(overflowing_literals)]` as it is there. One such number is said
@@ -111,7 +121,7 @@ programs, which is the most honest list of all.
   impls are declared in that table, beside the program's own and those that a
   `#[derive]` writes, and [a check of the
   suite](contributing.md#the-test-suite) holds it to rustc's answer for more
-  than 93,000 pairs of a type and a bound of the library's. A bound that is not
+  than 112,000 pairs of a type and a bound of the library's. A bound that is not
   met is rustc's E0277, with its first line and at its place. Iterators and
   closures are outside the table: a parameter that is bounded by `Iterator`,
   `IntoIterator` or one of the `Fn` traits [stands for the iterator or the
@@ -452,10 +462,10 @@ programs, which is the most honest list of all.
   Rust, in [`src/library/std.rs`](../src/library/std.rs) and a file for each
   of its modules under `src/library/std/`: that is the list. Of the 1,535
   stable functions that Rust's library has on the types and in the modules
-  that programs use most, 1,352 are there, 88 in a hundred; and of the 183
-  that are not, 71 are unsafe or about raw pointers. What is most missed of
-  the rest: the `kind()` of a `ParseIntError`, `Box::pin`
-  and `std::pin`, `Path::components`, `char::decode_utf16`, and the `_mut`
+  that programs use most, 1,356 are there, 88 in a hundred; and of the 179
+  that are not, 67 are unsafe or about raw pointers. What is most missed of
+  the rest: the `kind()` of a `ParseIntError`, `Path::components`,
+  `char::decode_utf16`, and the `_mut`
   forms of `first_chunk`, `as_chunks` and theirs, since an array is a row of
   its own here and not a part of a slice. A missing method is a compile error
   naming it. A `PhantomData<String>` is shown by `{:?}` as that, and by rustc
@@ -650,7 +660,7 @@ programs, which is the most honest list of all.
   library's gives. On a type of the library's or a number it is ``no method
   named `components` found for type `&Path` ``, without the number, and a
   function that is looked for by such a type's path is ``cannot find function
-  `Box::pin` in this scope``: either is as likely to be missing here as to be a
+  `Vec::from_parts` in this scope``: either is as likely to be missing here as to be a
   mistake, and [the scores](conformance.md) count them as gaps of the library.
   What is moved or borrowed wrongly has rustc's number and rustc's words. So
   has a bound that is not met (E0277, and E0271 where it is an associated type

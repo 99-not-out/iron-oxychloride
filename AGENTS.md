@@ -9,7 +9,7 @@ which this page condenses.
 clrust compiles Rust to Common Lisp. Each Rust `fn` becomes an ordinary Lisp
 function, which SBCL compiles to machine code. The compiler is written in
 Common Lisp, runs on SBCL only, and has no dependencies. `src/` is about
-75,000 lines, 8,000 of them the standard library's declarations, in Rust.
+77,000 lines, 9,000 of them the standard library's declarations, in Rust.
 
 rustc is the judge of everything. A Rust program in the tests is run by
 rustc and by clrust, and the two have to agree.
@@ -23,7 +23,7 @@ bin/clrust expand FILE.rs         # print the Lisp it compiles to
 bin/clrust eval 'RUST'            # one expression or some statements
 bin/clrust test DIR               # a package of cargo's, given as a file is; run, build and expand too
 
-tests/run.sh                      # the whole suite: 823 checks, a minute and a half
+tests/run.sh                      # the whole suite: 834 checks, a minute and a half
 tests/run.sh NAME                 # one Rust program of the suite, or the packages of tests/crates/NAME
 tests/run.sh --rustc NAME         # write NAME's expected output again, from rustc
 sbcl --noinform --non-interactive --load tests/interop.lisp    # the Lisp-side checks alone
@@ -136,6 +136,11 @@ Read the decision that covers a part before redesigning it.
 - **Nothing in `src/runtime/` may call the compiler.** The runtime is loaded
   by itself in the suite (`tests/runtime-alone.lisp`), and a function that is
   not there is a warning, which fails it.
+- **What a macro of the runtime writes may be cut** (`src/runtime/rt-async.lisp`):
+  in an `async` block its expansion is taken apart where there is an `.await` in
+  it. A form of Lisp's that cannot be, as a `catch` or the binding of a special
+  variable around a wait, is an error when the block is compiled. So what such a
+  macro is given has to be worked out before it binds anything.
 - **The `rust>` prompt checks each line when it is entered**, so a test of
   the prompt cannot lean on a later line to settle a type.
 - **A table that is keyed on a node of the syntax tree is made with
@@ -163,11 +168,13 @@ Read the decision that covers a part before redesigning it.
   after a declaration was added or changed, run the script that writes the
   `.expected`. What Rust's library has and clrust has not is listed by name
   in an `unsupported!` of its module, and comes out of it when it is made.
-- **An impl of the library's is declared there too, and has no functions.** One
+- **An impl of the library's is declared there too, and says by having no
+  functions that what it does is built in.** One that is generic may have them,
+  in Rust, as `impl<T> Future for Ready<T>` has. One
   of `From` or `FromStr` may name the function of the runtime that does what it
   says, `#[lisp = "ipv4-from-octets"] impl From<[u8; 4]> for Ipv4Addr {}`. It
   is one that Rust's library has, written out in our own words from what rustc
-  answers: the suite asks the compiler over 93,000 pairs of a type and a bound
+  answers: the suite asks the compiler over 112,000 pairs of a type and a bound
   (`tests/impls.lisp`) and compares with rustc's answers in
   `tests/impls.expected`, which `python3 tests/impls.py` writes. A pair that
   has to differ is listed in the check with the reason, and in

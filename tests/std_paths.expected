@@ -1317,6 +1317,35 @@ yes	type 0 0 std::fs::FileType
 yes	type 0 0 std::fs::Metadata
 yes	type 0 0 std::fs::OpenOptions
 yes	type 0 0 std::fs::ReadDir
+yes	use std::future::Future
+yes	use core::future::Future
+no	use alloc::future::Future
+yes	use std::future::IntoFuture
+yes	use core::future::IntoFuture
+no	use alloc::future::IntoFuture
+yes	use std::future::Pending
+yes	use core::future::Pending
+no	use alloc::future::Pending
+yes	use std::future::PollFn
+yes	use core::future::PollFn
+no	use alloc::future::PollFn
+yes	use std::future::Ready
+yes	use core::future::Ready
+no	use alloc::future::Ready
+yes	use std::future::pending
+yes	use core::future::pending
+no	use alloc::future::pending
+yes	use std::future::poll_fn
+yes	use core::future::poll_fn
+no	use alloc::future::poll_fn
+yes	use std::future::ready
+yes	use core::future::ready
+no	use alloc::future::ready
+yes	trait 0 std::future::Future
+yes	trait 0 std::future::IntoFuture
+yes	type 0 1 std::future::Pending
+yes	type 0 1 std::future::PollFn
+yes	type 0 1 std::future::Ready
 yes	use std::hash::BuildHasher
 yes	use core::hash::BuildHasher
 no	use alloc::hash::BuildHasher
@@ -2483,6 +2512,10 @@ yes	type 1 0 std::path::Display
 yes	type 0 0 std::path::Path
 yes	type 0 0 std::path::PathBuf
 yes	type 0 0 std::path::StripPrefixError
+yes	use std::pin::Pin
+yes	use core::pin::Pin
+no	use alloc::pin::Pin
+yes	type 0 1 std::pin::Pin
 yes	use std::prelude::rust_2015
 yes	use core::prelude::rust_2015
 no	use alloc::prelude::rust_2015
@@ -3853,6 +3886,34 @@ no	use core::sync::mpsc::TryRecvError::Disconnected
 no	use alloc::sync::mpsc::TryRecvError::Disconnected
 yes	type 0 0 std::sync::mpsc::TryRecvError
 yes	type 0 1 std::sync::mpsc::TrySendError
+yes	use std::task::Context
+yes	use core::task::Context
+no	use alloc::task::Context
+yes	use std::task::Poll
+yes	use core::task::Poll
+no	use alloc::task::Poll
+yes	use std::task::RawWaker
+yes	use core::task::RawWaker
+E0603	use alloc::task::RawWaker
+yes	use std::task::RawWakerVTable
+yes	use core::task::RawWakerVTable
+E0603	use alloc::task::RawWakerVTable
+yes	use std::task::Wake
+no	use core::task::Wake
+yes	use alloc::task::Wake
+yes	use std::task::Waker
+yes	use core::task::Waker
+E0603	use alloc::task::Waker
+yes	type 1 0 std::task::Context
+yes	use std::task::Poll::Ready
+yes	use core::task::Poll::Ready
+no	use alloc::task::Poll::Ready
+yes	use std::task::Poll::Pending
+yes	use core::task::Poll::Pending
+no	use alloc::task::Poll::Pending
+yes	type 0 1 std::task::Poll
+yes	trait 0 std::task::Wake
+yes	type 0 0 std::task::Waker
 yes	use std::thread::AccessError
 no	use core::thread::AccessError
 no	use alloc::thread::AccessError
@@ -4092,6 +4153,7 @@ no	use Condvar
 no	use ConnectionAborted
 no	use ConnectionRefused
 no	use ConnectionReset
+no	use Context
 no	use Continue
 no	use ControlFlow
 no	use Copied
@@ -4352,15 +4414,19 @@ no	use Path
 no	use PathBuf
 no	use PeekMut
 no	use Peekable
+no	use Pending
 no	use PermissionDenied
 no	use Permissions
 no	use PermissionsExt
 no	use PhantomData
 no	use PhantomPinned
+no	use Pin
 no	use PipeReader
 no	use PipeWriter
 no	use Pointer
 no	use PoisonError
+no	use Poll
+no	use PollFn
 no	use Prefix
 no	use PrefixComponent
 no	use Product
@@ -4387,10 +4453,13 @@ no	use RangeInclusive
 no	use RangeMut
 no	use RangeTo
 no	use RangeToInclusive
+no	use RawWaker
+no	use RawWakerVTable
 no	use Rc
 no	use Read
 no	use ReadDir
 no	use ReadOnlyFilesystem
+no	use Ready
 no	use Receiver
 no	use RecvError
 no	use RecvTimeoutError
@@ -4530,6 +4599,8 @@ no	use VarsOs
 yes	use Vec
 no	use VecDeque
 no	use WaitTimeoutResult
+no	use Wake
+no	use Waker
 no	use Weak
 no	use Windows
 no	use WouldBlock
@@ -4694,8 +4765,10 @@ no	use park
 no	use park_timeout
 no	use park_timeout_ms
 yes	use path
+no	use pending
 no	use pin
 no	use pipe
+no	use poll_fn
 no	use prelude
 no	use primitive
 no	use process
@@ -4709,6 +4782,7 @@ no	use read_link
 no	use read_to_string
 no	use read_unaligned
 no	use read_volatile
+no	use ready
 no	use remove_dir
 no	use remove_dir_all
 no	use remove_file

@@ -138,6 +138,13 @@
 ;;; std::mem: what is not dropped, and what is not there yet
 
 (defemit ("std::mem::ManuallyDrop::new" "std::mem::ManuallyDrop::into_inner") () (value) value)
+;;; (and a Pin, likewise, is the pointer that it is made of)
+(defemit ("std::pin::Pin::new" "std::pin::Pin::new_unchecked" "std::pin::Pin::into_inner"
+          "std::pin::Pin::into_inner_unchecked" "std::boxed::Box::into_pin")
+    () (pointer)
+  pointer)
+;;; (as a Context is the Waker that is in it: rt-futures.lisp)
+(defemit ("std::task::Context::from_waker" "std::task::Context::waker") () (waker) waker)
 (defemit "std::mem::ManuallyDrop::take" ((of "T")) (kept)
   (if (container-type-p of) `(moved-out ,kept) `(loc-value ,kept)))
 (defemit "std::mem::ManuallyDrop::drop" ((of "T")) (kept)

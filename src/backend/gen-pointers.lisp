@@ -176,12 +176,13 @@ nothing else (RAW-SIZE), :UNIT where it is `()`; or NIL."
                           collect (cons (variant-keyword variant) (variant-disc variant)))))))))
 
 (defun held-type (ty)
-  "TY without the ManuallyDrops and MaybeUninits in it, each of which is what
-it holds here."
+  "TY without the ManuallyDrops, MaybeUninits and Pins in it, each of which is
+what it holds here."
   (let ((ty (resolve ty)))
     (labels ((walk (ty)
                (cond ((atom ty) ty)
-                     ((and (eq (car ty) :std) (or (kept-inner ty) (place-inner ty))) (walk (third ty)))
+                     ((and (eq (car ty) :std) (or (kept-inner ty) (place-inner ty) (pin-inner ty)))
+                      (walk (third ty)))
                      ((member (car ty) '(:adt :std :fn :dyn :iter)) ty)
                      (t (cons (car ty) (mapcar #'walk (cdr ty)))))))
       (walk ty))))

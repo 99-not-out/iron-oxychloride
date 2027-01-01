@@ -1,0 +1,52 @@
+5
+polls 1
+made
+  begin 4
+  end 4
+40
+polls 2
+  begin 1
+  end 1
+  begin 2
+  end 2
+  begin 3
+  end 3
+60
+polls 4
+  looked at 5
+Some((1, 1))
+  gave up after 7
+None
+  looked at 5
+None
+Ok([1, 22, -3])
+Err("\"two\": invalid digit found in string")
+polls 3
+  begin 3
+  end 3
+  begin 7
+  end 7
+  begin 0
+  end 0
+big 4 3-[34, 3, 6]-70
+  begin 1
+  end 1
+  begin 7
+  end 7
+small 2 3-[12, 1, 2]-70
+32
+1
+2
+4
+  a 4
+  b 2
+6
+3
+inf
+4
+2 [1, 2]
+5
+Err(ParseIntError { kind: InvalidDigit })
+2 5
+6 8 11 11
+exit: 0

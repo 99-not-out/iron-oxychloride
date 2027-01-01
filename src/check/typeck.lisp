@@ -173,6 +173,9 @@ which the bounds are all that is known, where it is written?"
 
 (defvar *scope-bounds* nil
   "The BOUNDs on the type parameters in scope, while a generic item is declared.")
+(defvar *trait-read* nil
+  "The trait whose text is being read, if it is that of one.")
+
 (defvar *promises* nil
   "While a body is checked as written: ((bound . impls) ...), the impls that
 stand for each bound in scope that has been asked. See PROMISED-IMPLS.")
@@ -393,9 +396,9 @@ NODE's info under :COERCE, for GEN to carry out."
                                  (setf ai (prune (second ai))
                                        unboxed t))
                                 ((pointee ai)
-                                 (when (and (pointee xi) (eq (second xi) (second ai)))
+                                 (when (and (or (pointee xi) (pin-inner xi)) (eq (second xi) (second ai)))
                                    (return))
-                                 (when (and xm (not (mut-guard-p ai)) (not (kept-inner ai)))
+                                 (when (and xm (not (lent-to-change-p ai)))
                                    (type-mismatch node x a))
                                  (setf ai (prune (pointee ai))
                                        looked-through t)
@@ -454,6 +457,10 @@ NODE's info under :COERCE, for GEN to carry out."
              ;; them reads what the `&mut` refers to first, as this would.)
              (when (and am (not xm) (not looked-through) (not relent))
                (setf (info node :coerce) :shared))))
+          ;; Pin<Box<T>> -> Pin<Box<dyn Trait>>, and of any other pointer
+          ((and (pin-inner a) (pin-inner x)
+                (let ((to (pointee x))) (and to (unsized-type-p to))))
+           (coerce-to node (pin-inner a) (pin-inner x)))
           ((and (ref-type-p a) (ptr-type-p x)) ; &T -> *const T, &mut T -> *mut T
            (when (and (second x) (not (second a))) (type-mismatch node x a))
            (let ((lent (list :ref (second x) (third x))))
@@ -1102,6 +1109,7 @@ it is made of, and NODE names it with SYNS: `Wrapper::<i32>(5)`. => TY."
   (ecase (car syn)
     (:t-ref (list :ref (second syn) (resolve-type (third syn))))
     (:t-ptr (list :ptr (second syn) (resolve-type (third syn))))
+    (:t-async (list :std 'async-block (resolve-type (second syn))))
     (:t-tuple (tuple-type (mapcar #'resolve-type (second syn))))
     (:t-array (list :array (resolve-type (second syn)) (const-usize (third syn))))
     (:t-slice (list :slice (resolve-type (second syn))))
@@ -1723,7 +1731,7 @@ definition are now obsolete, and its methods must be compiled again" (adt-name a
     (mutex 0) (rw-lock 0) (poison-error 0) (try-lock-error 0)
     (send-error 0) (try-send-error 0)
     (once-lock 0) (once-cell 0) (lazy-lock 0) (lazy-cell 0)
-    (manually-drop 0) (maybe-uninit 0) (unsafe-cell 0))
+    (manually-drop 0) (maybe-uninit 0) (unsafe-cell 0) (pin 0))
   "Those of *STD-GENERICS* whose values have a value of a type argument in
 them, each with which of its arguments: a `Cell<T>` has a T in it, where an
 `Rc<T>` and a `HashMap<K, V>` have pointers to what they hold.")
@@ -1966,7 +1974,8 @@ has for it, none of the program's own."
     (loop for at = ty then (prune (case (type-head at)
                                     (:ref (third at))
                                     (:box (second at))
-                                    (t (or (rc-inner at) (return (refuse-receiver syn ty))))))
+                                    (t (or (rc-inner at) (pin-inner at)
+                                           (return (refuse-receiver syn ty))))))
           when (equal (resolve at) self) return ty)))
 
 (defun refuse-receiver (syn ty)

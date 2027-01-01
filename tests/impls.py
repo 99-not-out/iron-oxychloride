@@ -61,6 +61,7 @@ use std::ffi::{CStr, CString, FromBytesUntilNulError, FromBytesWithNulError, Int
 use std::fmt::{self, Binary, Debug, Display, LowerExp, LowerHex, Octal, UpperExp, UpperHex};
 use std::fs::{DirEntry, File, FileType, Metadata, OpenOptions};
 use std::collections::hash_map::DefaultHasher;
+use std::future::{Future, IntoFuture, Pending, Ready};
 use std::hash::{BuildHasher, BuildHasherDefault, Hash, Hasher, RandomState};
 use std::io::{self, BufRead, BufReader, BufWriter, Cursor, Read, Write};
 use std::io::{Stderr, StderrLock, Stdin, StdinLock, Stdout, StdoutLock};
@@ -77,6 +78,8 @@ use std::ops::{Div, DivAssign, Index, IndexMut, Mul, MulAssign, Neg, Not, Range,
 use std::ops::{Bound, RangeBounds, RangeFrom, RangeFull, RangeTo, RangeToInclusive};
 use std::ops::{Rem, RemAssign, Shl, ShlAssign, Shr, ShrAssign, Sub, SubAssign};
 use std::panic::PanicHookInfo;
+use std::pin::Pin;
+use std::task::{Context, Poll, Waker};
 use std::panic::Location;
 use std::path::{Path, PathBuf, StripPrefixError};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitCode, ExitStatus, Output, Stdio};
@@ -122,6 +125,18 @@ MaybeUninit<u8>
 MaybeUninit<String>
 UnsafeCell<i32>
 UnsafeCell<String>
+Pin<Box<i32>>
+Pin<Box<String>>
+Pin<&mut String>
+Pin<Box<dyn Future<Output = u8>>>
+Poll<i32>
+Poll<String>
+Waker
+Context<'_>
+Ready<u8>
+Pending<u8>
+&mut Ready<u8>
+Box<dyn Future<Output = u8> + Unpin>
 [u8]
 &[u8]
 &mut [u8]
@@ -559,6 +574,10 @@ PartialEq<&'static PathBuf>
 PartialEq<&'static OsString>
 PartialOrd<&'static [u8]>
 PartialOrd<&'static String>
+Future
+Future<Output = u8>
+IntoFuture
+IntoFuture<Output = u8>
 From<u8>
 From<i32>
 From<u32>

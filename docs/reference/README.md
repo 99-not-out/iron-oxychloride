@@ -14,6 +14,7 @@ what explains how it behaves.
 | [A module is a package](modules.md) | `mod`, `pub`, `use`, a program in several files |
 | [A crate is compiled once, into a package of its own](crates.md) | `Cargo.toml`, the crates that a package needs, their features and build scripts, the tests in `tests/` |
 | [`#[cfg]` is answered by Lisp](cfg.md) | `#[cfg]`, `cfg!`, and the list they are asked of |
+| [An `async fn` is a function that stops where it waits](async.md) | `async`, `.await`, `std::future`, `std::task`, `Pin`, and what there is to run a future with |
 | [A `match` is a `cond`](patterns.md) | patterns: what one can be, what is checked of them, what a `match` compiles to |
 | [A macro writes Rust as the program is read](macros.md) | `macro_rules!`: what is matched, what is written, what is refused |
 | [A procedural macro is a function that the compiler calls](procedural-macros.md) | `#[derive(..)]`s and attributes of a crate's, what they are given, and what it means to run them |

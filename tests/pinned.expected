@@ -1,0 +1,43 @@
+13
+13 26 3
+oil at 13
+77
+Gauge { label: "water", level: 1 }
+2
+2
+101
+101
+air at 106
+2 air
+true
+all of air
+true 2 left
+2
+13
+8
+Amber { blinks: 2 }
+Amber { blinks: 1 }
+Amber { blinks: 0 }
+Green
+2 left and Amber { blinks: 0 }
+2
+0 left and Green
+0 left after 2
+Green after 2
+ink at 0 after 2
+true
+Amber { blinks: 2 }
+gas at 4 4
+9
+sand
+Gauge { label: "sand", level: 6 }
+5 5
+2 ""
+2
+empty now
+the first is gone
+set
+the second is gone
+done
+the last is gone
+exit: 0

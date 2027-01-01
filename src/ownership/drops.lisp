@@ -114,7 +114,8 @@ done with it? An Rc does, and a Weak, and a Ref or a RefMut, and a type with
 an `impl Drop`, and the end of a pipe to another program, and whatever holds
 one of those. A closure may own one that it captured, and only the closure
 knows: so, in a crate that has such types at all, does a closure, and a
-LazyLock, which holds one until it is looked at. What a `thread_local!`
+LazyLock, which holds one until it is looked at, and an `async` block, which
+has what it took and what it is in the middle of. What a `thread_local!`
 declares is never dropped itself: each thread drops its own, as it ends."
   (let ((ty (prune ty)))
     (if (atom ty)
@@ -128,6 +129,8 @@ declares is never dropped itself: each thread drops its own, as it ends."
                    nil)
                   ;; (until it is looked at it holds a closure, which may own anything)
                   ((lazy-lock lazy-cell) (or (needs-drop-p (third ty) seen) (drops-in-use-p)))
+                  ;; (nor does its type say what an `async` block has)
+                  (async-block (drops-in-use-p))
                   (t (cl:some (lambda (arg) (needs-drop-p arg seen)) (cddr ty)))))
           ((:box :vec :option :array :slice) (needs-drop-p (second ty) seen))
           (:result (or (needs-drop-p (second ty) seen) (needs-drop-p (third ty) seen)))
@@ -159,6 +162,7 @@ closure; otherwise the parts of it that are owned, by their own types."
                    ((lazy-lock lazy-cell) (list :lazy (drop-descriptor (third ty))))
                    ((join-handle scoped-join-handle) (list :handle (drop-descriptor (third ty))))
                    (receiver (list :receiver (drop-descriptor (third ty))))
+                   (pin (drop-descriptor (third ty)))
                    ((poison-error send-error try-send-error)
                     (list :held (drop-descriptor (third ty))))
                    (t t)))
@@ -367,7 +371,7 @@ moved what FRAME says: ((path . variable) ...), in the order they are
 dropped. With MOVE it is a `move` closure, which takes all it refers to."
   (let* ((mentions (reverse (cframe-mentions frame)))
          (roots (remove-duplicates (mapcar #'car mentions) :from-end t))
-         (taken (if move
+         (taken (if (eq move t)
                     mentions
                     ;; what is moved out of, and with it whatever else of the
                     ;; same variable the closure refers to that it is a part of
@@ -375,7 +379,9 @@ dropped. With MOVE it is a `move` closure, which takes all it refers to."
                               (or (find-if (lambda (prefix) (member prefix mentions :test #'equal))
                                            (path-prefixes path))
                                   path))
-                            (append (reverse (cframe-moves frame)) (reverse (cframe-maybe frame))))))
+                            (append (remove-if-not (lambda (path) (taken-whole-p (car path) move))
+                                                   mentions)
+                                    (reverse (cframe-moves frame)) (reverse (cframe-maybe frame))))))
          (taken (remove-duplicates (mapcar #'owned-path taken) :test #'equal))
          (taken (remove-if (lambda (path)
                              (cl:some (lambda (other) (proper-prefix-p other path)) taken))
@@ -421,24 +427,28 @@ what the closure took of the place PATH."
           ((copy-type-p ty) variable)
           (t (clone-form variable ty)))))
 
+(defun captures-release (captures)
+  "The form of a function that drops what was taken by CAPTURES, or NIL where
+nothing is done to any of it."
+  (let ((owned (loop for (path . variable) in captures
+                     when (needs-drop-p (path-type path))
+                       collect (drop-form `(shiftf ,variable '%moved) (path-type path)))))
+    (and owned `(lambda () ,@owned))))
+
 (defun capture-forms (captures function)
   "FUNCTION, the form of a closure, with what it takes by value given to it."
   (let ((variables (mapcar #'cdr captures))
         (takes (mapcar (lambda (capture) (capture-take (car capture))) captures))
-        (owned (loop for (path . variable) in captures
-                     when (needs-drop-p (path-type path)) collect (cons path variable))))
+        (release (captures-release captures)))
     (cond ((null captures) function)
-          ((null owned) `(let ,(mapcar #'list variables takes) ,function))
+          ((null release) `(let ,(mapcar #'list variables takes) ,function))
           ;; a closure that owns something can be dropped, and cloned: MAKE is
           ;; called once here, and once more for each clone
           (t (let ((make (gensym "CLOSURE")))
                `(labels ((,make ,variables
                            (owning-closure
                             ,function
-                            (lambda ()
-                              ,@(loop for (path . variable) in owned
-                                      collect (drop-form `(shiftf ,variable '%moved)
-                                                         (path-type path))))
+                            ,release
                             (lambda ()
                               (,make ,@(loop for (path . variable) in captures
                                              collect (capture-clone path variable)))))))
@@ -473,7 +483,7 @@ of the `let`.)"
                  (:ref (keep (third node))
                   (where-it-comes-from (third node)))
                  ((:tuple :array) (mapc #'where-it-comes-from (second node)))
-                 (:cast (where-it-comes-from (second node)))
+                 ((:cast :pinned) (where-it-comes-from (second node)))
                  (:struct-lit (loop for (nil value) in (third node)
                                     do (where-it-comes-from value)))
                  (:call (when (member (info node :call) '(:some :ok :err :variant :struct))
@@ -553,7 +563,7 @@ nothing can go wrong in, and that nothing leaves? No more is asked than is
 seen at a glance: of a call, of arithmetic and of an index the answer is no."
   (and (atom (info node :coerce))       ; (a conversion may be the program's own code)
        (case (car node)
-         ((:lit-int :lit-float :lit-bool :lit-char :lit-str :lit-bytes :closure) t)
+         ((:lit-int :lit-float :lit-bool :lit-char :lit-str :lit-bytes :closure :context) t)
          (:path (or (info node :var)
                     (not (eq (info node :kind) :global))
                     ;; (a `const` that is not `Copy` is cloned where it is named)
@@ -567,7 +577,7 @@ seen at a glance: of a call, of arithmetic and of an index the answer is no."
                       (cannot-leave-p (third node))
                       (notany #'lazy-inner (deref-chain (ty-of (third node))))))
          (:ref (cannot-leave-p (third node)))
-         (:cast (cannot-leave-p (second node)))
+         ((:cast :pinned) (cannot-leave-p (second node)))
          ((:tuple :array) (every #'cannot-leave-p (second node)))
          (:call (and (member (info node :call) '(:some :ok :err :variant :struct))
                      (every #'cannot-leave-p (third node))))

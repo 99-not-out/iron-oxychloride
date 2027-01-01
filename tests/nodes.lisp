@@ -260,7 +260,7 @@
          "HERE stands where a module is to be, in the MODULE of (:FN :MODULE HERE :FRAMES NIL :NAME \"one\" :PARAMS ...)"
          nil
          "\"one.rs\" stands where the text of a file is to be, in the SOURCE of (:FN :SOURCE \"one.rs\" :NAME \"one\" :PARAMS NIL :RET ...)"
-         "(:FN :CRATE HERE :NAME \"one\" :PARAMS NIL :RET ...) has :CRATE, where a :FN has NAME, PARAMS, RET, BODY, SELF, PUB, ATTRS, AT, GENERICS, WHERE, LIFETIMES, SELF-LIFETIME, OUTLIVES, SELF-HYGIENE, SELF-POINTER and UNSAFE"
+         "(:FN :CRATE HERE :NAME \"one\" :PARAMS NIL :RET ...) has :CRATE, where a :FN has NAME, PARAMS, RET, BODY, SELF, PUB, ATTRS, AT, GENERICS, WHERE, LIFETIMES, SELF-LIFETIME, OUTLIVES, SELF-HYGIENE, SELF-POINTER, ASYNC and UNSAFE"
          "(:BINARY :MODULE HERE :MUL (:LIT-INT 1 NIL) (:LIT-INT 2 NIL)) has 5 fields, where a :BINARY has 3: OP, LHS and RHS"))
 
 (check "a field that may be left off the end may be written as NIL"

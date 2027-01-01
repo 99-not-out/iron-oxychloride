@@ -28,6 +28,8 @@
                (:file "rt-once")
                (:file "rt-process")
                (:file "rt-net")
+               (:file "rt-futures")
+               (:file "rt-async")
                (:file "rt-test")))
 
 ;;; The compiler, the prompt, the command line and the editor's entry points.

@@ -508,14 +508,14 @@ tokens they were)."
 ;; the program is refused where it makes something of it: in this compiler's
 ;; words, since rustc has nothing to say against it.
 (check "a `use` of something in a module that is not made here is no mistake by itself"
-       (compile-errors "use std::pin::{self, Pin}; use std::arch::asm; fn idle() -> u8 { 3 }")
+       (compile-errors "use std::backtrace::{self, Backtrace}; use std::arch::asm; fn idle() -> u8 { 3 }")
        '())
 (check "what is made of it is refused, and not as unknown to Rust"
-       (compile-error "use std::pin::Pin; fn pinned() { let _held = Pin::new(\"quay\"); }")
-       "error: the standard library's `std::pin` is not supported")
+       (compile-error "use std::backtrace::Backtrace; fn traced() { let _way = Backtrace::capture(); }")
+       "error: the standard library's `std::backtrace` is not supported")
 (check "and so is something in such a module that is named by its path, as a type"
-       (compile-error "fn pinned(held: std::pin::Pin<&u8>) {}")
-       "error: the standard library's `std::pin` is not supported")
+       (compile-error "fn traced(way: std::backtrace::Backtrace) {}")
+       "error: the standard library's `std::backtrace` is not supported")
 (check "one type of a module that is made here, by its path"
        (compile-error "fn dialled(line: std::net::UdpSocket) {}")
        "error: the standard library's `std::net::UdpSocket` is not supported")
@@ -597,8 +597,8 @@ tokens they were)."
 fn drawn() -> i32 { locker::spare!() }")
        "error: `locker::spare!` is not supported: a macro is called by its name, or as `crate::spare!` if it is exported")
 (check "and one of the standard library's, by a path through one of its modules"
-       (compile-error "fn berth(n: &u8) -> bool { std::pin::pin!(*n); true }")
-       "error: the standard library's `std::pin::pin!` is not supported")
+       (compile-error "fn berth(n: &u8) -> bool { std::arch::asm!(\"nop\"); true }")
+       "error: the standard library's `std::arch::asm!` is not supported")
 (check "a `use` of what is no macro is an import that names nothing, as it was"
        (compile-error "mod locker { macro_rules! spare { () => { 1 }; } pub(crate) use spar; }")
        "error[E0432]: unresolved import `spar`")
@@ -3512,7 +3512,7 @@ mod south { pub struct Gate; impl crate::Swing for Gate { fn creak(&self) -> u32
 (check "what is not a name of the program's own is not taken for an item whose first word was left out"
        (list (compile-error "mod deck { const abstract() {} }")
              (compile-error "mod deck { unsafe gauge() {} }")
-             (compile-error "mod deck { async fn drift() {} }")
+             (compile-error "mod deck { async gauge() {} }")
              (compile-error "mod deck { const gauge {} }")
              (compile-error "mod deck { gauge<("))
        '("error: expected identifier, found reserved keyword `abstract`"
@@ -7454,6 +7454,43 @@ fn evens() -> impl Iterator<Item = i32> { (0..7).filter(|n| n % 2 == 0) }
 (check "what is no such thing is refused"
        (refused (rust:do-each (x (hold)) x))
        "error[E0277]: `Hold` is not an iterator")
+
+;;; An `async fn` gives Lisp a future. What polls it is Rust, and what it gives
+;;; is read off it as the type of any value is.
+(rust:eval "
+use std::{future::Future, pin::{pin, Pin}, task::{Context, Poll, Waker}};
+pub struct Tide(u32);
+impl Future for Tide { type Output = ();
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        if self.0 == 0 { return Poll::Ready(()); }
+        self.0 -= 1; cx.waker().wake_by_ref(); Poll::Pending } }
+pub async fn slack(hours: u32) -> u32 { Tide(hours).await; hours * 2 }
+pub async fn cleared(ship: &str) -> Result<String, Refusal> {
+    let waited = slack(2).await;
+    if ship.is_empty() { return Err(Refusal::TooHeavy(waited as usize)); }
+    Ok(format!(\"{ship} after {waited}\")) }
+pub async fn told(tell: impl Fn(u32) -> u32) -> u32 { tell(slack(1).await) + tell(slack(2).await) }
+pub fn finished<F: Future>(future: F) -> F::Output {
+    let mut future = pin!(future); let mut cx = Context::from_waker(Waker::noop());
+    loop { if let Poll::Ready(value) = future.as_mut().poll(&mut cx) { return value; } } }
+" :package :late-binding)
+(check "what an `async fn` gives is a future, and nothing of it is run until it is polled"
+       (let* ((told '()) (future (told (lambda (n) (push n told) n))))
+         (list told (finished future) (reverse told)))
+       '(() 6 (2 4)))
+(check "a generic function of Rust's takes one from Lisp, and what is in it is of its type"
+       (list (finished (slack 4)) (rust:value (finished (cleared "Tern"))) 
+             (first (said-of (rust:value (finished (cleared ""))))) (called "finished" (slack 1)))
+       '(8 "Tern after 4" "4 bytes are too many" 2))
+(check "the Lisp of one is shown with its waits in it, as it is before it is cut"
+       (labels ((waits (form) (cond ((atom form) 0)
+                                    ((member (first form) '(clrust.runtime:await clrust.runtime:await-poll)) 1)
+                                    (t (loop for rest = form then (cdr rest) while (consp rest) sum (waits (car rest)))))))
+         (mapcar (lambda (name) (waits (get name 'clrust::lisp-code))) '(slack cleared told finished)))
+       '(1 1 2 0))
+(check "and what it is says what it gives"
+       (documentation 'cleared 'function)
+       "fn cleared(ship: &str) -> impl Future<Output = Result<String, Refusal>>")
 (in-package :clrust-interop-test)
 
 (format t "~:[FAIL~;ok  ~] interop (~D checks~@[, ~D failed~])~%"

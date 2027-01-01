@@ -381,9 +381,15 @@ something of the library's."
        (or (string= name "str") (type-name-keyword name))
        t))
 
-(defvar *prelude* nil
-  "The module of the library whose names a program has without a `use`:
-`std::prelude::rust_2021`. NIL until the library has been read that far.")
+(defvar *preludes* '()
+  "The modules of the library whose names a program has without a `use`, each
+with the edition that it is the first of: (2024 . `std::prelude::rust_2024`),
+and 2021's, which the editions before that are given as well. Empty until the
+library has been read that far.")
+
+(defun prelude-of (crate)
+  "The module whose names CRATE has without a `use`; or NIL, as above."
+  (cdr (find-if (lambda (entry) (>= (crate-edition crate) (car entry))) *preludes*)))
 
 (defun library-root-binding (name)
   "What NAME means where it names a crate of the library's, `std`, `core` or
@@ -426,7 +432,8 @@ USE-DECL of the prelude's that hands it on."
   (or (crate-binding name crate)
       (and (member name '("std" "core") :test #'string=) (library-root-binding name))
       (extern-crate-named name crate)
-      (and *prelude* (module-member *prelude* name ns seen))))
+      (let ((prelude (prelude-of crate)))
+        (and prelude (module-member prelude name ns seen)))))
 
 (defun unsupported-p (item)
   "Is ITEM, of the library's own text, something that Rust has and that is

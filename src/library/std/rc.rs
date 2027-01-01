@@ -6,6 +6,7 @@ use crate::fmt::{Debug, Display};
 use crate::hash::Hash;
 use crate::mem;
 use crate::ops::Deref;
+use crate::pin::Pin;
 
 #[lisp = "rc"]
 pub struct Rc<T: ?Sized>;

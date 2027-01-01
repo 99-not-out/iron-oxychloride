@@ -136,7 +136,9 @@ of these: rustc writes that `'static` of its own accord.)"
     ("Index<RangeFull>" "CString" "nor is it cut by a range: `to_bytes_with_nul` is")
     ("Index<RangeFrom<usize>>" "CStr" "the same")
     ("Into<Box<dyn Error>>" "Box<dyn Error + Send + Sync>"
-     "Send and Sync are read and not kept, so the two types are one"))
+     "Send and Sync are read and not kept, so the two types are one")
+    ("DerefMut" "Pin<Box<dyn Future<Output = u8>>>"
+     "nothing here says that a type is not `Unpin`, so any may be written to through its `Pin`"))
   "The pairs of which the compiler does not answer as rustc does, and why:
 each (bound type reason). docs/known-gaps.md says the same. One that is
 answered alike after all fails the check, so that the list holds nothing that
@@ -146,6 +148,9 @@ is no longer so.")
   '(("Never" "Box<dyn Error + Send + Sync>"
      "Send and Sync are read and not kept: docs/known-gaps.md")
     ("Never" "Box<dyn Any + Send>" "the same")
+    ("Never" "Box<dyn Future<Output = u8> + Unpin>" "nor is `Unpin`")
+    ("Never" "Ready<u8>" "rustc writes the path of a name that `Poll` has as well, `std::future::Ready`")
+    ("Never" "Pending<u8>" "the same") ("Never" "&mut Ready<u8>" "the same")
     ("Never" "dyn Any" "nor is the `'static` that a `dyn` type has where nothing else is said")
     ("Never" "&dyn Any" "the same")
     ("Into<Box<dyn Error>>" "Flint"
@@ -183,12 +188,15 @@ said alike, as the second value."
 
 (defun unasked-types (types)
   "The types of the library that the compiler has and that no type of TYPES
-is or is made of: nothing here holds what is said of them to rustc."
+is or is made of: nothing here holds what is said of them to rustc. (What an
+`async` block is has no name in Rust.)"
   (flet ((last-name (name)
            (let ((at (search "::" name :from-end t)))
              (if at (subseq name (+ at 2)) name))))
-    (loop for name in (append (mapcar #'cdr clrust::*opaque-types*)
-                              (mapcar #'second clrust::*std-generics*))
+    (loop for name in (remove "AsyncBlock"
+                              (append (mapcar #'cdr clrust::*opaque-types*)
+                                      (mapcar #'second clrust::*std-generics*))
+                              :test #'string=)
           unless (if (find #\< name)
                      (member name types :test #'string=)
                      (some (lambda (type) (named-in-p (last-name name) type)) types))
@@ -284,6 +292,7 @@ is for a bound that says what an associated type is, which {E} then is.")
      "a reference to a Box of a trait object is that object's, and no `&dyn Any` is made of the Box")
     ("Any" "Box<dyn Error + Send + Sync>" "the same")
     ("Any" "Box<dyn Display>" "the same")
+    ("Any" "Box<dyn Future<Output = u8> + Unpin>" "the same")
     ("Extend<()>" "()" "nothing is put into nothing: `extend` is not there for `()`")
     ("Extend<(char, u8)>" "(String, Vec<u8>)"
      "a pair of collections is not extended by pairs: `unzip` is there for making one")
@@ -423,7 +432,7 @@ those is."
 (defparameter *not-moved*
   '(("&mut i32" "a `&mut` is lent again wherever it is handed over, as it is where rustc reborrows it: `let a = x; let b = x;` is the one place where that is not so")
     ("&mut Vec<u8>" "the same")
-    ("&mut [u8]" "the same"))
+    ("&mut [u8]" "the same") ("&mut Ready<u8>" "the same"))
   "The types that are not Copy and that the move checker lets be used again
 all the same, and why: each (type reason). docs/known-gaps.md says the same.
 One that is moved after all fails the check.")

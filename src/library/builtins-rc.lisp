@@ -24,7 +24,7 @@
 ;;; Here is what a call of one becomes, where that is not a call of the
 ;;; function of the runtime's that the declaration names.
 
-(defemit "std::boxed::Box::new" () (value) value) ; (a Box is what is in it)
+(defemit ("std::boxed::Box::new" "std::boxed::Box::pin") () (value) value) ; (a Box is what is in it)
 (defemit "std::boxed::Box::leak" ((held "T")) (value)
   (if (lent-in-place-p held) `(let ((leaked ,value)) (locative leaked)) value))
 

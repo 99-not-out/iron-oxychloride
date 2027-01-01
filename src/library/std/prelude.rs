@@ -1,6 +1,6 @@
 // std::prelude: the names that a program has without a `use`. Those of
-// `rust_2021` are what a program is given here, since a program is read as
-// one of the 2021 edition.
+// `rust_2021` are what a program is given, and a package of the 2024 edition
+// those of `rust_2024`.
 
 #[core] pub mod v1;
 #[core] pub mod rust_2021;

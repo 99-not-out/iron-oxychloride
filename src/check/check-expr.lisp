@@ -1173,7 +1173,7 @@ POINTER on the way there: :mut, :shared or :owned."
         (t (cond
              ((and pointer (equal (resolve ty) pointer)) (return :owned))
              ;; what a RefMut has borrowed is changed by whoever may change the RefMut
-             ((or (mut-guard-p ty) (kept-inner ty)) (setf ty (prune (third ty))))
+             ((lent-to-change-p ty) (setf ty (prune (pointee ty))))
              ;; what an Rc holds has other owners, who do not expect it to
              ;; change; and what a Ref has borrowed was lent to be read
              (t (return (if (pointee ty) :shared :owned)))))))))
@@ -1227,7 +1227,7 @@ whatever may be done through an Rc.)"
           ((eq (type-head ty) :ptr) (and (not (second ty)) "it is behind a `*const` pointer"))
           ;; what an Rc holds has other owners, and what a Ref has borrowed
           ;; was lent to be read
-          ((and (pointee ty) (not (mut-guard-p ty)) (not (kept-inner ty))) "it is behind a `&` reference")
+          ((and (pointee ty) (not (lent-to-change-p ty))) "it is behind a `&` reference")
           ;; a Box owns what it points at, and a RefMut may change what it has
           ;; borrowed: for whoever may change the Box, or the RefMut
           (t (place-problem expr)))))
@@ -1292,7 +1292,10 @@ to call, where that is one of the program's. NIL if TY is no pointer."
       ;; point at)
       ((:param :proj) (promised-target ty))
       (t (let ((to (pointee ty)))
-           (if to (prune to) (own-deref ty)))))))
+           (cond (to (prune to))
+                 ;; (a Pin of a type parameter, or of a type of the program's)
+                 ((pin-inner ty) (deref-step (pin-inner ty)))
+                 (t (own-deref ty))))))))
 
 (defparameter *most-derefs* 128 "How many steps rustc takes before it gives up.")
 
@@ -1621,7 +1624,7 @@ NO-METHOD-ERROR."
                    (when sig (return-from lookup-method (values sig self nil))))))))
          (by-pointer (step next kinds index out-of-scope)
            ;; a method of what STEP points at, which is called on the pointer
-           (when (and next (or (eq (type-head step) :box) (rc-inner step)))
+           (when (and next (or (eq (type-head step) :box) (rc-inner step) (pin-inner step)))
              (let ((*called-on* step))
                (own next kinds)
                (given next kinds next (1+ index) nil out-of-scope))))
@@ -2529,7 +2532,7 @@ once the type is known. => the type of what comes of it."
               ((deref-target ty))
               ;; a type parameter, where it is written: what a bound says it
               ;; points at, `T: Deref<Target = u8>`
-              ((promised-target ty))
+              ((promised-target (unpinned ty)))
               ((tv-p ty)
                 (rust-error node "type annotations needed: cannot dereference a value of unknown type"))
               (t

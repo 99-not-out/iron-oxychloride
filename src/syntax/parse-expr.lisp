@@ -276,11 +276,89 @@ may stand in front of it. => NIL if a #[cfg] leaves it out."
   (let ((*no-struct* nil))
     (element-list (")"))))
 
+(defun awaited (tok e)
+  "`e.await`, where TOK is the `await`; or nothing, where rustc says that it
+cannot be."
+  (when (at-punct "(")
+    (said-reading (cur) "incorrect use of `await`")
+    (next)
+    (parse-args))
+  (cond (*in-async* (awaited-expr tok e))
+        (t (keep-expansion-error
+            (token-error (tok-place tok)
+                         "`await` is only allowed inside `async` functions and blocks"
+                         :code "E0728"))
+           (poisoned tok))))
+
+(defun awaited-expr (tok e)
+  "`e.await`, where TOK is the `await`, is what Rust says that it is:
+
+    match IntoFuture::into_future(e) {
+        mut future => loop {
+            match Future::poll(Pin::new_unchecked(&mut future), context) {
+                Poll::Ready(value) => break value,
+                Poll::Pending => the function stops here, until it is polled
+            }
+        }
+    }
+
+The loop is an `:awaited` of the poll."
+  (flet ((at (node) (mark tok node)))
+    (let ((future "the future"))        ; (which no program can name)
+      (at (list :match
+                (at (list :call (at (list :path (copy-list *into-future*) nil))
+                          (list e)))
+                (list (list (at (list :p-bind future t nil nil))
+                            nil
+                            (at (list :awaited
+                                      (at (list :call
+                                                (at (list :path (list "std" "future" "Future" "poll")
+                                                          nil))
+                                                (list (at (list :pinned
+                                                                (at (list :ref t
+                                                                          (at (list :path (list future)
+                                                                                    nil))))))
+                                                      (at (list :context))))))))))))))
+
+(defun async-block-ahead-p ()
+  "Is the cursor at the `async` of an `async { .. }` or an `async move { .. }`?"
+  (and (at-ident "async")
+       (or (tok-is (la) :punct "{")
+           (and (tok-is (la) :kw "move") (tok-is (la 2) :punct "{")))))
+
+(defun async-closure-ahead-p ()
+  "Is the cursor at the `async` of an `async |x| ..` or an `async move |x| ..`?"
+  (and (at-ident "async")
+       (let ((after (if (tok-is (la) :kw "move") (la 2) (la))))
+         (or (tok-is after :punct "|") (tok-is after :punct "||")))))
+
+(defun parse-async-closure ()
+  "`async |a, b| body` is `|a, b| async { body }`, where the block takes what
+the closure is given. What the closure has taken the block is lent, unless it
+moves that out: so that one that is written with `move` can be called again."
+  (let* ((tok (next)) (move (and (accept-kw "move") t)))
+    (destructuring-bind (params ret body . more) (rest (parse-closure move t))
+      (declare (ignore more))
+      (multiple-value-bind (params body) (async-body tok params body)
+        (let ((inner (second (third body))))
+          (setf (fifth inner) (mapcar (lambda (param) (second (first param))) params)))
+        (mark tok (list :closure params (and ret (mark tok (list :t-async ret))) body move))))))
+
+(defun parse-async-block ()
+  (let* ((tok (next))
+         (move (and (accept-kw "move") t)))
+    (mark tok (list :async
+                    (mark tok (list :closure '() nil (let ((*in-async* t)) (parse-block)) move))
+                    nil))))
+
 (defun parse-postfix-rest (e)
   (loop
     (let ((tok (cur)))
       (cond
         ((accept-punct "?") (setf e (mark tok (list :try e))))
+        ((and (at-punct ".") (tok-is (la) :ident "await"))
+         (next)
+         (setf e (awaited (next) e)))
         ((accept-punct ".")
          ;; (where the name is, is noted on the cons that holds it: see NAME-LOC)
          (cond ((tok-is (cur) :int)
@@ -346,7 +424,9 @@ may stand in front of it. => NIL if a #[cfg] leaves it out."
                                  (append (butlast e) (list (tok-val tok)))))))
             (:kw (parse-keyword-expr tok))
             (:punct (parse-punct-expr tok))
-            (:ident (parse-path-expr tok))
+            (:ident (cond ((async-block-ahead-p) (parse-async-block))
+                          ((async-closure-ahead-p) (parse-async-closure))
+                          (t (parse-path-expr tok))))
             (:group-open (parse-matched-expr tok))
             (t (expression-expected tok)))))
     ;; (what a macro wrote is where the macro's tokens say, not where the call is)
@@ -513,8 +593,9 @@ that a statement begins with, which rustc reads as it reads a name there."
                                    (describe-tok (cur)))))))))
     (list :match scrut (nreverse arms))))
 
-(defun parse-closure (&optional move)
-  "MOVE: it was written `move |..| ..`, and takes what it mentions by value."
+(defun parse-closure (&optional move async)
+  "MOVE: it was written `move |..| ..`, and takes what it mentions by value.
+ASYNC: an `async` was in front of it."
   (let ((params '()))
     (cond ((accept-punct "||"))
           (t (expect-punct "|")
@@ -524,7 +605,7 @@ that a statement begins with, which rustc reads as it reads a name there."
                         (unless off (push (list pat type) params)))
                       (unless (at-punct "|") (expect-punct ",")))))
     (let* ((ret (and (accept-punct "->") (parse-type)))
-           (body (if ret (parse-block) (parse-expr))))
+           (body (let ((*in-async* async)) (if ret (parse-block) (parse-expr)))))
       (list :closure (nreverse params) ret body move))))
 
 (defun parse-path-expr (tok &optional matched outside)
@@ -685,7 +766,7 @@ expression is read?"
   (and (or (member name *checked-macros* :test #'string=)
            (member name '("concat" "cfg" "try" "vec" "matches" "stringify" "line" "column" "file"
                           "module_path" "compile_error" "env" "option_env" "addr_of" "addr_of_mut"
-                          "include" "include_str" "include_bytes")
+                          "pin" "ready" "include" "include_str" "include_bytes")
                    :test #'string=))
        t))
 
@@ -697,7 +778,7 @@ and no other; `lisp!` is nobody's but ours, and those of a module are not
 its (see *MACROS-OF-MODULES*). By any other path, a list, it has none."
   (and (own-macro-p name)
        (stringp library)
-       (not (member name '("lisp" "addr_of" "addr_of_mut") :test #'string=))
+       (not (member name '("lisp" "addr_of" "addr_of_mut" "pin" "ready") :test #'string=))
        (let ((heap (member name '("format" "vec") :test #'string=)))
          (cond ((string= library "std") t)
                ((string= library "alloc") heap)
@@ -815,6 +896,24 @@ the rest are known here or to the checker."
          (accept-punct ",")
          (expect-punct close)
          (raw-borrow tok (string= name "addr_of_mut") e)))
+      ((string= name "pin")
+       (let ((e (parse-expr)))
+         (accept-punct ",")
+         (expect-punct close)
+         (list :pinned (mark tok (list :ref t (mark tok (list :block '() e)))))))
+      ((string= name "ready")
+       (let ((e (parse-expr)))
+         (accept-punct ",")
+         (expect-punct close)
+         (flet ((at (node) (mark tok node))
+                (named (variant) (list "std" "task" "Poll" variant)))
+           (list :match e
+                 (list (list (at (list :p-tuple-struct (named "Ready")
+                                       (list (at (list :p-bind "value" nil nil nil)))))
+                             nil (at (list :path '("value") nil)))
+                       (list (at (list :p-path (named "Pending")))
+                             nil
+                             (at (list :return (at (list :path (named "Pending") nil))))))))))
       ((string= name "try")             ; try!(e) is what `e?` was before Rust 2018
        (let ((e (parse-expr)))
          (accept-punct ",")

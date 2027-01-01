@@ -10,6 +10,7 @@ use crate::fmt::{Debug, Display};
 use crate::hash::Hash;
 use crate::mem;
 use crate::ops::{Deref, DerefMut};
+use crate::pin::Pin;
 use crate::time::Duration;
 
 #[alloc]

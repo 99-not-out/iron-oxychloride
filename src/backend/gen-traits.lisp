@@ -214,6 +214,16 @@ could not replace: another kind of function, or one with another arity?"
          (or (not (typep function 'generic-function))
              (/= (length (sb-mop:generic-function-lambda-list function)) arity)))))
 
+(defun lent-as (tm)
+  "How the trait method TM is lent what it is called on: its SELF-KIND, and of
+a `self: Pin<&mut Self>` that of the `&mut`."
+  (let ((pointer (getf (cdr (tmethod-item tm)) :self-pointer)))
+    (loop while (and (eq (car pointer) :t-path) (equal (car (last (second pointer))) "Pin"))
+          do (setf pointer (first (third pointer))))
+    (if (eq (car pointer) :t-ref)
+        (if (second pointer) :mut :ref)
+        (tmethod-self-kind tm))))
+
 (defun gen-trait-function (trait tm &optional (sym (tmethod-sym tm)) args)
   "The generic function SYM for the trait method TM, of TRAIT<ARGS> where the
 trait has type parameters. Its one method of its own
@@ -229,7 +239,7 @@ method."
                                  (local-symbol (second pat))
                                  (make-symbol (format nil "ARG~D" i)))))
          (call `(funcall (dyn-impl ',sym ,self)
-                         (dyn-receiver ,self ,(eq (tmethod-self-kind tm) :mut))
+                         (dyn-receiver ,self ,(eq (lent-as tm) :mut))
                          ,@(loop for var in vars
                                  for (nil syn) in params
                                  for lent = (eq (car syn) :t-ref)

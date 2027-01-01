@@ -1,0 +1,8 @@
+E0499 27:18 cannot borrow `log` as mutable more than once at a time
+E0505 33:10 cannot move out of `text` because it is borrowed
+E0382 39:14 use of moved value: `text`
+E0382 45:5 borrow of moved value: `text`
+E0506 51:5 cannot assign to `n` because it is borrowed
+E0502 60:17 cannot borrow `all` as immutable because it is also borrowed as mutable
+E0373 67:5 async block may outlive the current function, but it borrows `text`, which is owned by the current function
+E0373 71:5 async block may outlive the current function, but it borrows `n`, which is owned by the current function

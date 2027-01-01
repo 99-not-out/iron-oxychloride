@@ -76,6 +76,7 @@ number, and a text a `String`."
     (err (values (list :result :_ (values (type-said-by (err-value value)))) nil))
     (keyword (let ((type (enum-type-of value))) (values (or type :_) (and type t))))
     (hash-table (values (append (table-type-of value '(hash-set hash-map)) '(:random-state)) nil))
+    (async-block (values (list :std 'async-block (async-block-gives value)) t))
     (structure-object (let ((type (struct-type-of value)))
                         (cond (type (values type t))
                               ((sorted-map-p value)

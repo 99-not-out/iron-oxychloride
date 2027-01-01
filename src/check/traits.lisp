@@ -52,6 +52,7 @@ the crate being compiled calls `Result`; and in a trait of a module, a name
 is what it is in that module."
   (let ((tr (gensym "TRAIT")))
     `(let* ((,tr ,trait)
+            (*trait-read* ,tr)
             (*crate* (if (trait-std ,tr) *std-crate* (item-crate (trait-item ,tr))))
             (*module* (getf (cdr (trait-item ,tr)) :module))
             (*block-uses* (getf (cdr (trait-item ,tr)) :frames)))
@@ -181,7 +182,11 @@ function for each set of types it is used with, as for any generic function."
                             :assoc-types (loop for member in (getf plist :items)
                                                when (eq (car member) :assoc-type)
                                                  collect (getf (cdr member) :name))
-                            :std (eq *crate* *std-crate*) :known-as known-as)))
+                            :std (and (eq *crate* *std-crate*)
+                                      ;; (what the functions of one that is open do is
+                                      ;; Rust, as that of a trait of the program's is)
+                                      (not (attr-named (getf plist :attrs) "open")))
+                            :known-as known-as)))
     ;; (what `impl dyn Trait` gave its objects before, they still have)
     (when old (setf (trait-own trait) (trait-own old)))
     ;; an earlier compilation made this the name of a struct or an enum
@@ -476,8 +481,10 @@ what `IntoIterator` has of a Vec, of a reference to one, of a map."
 impl says that the type implements the trait, for which types and with what
 associated types. It has no functions of its own: what the trait's methods
 do for the type is built in (src/library/builtins*.lisp), and nothing is
-compiled for it."
-  (eq (timpl-crate impl) *std-crate*))
+compiled for it. But one that is written with functions, in Rust, has those,
+as an impl of the program's has."
+  (and (eq (timpl-crate impl) *std-crate*)
+       (not (timpl-written impl))))
 
 (defun built-in-impl-p (impl)
   "Has IMPL no functions of its own? One of the library's for a type has
@@ -622,11 +629,17 @@ here (the item then says which template it comes from)."
            ;; (an impl of the library's for one of its own types says who
            ;; implements what and no more: the limits below are on what has
            ;; functions to compile)
-           (library (eq *crate* *std-crate*))
+           (written (and (eq *crate* *std-crate*)
+                         (cl:some (lambda (member) (and (eq (car member) :fn) (getf (cdr member) :body)))
+                                  (getf plist :items))))
+           (library (and (eq *crate* *std-crate*) (not written)))
            (*type-env* env)
            (*scope-bounds* bounds)
            (self-type (let ((*self-type* nil))
                         (resolve (resolve-type (getf plist :type))))))
+      (when (and written (null type-params) (null template))
+        (rust-error item "an impl of the library's that has functions is a generic one: it is ~
+                          compiled with the program that uses it"))
       (unless (or template library)
         (check-impl-safety item (trait-name trait) (getf (cdr (trait-item trait)) :unsafe)))
       (when (type-vars-in self-type)
@@ -687,6 +700,7 @@ here (the item then says which template it comes from)."
                                 :params type-params :bounds bounds :env env :crate *crate*
                                 :unsized (getf plist :unsized)
                                 :function (and library (impl-function-named item))
+                                :written written
                                 :source (source-context) :template template))
               ;; (what the impl says of an associated type is in its own
               ;; words, as in ENV: see IMPL-ENV)
@@ -847,17 +861,30 @@ itself: the module that it is in goes without saying there."
 (defun impl-path (impl name)
   (format nil "<~A as ~A>::~A" (type-string (timpl-self-type impl)) (impl-trait-string impl) name))
 
-(defun called-on-a-cell-p (trait tm)
-  "Does TM, a method of TRAIT, take an Rc or an Arc, `self: Rc<Self>`? What is
-there when the program runs is then no object of a class of its own, and says
-by what it holds which function is meant: see SHARED-IMPL."
+(defun declared-pointer (trait tm)
+  "The type that TM, a method of TRAIT, is written with for its `self`, where
+that is a pointer to a `Self`, `self: Rc<Self>`; or NIL. Self is a type
+parameter in it."
   (let ((syn (getf (cdr (tmethod-item tm)) :self-pointer)))
     (and syn
          (call-with-trait-names
           trait (lambda ()
-                  (with-trait-scope (trait)
-                    (let ((ty (prune (resolve-type syn))))
-                      (and (rc-inner ty) (not (eq (type-head ty) :box))))))))))
+                  (let ((*self-type* (list :param "Self")))
+                    (with-trait-scope (trait) (prune (resolve-type syn)))))))))
+
+(defun pointed-self (trait tm ty)
+  "What Self is where TM, a method of TRAIT that takes a pointer to one, is
+given a TY by the trait's own name: the `Kite` of a `Pin<&mut Kite>`. NIL where
+TM takes no pointer, and where TY is not the one that it takes."
+  (let ((declared (declared-pointer trait tm)))
+    (and declared (cdr (assoc "Self" (matched-params declared ty) :test #'equal)))))
+
+(defun called-on-a-cell-p (trait tm)
+  "Does TM, a method of TRAIT, take an Rc or an Arc, `self: Rc<Self>`? What is
+there when the program runs is then no object of a class of its own, and says
+by what it holds which function is meant: see SHARED-IMPL."
+  (let ((ty (declared-pointer trait tm)))
+    (and ty (rc-inner ty) (not (eq (type-head ty) :box)))))
 
 (defun impl-method-symbol (impl tm where)
   "The Lisp function for IMPL's version of the trait method TM: the trait's
@@ -2388,6 +2415,8 @@ CONVERSION-OF). Settles what the answer depends on."
         ;; every type is made From itself
         ((could-unify exact to) (unify exact to) (list :identity))
         ((named-conversion exact to))
+        ((and (pin-inner to) (eq (type-head exact) :box) (unify (pin-inner to) exact))
+         (list :identity))
         ;; (an address, a port): what the address is made an IpAddr by
         ((and (equal to '(:adt socket-addr)) (eq (type-head exact) :tuple) (= (length exact) 3))
          (let ((host (find-conversion (second exact) '(:adt ip-addr))))
@@ -3417,9 +3446,10 @@ not implement it, that is said as rustc says it (SAY-UNMET): at AT, or else
 where the expression NODE begins; but of what is GIVEN to a function for an
 `impl TRAIT`, inside NODE as far as that is written out, as of any bound that
 a function has. THEN is what is noted last."
-  (let ((candidates (remove-if-not (lambda (impl) (impl-with-p impl args))
-                                   (trait-impls-for trait ty))))
-    (cond ((and candidates (null (cdr candidates)))
+  (let* ((candidates (remove-if-not (lambda (impl) (impl-with-p impl args))
+                                    (trait-impls-for trait ty)))
+         (one (and candidates (null (cdr candidates)))))
+    (cond (one
            (let ((impl (first candidates)))
              (unify (timpl-self-type impl) ty)
              (mapc #'unify (timpl-args impl) args)
@@ -3429,21 +3459,28 @@ a function has. THEN is what is noted last."
                (settle-what-it-asks impl node (cond (at) (given node) (t (expr-start node))) nil))))
           (t (default-literal-types ty)))
     (let ((place (cond (at) (given node) (t (expr-start node)))))
-      (flet ((verify ()
-               (cond ((eq (implements ty trait args) :no)
-                      (say-unmet place ty trait args :then then))
-                     (assoc
-                      (loop for (name . wanted) in assoc
-                            ;; (or a trait above it declares it, as Iterator does the
-                            ;; Item of a `dyn Steps<Item = u8>`)
-                            for of = (find-if (lambda (trait)
-                                                (member name (trait-assoc-types trait) :test #'string=))
-                                              (trait-closure (list (trait-sym trait))))
-                            for theirs = (if (member of (list nil trait))
-                                             (associated-type ty name trait args)
-                                             (associated-type ty name of))
-                            do (when (and theirs (not (unify theirs wanted)))
-                                 (say-mismatch place ty trait args name wanted)))))))
+      (labels ((theirs (name)
+                 ;; (or a trait above it declares it, as Iterator does the
+                 ;; Item of a `dyn Steps<Item = u8>`)
+                 (let ((of (find-if (lambda (trait)
+                                      (member name (trait-assoc-types trait) :test #'string=))
+                                    (trait-closure (list (trait-sym trait))))))
+                   (if (member of (list nil trait))
+                       (associated-type ty name trait args)
+                       (associated-type ty name of))))
+               (verify ()
+                 (cond ((eq (implements ty trait args) :no)
+                        (say-unmet place ty trait args :then then))
+                       (assoc
+                        (loop for (name . wanted) in assoc
+                              for theirs = (theirs name)
+                              do (when (and theirs (not (unify theirs wanted)))
+                                   (say-mismatch place ty trait args name wanted)))))))
+        ;; (the 3 of `Box::new(ready(3))`, which is to give a u8, is one)
+        (when (and one (type-vars-in ty))
+          (loop for (name . wanted) in assoc
+                for theirs = (theirs name)
+                do (when (and theirs (could-unify theirs wanted)) (unify theirs wanted))))
         (if (or (type-vars-in ty) (cl:some #'type-vars-in args)) (defer (verify)) (verify))))))
 
 (defun type-within-p (part whole)
@@ -3719,6 +3756,12 @@ but for what the comment above says."
                  (say-operand-mismatch recv wanted given))))
       ty)))
 
+(defun awaited-call-p (node)
+  "Is NODE the call of `IntoFuture::into_future` that an `.await` begins with?"
+  (let ((callee (second node)))
+    (and (eq (car node) :call) (eq (car callee) :path)
+         (equal (second callee) *into-future*))))
+
 (defun check-trait-call (node trait name args expected &optional given targs)
   "NODE calls the function NAME of TRAIT by the trait's own name, with ARGS:
 `Shape::area(&c)`. GIVEN: the type arguments that the path gives the trait,
@@ -3787,10 +3830,12 @@ type has several of the trait. TARGS: those that it gives the function."
                 ;; where it takes `&self`, what the reference is to is, which
                 ;; may be a reference itself
                 (as-it-is (let ((ty (prune recv-type)))
-                            (if (and (ref-type-p ty) (not (eq (tmethod-self-kind tm) :value)))
-                                (prune (third ty))
-                                ty)))
-                (self (if (and (ref-type-p as-it-is)
+                            (cond ((pointed-self trait tm ty))
+                                  ((and (ref-type-p ty) (not (eq (tmethod-self-kind tm) :value)))
+                                   (prune (third ty)))
+                                  (t ty))))
+                ;; (and a Box, where the trait is implemented for a Box)
+                (self (if (and (consp as-it-is)
                                (trait-function-candidates as-it-is name trait))
                           as-it-is
                           (peel recv-type)))
@@ -3838,7 +3883,8 @@ type has several of the trait. TARGS: those that it gives the function."
                   (names-self-p (getf (cdr (tmethod-item tm)) :params))
                   args (made-by-the-path trait given expected) recv-type)))
              (when (eq (type-head self) :dyn) (refuse-generic-method node self name nil))
-             (unsatisfied recv self (rest args)))
+             ;; (of an `.await`, rustc says it at the word)
+             (unsatisfied (if (awaited-call-p node) (node-loc node) recv) self (rest args)))
            (coerce-to recv recv-type (first (fsig-all-params sig)))
            (check-args node (rest args) (fsig-params sig) what (fsig-conv sig))
            (call sig (expr-start recv))))

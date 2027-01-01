@@ -167,6 +167,7 @@ conformance/                    the scores: against Rust by Example, the tests o
 src/runtime/                    what compiled code calls at run time, and nothing of the compiler:
   package                         the packages RUST and CLRUST.RUNTIME, and the crate of the prompt
   runtime, rt-*                   panics, numbers, strings and vectors; then a file for each part of std
+  rt-async                        what cuts the body of an `async` block where it waits, and the future that it is then
 src/package.lisp                the compiler's package, CLRUST.COMPILER
 src/syntax/                     Rust source to s-expressions:
   nodes                           the kinds of node that the tree has, each declared once with its fields
@@ -246,7 +247,7 @@ at all of the compiler's, and the runtime loads with no compiler there.
 ## The test suite
 
 ```sh
-tests/run.sh             # 823 checks
+tests/run.sh             # 834 checks
 tests/run.sh NAME        # one Rust program, by its name
 tests/run.sh --rustc     # first write the expected output again, with rustc
 tests/run.sh --rustc NAME
@@ -501,7 +502,10 @@ result against rustc at the edges: an empty string, a character that is not
 ASCII, an index at the end.
 
 **An impl of the library's that is missing.** It is a line of the same
-files, `impl<T: Clone> Clone for Vec<T> {}`, and has no functions in it.
+files, `impl<T: Clone> Clone for Vec<T> {}`. With no functions in it, it says
+that what the trait's methods do for the type is built in; one that is generic
+may have them, in Rust, as `impl<T> Future for Ready<T>` has in
+`src/library/std/future.rs`.
 `python3 tests/impls.py` asks rustc about it, once its type and its trait are
 in the lists of that script.
 

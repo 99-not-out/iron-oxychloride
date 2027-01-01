@@ -431,8 +431,15 @@ after which come those of BY."
                       (setf *self* (let ((*where* :input) (*self* nil))
                                      (type-text (getf impl-plist :type))))))
                   (append (case self
-                            (:value (list *self*))
-                            (:ref (list (format nil "&~A ~A" self-lifetime *self*)))
+                            ;; (and `self: Pin<&mut Self>` is that, and no
+                            ;; `&self` is of one)
+                            (:value (list (if (getf fn-plist :self-pointer)
+                                              (input-text (getf fn-plist :self-pointer))
+                                              *self*)))
+                            (:ref (list (format nil "&~A ~A" self-lifetime
+                                                (if (getf fn-plist :self-pointer)
+                                                    (input-text (getf fn-plist :self-pointer))
+                                                    *self*))))
                             (:mut (list (format nil "&~A mut ~A" self-lifetime *self*))))
                           (mapcar (lambda (param) (input-text (second param)))
                                   (getf fn-plist :params)))))
@@ -648,6 +655,13 @@ that value. None of one that is declared for its name alone."
 (defun unsupported-p (item)
   (and (clrust::attr-named (getf (cdr item) :attrs) "unsupported") t))
 
+(defun named-by-a-program-p (impl member)
+  "Is MEMBER, of the `impl` IMPL, one that a program may name? What is not
+`pub` is there for the library's own text."
+  (or (getf (cdr impl) :of-a-trait)
+      (not (eq (car member) :fn))
+      (getf (cdr member) :pub)))
+
 (defun own-traits (items)
   "*OWN-TRAITS*, as ITEMS, those of the library's text, have them."
   (loop for item in items
@@ -695,7 +709,10 @@ one has in sight, as the lines of `use` that say so to rustc: (module . lines)."
           (case (car item)
             (:impl
              (unless (getf (cdr item) :trait)
-               (dolist (member (remove-if #'unsupported-p (getf (cdr item) :items)))
+               (dolist (member (remove-if (lambda (member)
+                                            (or (unsupported-p member)
+                                                (not (named-by-a-program-p item member))))
+                                          (getf (cdr item) :items)))
                  (pushnew module homes)
                  (when (eq (car member) :fn) (push (list item member module) declarations))
                  (dolist (question (if (eq (car member) :fn)
@@ -775,6 +792,13 @@ each by what it is called, with the reason: docs/known-gaps.md has them.")
 ;; half done, so any closure is taken.
 (lacking "`UnwindSafe` is not kept track of: any closure may be given to `catch_unwind`"
          "std::panic::catch_unwind" "F: UnwindSafe")
+
+;; What a `Pin` is made of by these two is to lead to something that is
+;; `Unpin` in Rust. Nothing here says which types are not.
+(lacking "`Unpin` is not kept track of: a `Pin` may be made of a pointer to anything"
+         "<Pin<Ptr>>::new" "Ptr::Target: Unpin")
+(lacking "`Unpin` is not kept track of: what is pinned may be taken out of its `Pin`"
+         "<Pin<Ptr>>::into_inner" "Ptr::Target: Unpin")
 
 ;; An `IntoInnerError<BufWriter<W>>` in Rust, with the writer in it.
 (differing "the error is an `io::Error` here, and has no writer in it"

@@ -258,6 +258,8 @@ not known which.)"
     ((:duration :instant :system-time)  ; (seconds, and under 10^9 nanoseconds)
      (layout 16 8 (- (ash 1 32) 1000000000) 8 4))
     (:io-error (layout 8 8 1))
+    (:waker (layout 16 8 1))            ; (a pointer, and one to a table of functions)
+    (:context (layout 32 8 1))
     (:random-state (layout 16 8))
     (:default-hasher (layout 72 8))
     (t (let ((inner (and (assoc ty *atomic-types*) (atomic-inner ty))))
@@ -266,7 +268,7 @@ not known which.)"
 (defun held-layout (ty)
   "That of a type of the library's that is made for what it holds, (:STD name …)."
   (flet ((hidden (type) (let ((layout (type-layout type))) (and layout (without-niche layout)))))
-    (cond ((kept-inner ty) (type-layout (kept-inner ty)))
+    (cond ((or (kept-inner ty) (pin-inner ty)) (type-layout (third ty)))
           ((number-inner ty)            ; (0 is the one pattern that it never is)
            (let ((inner (type-layout (number-inner ty))))
              (and inner (layout (first inner) (second inner) 1 0 (first inner)))))

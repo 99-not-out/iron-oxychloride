@@ -156,7 +156,7 @@ something to write to, and so is not Copy itself.")
                ((:box :vec :iter) t)
                ;; (what a channel hands back is Copy if what it would not take is)
                (:std (case (second ty)
-                       ((send-error try-send-error manually-drop maybe-uninit)
+                       ((send-error try-send-error manually-drop maybe-uninit pin)
                         (never-copy-p (third ty)))
                        ((discriminant non-zero) nil)
                        (t (and (find (second ty) *std-generics* :key #'first) t))))
@@ -1468,6 +1468,10 @@ thrown away."
 (defflow (:array-repeat element count) (flow element))
 (defflow (:vec-repeat element count) (flow element) (flow count))
 (defflow (:cast operand syn) (flow operand))
+(defflow (:pinned operand) (flow operand))
+(defflow (:async closure whole) (flow closure))
+(defflow (:awaited poll) (flow poll))
+(defflow (:context))
 (defflow (:try operand) (flow operand))
 (defflow (:ref mut operand &optional raw)
   (when (and mut (place-expr-p operand)) (note-write operand))
@@ -1809,6 +1813,13 @@ no part that would be moved out of it, and so the closure takes all of it.
            (find-if (lambda (whole) (drop-impl-p (path-type-of whole))) (path-prefixes path)))
       path))
 
+(defun taken-whole-p (var move)
+  "Does a closure take all of the variable VAR that it refers to by value, MOVE
+being what its node has for `move`?"
+  (if (listp move)
+      (and (member (var-name var) move :test #'string=) t)
+      move))
+
 (defun closure-takes (uses move)
   "What a closure takes of the functions around it, having done USES with
 their places: (values moved borrowed), lists of paths. A `move` closure takes
@@ -1817,11 +1828,10 @@ value is a variable or a part of one that the closure refers to as a whole;
 never something a Box holds, which goes with the Box, nor a part of what has
 a `drop` of its own."
   (let* ((paths (remove-duplicates (mapcar #'first (reverse uses)) :test #'equal :from-end t))
-         (by-value (if move
-                       paths
-                       (remove-duplicates (loop for (path how) in (reverse uses)
-                                                when (eq how :move) collect path)
-                                          :test #'equal :from-end t)))
+         (by-value (remove-duplicates (loop for (path how) in (reverse uses)
+                                            when (or (eq how :move) (taken-whole-p (car path) move))
+                                              collect path)
+                                      :test #'equal :from-end t))
          (by-value (mapcar (lambda (path)
                              (let ((path (subseq path 0 (or (position :deref path) (length path)))))
                                (whole-of-what-drops

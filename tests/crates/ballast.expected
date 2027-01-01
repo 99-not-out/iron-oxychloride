@@ -6,6 +6,7 @@ sand v1.0.0|
 stone v0.2.5|
 exit: 0
 $ run . --bin weigh
+28
 (1, "0.4.1") (2, "0.4.1")
 shot in mould 1 of sand 1.0.0
 (3, "0.4.1") shot in mould 2 of sand 1.0.0

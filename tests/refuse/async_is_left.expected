@@ -1,0 +1,3 @@
+E0267 5:5 `break` inside `async` function
+E0752 8:1 `main` function is not allowed to be `async`
+E0267 11:13 `continue` inside `async` block

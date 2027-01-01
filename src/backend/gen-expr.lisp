@@ -104,9 +104,16 @@ called from; but not by another, whose own caller it is that is asked about."
       `(calling-from ,(where-called node) ,form)
       form))
 
+(defun future-already-p (node args)
+  "Is NODE what makes a future of what an `.await` is of, and that is one?"
+  (and (awaited-call-p node)
+       (equal (resolve (ty-of node)) (resolve (ty-of (first args))))))
+
 (defgen (:call callee args)
-  (if (eq (info node :call) :rewrite)
-      (gen-forward (info node :rewrite))
+  (cond
+    ((eq (info node :call) :rewrite) (gen-forward (info node :rewrite)))
+    ((future-already-p node args) (gen-value (first args)))
+    (t
       ;; (an argument that was ready when a later one left is dropped: see
       ;; OPERANDS-FORM, in drops.lisp)
       (let ((operands (mapcar #'value-operand args)))
@@ -144,7 +151,7 @@ called from; but not by another, whose own caller it is that is asked about."
                      (lambda (arg-forms) `(,(variant-ctor (info node :variant)) ,@arg-forms))))
           (:struct (operands-form
                     operands
-                    (lambda (arg-forms) `(,(adt-ctor (info node :adt)) ,@arg-forms))))))))
+                    (lambda (arg-forms) `(,(adt-ctor (info node :adt)) ,@arg-forms)))))))))
 
 (defun consumed-callee-p (callee)
   "Is CALLEE, the function of a call, a closure that the call uses up?"
@@ -514,14 +521,23 @@ assignment, and then the place that the value goes to."
       (let ((new (gensym "NEW")))
         `(let ((,new ,value)) ,(funcall assign new)))))
 
+(defun lent-object (place)
+  "The expression in PLACE, what is assigned to, that is a reference to a heap
+object which PLACE is the whole of: the `r` of `*r`, and of `**r` where r is to
+a Box, which is what is in it. NIL where a variable, a field or an element is to
+be given another object."
+  (loop while (and (eq (car place) :unary) (eq (second place) :deref))
+        do (setf place (third place))
+           (let ((pointer (unpinned (ty-of place))))
+             (cond ((ref-type-p pointer) (return (and (not (locative-ref-p pointer)) place)))
+                   ((not (or (eq (type-head pointer) :box) (kept-inner pointer))) (return nil))))))
+
 (defgen (:assign lhs rhs)
   (cond ((info node :discard) (gen rhs))
-        ((and (eq (car lhs) :unary) (eq (second lhs) :deref)
-              (let ((inner (prune (ty-of (third lhs)))))
-                (and (ref-type-p inner) (not (locative-ref-p inner)))))
+        ((lent-object lhs)
          ;; *r = value, where r refers to a heap object: overwrite it in place
          (value-first (gen-value rhs)
-                      (lambda (new) (assign-into-form (gen (third lhs)) new (ty-of lhs)))))
+                      (lambda (new) (assign-into-form (gen (lent-object lhs)) new (ty-of lhs)))))
         ((and (eq (car lhs) :unary) (eq (second lhs) :deref) (ptr-type-p (ty-of (third lhs))))
          ;; *p = value: what is there is dropped, and VALUE is put there
          (let ((ty (ty-of lhs)) (new (gensym "NEW")) (at (gensym "AT")))
@@ -579,6 +595,9 @@ TYPE, with VALUE. What it held is dropped first, if it has to be."
                               `(,(if (symbolp place) 'setq 'setf) ,place
                                 ,(arith-form op (ty-of lhs) place by))))))))))
 
+(defgen (:pinned operand)
+  (gen-value operand))
+
 (defgen (:cast operand syn)
   (ecase (info node :cast-how)          ; what the checker made of it
     ;; The value itself, passed on: as what it was coerced to, or as what it
@@ -618,21 +637,52 @@ TYPE, with VALUE. What it held is dropped first, if it has to be."
                          (reduce #'min variants :key #'variant-disc)
                          (reduce #'max variants :key #'variant-disc))))))))))
 
+(defun poll-variant (ty name)
+  "Of TY, a `Poll<T>`, the variant that is called NAME."
+  (find name (adt-variants (adt-of (resolve ty))) :key #'variant-name :test #'string=))
+
+(defun as-returned (form node)
+  "FORM, a Result that the `?` NODE returns, as what its function gives: in a
+Poll, or in an Option in one, where that is so."
+  (destructuring-bind (&optional how . ty) (info node :returned)
+    (if how
+        `(,(variant-ctor (poll-variant ty "Ready")) ,(if (eq how :poll-option) `(some ,form) form))
+        form)))
+
+(defun returned-by-try (node result)
+  "What the `?` NODE does with RESULT, a variable, where that is an Err."
+  (let ((conversion (info node :conversion)))
+    `(return-from ,*fn-block*
+       ,(as-returned (if conversion
+                         ;; (what gives the conversion, now that the types are known)
+                         `(err ,(conversion-form (funcall (first conversion)) `(err-value ,result)
+                                                 (second conversion)))
+                         result)
+                     node))))
+
+(defun gen-polled-try (node operand)
+  "The `?` NODE of OPERAND, a Poll with a Result in it: see POLLED-RESULT."
+  (let* ((polled (gensym "POLLED")) (r (gensym "R"))
+         (ready (poll-variant (ty-of operand) "Ready"))
+         (taken `(if (ok-p ,r) (ok-value ,r) ,(returned-by-try node r))))
+    `(let ((,polled ,(gen-value operand)))
+       (if (eq ,polled ,(variant-keyword (poll-variant (ty-of operand) "Pending")))
+           ,polled
+           (let ((,r (,(field-accessor (first (variant-fields ready))) ,polled)))
+             (,(variant-ctor (poll-variant (ty-of node) "Ready"))
+              ,(if (eq (info node :polled) :poll-option)
+                   `(if (some-p ,r)
+                        (let ((,r (some-value ,r))) (some ,taken))
+                        :none)
+                   taken)))))))
+
 (defgen (:try operand)
   (let ((r (gensym "R")))
     (setf *fn-block-used* t)
-    (ecase (info node :kind)
-      (:result
-       (let ((conversion (info node :conversion)))
-         `(let ((,r ,(gen-value operand)))
-            (if (ok-p ,r)
-                (ok-value ,r)
-                (return-from ,*fn-block*
-                  ,(if conversion
-                       ;; (what gives the conversion, now that the types are known)
-                       `(err ,(conversion-form (funcall (first conversion)) `(err-value ,r)
-                                               (second conversion)))
-                       r))))))
+    (ecase (if (info node :polled) :poll (info node :kind))
+      (:poll (gen-polled-try node operand))
+      (:result `(let ((,r ,(gen-value operand)))
+                  (if (ok-p ,r) (ok-value ,r) ,(returned-by-try node r))))
       (:option `(let ((,r ,(gen-value operand)))
                   (if (some-p ,r) (some-value ,r) (return-from ,*fn-block* :none)))))))
 
@@ -796,6 +846,22 @@ catch-all. Otherwise :NO."
     (t :no)))
 
 (defgen (:match scrutinee arms)
+  (if (and (null (rest arms)) (null (second (first arms)))
+           (simple-binding-p (first (first arms)))
+           (not (place-expr-p scrutinee)))
+      (gen-named (first (first arms)) scrutinee (third (first arms)))
+      (gen-match node scrutinee arms)))
+
+(defun gen-named (pat value body)
+  "`match value { name => body }`, where VALUE is in no place yet: what it is
+made of stays until the statement is over, which is all that a `let` would do
+otherwise."
+  (let* ((var (info pat :var)) (made (gen-value value)))
+    (merge-let (list (var-sym var) made)
+               (owned-forms (var-sym var) (var-type var) (clause-forms body))
+               (number-type (var-type var)))))
+
+(defun gen-match (node scrutinee arms)
   (call-with-scrutinee scrutinee
     (lambda (m)
       (let ((keys (mapcar (lambda (arm) (if (second arm) :no (case-keys (first arm)))) arms))
@@ -1106,14 +1172,16 @@ for each key, the key and its value; of a set, each thing that is in it."
   (setf *fn-block-used* t)
   `(return-from ,*fn-block* ,@(and value (list (gen-value value)))))
 
-(defgen (:closure params ret body &optional move)
-  ;; written out twice: see "What a closure takes" in drops.lisp
+(defun taking-function (node make)
+  "The function that the closure NODE is, which MAKE writes, and what that
+takes. => (values captures function). It is written out twice: see \"What a
+closure takes\" in drops.lisp."
   (let* ((*told-from* nil)
          (depth (or (info node :depth) (1+ (length *closure-frames*))))
          (frame (make-cframe :depth depth))
          (function (let ((*closure-frames* (cons frame *closure-frames*)))
-                     (gen-closure-function node)))
-         (captures (closure-captures frame move)))
+                     (funcall make)))
+         (captures (closure-captures frame (fifth node))))
     ;; a closure that moves something out of what it took can be called once
     (setf (info node :once) (and (cframe-moves frame) t)
           (info node :owning) (and (cl:some (lambda (capture) (needs-drop-p (path-type (car capture))))
@@ -1122,8 +1190,64 @@ for each key, the key and its value; of a set, each thing that is in it."
     (when captures
       (let ((*captures* (append captures *captures*))
             (*closure-frames* (cons (make-cframe :depth depth) *closure-frames*)))
-        (setf function (gen-closure-function node))))
-    (capture-forms captures function)))
+        (setf function (funcall make))))
+    (values captures function)))
+
+(defgen (:closure params ret body &optional move)
+  (multiple-value-call #'capture-forms
+    (taking-function node (lambda () (gen-closure-function node)))))
+
+;;; ------------------------------------------------------------------
+;;; `async`
+;;;
+;;; The future that an `async` block is has the function that its body is, with
+;;; an AWAIT for each `.await`: see rt-async.lisp, which cuts it there.
+
+(defvar *async-task* nil
+  "The variable that has the future whose body is being written.")
+
+(defgen (:async closure whole)
+  (let ((*async-task* (make-symbol "TASK")) (floats nil))
+    (multiple-value-bind (captures function)
+        (taking-function closure (lambda ()
+                                   (multiple-value-bind (form its-floats)
+                                       (gen-async-function (fourth closure))
+                                     (setf floats its-floats)
+                                     form)))
+      (let ((made `(make-async-block ,function ,(captures-release captures)
+                                     '(,(resolve (async-output (ty-of node))) . ,floats))))
+        (if captures
+            `(let ,(loop for (path . variable) in captures
+                         collect (list variable (capture-take path)))
+               ,made)
+            made)))))
+
+(defun gen-async-function (body)
+  "The form of the function that BODY, that of an `async` block, is; and does it
+work with any floats? The traps are masked by whoever polls it."
+  (let* ((*fn-block* (make-symbol "ASYNC"))
+         (*fn-block-used* nil)
+         (*gen-loops* nil)
+         (*uses-floats* nil)
+         (forms (or (call-with-temps (lambda () (block-forms body))) (list nil))))
+    (values `(async-lambda (,*async-task*)
+               ,@(if *fn-block-used* `((block ,*fn-block* ,@forms)) forms))
+            *uses-floats*)))
+
+(defgen (:context)
+  `(task-context ,*async-task*))
+
+(defgen (:awaited poll)
+  (destructuring-bind (future context) (third poll)
+    (declare (ignore context))
+    (let* ((variable (third (second future))) ; of (:pinned (:ref t variable))
+           (form (if (async-output (ty-of variable))
+                     `(await ,(gen-plain variable) ,*async-task*)
+                     `(await-poll ,(gen-value poll)
+                                  ,(field-accessor
+                                    (first (variant-fields (poll-variant (ty-of poll) "Ready")))))))
+           (number (number-type (ty-of node))))
+      (if number `(the ,number ,form) form))))
 
 (defun gen-closure-function (node &aux (params (second node)) (body (fourth node)))
   "The LAMBDA form for the closure NODE."

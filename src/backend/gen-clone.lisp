@@ -49,7 +49,7 @@ whose clone refers to the same thing. Otherwise by parts."
                     ((hash-set btree-set) (of :map (clone-descriptor (third ty))))
                     ((vec-deque linked-list binary-heap) (of :seq (clone-descriptor (third ty))))
                     ((ref-cell cell) (of :cell (clone-descriptor (third ty))))
-                    ((manually-drop maybe-uninit) (clone-descriptor (third ty)))
+                    ((manually-drop maybe-uninit pin) (clone-descriptor (third ty)))
                     ((once-cell once-lock) (of :once (clone-descriptor (third ty))))
                     (t t)))
             (t t))))))

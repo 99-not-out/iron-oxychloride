@@ -174,8 +174,9 @@ type that cannot be told of. A value of a type with none holds no loan."
                  (:std (cond ((or (member (second ty) *guard-kinds*)
                                   (map-entry-type-p ty))
                               (min 2 (1+ (sum (cddr ty)))))
-                             ;; (it holds the closure that it is made by)
-                             ((member (second ty) '(lazy-lock lazy-cell)) 2)
+                             ;; (it holds the closure that it is made by, or what
+                             ;; the block took)
+                             ((member (second ty) '(lazy-lock lazy-cell async-block)) 2)
                              (t (sum (cddr ty)))))
                  (:adt (cond (*structs-met* (push ty (car *structs-met*)) 0)
                              ((and *lifetime-memo* (gethash ty *lifetime-memo*)))
@@ -1182,6 +1183,17 @@ all. => what a value made of them holds."
   (prog1 (lower-parts (list element) node)
     (lower count)))
 (deflower (:cast operand syn) (lower operand))
+(deflower (:pinned operand) (lower operand))
+
+(deflower (:async closure whole) (lower closure))
+
+(deflower (:awaited poll)
+  ;; (what a future holds and what it gives may have been lent by different
+  ;; things, and its type does not say: of what it gives nothing is said)
+  (lower poll)
+  '())
+
+(deflower (:context) '())
 
 (deflower (:try operand)
   ;; (where it is an `Err` or a `None` the function is left, and nothing of
@@ -2040,7 +2052,7 @@ the way that asks for most."
         (when (and (tracked-var-p root) depth (< (var-depth root) depth)
                    (eq (spot-root spot) root))
           (let* ((inner (spot-capture spot)) ; a closure in the body takes it, and so this one does
-                 (mode (if move
+                 (mode (if (taken-whole-p root move)
                            :value
                            (ecase kind
                              ;; (a closure that is copied out may be moved
@@ -3097,9 +3109,9 @@ are rustc's."
           (gone-error loan event nil)
           (let ((loc (expr-start closure)))
             (loc-error loc
-                           (format nil "closure may outlive the current function, but it borrows ~A, ~
-                                        which is owned by the current function"
-                                   text)
+                           (format nil "~:[closure~;async block~] may outlive the current function, ~
+                                        but it borrows ~A, which is owned by the current function"
+                                   (info closure :async) text)
                            :code "E0373"
                            :label (format nil "may outlive borrowed value ~A" text)
                            :notes (append

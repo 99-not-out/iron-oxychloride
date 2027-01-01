@@ -410,7 +410,7 @@ SYN itself, and not of `Self`."
                              (mapc #'walk args))))))
                  ((:t-binding :t-ptr) (walk (third syn)))
                  (:t-tuple (mapc #'walk (second syn)))
-                 ((:t-array :t-slice) (walk (second syn)))
+                 ((:t-array :t-slice :t-async) (walk (second syn)))
                  (:t-dyn
                   (dolist (entry (lifetimes-of syn)) (lifetime entry syn t))
                   (dolist (bound (second syn))
@@ -494,6 +494,16 @@ is gone through: `B: FromIterator<Self::Item>` is (\"B\" . \"Self::Item\")."
                        collect (cons name (format nil "~{~A~^::~}"
                                                   (second (first (third bound))))))))
 
+(defun find-part (syn kind)
+  "The first part of the type SYN, as it is written, that is of KIND."
+  (cond ((atom syn) nil)
+        ((eq (car syn) kind) syn)
+        (t (loop for part in (cdr syn)
+                   thereis (if (and (consp part) (keywordp (car part)))
+                               (find-part part kind)
+                               (and (listp part)
+                                    (loop for each in part thereis (find-part each kind))))))))
+
 (defun signature-flow (item &key library)
   "What the signature of the fn ITEM says of what is lent: a FLOW. LIBRARY:
 it is one of the library's own text."
@@ -510,6 +520,9 @@ it is one of the library's own text."
          (anon 0)
          (unnamed '())
          (self (getf plist :self))
+         ;; (in `self: Pin<&mut Self>`, that of the `&`)
+         (pointer (and (eq self :value) (getf plist :self-pointer)))
+         (pointer-lifetime nil)
          (count 0) (only nil) (unsure nil)
          (params '()) (lenders '())
          ;; `F: 'a`: what an F holds was lent for as long as 'a is, at least
@@ -532,14 +545,29 @@ it is one of the library's own text."
                             (list "Self"))))
         ;; what the method is called on
         (when self
-          (push (if (member self '(:ref :mut))
+          (push (cond
+                  (pointer
+                   (let* ((lent (find-part pointer :t-ref))
+                          (name (car (first (lifetimes-of lent)))))
+                     (when lent
+                       (setf pointer-lifetime
+                             (if (and name (string/= name "_")) (lifetime-name name) (incf anon))))
+                     (list nil
+                           (type-names pointer scope self-names
+                                       (lambda (loc sure)
+                                         (declare (ignore loc sure))
+                                         pointer-lifetime)
+                                       :library library)
+                           nil nil)))
+                  ((member self '(:ref :mut))
                     (list (let ((name (getf plist :self-lifetime)))
                             (if (and name (string/= name "_")) (lifetime-name name) (incf anon)))
                           self-names
                           (eq self :mut)
-                          (cdr (assoc (first self-names) gone-through :test #'equal)))
-                    (list nil self-names nil
                           (cdr (assoc (first self-names) gone-through :test #'equal))))
+                  (t
+                    (list nil self-names nil
+                          (cdr (assoc (first self-names) gone-through :test #'equal)))))
                 params))
         (dolist (param (getf plist :params))
           (destructuring-bind (pat syn) param
@@ -565,6 +593,7 @@ it is one of the library's own text."
                ;; the lifetime that those which are not written in what is
                ;; handed back are: that of `&self`; or the only one there is
                (source (cond ((member self '(:ref :mut)) (first (first params)))
+                             (pointer-lifetime)
                              ((= count 1) only)))
                (missing '()) (all-sure t)
                (ret (let ((syn (getf plist :ret)))
@@ -591,6 +620,14 @@ it is one of the library's own text."
                                ;; given: that is held by what it gives)
                                (when (attr-named (getf plist :attrs) "keeps")
                                  (setf rest (append rest (loop for (nil held) in params append held))))
+                               ;; (the future that an `async fn` returns holds all
+                               ;; that the function was given)
+                               (when (eq (car syn) :t-async)
+                                 (setf rest (remove-duplicates
+                                             (loop for (top held) in params
+                                                   when top collect top
+                                                   append held)
+                                             :test #'equal)))
                                (list reference-p top rest
                                      (and of (values (type-names of scope self-names
                                                                  (lambda (loc sure)

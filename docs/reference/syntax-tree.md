@@ -102,6 +102,8 @@ any order, and one that is not written is `nil`.
 - **`(:cast operand syn)`**: `x as u8`.
   - `operand`: `expression`
   - `syn`: `type`
+- **`(:pinned operand)`**: `pin!(x)`: `operand` is a `&mut {x}`, which is pinned where it is.
+  - `operand`: `expression`
 - **`(:try operand)`**: `x?`.
   - `operand`: `expression`
 - **`(:range lo hi inclusive)`**: `lo..hi`, or `lo..=hi` where `inclusive` is true. Either end may be left out: `..` is a range with neither.
@@ -142,11 +144,17 @@ any order, and one that is not written is `nil`.
   - `base`: `(optional expression)`
   - `targs`: `(list type)`
 - **`(:rest)`**: The `..` that ends `Point { x, .. }` with nothing after it: it is what that `:struct-lit` has as its base. It is right only in a struct that is assigned to, `Point { x, .. } = p`, which the parser makes a `:let` with a `:p-struct` of: so the node is left only where it is wrong, for the checker to say so.
-- **`(:closure params ret body &optional move)`**: `|a, b: u8| a + b`. `ret` is the type after `->`; `move` is true of a `move` closure.
+- **`(:closure params ret body &optional move)`**: `|a, b: u8| a + b`. `ret` is the type after `->`; `move` is true of a `move` closure, and has the names of what one takes that takes only some of what it names whole: as the block of an `async |a| ..` does `a`.
   - `params`: `(list closure-parameter)`
   - `ret`: `(optional type)`
   - `body`: `expression`
-  - `move`: `boolean`
+  - `move`: `(or boolean (list string))`
+- **`(:async closure whole)`**: `async { body }`, and `async move { body }`: `closure` is `|| { body }`, and `move || { body }`. `whole` is true of the one that the body of an `async fn` is.
+  - `closure`: `:closure`
+  - `whole`: `boolean`
+- **`(:awaited poll)`**: What `x.await` comes to: the `T` of the `Poll<T>` that `poll` gives, which is asked again, each time that the future around it is polled, until it is ready.
+  - `poll`: `expression`
+- **`(:context)`**: The `&mut Context` that the `async` block around it is polled with.
 - **`(:block stmts tail &optional unsafe)`**: `{ statements; tail }`: `tail` is the expression that the block ends with, which is its value. `unsafe` is T for an `unsafe { .. }`, and :CONST for a `const { .. }`, which is no more unsafe than a plain one.
   - `stmts`: `(list statement)`
   - `tail`: `(optional expression)`
@@ -256,6 +264,8 @@ any order, and one that is not written is `nil`.
 - **`(:t-dyn bounds impl)`**: `dyn Shape + Send`; or `impl Shape`, where `impl` is true.
   - `bounds`: `(list type)`
   - `impl`: `boolean`
+- **`(:t-async output)`**: What an `async fn` that is written with `-> T` returns: the future of a `T`.
+  - `output`: `type`
 - **`(:t-qpath type trait name)`**: `<T as Iterator>::Item`.
   - `type`: `type`
   - `trait`: `(optional type)`
@@ -289,7 +299,7 @@ The compiler places every item of a program in its module before it checks anyth
 
 The kinds of item:
 
-- **`(:fn &key name params ret body self pub attrs at generics where lifetimes self-lifetime outlives self-hygiene self-pointer unsafe)`**: A function. `body` is NIL for one that a trait or an `extern` block only declares. `self` says how a method takes `self`: `:value`, `:ref` for `&self`, `:mut` for `&mut self`; and `self-pointer` is there for one that is written with a pointer to a `Self`: the `Rc<Self>` of `self: Rc<Self>` and of `self: &Rc<Self>`. `at` is where its name is written. `lifetimes` are those it is declared with, each with the ones that it outlives; `self-lifetime` is the one in `&'a self`; `outlives` has each type parameter that is bound by lifetimes, with them. `self-hygiene` is there when a macro wrote the `self`. `unsafe` is true of an `unsafe fn`.
+- **`(:fn &key name params ret body self pub attrs at generics where lifetimes self-lifetime outlives self-hygiene self-pointer async unsafe)`**: A function. `body` is NIL for one that a trait or an `extern` block only declares. `self` says how a method takes `self`: `:value`, `:ref` for `&self`, `:mut` for `&mut self`; and `self-pointer` is there for one that is written with a pointer to a `Self`: the `Rc<Self>` of `self: Rc<Self>` and of `self: &Rc<Self>`. `at` is where its name is written. `lifetimes` are those it is declared with, each with the ones that it outlives; `self-lifetime` is the one in `&'a self`; `outlives` has each type parameter that is bound by lifetimes, with them. `self-hygiene` is there when a macro wrote the `self`. `unsafe` is true of an `unsafe fn`, and `async` of an `async fn`, whose body is an `async move` block by now, and whose `ret` is the future that it returns.
   - `name`: `string`
   - `params`: `(list parameter)`
   - `ret`: `(optional type)`
@@ -305,6 +315,7 @@ The kinds of item:
   - `outlives`: `(list (list string))`
   - `self-hygiene`: `anything`
   - `self-pointer`: `(optional type)`
+  - `async`: `boolean`
   - `unsafe`: `boolean`
 - **`(:struct &key name style fields pub attrs generics where lifetimes)`**: A struct. `style` is how it is written: `struct Mark;`, `struct Mark(u8);` or `struct Mark { depth: u8 }`. `lifetimes` is how many lifetimes it is declared with.
   - `name`: `string`

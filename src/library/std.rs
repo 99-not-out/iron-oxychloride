@@ -28,9 +28,14 @@
 // made of it here; one that names what neither library has is told what
 // rustc tells it.
 //
+// A trait that is `#[open]` is as one of a program's is: what its methods do
+// is written in Rust, for a type of the library's too, and a call of one is a
+// call of the Lisp function that it has. `Future` is one.
+//
 // Which of the library's types implement which of its traits is said here
-// too (docs/adr/0021). An impl here has no functions: what the trait's
-// methods do for the type is built in. tests/impls.py asks rustc about each
+// too (docs/adr/0021). An impl here that has no functions says that what the
+// trait's methods do for the type is built in. One that is generic may have
+// them, in Rust: `impl<T> Future for Ready<T>`. tests/impls.py asks rustc about each
 // pair of a type and a trait, and tests/impls.lisp holds what is here to
 // its answers. An impl is written with its type, where the type is one that
 // a module of the library declares, and with its trait where it is for a
@@ -187,6 +192,8 @@ macro_rules! counted {
         impl<T> $name<T> {
             #[lisp = "make-rc"]
             pub fn new(value: T) -> $name<T>;
+            #[lisp = "make-rc"]
+            pub fn pin(value: T) -> Pin<$name<T>>;
             #[lisp = "rc-try-unwrap"]
             pub fn try_unwrap(this: $name<T>) -> Result<T, $name<T>>;
             #[lisp = "rc-new-cyclic"]
@@ -346,6 +353,7 @@ pub mod env;
 #[core] #[alloc] pub mod ffi;
 #[core] #[alloc] pub mod fmt;
 pub mod fs;
+#[core] pub mod future;
 #[core] pub mod hash;
 #[core] pub mod hint;
 pub mod io;
@@ -359,6 +367,7 @@ pub mod io;
 pub mod os;
 #[core] pub mod panic;
 pub mod path;
+#[core] pub mod pin;
 #[core] pub mod prelude;
 #[core] pub mod primitive;
 #[core] pub mod ptr;
@@ -369,6 +378,7 @@ pub mod process;
 #[core] #[alloc] pub mod str;
 #[alloc] pub mod string;
 #[core] #[alloc] pub mod sync;
+#[core] #[alloc] pub mod task;
 pub mod thread;
 #[core] pub mod time;
 #[alloc] pub mod vec;
@@ -378,10 +388,7 @@ pub mod thread;
 #[core] #[unsupported] pub mod arch {}
 #[core] #[unsupported] pub mod assert_matches {}
 #[unsupported] pub mod backtrace {}
-#[core] #[unsupported] pub mod future {}
-#[core] #[unsupported] pub mod pin {}
 #[core] #[unsupported] pub mod range {}
-#[core] #[alloc] #[unsupported] pub mod task {}
 
 // The modules that have the names of the whole numbers' types. What a type
 // has of its own is with the type; these are its least and its greatest by

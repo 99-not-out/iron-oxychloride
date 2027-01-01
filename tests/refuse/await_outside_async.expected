@@ -1,0 +1,4 @@
+E0728 9:12 `await` is only allowed inside `async` functions and blocks
+E0728 13:37 `await` is only allowed inside `async` functions and blocks
+E0728 19:16 `await` is only allowed inside `async` functions and blocks
+E---- 25:17 incorrect use of `await`

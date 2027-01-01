@@ -288,6 +288,10 @@ whatever else is cast, which is of the type it is of."
                  ((ptr-type-p target) :usize)
                  ((or (int-type-p target) (float-type-p target)) target))))))
 
+(defcheck (:pinned operand)
+  (let ((wanted (and expected (pin-inner (prune expected)))))
+    (list :std 'pin (check-expr operand nil wanted))))
+
 (defcheck (:cast operand syn)
   (let* ((target (resolve-type syn))
          (source (check-expr operand nil (literal-cast-hint operand target))))
@@ -345,7 +349,8 @@ whatever else is cast, which is of the type it is of."
                     ;; become of itself, were the other type asked for by name where it is.
                     ;; (Once the numbers are of the types they are left with, as here: so
                     ;; `&[1, 2] as &[u8]` is a row of i32, and is not cast.)
-                    ((and (or (member (type-head dst) '(:ref :ptr :box)) (counted-pointer-p dst))
+                    ((and (let ((dst (unpinned dst)))
+                            (or (member (type-head dst) '(:ref :ptr :box)) (counted-pointer-p dst)))
                           (handler-case (progn (coerce-to operand s dst) t)
                             (rust-compile-error () nil)))
                      :coercion)
@@ -357,11 +362,17 @@ whatever else is cast, which is of the type it is of."
                     (t (rust-error node "cannot cast `~A` as `~A`" (type-string s) (type-string dst)))))))
     target))
 
+(defvar *async-body* nil
+  "Is what is being checked in the body of an `async` block, and in no closure
+within that? Then it is :WHOLE where that is all of an `async fn`, or :BLOCK.")
+
 (defun try-enclosure ()
   "What a `?` is written in, as rustc names it where the `?` will not do
 there: a closure; a method, which is any function of an impl; a trait method,
 which is one that a trait gives; or a function."
-  (cond ((plusp *closure-depth*) "a closure")
+  (cond ((eq *async-body* :whole) "an async function")
+        (*async-body* "an async block")
+        ((plusp *closure-depth*) "a closure")
         ((or *default-self* *provided-by*) "a trait method")
         (*self-type* "a method")
         (t "a function")))
@@ -396,9 +407,45 @@ that is none, because `Flint: Error` is not satisfied."
                     (list (format nil "required for `~A` to implement `~A`"
                                   (type-said to) (trait-said trait (list from) to)))))))))
 
+;;; Of a `Poll<Result<T, E>>`, `?` gives a `Poll<T>`: what has gone wrong is
+;;; returned, and that it is not ready yet is not. Of a `Poll<Option<Result<T,
+;;; E>>>`, which is what a stream of them gives, a `Poll<Option<T>>`. And what
+;;; is returned may be one of those, where the `?` is of a Result.
+
+(defun poll-of (ty)
+  "The T of a `Poll<T>` of the library's, or NIL of any other type."
+  (let ((ty (prune ty)) (definition (gethash "Poll" *builtin-types*)))
+    (and definition (eq (type-head ty) :adt) (eq (second ty) (adt-sym definition))
+         (prune (third ty)))))
+
+(defun polled-result (ty)
+  "Of TY, a Poll that has a Result in it: => (values that :POLL), and of one
+that has it in an Option (values that :POLL-OPTION). NIL of any other type."
+  (let ((inner (poll-of ty)))
+    (case (type-head inner)
+      (:result (values inner :poll))
+      (:option (let ((result (prune (second inner))))
+                 (and (eq (type-head result) :result) (values result :poll-option)))))))
+
+(defun poll-type (ty)
+  (list :adt (adt-sym (gethash "Poll" *builtin-types*)) ty))
+
 (defcheck (:try operand)
-  (let* ((ty (prune (check-expr operand)))
-         (ret (and *fn-ret* (prune *fn-ret*)))
+  (multiple-value-bind (ty polled) (let ((ty (prune (check-expr operand))))
+                                     (multiple-value-bind (result how) (polled-result ty)
+                                       (if result (values result how) (values ty nil))))
+    (multiple-value-bind (ret returned) (and *fn-ret* (polled-result *fn-ret*))
+      (when returned (setf (info node :returned) (cons returned *fn-ret*)))
+      (let ((given (let ((*fn-ret* (or ret *fn-ret*))) (check-try node operand ty))))
+        (when polled
+          (setf (info node :polled) polled)
+          (setf given (poll-type (if (eq polled :poll-option) (list :option given) given))))
+        given))))
+
+(defun check-try (node operand ty)
+  "Check the `?` NODE of OPERAND, whose type is TY, or has that in a Poll.
+=> what it gives."
+  (let* ((ret (and *fn-ret* (prune *fn-ret*)))
          (mark (node-loc node)))
     (unless ret (rust-error node "the `?` operator can only be used inside a function"))
     ;; What is returned where the `?` is: a Result, an Option, or neither. Of a
@@ -617,6 +664,7 @@ reference to anything (see UNCOVERED-ROWS)."
     (:parse-int-error . "ParseIntError { .. }") (:parse-float-error . "ParseFloatError { .. }")
     (:fmt-error . "std::fmt::Error") (:utf8-error . "Utf8Error { .. }")
     (:from-utf8-error . "FromUtf8Error { .. }") (:command . "Command { .. }")
+    (:waker . "Waker { .. }") (:context . "Context { .. }")
     (:stdin . "Stdin { .. }") (:thread . "Thread { .. }")
     (:vec . "Vec { .. }")
     (hash-map . "HashMap { .. }") (hash-set . "HashSet { .. }")
@@ -2072,7 +2120,16 @@ macro's own and one of its caller's are two labels."
             (error (loc-error loc
                                   (format nil "use of undeclared label `'~A`" label)
                                   :code "E0426")))
-          (rust-error node "`break` or `continue` outside of a loop"))))
+          (no-loop node (if (eq (car node) :break) "break" "continue")))))
+
+(defun no-loop (node word)
+  "NODE is a `break` or a `continue`, which WORD says, with no loop around it."
+  (error (loc-error (node-loc node)
+                    (cond ((eq *async-body* :whole) (format nil "`~A` inside `async` function" word))
+                          (*async-body* (format nil "`~A` inside `async` block" word))
+                          ((plusp *closure-depth*) (format nil "`~A` inside of a closure" word))
+                          (t (format nil "`~A` outside of a loop or labeled block" word)))
+                    :code (if (or *async-body* (plusp *closure-depth*)) "E0267" "E0268"))))
 
 (defcheck (:break label value)
   (let ((lp (find-loop node label)))
@@ -2127,10 +2184,31 @@ macro's own and one of its caller's are two labels."
               for ty in param-types
               do (check-pattern pat ty)
                  (binding-must-match pat ty "closure argument")))
-      (let ((*fn-ret* ret-type) (*fn-ret-at* nil) (*loops* nil))
+      (let ((*fn-ret* ret-type) (*fn-ret-at* nil) (*loops* nil)
+            (*async-body* (info node :async)))
         (when (eq (prune (check-expr body ret-type)) :never)
           (push (cons ret-type :unit) *never-given*))))
     (list :fn param-types ret-type)))
+
+;;; ------------------------------------------------------------------
+;;; `async`
+;;;
+;;; What an `async` block takes, and how, is what a closure would that has its
+;;; body: and a closure is what it has in it.
+
+(defcheck (:async closure whole)
+  (let ((given (and expected (async-output expected))))
+    (setf (info closure :async) (if whole :whole :block))
+    (let ((type (check-expr closure (and given (list :fn '() given)))))
+      (list :std 'async-block (third (prune type))))))
+
+(defcheck (:context)
+  (list :ref t :context))
+
+(defcheck (:awaited poll)
+  (let ((given (fresh)))
+    (check-expr poll (poll-type given))
+    given))
 
 ;;; ------------------------------------------------------------------
 ;;; Format strings: println!("{:>8.2} {name:?}", x)
@@ -2587,11 +2665,20 @@ its items."
 ;;; ------------------------------------------------------------------
 ;;; Entry points: a function body, a global's initializer, REPL statements
 
+(defun async-main-p (item)
+  "Is ITEM the `main` of a program, and an `async fn`? What it returned would
+be polled by nobody."
+  (destructuring-bind (&key name async module &allow-other-keys) (cdr item)
+    (and async (string= name "main")
+         (module-p module) (null (module-parent module)))))
+
 (defun check-fn (item sig)
   ;; (a generic body that was refused where it is written has had said what
   ;; is wrong with it: an instance of it is not gone over)
   (when (and (not *as-written*) (refused-as-written-p item))
     (return-from check-fn nil))
+  (when (async-main-p item)
+    (coded-error (node-loc item) "E0752" "`main` function is not allowed to be `async`"))
   (with-inference
     (let* ((plist (cdr item))
            ;; what the type parameters in scope mean in this body

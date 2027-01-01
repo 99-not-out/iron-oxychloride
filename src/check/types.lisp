@@ -270,6 +270,7 @@ a const parameter stands for? It is a Lisp integer, a Lisp character, or
   item
   derived                               ; true of one that a `#[derive]` wrote: see DERIVE-IMPLS
   function                              ; of one of the library's: see IMPL-FUNCTION-NAMED
+  written                               ; or true: its functions are there, in Rust
   ;; `impl<T> Trait for Wrapper<T>`: a template. See generics.lisp.
   params                                ; names of its type parameters
   unsized                               ; those of them that are `?Sized`: T of one that is derived
@@ -322,7 +323,8 @@ a const parameter stands for? It is a Lisp integer, a Lisp character, or
     (:debug-set . "DebugSet") (:debug-map . "DebugMap")
     (:ipv4-addr . "Ipv4Addr") (:ipv6-addr . "Ipv6Addr") (:socket-addr-v4 . "SocketAddrV4")
     (:socket-addr-v6 . "SocketAddrV6") (:addr-parse-error . "AddrParseError")
-    (:tcp-stream . "TcpStream") (:tcp-listener . "TcpListener"))
+    (:tcp-stream . "TcpStream") (:tcp-listener . "TcpListener")
+    (:waker . "Waker") (:context . "Context"))
   "The types of the standard library that are a thing of their own at run
 time, with nothing for a program to see inside: keyword . Rust name. A name
 with `::` in it is one that only means the type after its module. See
@@ -340,7 +342,8 @@ builtins-io.lisp for what can be done with each.")
 a value of one that is not is gone once it has been handed over.")
 
 (defparameter *dropped-opaque-types*
-  '(:file :command :child-stdin :child-stdout :child-stderr :tcp-stream :tcp-listener)
+  '(:file :command :child-stdin :child-stdout :child-stderr :tcp-stream :tcp-listener
+    :waker)
   "Those of *OPAQUE-TYPES* that have something done to them when their owner
 is done with them: a File is shut, a socket and the end of a pipe to another
 program, and a Command shuts what it was given to hand on. See drops.lisp.")
@@ -366,7 +369,7 @@ program, and a Command shuts what it was given to hand on. See drops.lisp.")
     (lazy-lock "LazyLock" 1) (lazy-cell "LazyCell" 1) (local-key "LocalKey" 1)
     (discriminant "Discriminant" 1) (peek-mut "PeekMut" 1)
     (manually-drop "ManuallyDrop" 1) (maybe-uninit "MaybeUninit" 1) (unsafe-cell "UnsafeCell" 1)
-    (non-zero "NonZero" 1))
+    (non-zero "NonZero" 1) (pin "Pin" 1) (async-block "AsyncBlock" 1))
   "The types of the standard library that are a thing of their own at run
 time and take type arguments: symbol, Rust name, how many; and the module
 whose type it is, where another module has one of the same name. `BufReader<File>`
@@ -432,7 +435,7 @@ what it says: the library has another type of the same name somewhere.")
     (:stdin-lock . "StdinLock<'_>") (:stdout-lock . "StdoutLock<'_>")
     (:stderr-lock . "StderrLock<'_>") (:thread-scope . "Scope<'_, '_>")
     (:panic-hook-info . "PanicHookInfo<'_>") (:formatter . "Formatter<'_>")
-    (:fmt-arguments . "Arguments<'_>") (:debug-struct . "DebugStruct<'_, '_>")
+    (:context . "Context<'_>") (:fmt-arguments . "Arguments<'_>") (:debug-struct . "DebugStruct<'_, '_>")
     (:debug-tuple . "DebugTuple<'_, '_>") (:debug-list . "DebugList<'_, '_>")
     (:debug-set . "DebugSet<'_, '_>") (:debug-map . "DebugMap<'_, '_>")
     ("Alignment" . "std::fmt::Alignment")
@@ -502,6 +505,7 @@ it was until then."
           ;; (what a const parameter stands for: `Ring<u8, 16>`, `Mark<'x'>`)
           ((integerp ty) (format nil "~D" ty))
           ((characterp ty) (format nil "'~A'" (char-escape-debug ty)))
+          ((async-output ty) (format nil "impl Future<Output = ~A>" (type-string (async-output ty))))
           (t (ecase (car ty)
                (:ref (format nil "&~:[~;mut ~]~A" (second ty) (type-string (third ty))))
                (:ptr (format nil "*~:[const~;mut~] ~A" (second ty) (type-string (third ty))))
@@ -741,6 +745,21 @@ to hold such a value, as a LazyLock may in its closure?"
 which is nothing but a T here. TY is pruned."
   (and (eq (type-head ty) :std) (eq (second ty) 'manually-drop) (third ty)))
 
+(defun pin-inner (ty)
+  "The pointer that the type TY promises to leave where it is, when it is a
+`Pin<P>`, which is nothing but that pointer here: the P. TY is pruned."
+  (and (eq (type-head ty) :std) (eq (second ty) 'pin) (third ty)))
+
+(defun async-output (ty)
+  "What the future TY gives, when it is an `async` block."
+  (let ((ty (prune ty)))
+    (and (eq (type-head ty) :std) (eq (second ty) 'async-block) (third ty))))
+
+(defun unpinned (ty)
+  "TY, or the pointer that it is where it is a Pin: pruned."
+  (loop (setf ty (prune ty))
+        (if (pin-inner ty) (setf ty (pin-inner ty)) (return ty))))
+
 (defun number-inner (ty)
   "What integer the type TY is, when it is a `NonZero<T>`, which is nothing but
 that number here. TY is pruned."
@@ -771,8 +790,24 @@ pruned. (The mark is put on the name of the enum when it is declared, with
 (defun pointee (ty)
   "What a value of the type TY stands for wherever more is asked of it than
 it can do itself, TY being an Rc, one of a RefCell's guards, a LazyLock, a
-Cow, or a ManuallyDrop. TY is pruned."
-  (or (rc-inner ty) (guard-inner ty) (lazy-inner ty) (cow-inner ty) (kept-inner ty)))
+Cow, a ManuallyDrop, or a Pin, of any pointer. TY is pruned."
+  (or (rc-inner ty) (guard-inner ty) (lazy-inner ty) (cow-inner ty) (kept-inner ty)
+      (and (pin-inner ty)
+           (let ((pointer (unpinned ty)))
+             (case (type-head pointer)
+               (:ref (third pointer))
+               (:box (second pointer))
+               (t (pointee pointer)))))))
+
+(defun lent-to-change-p (ty)
+  "May whoever may change a value of the type TY, which is a POINTEE's, change
+what it points at: a RefMut, a ManuallyDrop, a `Pin<&mut T>`, a `Pin<Box<T>>`?"
+  (let* ((ty (prune ty)) (pointer (unpinned ty)))
+    (or (mut-guard-p pointer) (and (kept-inner pointer) t)
+        (and (pin-inner ty)
+             (case (type-head pointer)
+               (:ref (second pointer))
+               (:box t))))))
 
 (defun behind-references (ty)
   "TY without the references that it begins with: what a pattern takes apart."
@@ -800,7 +835,8 @@ which `{}` does not show at all."
       (setf ty (prune (case (type-head ty)
                         (:ref (third ty))
                         (:box (second ty))
-                        (t (or (rc-inner ty) (guard-inner ty) (cow-inner ty) (return)))))))
+                        (t (or (rc-inner ty) (guard-inner ty) (cow-inner ty) (pin-inner ty)
+                               (return)))))))
     ty))
 
 ;;; ------------------------------------------------------------------
@@ -839,7 +875,7 @@ For these, `&mut T` is simply the object. For everything else it is a locative."
                ((:vec :tuple :array :slice :iter :dyn) t)
                ;; (an Rc is the pointer, and it is the pointer that `*r = ..` replaces)
                ;; (nor can what is in no place yet be changed in it)
-               (:std (cond ((kept-inner ty) (container-type-p (third ty)))
+               (:std (cond ((or (kept-inner ty) (pin-inner ty)) (container-type-p (third ty)))
                            (t (not (member (second ty) '(rc weak arc sync-weak maybe-uninit non-zero))))))
                ;; (and so is a `Box<dyn Trait>`: what is put in its place may be
                ;; of another type than what was there, and so another object)
@@ -873,7 +909,7 @@ For these, `&mut T` is simply the object. For everything else it is a locative."
                ;; variant something is, whatever that is
                (:std (or (member (second ty) '(discriminant non-zero))
                          (and (member (second ty) '(send-error try-send-error manually-drop
-                                                    maybe-uninit))
+                                                    maybe-uninit pin))
                               (copy-type-p (third ty)))))
                (:tuple (every #'copy-type-p (cdr ty)))
                (:array (copy-type-p (second ty)))
@@ -900,7 +936,7 @@ out of a place has to duplicate it to keep Rust's value semantics."
                        (cl:some #'variant-sym (adt-variants adt)))))
            ;; (an `impl Copy`: whether it is one, COPY-VALUE finds out)
            (:dyn t)
-           (:std (and (member (second ty) '(manually-drop maybe-uninit)) (needs-copy-p (third ty))))
+           (:std (and (member (second ty) '(manually-drop maybe-uninit pin)) (needs-copy-p (third ty))))
            (t nil)))))
 
 (defun cl-type (ty)
@@ -915,6 +951,7 @@ out of a place has to duplicate it to keep Rust's value semantics."
           ((member ty '(:str :string)) 'string)
           ((eq ty :duration) 'duration) ; (rt-time.lisp: both are integers of nanoseconds)
           ((member ty '(:instant :system-time)) 'instant)
+          ((member ty '(:waker :context)) 'waker) ; (a Context has that in it alone)
           ((atom ty) t)
           (t (case (car ty)
                (:ref (if (locative-ref-p ty) 'loc (cl-type (third ty))))
@@ -941,7 +978,8 @@ out of a place has to duplicate it to keep Rust's value semantics."
                        ((hash-map hash-set) 'hash-table)
                        ((vec-deque linked-list binary-heap) 'vector)
                        ((btree-map btree-set) 'sorted-map)
-                       ((manually-drop non-zero) (cl-type (third ty)))
+                       ((manually-drop non-zero pin) (cl-type (third ty)))
+                       (async-block 'async-block)
                        (t t)))
                (t t))))))
 
@@ -1226,11 +1264,13 @@ modules. See src/library/declare.lisp.")
 (defun library-type-at (path)
   "The enum or struct of the standard library that PATH, a list of names,
 ends at: found by its last name, and by the module before that where two
-modules each have one of the name."
+modules each have one of the name. What is in an enum is a variant of it, and
+none of them: `Poll::Ready`."
   (let ((name (car (last path)))
         (module (and (cdr path) (nth (- (length path) 2) path))))
     (or (and module (gethash (format nil "~A::~A" module name) *builtin-types*))
-        (gethash name *builtin-types*))))
+        (and (not (and module (gethash module *builtin-types*)))
+             (gethash name *builtin-types*)))))
 
 ;;; What a name means where it is written is the business of modules.lisp:
 ;;; NAME here is as it is written, or a key that FOLD-PATH made of a path.

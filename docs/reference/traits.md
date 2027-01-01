@@ -136,7 +136,7 @@ error[E0277]: the trait bound `{float}: Ord` is not satisfied
 
 [A check of the suite](../contributing.md#the-test-suite) asks the compiler
 about every pair of a type and a bound of the library's that rustc was asked
-about, more than 93,000 of them, and the two have to agree, but for the few
+about, more than 112,000 of them, and the two have to agree, but for the few
 that the check lists, each with its reason. [Known gaps](../known-gaps.md#generics-and-traits) says
 what is outside the table: closures, much of what is asked of an iterator,
 `Sized`, and `Send` and `Sync`.
@@ -926,7 +926,8 @@ fn main() {
 The Lisp function of such a method is given the pointer. A `Box` is what is in
 it, so there `run` is called as any method of an object is; an `Arc` is a cell,
 and `errand.hand-on` looks into that for the type whose function it is to call.
-A `self: Pin<&mut Self>` is not there yet: [`Pin` is missing](../known-gaps.md).
+A `self: Pin<&mut Self>` is the `&mut Self` that is in it: a
+[`Pin`](async.md) is nothing of its own.
 
 ## A method that a trait provides
 

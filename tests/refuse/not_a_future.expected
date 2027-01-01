@@ -1,0 +1,6 @@
+E0277 10:12 `Anchor` is not a future
+E0277 11:16 `(u8, char)` is not a future
+E0277 13:11 `Option<u8>` is not a future
+E0277 17:29 the `?` operator can only be used in an async function that returns `Result` or `Option` (or another type that implements `FromResidual`)
+E0277 22:14 `Anchor` is not a future
+E0277 23:14 `u8` is not a future

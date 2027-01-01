@@ -7,12 +7,14 @@ use crate::hash::{Hash, Hasher};
 use crate::io::{BufRead, Read, Write};
 use crate::mem::MaybeUninit;
 use crate::ops::{Deref, DerefMut};
+use crate::pin::Pin;
 
 #[lisp = "box"]
 pub struct Box<T: ?Sized>;
 
 impl<T> Box<T> {
     pub fn new(value: T) -> Box<T>;
+    pub fn pin(value: T) -> Pin<Box<T>>;
 }
 
 impl<T: ?Sized> Box<T> {
@@ -21,6 +23,7 @@ impl<T: ?Sized> Box<T> {
         T: 'a;
     pub fn into_raw(held: Box<T>) -> *mut T;
     pub unsafe fn from_raw(pointer: *mut T) -> Box<T>;
+    pub fn into_pin(held: Box<T>) -> Pin<Box<T>>;
 }
 impl<T> Box<T> {
     pub fn new_uninit() -> Box<MaybeUninit<T>> { Box::new(MaybeUninit::uninit()) }

@@ -604,7 +604,7 @@ the last."
              (incf k 2))
     (and names (eq (tok-kind (la k)) :ident) (values (1+ k) (nreverse names)))))
 
-(defparameter *macros-of-modules* '(("ptr" "addr_of" "addr_of_mut"))
+(defparameter *macros-of-modules* '(("ptr" "addr_of" "addr_of_mut") ("pin" "pin") ("task" "ready"))
   "The macros that a module of the standard library has, and not its root:
 the module's name, and theirs.")
 
@@ -817,6 +817,10 @@ where a macro's tokens are measured.)")
                (cond ((and (member (car (last segs)) '("Fn" "FnMut" "FnOnce") :test #'string=)
                            (at-punct "("))
                       (parse-fn-type-tail (car (last segs))))
+                     ((and (member (car (last segs)) '("AsyncFn" "AsyncFnMut" "AsyncFnOnce")
+                                   :test #'string=)
+                           (at-punct "("))
+                      (parse-async-fn-type-tail (car (last segs))))
                      ;; (a macro takes `name(u8) -> u8` for a type whatever the
                      ;; name: only its use as one is refused)
                      ((and *skim* (at-punct "("))
@@ -882,6 +886,13 @@ checker. The third is true where `?Sized` is among them (see
         (tok-is tok :kw "for") (tok-is tok :kw "use")
         (at-group "ty" "path")
         (path-word-p tok))))
+
+(defun parse-async-fn-type-tail (trait)
+  "After the name of TRAIT, `AsyncFn(u8) -> u8`: it is `Fn(u8)` with what an
+`async fn` returns that is written with `-> u8`."
+  (destructuring-bind (head params ret trait . more)
+      (parse-fn-type-tail (subseq trait (length "Async")))
+    (list* head params (list :t-async ret) trait more)))
 
 (defun parse-fn-type-tail (&optional trait unsafe)
   "TRAIT: \"Fn\", \"FnMut\" or \"FnOnce\", for a closure type; NIL for `fn(..)`.
@@ -1646,11 +1657,19 @@ like any other, as it is for rustc.)"
   "Is the cursor at a `const { .. }`, which is an expression?"
   (and (at-kw "const") (tok-is (la) :punct "{")))
 
+(defun async-fn-ahead-p ()
+  "Is the cursor at the `async` of an `async fn`? (That is a word like another,
+which Rust did not always have.)"
+  (and (at-ident "async")
+       (or (tok-is (la) :kw "fn")
+           (and (tok-is (la) :kw "unsafe") (tok-is (la 2) :kw "fn")))))
+
 (defun item-word-ahead-p ()
   "Is the cursor at a word that an item begins with, once it is said who may
 name the item?"
   (or (some-kw '("fn" "struct" "enum" "impl" "static" "extern" "use" "mod" "trait" "type"))
       (and (at-kw "const") (not (const-block-ahead-p)))
+      (async-fn-ahead-p)
       (and (at-kw "unsafe") (member (tok-val (la)) '("fn" "impl" "trait" "extern") :test #'equal)
            (eq (tok-kind (la)) :kw))
       (union-ahead-p)))
@@ -1673,21 +1692,23 @@ are when `test` is set in *CFG*, as `clrust test` sets it."
        (not (member "test" *cfg* :test #'equal))))
 
 (defun accept-fn-qualifiers ()
-  "Go past the `const` and the `unsafe` that a function may have in front of
-its `fn`: a `const fn` is a function like any other here, which may also be
-called where a constant is worked out. => true where there was an `unsafe`."
+  "Go past the `const`, the `async` and the `unsafe` that a function may have in
+front of its `fn`: a `const fn` is a function like any other here, which may
+also be called where a constant is worked out. => (values unsafe async): was
+there an `unsafe`, and was there an `async`?"
   (when (and (at-kw "const")
              (or (tok-is (la) :kw "fn")
                  (and (tok-is (la) :kw "unsafe") (tok-is (la 2) :kw "fn"))))
     (next))
-  (accept-kw "unsafe"))
+  (let ((async (and (async-fn-ahead-p) (next) t)))
+    (values (and (accept-kw "unsafe") t) async)))
 
 (defun function-next-p ()
   "Is the item that comes next a function: `fn`, after whatever may stand in
 front of it?"
   (let ((save *pos*))
     (parse-visibility)
-    (loop while (some-kw '("unsafe" "const" "async")) do (next))
+    (loop while (or (some-kw '("unsafe" "const")) (at-ident "async")) do (next))
     (prog1 (at-kw "fn")
       (setf *pos* save))))
 
@@ -2020,13 +2041,13 @@ MACRO-CALL-AHEAD. One by any other path cannot be made here.)"
          (reach *pos*))
     (stray-derive
      (mark tok
-         (let ((unsafe (and (accept-fn-qualifiers) t)))
+         (multiple-value-bind (unsafe async) (accept-fn-qualifiers)
            (cond
              ;; (in the library's own text a function is declared, and what
              ;; a call of it becomes is said elsewhere: docs/adr/0025)
              ((at-kw "fn")
               (let ((function (parse-fn attrs pub :signature-only (and *library-text* :maybe)
-                                                  :unsafe unsafe)))
+                                                  :unsafe unsafe :async async)))
                 (when (and attrs (not *skim*)) (note-proc-macro attrs function))
                 function))
              ((at-kw "struct") (parse-struct attrs pub))
@@ -2259,11 +2280,72 @@ gone through, and an `impl Into<T>`, for which the function is handed a T. An
                       params)
               generics))))
 
-(defun parse-fn (attrs pub &key signature-only associated unsafe)
+;;; ------------------------------------------------------------------
+;;; `async fn`
+;;;
+;;; `async fn name(a: A, (b, c): B) -> T { body }` is, to Rust, a function that
+;;; takes what it is given and returns an `async move` block, which has a
+;;; variable for each parameter before it has the body. So what is dropped at
+;;; its end is dropped as at the end of any other function; and what is made and
+;;; never polled drops what it was given.
+
+(defparameter *into-future* '("std" "future" "IntoFuture" "into_future")
+  "The function that an `.await` begins with.")
+
+(defvar *in-async* nil
+  "Is what is being read in the body of an `async` block or an `async fn`, and
+in no closure or function within that? Only there can there be an `.await`.")
+
+(defun bare-parameter (param number)
+  "PARAM, a parameter of an `async fn`, its NUMBERth, as one of the function
+that returns the block. => (values parameter statements): and the `let`s that
+the block begins with, for it."
+  (destructuring-bind (pat . more) param
+    (let* ((plain (and (eq (car pat) :p-bind) (null (fourth pat)) (null (fifth pat))))
+           (name (if plain (second pat) (format nil "argument-~D" number))))
+      (flet ((like (node) (carry-node-notes pat node)))
+        (let ((variable (like (list :p-bind name nil nil nil))))
+          (flet ((given (pat) (like (list :let pat nil (like (list :path (list name) nil)) nil))))
+            (values (cons variable more)
+                    (if plain
+                        (list (given pat))
+                        (list (given (like (list :p-bind name nil nil nil))) (given pat))))))))))
+
+(defun async-body (tok params body)
+  "=> (values params body): PARAMS and BODY, those of an `async fn`, as the
+function's that returns the block."
+  (let ((bare '()) (lets '()))
+    (loop for param in params
+          for number from 0
+          do (multiple-value-bind (variable statements) (bare-parameter param number)
+               (push variable bare)
+               (setf lets (append lets statements))))
+    (values (nreverse bare)
+            (flet ((at (node) (mark tok node)))
+              (at (list :block '()
+                        (at (list :async
+                                  (at (list :closure '() nil (at (list :block lets body)) t))
+                                  t))))))))
+
+(defun async-type (tok ret async)
+  "What an `async fn` returns that is written with the type RET, or with none.
+Each impl of a trait has a future of its own, so that a method of a trait's
+returns `impl Future<Output = RET>`."
+  (let ((output (or ret (mark tok (list :t-tuple nil)))))
+    (mark tok
+          (if (eq async :in-trait)
+              (list :t-dyn
+                    (list (mark tok (list :t-path (list "std" "future" "Future")
+                                          (list (mark tok (list :t-binding "Output" output))))))
+                    t)
+              (list :t-async output)))))
+
+(defun parse-fn (attrs pub &key signature-only associated unsafe async)
   "SIGNATURE-ONLY is true for a declaration that ends in `;`, and :MAYBE inside
 a trait, where the body is optional. ASSOCIATED is true of a function that an
 `impl` or a trait holds, which may have a `self`. UNSAFE is true where there
-was an `unsafe` before the `fn`."
+was an `unsafe` before the `fn`; and ASYNC where there was an `async`, when it
+is :IN-TRAIT for a method of a trait's."
   (expect-kw "fn")
   (let* ((*lint-levels* (lint-levels-with attrs)) ; (one of an impl has not come through PARSE-ITEM)
          (name-tok (cur))
@@ -2281,6 +2363,7 @@ was an `unsafe` before the `fn`."
              (unnamed (multiple-value-bind (named more) (unnamed-parameters params)
                         (setf params named)
                         more))
+             (*in-async* (and async t))
              (body (cond ((and (eq signature-only :maybe) (not (at-punct ";"))) (parse-block))
                          (signature-only (expect-punct ";") nil)
                          (t (parse-block)))))
@@ -2289,6 +2372,10 @@ was an `unsafe` before the `fn`."
         ;; that `self`)
         (when (and stray-self body)
           (setf body (mark name-tok (list :block nil (poisoned name-tok)))))
+        (when async
+          (setf ret (async-type name-tok ret async))
+          (when body
+            (multiple-value-setq (params body) (async-body name-tok params body))))
         (list* :fn :name name :params params :ret ret :body body
                    :self self-kind :pub pub :attrs attrs
                    ;; (where the name is: a test is said to be there)
@@ -2300,6 +2387,7 @@ was an `unsafe` before the `fn`."
                    ;; (a `self` that a macro wrote is the macro's: see *HYGIENE*)
                    (append (and self-hygiene (list :self-hygiene self-hygiene))
                            (and self-pointer (list :self-pointer self-pointer))
+                           (and async (list :async t))
                            (and unsafe (list :unsafe t))))))))
 
 (defun parse-field-list ()
@@ -2484,9 +2572,10 @@ may write some of them, and may have matched some as items."
                                ((at-group "path") (matched-path-item))
                                ((stray-path-ahead-p) (no-item-begins start reach pub))
                                (t (push (mark itok
-                                             (let ((unsafe (and (accept-fn-qualifiers) t)))
+                                             (multiple-value-bind (unsafe async) (accept-fn-qualifiers)
                                                (cond ((at-kw "fn")
                                                       (parse-fn attrs pub :associated t :unsafe unsafe
+                                                                :async (and async (if trait :in-trait t))
                                                                 :signature-only (and *library-text* :maybe)))
                                                      ((nameless-const-fn-ahead-p) (next) (nameless-item))
                                                      ((accept-kw "const")
@@ -2577,9 +2666,10 @@ says the same: `where K: Hash + Eq`."
                                ((at-group "path") (matched-path-item))
                                ((stray-path-ahead-p) (no-item-begins start reach pub))
                                (t (push (mark itok
-                                             (let ((unsafe (and (accept-fn-qualifiers) t)))
+                                             (multiple-value-bind (unsafe async) (accept-fn-qualifiers)
                                                (cond ((at-kw "fn") (parse-fn member-attrs nil :signature-only :maybe
-                                                                             :associated t :unsafe unsafe))
+                                                                             :associated t :unsafe unsafe
+                                                                             :async (and async :in-trait)))
                                                      ((nameless-const-fn-ahead-p) (next) (nameless-item))
                                                      ((accept-kw "const")
                                                       (parse-const-tail :const member-attrs nil nil :value-optional t))

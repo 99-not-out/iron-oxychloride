@@ -576,7 +576,8 @@ being built."
     (clrhash *std-traits-by-name*)
     (setf *library-mistakes* '())
     (multiple-value-bind (items uses) (read-library)
-      (setf *prelude* (library-module "prelude" "rust_2021"))
+      (setf *preludes* (list (cons 2024 (library-module "prelude" "rust_2024"))
+                             (cons 0 (library-module "prelude" "rust_2021"))))
       (flet ((those (test) (remove-if-not test items)))
         ;; (what Rust has and is not made here is a name and no more)
         (let ((traits (those (lambda (item)
@@ -599,16 +600,23 @@ being built."
           (do-library-items (item traits) (declare-trait-shell item))
           (do-library-items (item traits) (declare-trait-members item))
           ;; the types that are ordinary structs
-          (do-library-items (item types) (declare-adt-shell item))
           (do-library-items (item types)
-            (let* ((adt (install-adt item))
-                   ;; (the compiler knows such a type by its name alone, or the
-                   ;; second of a name after its module: see LIBRARY-TYPE-AT)
-                   (known-as (if (member (adt-name adt) in-rust :test #'string=)
+            (declare-adt-shell item)
+            ;; the compiler knows such a type by its name alone, or the
+            ;; second of a name after its module: see LIBRARY-TYPE-AT. (And
+            ;; each by then, as the fields of one may be of another)
+            (let* ((name (shown-name (getf (cdr item) :name)))
+                   (known-as (if (member name in-rust :test #'string=)
                                  (format nil "~A::~A" (car (last (module-path (item-module item))))
-                                         (adt-name adt))
-                                 (adt-name adt))))
+                                         name)
+                                 name)))
               (push known-as in-rust)
+              (setf (info item :known-as) known-as
+                    (gethash known-as *builtin-types*) (gethash (getf (cdr item) :name)
+                                                                (crate-types *std-crate*)))))
+          (do-library-items (item types)
+            (let ((adt (install-adt item))
+                  (known-as (info item :known-as)))
               (setf (get (adt-sym adt) 'kind-name) (string-downcase known-as))
               (note-kind-path (string-downcase known-as)
                               (append (module-path (item-module item)) (list (adt-name adt)))
@@ -639,6 +647,11 @@ being built."
           (report-library-mistakes)
           (do-library-items (item impls) (declare-trait-impl item))
           (report-library-mistakes)
+          ;; (those whose functions are Rust, as a program's are)
+          (do-library-items (item impls)
+            (let ((impl (info item :impl)))
+              (when (timpl-written impl) (setf (info item :work) (impl-work impl item)))))
+          (report-library-mistakes)
           ;; the functions: those of a type, and those of a module. One that
           ;; has a body is checked as it is written, once all are declared
           (let ((bodies '()))
@@ -652,8 +665,10 @@ being built."
                 (push (cons item body) bodies)))
             (clrhash *library-trait-fns*)
             (do-library-items (item traits)
-              (unless (member (shown-name (getf (cdr item) :name)) *iterator-traits*
-                              :test #'string=)
+              ;; (a method of one that is open is called as a program's is)
+              (unless (or (gf-trait-p (info item :trait))
+                          (member (shown-name (getf (cdr item) :name)) *iterator-traits*
+                                  :test #'string=))
                 (declare-library-trait item)))
             (do-library-items (item (those (lambda (item)
                                              (and (eq (car item) :impl)
@@ -679,6 +694,15 @@ being built."
                              (let ((*move-errors* :signal))
                                (check-template-fn member gfn))
                            (rust-compile-error (e) (push e *library-mistakes*))))))
+            (do-library-items (item impls)
+              (when (timpl-written (info item :impl))
+                (let ((*move-errors* :signal)) (check-item-as-written item))))
+            (report-library-mistakes)
+            ;; the generic functions that the methods of an open trait are:
+            ;; every executable is this compiler with a program in it, and has them
+            (do-library-items (item traits)
+              (when (gf-trait-p (info item :trait))
+                (mapc #'cl:eval (gen-trait (info item :trait)))))
             (report-library-mistakes)))))
     ;; what is `pub` in a module is what its package exports
     (sync-module-exports *std-crate*)

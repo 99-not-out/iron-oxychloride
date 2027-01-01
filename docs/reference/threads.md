@@ -219,6 +219,8 @@ rustc compiles must never be refused, so these are left out:
   Send>(load: T)` takes an `Rc`. A type parameter and a trait object are
   taken to be both. `unsafe impl Send for Handle {}` is believed: what is in a
   `Handle` is then not asked about.
+- **A future** is taken to be both as well, [whatever is in
+  it](async.md#what-is-left-out).
 - **A reference that the function was handed**, and that it moves into a
   thread which may outlive whoever lent it (E0521).
 - **Three ways that a thread of a scope borrows what it may not.** What the

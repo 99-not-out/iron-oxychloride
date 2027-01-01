@@ -1,0 +1,28 @@
+crate 3 is dropped
+crate 1 is dropped
+1 2 3 at line 81
+4 lifted by 5 at line 83
+crate 4 is dropped
+crate 6 is dropped
+Err("nobody is there")
+16 9
+["a", "b"]
+1
+   7|x
+((), 20)
+Size { wide: 1, high: 2 } 2
+[3, 3] [4, 5]
+(6, ['c', 'c', 'c'], 3)
+-28
+10
+((), 14)
+[12, 1, 20]
+Size { wide: 6, high: 5 } [0, 1, 20]
+((), 10)
+y this
+4
+2 left
+0 left
+found at 2 2
+(123, 33)
+exit: 0

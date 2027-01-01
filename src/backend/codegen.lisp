@@ -211,14 +211,23 @@ shown as what they are. With LAYERS, what that many Rcs
 and guards point at is. With TO, a type that is come to on the way, that is
 as far as it goes."
   (let ((ty (prune ty))
-        (to (and to (resolve to))))
+        (to (and to (resolve to)))
+        (pinned nil))                   ; what TY was a Pin of
     (loop
       (when (and to (equal (resolve ty) to)) (return))
+      (when (and (pin-inner ty)
+                 (not (and to-rc (rc-inner (unpinned ty))))
+                 (not (and to-guard (guard-inner (unpinned ty)))))
+        (setf ty (unpinned ty) pinned t))
       (case (type-head ty)
         (:ref (when (locative-ref-p ty) (setf form (through-form form)))
-         (setf ty (prune (third ty))))
-        (:box (setf ty (prune (second ty))))
-        (t (cond ((and (rc-inner ty) (not to-rc))
+         (setf ty (prune (third ty)))
+         ;; (that step is one of those that LAYERS counts)
+         (when (and (shiftf pinned nil) layers (zerop (decf layers))) (return)))
+        (:box (setf ty (prune (second ty)))
+         (when (and (shiftf pinned nil) layers (zerop (decf layers))) (return)))
+        (t (setf pinned nil)
+           (cond ((and (rc-inner ty) (not to-rc))
                   (setf form `(rc-cell-value ,form)
                         ty (prune (rc-inner ty))))
                  ((and (guard-inner ty) (not to-guard))
@@ -415,7 +424,7 @@ too, and what it is given afterwards does not move the place."
                           ((container-type-p (ty-of e)) (call-form writer obj index))
                           (t `(loc-value ,(call-form writer obj index))))))
                  (:unary
-                  (let* ((inner (third e)) (inner-type (prune (ty-of inner))))
+                  (let* ((inner (third e)) (inner-type (unpinned (ty-of inner))))
                     (cond ((locative-ref-p inner-type) (through-form (frozen (gen inner))))
                           ((ptr-type-p inner-type)
                            (pointed-form (frozen (gen inner)) (third inner-type)

@@ -1,0 +1,32 @@
+Some(Ok(2))
++given +a +b +c +d -d -b +b -b +b +c +d -d -b -given +e +f -f -e a -c -c -a
+Some(Err("failed"))
++given +a +b +c +d -d -b +b -b +b +c +d -d +inner -inner -b -c -c -a -given
+0 None: +given -given
+1 None: +given +a +b -b -a -given
+2 None: +given +a +b +c -c -b -a -given
+3 None: +given +a +b +c +d -d -b -c -a -given
+4 None: +given +a +b +c +d -d -b +b -b -c -a -given
+5 None: +given +a +b +c +d -d -b +b -b +b -b -c -a -given
+6 None: +given +a +b +c +d -d -b +b -b +b +c -c -b -c -a -given
+7 None: +given +a +b +c +d -d -b +b -b +b +c +d -d -b -c -c -a -given
+8 None: +given +a +b +c +d -d -b +b -b +b +c +d -d -b -given +e -e -c -c -a
+9 Some(Err("failed")): +given +a +b +c +d -d -b +b -b +b +c +d -d +inner -inner -b -c -c -a -given
+10 Some(Ok(2)): +given +a +b +c +d -d -b +b -b +b +c +d -d -b -given +e +f -f -e a -c -c -a
+11 Some(Err("failed")): +given +a +b +c +d -d -b +b -b +b +c +d -d +inner -inner -b -c -c -a -given
+12 Some(Ok(2)): +given +a +b +c +d -d -b +b -b +b +c +d -d -b -given +e +f -f -e a -c -c -a
+13 Some(Err("failed")): +given +a +b +c +d -d -b +b -b +b +c +d -d +inner -inner -b -c -c -a -given
++x +y +z -x -y -z
++x +y +z -z -y -x
++x +y +z body -z -y -x
++one +two -one
+two -two
++t after -t 2 +m m -m
+Pending
++whole
+true +second -second -whole
+Some("`async fn` resumed after panicking")
+[]
+Ready(1)
+Some("`async fn` resumed after completion")
+exit: 0

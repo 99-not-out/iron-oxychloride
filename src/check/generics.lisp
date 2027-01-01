@@ -337,6 +337,7 @@ type said."
     (case (car syn)
       (:t-path (format nil "~{~A~^::~}~@[<~{~A~^, ~}>~]" (second syn) (each (third syn))))
       (:t-binding (format nil "~A = ~A" (second syn) (type-syntax-string (third syn))))
+      (:t-async (format nil "impl Future<Output = ~A>" (type-syntax-string (second syn))))
       (:t-ref (format nil "&~:[~;mut ~]~A" (second syn) (type-syntax-string (third syn))))
       (:t-ptr (format nil "*~:[const~;mut~] ~A" (second syn) (type-syntax-string (third syn))))
       (:t-tuple (format nil "(~{~A~^, ~}~:[~;,~])" (each (second syn)) (= (length (second syn)) 1)))
@@ -395,7 +396,7 @@ type said."
 inference variable left in it, though a type parameter may be?"
   (null (type-vars-in ty)))
 
-(defun await (bound)
+(defun await-bound (bound)
   "BOUND will say what an associated type is, once more is known."
   (if (listp *awaited*)
       (push bound *awaited*)
@@ -441,7 +442,7 @@ inferred, an inference variable, with a bound that will say what it is."
                ;; are not known yet, and which impl it is hangs on them
                (and (or (listp *awaited*) (cl:some #'type-vars-in args))
                     (let ((awaited (fresh)))
-                      (await (make-bound :subject subject :trait trait
+                      (await-bound (make-bound :subject subject :trait trait
                                          :args (or args
                                                    (mapcar (lambda (param)
                                                              (declare (ignore param))
@@ -466,7 +467,7 @@ inferred, an inference variable, with a bound that will say what it is."
                (list* :proj subject (trait-sym trait) name (and args (list args)))))
           ((and (not (tv-p subject)) (associated-type subject name trait args)))
           (t (let ((awaited (fresh)))
-               (await (make-bound :subject subject :trait trait
+               (await-bound (make-bound :subject subject :trait trait
                                   :args (or args
                                             (mapcar (lambda (param) (declare (ignore param)) (fresh))
                                                     (trait-params trait)))
@@ -491,6 +492,11 @@ is a bound that says."
                         append (remove-if-not
                                 #'has-it
                                 (trait-closure (list (trait-sym (bound-trait bound))))))
+                  ;; (where a trait is read, `Self` has what the traits above
+                  ;; that one have, whatever it stands for)
+                  (and *trait-read* (consp where) (eq (car where) :t-path)
+                       (equal (first (second where)) "Self")
+                       (remove-if-not #'has-it (trait-closure (list (trait-sym *trait-read*)))))
                   ;; (what an iterator yields is Iterator's `Item`, whatever
                   ;; trait of the program's has an `Item` as well)
                   (and (eq (type-head (prune subject)) :iter)
@@ -833,7 +839,8 @@ arguments ARGS, which are known in full."
 arguments, `FpCategory`, and something is compiled that has to do with it. As
 one made for some type arguments is, it is defined with the program that is the
 first to use it, and in every file that has to stand on its own."
-  (when (and (boundp '*node-info*) (not *declaring*) (not (member adt *new-adts*))
+  (when (and (boundp '*node-info*) (not *declaring*) (not *as-written*)
+             (not (member adt *new-adts*))
              (if *scheduled*
                  (schedule-p adt)
                  (not (sb-ext:valid-type-specifier-p (adt-sym adt)))))
@@ -1254,7 +1261,9 @@ KINDS, :VALUE, :REF and :MUT? Every function does where KINDS is NIL."
   (let ((a (prune a)) (b (prune b)))
     (and (consp a) (consp b) (eq (car a) (car b))
          (case (car a)
-           (:std (eq (second a) (second b)))
+           ;; (a `Pin<&Self>` is no `Pin<&mut Self>`)
+           (:std (and (eq (second a) (second b))
+                      (or (null (pin-inner a)) (pointer-alike-p (pin-inner a) (pin-inner b)))))
            (:ref (eq (second a) (second b)))
            (t t)))))
 
@@ -1505,7 +1514,7 @@ at and to choose, whose functions get their Lisp names when the types are known.
                            :assoc (loop for (name . ty) in (timpl-assoc template)
                                         collect (cons name (subst-params ty bindings)))
                            :defaults (timpl-defaults template) :item (timpl-item template)
-                           :derived (timpl-derived template)
+                           :derived (timpl-derived template) :written (timpl-written template)
                            :env (timpl-env template) :crate (timpl-crate template)
                            :template template :bindings bindings))
          (use (make-use :template template :bindings bindings :impl impl)))
@@ -1714,9 +1723,15 @@ where that has a `type Map: Table<Error = Self::Error>`, the `Error` of a
 `Q::Map` is the `Error` of Q. NIL where none says."
   (flet ((said (bounds)
            (dolist (bound bounds)
-             (when (and (eq (bound-trait bound) trait)
-                        (bound-assoc bound)
-                        (or (null args) (equal (bound-args bound) args))
+             (when (and (bound-assoc bound)
+                        (if (eq (bound-trait bound) trait)
+                            (or (null args) (equal (bound-args bound) args))
+                            ;; (`P: DerefMut<Target = u8>` says what a trait above it declares)
+                            (and (null args)
+                                 (not (member name (trait-assoc-types (bound-trait bound))
+                                              :test #'string=))
+                                 (member trait (trait-closure
+                                                (list (trait-sym (bound-trait bound)))))))
                         (equal (bound-subject bound) subject))
                (let ((said (assoc name (bound-assoc bound) :test #'string=)))
                  (when said (return (cdr said))))))))
@@ -1838,11 +1853,13 @@ since a promise is kept for the bound that made it (PROMISES-OF)."
                         (*type-env*
                           (append (and (= (length args) (length (trait-params trait)))
                                        (trait-env trait args))
-                                  ;; (`Self::Other`, in the same words)
+                                  ;; (`Self::Other`, in the same words; or what it
+                                  ;; is, if a bound in scope says: `T: Trait<Other = u32>`)
                                   (mapcar (lambda (other)
                                             (cons (format nil "Self::~A" other)
-                                                  (list* :proj subject sym other
-                                                         (and args (list args)))))
+                                                  (or (said-by-bound subject trait other args)
+                                                      (list* :proj subject sym other
+                                                             (and args (list args))))))
                                           (trait-assoc-types trait)))))
                     (with-trait-scope (trait)
                       (setf (cdr cell)
@@ -2338,7 +2355,10 @@ that as well, and first."
     (when (and fitting (null (cdr fitting)))
       (let* ((impl (first fitting))
              (bindings (append (matched-params (timpl-self-type impl) subject)
-                               (and args (matched-params (timpl-args impl) args)))))
+                               (and args (matched-params (timpl-args impl) args))))
+             ;; (an `<F as Future>::Output` of an F that is no future is
+             ;; nothing yet: it is not known to be something else)
+             (*awaited* '()))
         (loop for (name . wanted) in (bound-assoc bound)
               for theirs = (let ((ty (cdr (assoc name (timpl-assoc impl) :test #'string=))))
                              (and ty (subst-params ty bindings)))

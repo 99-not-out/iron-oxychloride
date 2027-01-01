@@ -581,6 +581,9 @@ arithmetic, `&&` and `||`, the comparisons, and the operators on bits.")
 (defnode :cast expression ((operand expression) (syn type))
   "`x as u8`.")
 
+(defnode :pinned expression ((operand expression))
+  "`pin!(x)`: OPERAND is a `&mut {x}`, which is pinned where it is.")
+
 (defnode :try expression ((operand expression))
   "`x?`.")
 
@@ -634,9 +637,21 @@ assigned to, `Point { x, .. } = p`, which the parser makes a `:let` with a
 to say so.")
 
 (defnode :closure expression ((params (list closure-parameter)) (ret (optional type))
-                              (body expression) &optional (move boolean))
+                              (body expression) &optional (move (or boolean (list string))))
   "`|a, b: u8| a + b`. RET is the type after `->`; MOVE is true of a
-`move` closure.")
+`move` closure, and has the names of what one takes that takes only some of
+what it names whole: as the block of an `async |a| ..` does `a`.")
+
+(defnode :async expression ((closure :closure) (whole boolean))
+  "`async { body }`, and `async move { body }`: CLOSURE is `|| { body }`, and
+`move || { body }`. WHOLE is true of the one that the body of an `async fn` is.")
+
+(defnode :awaited expression ((poll expression))
+  "What `x.await` comes to: the `T` of the `Poll<T>` that POLL gives, which is
+asked again, each time that the future around it is polled, until it is ready.")
+
+(defnode :context expression ()
+  "The `&mut Context` that the `async` block around it is polled with.")
 
 (defnode :block expression ((stmts (list statement)) (tail (optional expression))
                             &optional (unsafe (member nil t :const)))
@@ -772,6 +787,9 @@ of `unsafe fn(u8)`.")
 (defnode :t-dyn type ((bounds (list type)) (impl boolean))
   "`dyn Shape + Send`; or `impl Shape`, where IMPL is true.")
 
+(defnode :t-async type ((output type))
+  "What an `async fn` that is written with `-> T` returns: the future of a `T`.")
+
 (defnode :t-qpath type ((type type) (trait (optional type)) (name string))
   "`<T as Iterator>::Item`.")
 
@@ -824,7 +842,7 @@ them, and hands an item back as it found it.")
           (at (optional position)) (generics (list generic)) (where (list where-clause))
           (lifetimes (list (list string))) (self-lifetime (optional string))
           (outlives (list (list string))) (self-hygiene anything) (self-pointer (optional type))
-          (unsafe boolean))
+          (async boolean) (unsafe boolean))
   "A function. BODY is NIL for one that a trait or an `extern` block only
 declares. SELF says how a method takes `self`: `:value`, `:ref` for `&self`,
 `:mut` for `&mut self`; and SELF-POINTER is there for one that is written with
@@ -833,7 +851,8 @@ a pointer to a `Self`: the `Rc<Self>` of `self: Rc<Self>` and of `self:
 it is declared with, each with the ones that it outlives; SELF-LIFETIME is
 the one in `&'a self`; OUTLIVES has each type parameter that is bound by
 lifetimes, with them. SELF-HYGIENE is there when a macro wrote the `self`.
-UNSAFE is true of an `unsafe fn`.")
+UNSAFE is true of an `unsafe fn`, and ASYNC of an `async fn`, whose body is
+an `async move` block by now, and whose RET is the future that it returns.")
 
 (defnode :struct item
     (&key (name string) (style (member :unit :tuple :named)) (fields (list field))

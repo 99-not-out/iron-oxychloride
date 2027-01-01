@@ -85,7 +85,7 @@ away: its value is what FIRST gave."
                                      (setf (crate-drops *crate*) t) ; see drops.lisp
                                      `(make-rc ,(default-form held)))))
                        ((weak sync-weak) '(make-weak-ref)) ; that points at nothing
-                       (manually-drop (default-form (third ty)))
+                       ((manually-drop pin) (default-form (third ty)))
                        ((ref-cell cell unsafe-cell) `(make-ref-cell ,(default-form (third ty))))
                        ((mutex rw-lock) `(make-lock-cell ,(default-form (third ty))))
                        ((once-cell once-lock) '(make-once-cell)))) ; that holds nothing yet
@@ -1297,7 +1297,8 @@ pair: the form of the pair of those."
 (defun cloned-form (form type)
   "A form for a clone of the value of FORM, of the type TYPE: a Box as much as
 any. What a Box holds of a str or of a row is a String or a Vec."
-  (let* ((held (and (eq (type-head type) :box) (prune (second type))))
+  (let* ((type (unpinned type))
+         (held (and (eq (type-head type) :box) (prune (second type))))
          (type (if held (or (held-as-owned held) held) type)))
     (cond ;; a pointer, or a sender, and not what it leads to
       ((member (type-head type) '(:std))
@@ -1560,19 +1561,23 @@ as that; whatever else is a view of a thing is the thing."
 (defemit "std::borrow::BorrowMut::borrow_mut" ((type "Self") (view "Borrowed")) (x)
   (view-to-change-form x type view))
 
-(defemit "std::ops::Deref::deref" ((type "Self")) (x)
+(defemit "std::ops::Deref::deref" ((pointer "Self")) (x)
+  (deref-form x (unpinned pointer)))
+(defun deref-form (x type)
+  "The form of what the value of X, a pointer of the type TYPE, points at."
   (cond ((locative-ref-p type) (through-form x))
         ((rc-inner type) `(rc-cell-value ,x))
         ((guard-inner type) `(guard-value ,x))
         ((lazy-inner type) `(lazy-value ,x))
         ((cow-inner type) `(cow-value ,x))
         (t x)))                         ; (a ManuallyDrop is what it keeps)
-(defemit "std::ops::DerefMut::deref_mut" ((type "Self")) (x)
-  (cond ((guard-inner type)
-         (if (container-type-p (guard-inner type)) `(guard-value ,x) (guarded-locative x type)))
-        ((member (type-head type) '(:ref :box))
-         (view-to-change-form x type (if (eq (type-head type) :ref) (third type) (second type))))
-        (t x)))
+(defemit "std::ops::DerefMut::deref_mut" ((pointer "Self")) (x)
+  (let ((type (unpinned pointer)))
+    (cond ((guard-inner type)
+           (if (container-type-p (guard-inner type)) `(guard-value ,x) (guarded-locative x type)))
+          ((member (type-head type) '(:ref :box))
+           (view-to-change-form x type (if (eq (type-head type) :ref) (third type) (second type))))
+          (t x))))
 
 ;;; The operators, called by the names that their traits give them: a call
 ;;; does what the operator does.
@@ -1734,7 +1739,7 @@ NEEDS-DROP-P.)"
                ((:tuple :array :slice :option :result) (cl:some #'owns-something-p (remove-if #'integerp (cdr ty))))
                (:ptr nil)
                (:std (or (not (member (second ty) '(cell ref-cell unsafe-cell once-cell manually-drop
-                                                    maybe-uninit)))
+                                                    maybe-uninit pin)))
                          (and (not (member (second ty) '(manually-drop maybe-uninit)))
                               (owns-something-p (third ty)))))
                (:adt (or (drop-impl-p ty)
