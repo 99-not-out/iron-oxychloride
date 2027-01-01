@@ -1916,9 +1916,23 @@ in each field that made a ring, so that the types it goes on with have an end."
 \"my-helper\"...), read the way the crate's own package would read it."
   (let ((*package* (crate-package *crate*)) (*read-eval* nil))
     (let ((sym (ignore-errors (read-from-string name))))
-      (if (and sym (symbolp sym))
-          sym
-          (rust-error nil "`~A` does not name a Lisp function" name)))))
+      (unless (and sym (symbolp sym))
+        (rust-error nil "`~A` does not name a Lisp function" name))
+      (note-names-of-the-compiler sym)
+      sym)))
+
+(defun note-names-of-the-compiler (form)
+  "FORM is Lisp that is in the program. If it names anything of the interface's
+or of the compiler's, the program may ask for the compiler as it runs, and an
+executable of it is made with that in it: see src/tools/executables.lisp."
+  (cond ((consp form)
+         (loop for tail = form then (cdr tail)
+               while (consp tail)
+               do (note-names-of-the-compiler (car tail))
+               finally (note-names-of-the-compiler tail)))
+        ((and form (symbolp form)
+              (member (symbol-package form) (list (find-package :rust) (find-package :clrust.compiler))))
+         (setf (crate-names-compiler *crate*) form))))
 
 (defun into-parameter (syn)
   "For a parameter declared `impl Into<T>`: the syntax of T. The conversion

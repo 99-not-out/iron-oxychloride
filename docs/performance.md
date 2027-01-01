@@ -115,10 +115,10 @@ own checks stay in either way, so `(mean "fathom")` is a
 type error, and the Lisp goes on. Compiling without them was tried: two of
 the nine programs ran an eighth faster and the rest the same.
 
-An executable is a whole Lisp with the program in it: 48 megabytes, or 13
-with `--compress`. Running, it has 50 megabytes in use before the program has
-made anything of its own, and 110 by the time Lisp first collects what the
-program threw away, where rustc's has under two. Building one takes a fifth
+An executable is a whole Lisp with the program in it: 47 megabytes, or 13
+with `--compress`. Running, it has 60 megabytes in use before the program has
+made anything of its own, and 120 by the time Lisp first collects what the
+program threw away, where rustc's has under two. Building one takes a quarter
 of a second.
 
 ---

@@ -101,14 +101,17 @@ among those of the rest of the program. With NIL, it is what it was."
 
 (defun source-line (line)
   "Line LINE (counting from 1) of the text being compiled, or NIL."
-  (when (and *source-text* line)
-    (let ((start 0))
+  (let ((text (or *source-text*
+                  ;; (of a crate that was kept the text is let go of: see kept.lisp)
+                  (and *source-name* (ignore-errors (read-file *source-name*)))))
+        (start 0))
+    (when (and text line)
       (loop repeat (1- line)
-            do (let ((newline (position #\Newline *source-text* :start start)))
+            do (let ((newline (position #\Newline text :start start)))
                  (if newline
                      (setf start (1+ newline))
                      (return-from source-line nil))))
-      (subseq *source-text* start (position #\Newline *source-text* :start start)))))
+      (subseq text start (position #\Newline text :start start)))))
 
 (defun literal-char-loc (line col index)
   "Where in the text being compiled character INDEX of a string is written,

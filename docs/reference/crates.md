@@ -278,18 +278,28 @@ Some(3) unsigned
 ```
 
 The clrust that has compiled them is saved, and `run`, `test`, `build`, `expand`
-and `repl` go on from there. The package itself, and a crate that it has by its
-`path`, are compiled each time.
+and `repl` go on from there. The package itself is compiled each time.
 
 They are compiled again when something about them is another than it was: a
 version, a feature, `--release`, clrust itself, or what one of them asked of the
 environment, with `env!` or with `rerun-if-env-changed` in its build script.
 Editing a file in `vendor/` is not noticed, as it is not by cargo.
 
+A crate that the package has by its `path` is yours to edit, and compiled each
+time, unless that takes long: where all of those take more than three seconds
+together, they are kept as well, in an image of their own. It is made while the
+program runs, and nobody waits for it. It is of use for as long as no file of
+those crates is another than it was, by its date and its size: their
+`Cargo.toml`, each module, what `include_str!` names, and what their build
+scripts say with `rerun-if-changed`, or every file of a crate whose script says
+nothing of it. Edit one of them, and all of those crates are compiled again, and
+no others. The warnings that there are about them are said at each run.
+
 It is all in `target/clrust/kept/` of the package, or in `$CARGO_TARGET_DIR`: an
-image is of 72 MB or more, and there are four of a package at most. They can be
-deleted at any time, and `cargo clean` does so. Where nothing can be written,
-that is said, and the crates are compiled each time.
+image is of 75 MB or more, and of a package there are four at most, and two that
+have its crates by path as well. They can be deleted at any time, and `cargo
+clean` does so. Where nothing can be written, that is said, and the crates are
+compiled each time.
 
 ## From Lisp
 

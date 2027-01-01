@@ -820,6 +820,7 @@ read, which is said."
   (let ((file (path-from (file-folder) path)))
     (if (file-there-p file)
         (with-open-file (in file :element-type '(unsigned-byte 8))
+          (note-file file)
           (let ((bytes (make-array (file-length in))))
             (read-sequence bytes in)
             bytes))
@@ -1238,7 +1239,11 @@ is not the Rust programmer's business."
   (handler-bind ((sb-ext:compiler-note #'muffle-warning)
                  (style-warning #'muffle-warning)
                  (warning (lambda (w) (unless *debug-codegen* (muffle-warning w)))))
-    (with-compilation-unit (:policy (if *overflow-checks* *checked-policy* *wrapping-policy*))
+    (with-compilation-unit (:policy (append (if *overflow-checks* *checked-policy* *wrapping-policy*)
+                                            ;; (each function would have the form that it was made from
+                                            ;; for a debugger to show, and where nobody calls into it
+                                            ;; from Lisp nobody looks at that)
+                                            (unless *lisp-callers* '((sb-c:store-source-form 0)))))
       (funcall thunk))))
 
 (defun method-specializer (form)
@@ -1635,10 +1640,41 @@ the command line makes pathnames of the names that it is given. A string is
 a name of Lisp's, as it is to every function that is given one."
   (if (pathnamep file) (sb-ext:native-namestring file) (namestring file)))
 
+(defun seconds-now ()
+  "The time as the system has it on a file, in whole seconds."
+  (values (sb-ext:get-time-of-day)))
+
+(defun file-stamp (name)
+  "What tells the file that the system calls NAME from what it was: when it was
+last written, and how long it is. NIL if there is none."
+  (let ((stat (ignore-errors (sb-posix:stat name))))
+    (and stat (cons (sb-posix:stat-mtime stat) (sb-posix:stat-size stat)))))
+
+(defun settled (stamp since)
+  "STAMP, of a file that is read from the second SINCE on; or :UNSETTLED, if it
+was written in that second or later, and may be again with nobody the wiser."
+  (if (and stamp (>= (car stamp) since)) :unsettled stamp))
+
+(defvar *files-read* nil
+  "While a crate is compiled that clrust may keep: a table of the files that were
+read for it, what the system calls each -> its FILE-STAMP from before that, see
+SETTLED. NIL where nobody will ask.")
+
+(defun note-file (path)
+  "The file at PATH is about to be read. What a build script wrote is not noted:
+it is what the script says, and that is known."
+  (when *files-read*
+    (let ((name (sb-ext:native-namestring (truename path)))
+          (out (cdr (assoc "OUT_DIR" *crate-environment* :test #'string=))))
+      (unless (or (gethash name *files-read*)
+                  (and out (uiop:string-prefix-p (concatenate 'string out "/") name)))
+        (setf (gethash name *files-read*) (settled (file-stamp name) (seconds-now)))))))
+
 (defun file-characters (path)
   "What the file at PATH holds, every character of it. One that is not UTF-8
 is not read, by rustc or here: a NOT-UTF-8 is signalled, which says so as
 rustc does."
+  (note-file path)
   (handler-case
       (with-open-file (in path :external-format :utf-8)
         (let* ((text (make-string (file-length in)))
@@ -1671,26 +1707,34 @@ names it defined."
     (declare (ignore value))
     (remove-duplicates (mapcar #'car (c-groups compilation)) :from-end t)))
 
+(defun compiler-words-of-trouble (condition)
+  "WORDS-OF-TROUBLE where the compiler is: an error of a program's, or one of
+the compiler's own, says itself what it is."
+  (typecase condition
+    ;; (rustc leaves with 101 when the mistake is its own)
+    (internal-compiler-error (values "~A" 101))
+    (rust-compile-error (values "~A" 1))
+    (t (words-of-trouble condition))))
+
+(defun call-with-exit-code (thunk &key quiet-pipe)
+  "CALL-AS-PROGRAM, of what may have to do with the compiler."
+  (call-as-program thunk :quiet-pipe quiet-pipe :trouble #'compiler-words-of-trouble))
+
+(defun what-main-gives (sig)
+  "What RUN-MAIN is told of the `main` that SIG is the signature of: its keyword
+arguments."
+  (let* ((ret (prune (fsig-ret sig)))
+         (result-p (eq (type-head ret) :result)))
+    (list :error-type (and result-p (resolve (third ret)))
+          :exit-code (eq (if result-p (prune (second ret)) ret) :exit-code))))
+
 (defun call-main (&optional (package *crate-package*))
   "Call the Rust `main` of PACKAGE. Returns a process exit code."
   (let ((sig (let ((crate (crate-for package)))
                (with-crate-locked (crate) (gethash "main" (crate-fns crate))))))
     (unless (fsig-p sig)
       (error "there is no `main` function in ~A" (package-name (find-package package))))
-    ;; (whichever Lisp thread this is, it is the program's main thread)
-    (let ((result (let ((*this-thread* **main-thread**)
-                        (*thread-locals* (list nil)))
-                    ;; (what `thread_local!` made for it is dropped when `main` is over,
-                    ;; as rustc's program does on its way out)
-                    (unwind-protect (funcall (fsig-sym sig))
-                      (drop-thread-locals))))
-          (ret (prune (fsig-ret sig))))
-      (cond ((and (eq (type-head ret) :result) (err-p result))
-             (format *error-output* "Error: ~A~%" (debug-string (err-value result) (third ret)))
-             1)
-            ((eq ret :exit-code) result)
-            ((and (eq (type-head ret) :result) (eq (prune (second ret)) :exit-code)) (ok-value result))
-            (t 0)))))
+    (apply #'run-main (fsig-sym sig) (what-main-gives sig))))
 
 (defun run (file &rest options &key (package *crate-package*) &allow-other-keys)
   "Load the Rust source file FILE and call its `main`. FILE may be a directory
@@ -1879,178 +1923,3 @@ the tree (or a string of Rust source) to compile in its place:
      (setf (gethash ,(rust-macro-name name) *rust-macros*)
            (lambda ,lambda-list ,@body))
      ',name))
-
-;;; ------------------------------------------------------------------
-;;; Standalone executables
-
-(defun flush-quietly ()
-  "Flush the standard streams. Whoever was reading may have gone away."
-  (ignore-errors (finish-output *standard-output*))
-  (ignore-errors (finish-output *error-output*)))
-
-(defun call-with-exit-code (thunk &key quiet-pipe)
-  "Call THUNK the way a command-line program should behave: trouble is
-reported on stderr and becomes an exit code, which is returned. THUNK's own
-value is the code when all goes well. With QUIET-PIPE, a reader who stops
-listening (as in `| head`) is no cause for comment."
-  (flet ((report (fmt &rest args)
-           (ignore-errors (finish-output *standard-output*))
-           (ignore-errors (format *error-output* "~&~?~%" fmt args))))
-    (let ((owned **program-owns-process**)
-          (on-the-way-out nil))
-      (unwind-protect
-           (handler-case (let ((*panicking* nil))
-                           ;; (the process is this program's, in every thread of it)
-                           (setf **program-owns-process** t)
-                           (handler-bind ((rust-panic
-                                            (lambda (p)
-                                              ;; It is said first, as rustc's program says it.
-                                              ;; Then what the thread held is dropped, by a
-                                              ;; thread that is on its way out with a panic:
-                                              ;; and if what is dropped panics in its turn,
-                                              ;; rustc's program gives up, and so does this.
-                                              ;; (by the hook, if it has set one)
-                                              (ignore-errors (finish-output *standard-output*))
-                                              (report-thread-panic p)
-                                              (when on-the-way-out (panic-in-cleanup))
-                                              (setf on-the-way-out t
-                                                    *panicking* t)
-                                              (return-from call-with-exit-code 101)))
-                                          ;; out of stack, or of memory: rustc's program
-                                          ;; ends there and then, and so does this one
-                                          (storage-condition #'end-on-exhaustion))
-                             (let ((code (funcall thunk)))
-                               ;; output still buffered may have nowhere to go
-                               (finish-output *standard-output*)
-                               code)))
-             ;; (rustc leaves with 101 when the mistake is its own)
-             (internal-compiler-error (e) (report "~A" e) 101)
-             (rust-compile-error (e) (report "~A" e) 1)
-             (sb-sys:interactive-interrupt () 130)
-             (sb-int:broken-pipe ()
-               (cond (quiet-pipe 0)
-                     (t ;; println! to a closed pipe is a panic in Rust, too
-                      (ignore-errors
-                       (format *error-output* "~&thread 'main' panicked:~%failed printing to stdout: ~
-                                               Broken pipe (os error 32)~%"))
-                      101)))
-             (error (e) (report "error: ~A" e) 1))
-        (setf **program-owns-process** owned)))))
-
-;;; How much stack a thread has. The main thread of rustc's program has 8 MB,
-;;; and each thread that the program starts has 2 MB. A Lisp that was saved
-;;; -- the compiler behind bin/clrust, and a program that was built -- has
-;;; the same. SBCL has the size of the next thread's stack in a variable of
-;;; its runtime, which is saved with the image and is what the main thread is
-;;; given when the image starts: so it is set before the image is saved, and
-;;; again as soon as the image has started, for every thread but the main one.
-;;;
-;;; A stack is not free. Where SBCL's collector knows a pointer from a number
-;;; (ARM64), it clears what is not in use of every thread's stack at every
-;;; collection, so that the cost of one grows with what the stacks are
-;;; allowed, used or not: which is why a thread is not given the main
-;;; thread's 8 MB, let alone more.
-
-(defparameter *main-stack-bytes* (* 8 1024 1024)
-  "How much stack the main thread of a saved Lisp has.")
-
-(defparameter *thread-stack-bytes* (* 2 1024 1024)
-  "How much stack a thread has that is started in a saved Lisp.")
-
-(defparameter *bytes-between-collections* (floor (expt 2 30) 20)
-  "How much a saved Lisp makes before it looks for garbage. SBCL would have it
-be a twentieth of the heap, and the heap has room for much more than most
-programs ever use: what is used again soon is found in the processor's cache.")
-
-(defun new-thread-stack-bytes ()
-  "How much stack SBCL gives the next thread that it starts."
-  (sb-alien:extern-alien "thread_control_stack_size" sb-alien:unsigned-int))
-
-(defun (setf new-thread-stack-bytes) (bytes)
-  (setf (sb-alien:extern-alien "thread_control_stack_size" sb-alien:unsigned-int) bytes))
-
-(defun stacks-for-running ()
-  "A saved Lisp has started, and its main thread has its stack: the threads
-that are started from here on have *THREAD-STACK-BYTES* each."
-  (setf (new-thread-stack-bytes) *thread-stack-bytes*)
-  nil)
-
-(defun heap-for-running ()
-  "A saved Lisp has started: see *BYTES-BETWEEN-COLLECTIONS*."
-  (setf (sb-ext:bytes-consed-between-gcs) *bytes-between-collections*)
-  nil)
-
-(defun stacks-for-saving ()
-  "This Lisp is about to be saved as an executable: the main thread of that
-is to have *MAIN-STACK-BYTES* of stack, and every other thread of it
-*THREAD-STACK-BYTES*."
-  (pushnew 'heap-for-running sb-ext:*init-hooks*)
-  ;; (On an Intel Mac, SBCL runs the main thread on the stack that the system
-  ;; gave the process, which is 8 MB unless somebody has said otherwise, and
-  ;; will not start at all if it is asked for as much as there is. There the
-  ;; sizes are left as they were.)
-  #-(and darwin x86-64)
-  (progn
-    (setf (new-thread-stack-bytes) *main-stack-bytes*)
-    ;; (what SBCL calls when the image starts, before it starts a thread of
-    ;; its own: the one that runs finalizers)
-    (pushnew 'stacks-for-running sb-ext:*init-hooks*))
-  nil)
-
-(defun main-toplevel ()
-  "What a built executable runs."
-  (sb-ext:disable-debugger)
-  (let ((code (call-with-exit-code #'call-main)))
-    (flush-quietly)
-    (sb-ext:exit :code code :abort t)))
-
-(defun build-here (file output &key release compress options)
-  "Load the Rust program FILE and turn this Lisp image into the executable
-OUTPUT, which is called what the program is if that is NIL. FILE may be the
-directory of a package: see RUN, which OPTIONS are for. Does not return: the
-image is gone afterwards."
-  (let ((*overflow-checks* (not release))
-        ;; (what is made is a program, and nobody calls into it from Lisp:
-        ;; see names.lisp)
-        (*lisp-callers* nil)
-        (name (pathname-name file)))
-    (if (package-directory-p file)
-        (setf name (nth-value 1 (apply #'load-program file *crate-package* options)))
-        (load file))
-    (unless output (setf output (merge-pathnames (make-pathname :name name)))))
-  (unless (gethash "main" (crate-fns (crate-for *crate-package*)))
-    (error "~A has no `main` function" (shown-file-name file)))
-  ;; (SBCL takes a string for the system's name of the file to write, and a
-  ;; string is a name of Lisp's here: so it is given a pathname)
-  (let ((output (pathname output)))
-    (format *error-output* "clrust: writing ~A~%" (shown-file-name output))
-    (finish-output *error-output*)
-    (forget-macro-crates (crate-for *crate-package*))
-    (forget-what-was-read)
-    (stacks-for-saving)
-    (apply #'sb-ext:save-lisp-and-die output
-           :executable t :toplevel #'main-toplevel :save-runtime-options t
-           (when compress '(:compression t)))))
-
-(defun build (file output &key release compress)
-  "Compile the Rust program FILE, a file or the directory of a package, into
-the standalone executable OUTPUT. The
-work happens in a fresh Lisp process, so this one carries on."
-  (let* ((asd (namestring (truename (merge-pathnames "clrust.asd" *home*))))
-         (output (namestring (merge-pathnames output)))
-         (process
-           (sb-ext:run-program
-            sb-ext:*runtime-pathname*
-            (list "--dynamic-space-size" ; as much as this one has
-                  (format nil "~DMB" (floor (sb-ext:dynamic-space-size) (expt 2 20)))
-                  "--noinform" "--no-sysinit" "--no-userinit" "--non-interactive"
-                  "--eval" "(require :asdf)"
-                  "--eval" (format nil "(asdf:load-asd ~S)" asd)
-                  "--eval" "(asdf:load-system :clrust)"
-                  "--eval" (format nil "(clrust::build-here ~S ~S :release ~S :compress ~S)"
-                                   (namestring (truename file)) output
-                                   (and release t) (and compress t)))
-            :input nil :output *standard-output* :error *error-output*)))
-    (unless (and (zerop (sb-ext:process-exit-code process)) (probe-file output))
-      (error "building ~A failed" output))
-    (probe-file output)))

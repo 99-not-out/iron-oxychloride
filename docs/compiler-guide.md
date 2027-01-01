@@ -376,13 +376,18 @@ $ build/hold 70
 bin/clrust build FILE.rs                  # the output is named after the file, here
 bin/clrust build FILE.rs -o OUT
 bin/clrust build --release FILE.rs -o OUT   # integer overflow wraps
-bin/clrust build --compress FILE.rs -o OUT  # 16 MB, where it is 70 without
+bin/clrust build --compress FILE.rs -o OUT  # 13 MB, where it is 47 without
 ```
 
 An executable needs nothing else on the machine it runs on: no SBCL, no
 clrust. That is because it is a whole Lisp with the program in it, which is
-why it is 70 MB however small the program. It starts in about 15 ms, or
-about 45 ms compressed, and making one takes a quarter of a second.
+why it is 47 MB however small the program. It starts in about 13 ms, or
+about 40 ms compressed, and making one takes a quarter of a second.
+
+clrust itself is not in it, nor what it knew of the program. A program that
+asks for that as it runs, which only one that
+[calls Lisp](lisp-interop.md#calling-lisp-from-rust) can, keeps it: `build` says
+so, and the executable is 76 MB.
 
 Since it contains SBCL, SBCL's `COPYING` applies to it and should go with
 it: see [the licence](../README.md#licence).
@@ -472,7 +477,7 @@ said it was, and SBCL compiles that to machine code.
   [generics](reference/generics.md#the-body-is-checked-where-it-is-written).
 - **The borrow checker refuses only what it is sure of**, as said above.
 - **It is slower, and its executables are large.** About as fast as rustc
-  without `-O`, about five times slower than with it, and 70 MB for
+  without `-O`, about five times slower than with it, and 47 MB for
   `hello world`. [How fast it is](performance.md) has the numbers.
 - **Compiling is quick**, since nothing is linked or written to disk.
   `examples/demo.rs`, 173 lines, is compiled and run in a twentieth of a

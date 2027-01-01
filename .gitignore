@@ -1,5 +1,7 @@
 # the saved compiler image, its build log and the prompt's history
 build/
+# what clrust and cargo leave beside an example that is a package
+examples/*/target/
 # what bin/clrust-emacs installs and generates
 emacs/elpa/
 emacs/swank-fasl/

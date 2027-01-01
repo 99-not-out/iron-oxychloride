@@ -1209,6 +1209,8 @@ its SELF-KIND says: a `Self`, or a pointer to one."
   (late (make-hash-table :test 'eq :synchronized t)) ; what Lisp calls something generic by -> what gives
                                              ; what that is: see LATE-NAME
   (asked (make-hash-table :test 'equal :synchronized t)) ; what Lisp has asked of it: see src/tools/late.lisp
+  names-compiler                             ; a name of clrust's own that its `lisp!`s and `extern "Lisp"`s
+                                             ; have, if any: an executable of it keeps the compiler
   ;; held by the thread that compiles into it: see WITH-CRATE-LOCKED, in driver.lisp
   (lock (sb-thread:make-mutex :name "a crate of Rust") :read-only t))
 

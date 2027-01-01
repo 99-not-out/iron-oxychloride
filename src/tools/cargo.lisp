@@ -138,6 +138,7 @@ that is not out yet meets only what names one of the same three numbers."
   name version directory manifest
   version-text                          ; the version as the manifest has it, `+build` and all
   fetched                               ; true of one that is not the user's own: cargo's, or vendored
+  read                                  ; (:file name . stamp), its Cargo.toml as it was read: see ENVIRONMENT-NOW
   dependencies                          ; its DEPs for this machine
   optional                              ; the keys of all that are optional, for any machine
   trouble                               ; why nothing can be made of it, if nothing can
@@ -294,6 +295,8 @@ machine."
          (file (or (file-in-p directory "Cargo.toml")
                    (cargo-error "could not find `Cargo.toml` in `~A`"
                                 (shown-directory directory))))
+         (read (first (environment-now (list (list :file (sb-ext:native-namestring (truename file))))
+                                       :read-since (seconds-now))))
          (manifest (read-toml file))
          (name (toml-get manifest "package" "name")))
     (unless name
@@ -301,7 +304,7 @@ machine."
                        "`~A` is of a workspace, and of no package: say which of its packages is meant"
                        "`~A` names no package")
                    (sb-ext:native-namestring file)))
-    (make-pkg :name name :directory directory :manifest manifest :fetched fetched
+    (make-pkg :name name :directory directory :manifest manifest :fetched fetched :read read
               :version-text (or (inherited manifest directory "package" "version") "0.0.0")
               :version (or (parse-version (or (inherited manifest directory "package" "version") "0.0.0"))
                            (cargo-error "`~A` is no version, of `~A`"

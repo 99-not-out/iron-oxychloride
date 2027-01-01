@@ -162,7 +162,7 @@ On nine small benchmarks the code runs about as fast as what rustc makes when
 it is not asked to optimize, and about five times slower than `rustc -O`:
 hardly slower at all where the work is floats in local variables, and eighteen
 times where it is a chain of iterator adaptors. An executable is a whole Lisp
-with the program in it: 70 MB (16 MB compressed), starting in about 15 ms.
+with the program in it: 47 MB (13 MB compressed), starting in about 13 ms.
 
 [Conformance](docs/conformance.md) says how the scores are measured,
 [how fast it is](docs/performance.md) has the timings and what costs the

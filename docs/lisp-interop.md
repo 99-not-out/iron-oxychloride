@@ -63,7 +63,7 @@ loaded.
 | `(rust:parse "source")` | the syntax tree, as the s-expressions that macros work on |
 | `(rust:macroexpand-1 "call")`, `rust:macroexpand` | the Rust that a `macro_rules!` macro writes for a call |
 | `(rust:repl)` | the `rust>` prompt, in this Lisp |
-| `(rust:build file output &key release compress)` | a standalone executable, made by a fresh SBCL |
+| `(rust:build file output &key release compress)` | a [standalone executable](compiler-guide.md#executables), made by a fresh SBCL |
 
 The Rust lands in a package: `RUST-USER` unless `:package` says otherwise, or
 `rust:*crate-package*` is bound to another. Two programs in two packages do
@@ -544,6 +544,34 @@ fn greet(ships: &[&str]) -> Vec<String> {
 whatever the name means when the call is made. And Lisp's numbers do not
 overflow, so a Rust function can hand a hard sum to Lisp and get a `String`
 back: `examples/interop.rs` prints thirty factorial that way.
+
+All of Lisp is in [an executable](compiler-guide.md#executables) as well, and
+the compiler is not, unless the program names something of it:
+
+```rust
+extern "Lisp" {
+    #[link_name = "rust:eval"]
+    fn eval(source: &str) -> i64;
+}
+
+fn main() {
+    for sum in std::env::args().skip(1) {
+        println!("{sum} = {}", eval(&sum));
+    }
+}
+```
+
+```
+$ bin/clrust build reckon.rs -o reckon
+clrust: writing /path/to/reckon, with the compiler in it: the program names rust:eval
+$ ./reckon "6 * 7" "(1..=20).product::<i64>()"
+6 * 7 = 42
+(1..=20).product::<i64>() = 2432902008176640000
+```
+
+Any name of the package `RUST` counts, in an `extern "Lisp"` or a `lisp!`. One
+that is put together while the program runs is not seen, and is an undefined
+function in the executable.
 
 ## A panic is a condition
 

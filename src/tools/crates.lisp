@@ -91,8 +91,10 @@ may name."
                    (cargo-error "`~A` has no library, and is a dependency" (pkg-name pkg))))
          (crate (make-crate-ready
                  (crate-for (crate-package-name called (pkg-version pkg) taken)) pkg called externs))
-         ;; (what is worth a warning in a crate from elsewhere is not the user's to mend)
+         ;; (what is worth a warning in a crate from elsewhere is not the user's to
+         ;; mend, and its files are as they were)
          (*warning-output* (if (pkg-fetched pkg) (make-broadcast-stream) *warning-output*))
+         (*files-read* (if (pkg-fetched pkg) nil *files-read*))
          (*lisp-callers* nil))
     (call-with-package pkg called
                        (lambda ()
@@ -113,9 +115,12 @@ name: ((name . CRATE) ...).
 What does not change is not compiled again: see kept.lisp. With ONLY, a list of
 packages, no others are compiled, and nothing of ROOT itself."
   (let* ((fetched (packages-to-keep root kinds))
-         (kept (progn (unless only-p (go-on-from-what-is-kept root kinds fetched))
-                      (compiled-before fetched)))
+         (by-path (packages-by-path root kinds fetched))
+         (may-keep (and (not only-p) (go-on-from-what-is-kept root kinds fetched by-path)))
+         (kept (compiled-before (append fetched by-path)))
+         (began (get-internal-real-time))
          (made '())
+         (new '())                      ; those of BY-PATH that are compiled: (package . KEPT-CRATE)
          (taken (loop for (nil . there) in kept
                       collect (package-name (crate-package (kept-crate-crate there))))))
     (labels ((externs-of (pkg kinds)
@@ -142,14 +147,23 @@ packages, no others are compiled, and nothing of ROOT itself."
                    (let ((there (cdr (assoc pkg kept))))
                      (when there
                        (setf (pkg-told pkg) (kept-crate-told there))
+                       (write-string (kept-crate-warnings there) (or *warning-output* *error-output*))
+                       (push (cons pkg (kept-crate-crate there)) made)
                        (kept-crate-crate there)))
                    (let* ((externs (externs-of pkg '(:normal)))
-                          (crate (if (member pkg fetched)
-                                     (compile-once (told pkg) externs taken)
-                                     (compile-library (told pkg) externs taken))))
+                          (crate (cond ((member pkg fetched) (compile-once (told pkg) externs taken))
+                                       ((member pkg by-path)
+                                        (let ((one (compile-by-path pkg externs taken #'told)))
+                                          (push (cons pkg one) new)
+                                          (kept-crate-crate one)))
+                                       (t (compile-library (told pkg) externs taken)))))
                      (push (cons pkg crate) made)
                      (push (package-name (crate-package crate)) taken)
-                     crate))))
+                     crate)))
+             (worth-keeping-p ()
+               (and may-keep new (not (equal *kept* (kept-key-of (append fetched by-path))))
+                    (> (- (get-internal-real-time) began)
+                       (* *seconds-worth-keeping* internal-time-units-per-second)))))
       (when only-p
         (dolist (pkg only)
           ;; (one that is not to be had is met again, and said, where it is asked for)
@@ -158,6 +172,8 @@ packages, no others are compiled, and nothing of ROOT itself."
       ;; (what only its tests need may need PKG itself: its library, as others
       ;; have it, is compiled once then as well)
       (let ((externs (externs-of root kinds)))
+        (when (worth-keeping-p)
+          (keep-by-path root (append fetched by-path) (reverse new)))
         (unless (member :build kinds) (told root))
         (if (and library (pkg-lib-file root))
             (acons (pkg-lib-name root) (compiled root) externs)

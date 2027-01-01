@@ -30,7 +30,8 @@
                (:file "rt-net")
                (:file "rt-futures")
                (:file "rt-async")
-               (:file "rt-test")))
+               (:file "rt-test")
+               (:file "rt-main")))
 
 ;;; The compiler, the prompt, the command line and the editor's entry points.
 ;;; The files are in the order that they are loaded in, which is not quite
@@ -95,6 +96,7 @@
                (:file "tools/build-scripts")
                (:file "tools/kept")
                (:file "tools/crates")
+               (:file "tools/executables")
                (:file "tools/macroexpand")
                (:file "tools/repl")
                (:file "tools/emacs")

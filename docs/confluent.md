@@ -113,13 +113,15 @@ $ build/ferry localhost:9999 tides 50
 ferry: TimeoutError: Timed out waiting for a node assignment. Call: createTopics
 ```
 
-`bin/clrust examples/confluent localhost:9092 tides 50` runs it as well, and
-compiles the client each time: only crates that cargo fetched are
-[kept](reference/crates.md#what-is-kept-between-runs), and this one is named by
-its path. A package of your own with a library, and the same `Cargo.toml` but for
+`bin/clrust examples/confluent localhost:9092 tides 50` runs it as well. The
+first time it compiles the client and what that needs, which takes four minutes.
+Both are [kept](reference/crates.md#what-is-kept-between-runs), in 860 MB under
+`target/`. After that it is running in some four seconds, which go into what the
+client has that is generic and is compiled for the types of this program, and a
+`build` takes seven. A package of your own with a library, and the same `Cargo.toml` but for
 its name, can be [loaded into a Lisp](kafka.md#from-lisp), which then has it for
-the session. The executable is large, 800 MB, for it has in it all that
-clrust knows of the crates.
+the session. The executable is of 164 MB: the client and its crates are a
+hundred thousand functions of Lisp's.
 
 ## What is put in the place of what
 

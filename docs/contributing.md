@@ -168,6 +168,7 @@ src/runtime/                    what compiled code calls at run time, and nothin
   package                         the packages RUST and CLRUST.RUNTIME, and the crate of the prompt
   runtime, rt-*                   panics, numbers, strings and vectors; then a file for each part of std
   rt-async                        what cuts the body of an `async` block where it waits, and the future that it is then
+  rt-main                         what a program starts and ends with: calling main, the exit status, the sizes of the stacks
 src/package.lisp                the compiler's package, CLRUST.COMPILER
 src/syntax/                     Rust source to s-expressions:
   nodes                           the kinds of node that the tree has, each declared once with its fields
@@ -205,6 +206,7 @@ src/tools/                      what a person or a program starts the compiler w
   toml, cargo, crates             a package's Cargo.toml: reading it, choosing crates, versions and features, compiling each in its order
   build-scripts                   a crate's build.rs: running it, obeying what it prints, and answering it as rustc would
   kept                            the crates of a package, once compiled: saving them, and going on from there
+  executables                     clrust build: taking the compiler out of the Lisp that compiled the program, and saving that
   macroexpand                     what a macro call writes, shown as Rust
   repl, cli, emacs                the prompt, the command line, SLIME's entry points
 emacs/clrust.el, emacs/init.el  the minor mode, and the demo configuration
@@ -247,7 +249,7 @@ at all of the compiler's, and the runtime loads with no compiler there.
 ## The test suite
 
 ```sh
-tests/run.sh             # 867 checks
+tests/run.sh             # 868 checks
 tests/run.sh NAME        # one Rust program, by its name
 tests/run.sh --rustc     # first write the expected output again, with rustc
 tests/run.sh --rustc NAME
@@ -315,7 +317,9 @@ which features, or which crates one needs. `--rustc` asks cargo, offline.
 looks at [what is kept](reference/crates.md#what-is-kept-between-runs) of
 it: whether its crates are compiled again when something has changed that
 matters to them, and only then. One of them has a build script that writes a
-line to a file each time that it is run.
+line to a file each time that it is run. `tests/kept_by_path.sh` does the same
+with the crate that `mooring` has by its path, whose build script it makes take
+as long as is needed for an image to be made.
 
 `tests/interop.lisp`
 covers what rustc cannot: calls in both directions, restarts, macros
@@ -373,7 +377,7 @@ has to compile: eleven that do not are listed with the reason. It moves a
 value of each of the 168 types that are not `Copy` twice, which has to be
 E0382, but for the three kinds of `&mut` that are listed. And before all
 that it looks at what reading `src/library/std.rs` has left in the compiler,
-since an executable is the compiler with a program in it: inference
+since each start of the compiler would carry it: inference
 variables, the trees of impls that nothing is made from, and room in the
 parser's tables. [Known gaps](known-gaps.md) has what the four lists hold.
 
@@ -404,9 +408,13 @@ is 2,976 functions and 692 bounds, with 135 constants besides;
 the reason. It finds a declaration that takes what Rust's does not. One that
 takes less than Rust's it does not find.
 
-`examples/crew.rs` is built into a standalone executable as well,
-which has to print what it prints when it is run from its source, threads
-and all. `conformance/test_run.py` checks the first of
+`tests/executables.sh` builds 21 of the programs into executables, one or two
+for each part of the runtime, and each has to do what it does when it is run from
+its source. [There is no compiler in an executable](compiler-guide.md#executables),
+so what the runtime still asks of it is missed there and nowhere else. Four more
+programs, which are in the script, look for the compiler, and the two that name
+it have to find it. `tests/executables.sh all` builds all 595 programs, which takes four
+minutes. `conformance/test_run.py` checks the first of
 [the three scorers](conformance.md): how it tells that a program prints in no
 one order, and how it compares what such a program printed.
 `conformance/test_algorithms.py` checks the second: which files it

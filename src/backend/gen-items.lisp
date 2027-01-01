@@ -262,6 +262,7 @@ did to it: where the argument forms alone would not do that, BINDINGS does."
                        (loop for form = (read in nil in)
                              until (eq form in)
                              collect form))))
+          (note-names-of-the-compiler forms)
           (if (cdr forms) `(progn ,@forms) (first forms)))
       (error (e) (rust-error node "cannot read the Lisp code in lisp!(...): ~A" e)))))
 

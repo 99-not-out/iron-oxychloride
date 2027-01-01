@@ -54,7 +54,8 @@ clrust expand . < /dev/null > "$tmp/expanded"
 same "the Lisp of it" "0 1" "$(cut -d' ' -f1 "$tmp/expanded") $(grep -c '(defun main' "$tmp/out")"
 same "none of these compiled it" 1 "$(compiled)"
 
-# the package itself, and a crate that it has by its path, are compiled each time
+# the package itself is compiled each time, and so is a crate that it has by its path
+# and that takes no three seconds (tests/kept_by_path.sh has one that does)
 sed 's/strands hold/strands bear/' bollard/src/lib.rs > "$tmp/lib.rs" && cp "$tmp/lib.rs" bollard/src/lib.rs
 sed 's/ of {}/ from {}/' src/main.rs > "$tmp/main.rs" && cp "$tmp/main.rs" src/main.rs
 same "after an edit" "0 Cleat { bow: 2, stern: 3 } holds 5|50 from 10|Some(3) unsigned|3 strands bear 50|[] \"\"|" \

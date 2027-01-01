@@ -411,8 +411,9 @@ programs, which is the most honest list of all.
   kept for one package**, and not shared by two that need the same. A Lisp that
   is running, and so Emacs, cannot use it: it compiles them once in each
   session, and again after another package was compiled that has the same crates
-  with other features. What the build script of a crate that is given by its
-  `path` needs is compiled each time.
+  with other features. [Crates that are given by their
+  `path`](reference/crates.md#what-is-kept-between-runs) are kept together: an
+  edit of one has all of them compiled again.
 - **Where there is no `Cargo.lock`, a choice of versions is not gone back
   on.** If one crate wants `=1.2.0` of another and a second one `1.2`, which
   are asked for in the wrong order, both versions are taken where cargo would
@@ -715,6 +716,11 @@ here](lisp-interop.md#what-rust-cannot-promise-here) is the longer account.
   SBCL's (2.6.11): straight after a read, the first `write-char`, `terpri` or
   `write-byte` on such an unbuffered stream is lost. `write-string` and
   `write-sequence` are not affected, and they are what Rust's own writes use.
+- [An executable has no compiler in it](compiler-guide.md#executables), unless
+  the program names it: a name of the package `RUST` in a `lisp!` or an
+  `extern "Lisp"`. A name that is put together while the program runs, as by
+  `(funcall (find-symbol "EVAL" "RUST") ...)`, is not seen, and there is no such
+  function then.
 - A function can be compiled again with another signature, and a struct
   with other fields: the compiler warns of both. What was compiled to call
   the function the old way panics until it is compiled again, and says

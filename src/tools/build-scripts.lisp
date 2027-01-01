@@ -143,10 +143,10 @@ the package that is being compiled, and one for each choice of features."
     (loop for line = (read-line in nil)
           while line collect (string-right-trim '(#\Return) line))))
 
-(defun obey (pkg lines out)
+(defun obey (pkg lines out began)
   "What LINES, which the build script of PKG printed, come to: a TOLD. OUT is the
-directory for what it wrote."
-  (let ((told (make-told :environment (list (cons "OUT_DIR" out)))) (refused nil))
+directory for what it wrote, and BEGAN the second that it was started in."
+  (let ((told (make-told :environment (list (cons "OUT_DIR" out)))) (refused nil) (says-when nil))
     (labels ((split (text line)
                (let ((equals (position #\= text)))
                  (unless equals
@@ -163,19 +163,27 @@ directory for what it wrote."
                  ("rustc-env" (multiple-value-bind (name value) (split value line)
                                 (push (cons name value) (told-environment told))))
                  ("rustc-link-lib" (linked value))
-                 ("rerun-if-env-changed" (push (list :variable value) (told-asked told)))
+                 ("rerun-if-env-changed"
+                  (setf says-when t)
+                  (push (list :variable value) (told-asked told)))
                  ("rerun-if-changed"
-                  ;; (what is in the package itself is as it was, and the way to
-                  ;; what is not begins with `/` or goes up)
-                  (when (or (uiop:string-prefix-p "/" value) (search ".." value))
-                    (push (list :file (sb-ext:native-namestring (file-in (pkg-directory pkg) value)))
-                          (told-asked told))))
+                  (setf says-when t)
+                  ;; (what is in a package that was fetched is as it was, and the
+                  ;; way to what is not begins with `/` or goes up)
+                  (when (or (not (pkg-fetched pkg)) (uiop:string-prefix-p "/" value) (search ".." value))
+                    (let ((file (file-in (pkg-directory pkg) value)))
+                      (push (list (if (and (not (pkg-fetched pkg)) (listp (names-in (sb-ext:native-namestring file))))
+                                      :tree
+                                      :file)
+                                  (sb-ext:native-namestring file))
+                            (told-asked told)))))
                  ("rustc-flags" (loop for (word next) on (remove "" (split-at #\Space value) :test #'string=)
                                       when (uiop:string-prefix-p "-l" word)
                                         do (linked (if (string= word "-l") (or next "") (subseq word 2)))))
                  ("warning"
                   (unless (pkg-fetched pkg)
-                    (format *error-output* "warning: ~A@~A: ~A~%" (pkg-name pkg) (pkg-version-text pkg) value)))
+                    (format (or *warning-output* *error-output*) "warning: ~A@~A: ~A~%"
+                            (pkg-name pkg) (pkg-version-text pkg) value)))
                  ("error"
                   (if new
                       (progn (setf refused t)
@@ -203,7 +211,10 @@ directory for what it wrote."
                  (multiple-value-bind (key value) (split (subseq line 6) line)
                    (note key value line nil)))))))
     (when refused (cargo-error "build script of `~A` logged errors" (shown-package pkg)))
-    (setf (told-asked told) (environment-now (told-asked told)))
+    ;; (of one that does not say when it is to be run again, any file may be why)
+    (unless (or says-when (pkg-fetched pkg))
+      (push (list :tree (sb-ext:native-namestring (truename (pkg-directory pkg)))) (told-asked told)))
+    (setf (told-asked told) (environment-now (told-asked told) :read-since (and (not (pkg-fetched pkg)) began)))
     told))
 
 ;;; ------------------------------------------------------------------
@@ -212,7 +223,8 @@ directory for what it wrote."
 (defun script-process (pkg directory out)
   "Compile the build script of PKG and run it, in another process. What it
 prints is in the files `output` and `stderr` of DIRECTORY then, and `started` is
-there if it was compiled. => the process, which is over."
+there if it was compiled, and says what was read for that, as ENVIRONMENT-NOW has
+it. => the process, which is over."
   (flet ((the-file (name) (file-in directory name)))
     (let* ((started (the-file "started"))
            (order (list :directory (sb-ext:native-namestring (truename (pkg-directory pkg)))
@@ -239,6 +251,7 @@ as it says. => a TOLD."
          (out (file-in directory "out/")))
     (ensure-directories-exist (directory-of out))
     (let* ((out (string-right-trim "/" (sb-ext:native-namestring (truename (directory-of out)))))
+           (began (seconds-now))
            (process (script-process pkg directory out))
            (code (sb-ext:process-exit-code process)))
       (flet ((text (name &optional (start "  "))
@@ -254,7 +267,11 @@ as it says. => a TOLD."
                              ~@[~%  --- stdout~%~A~%~]~@[~%  --- stderr~%~A~]"
                             (shown-package pkg) (eq (sb-ext:process-status process) :exited) code
                             (text "output") (text "stderr")))
-              (t (obey pkg (lines-of (file-in directory "output")) out)))))))
+              (t (let ((told (obey pkg (lines-of (file-in directory "output")) out began)))
+                   (unless (pkg-fetched pkg)
+                     (setf (told-asked told)
+                           (append (read-form (file-in directory "started")) (told-asked told))))
+                   told)))))))
 
 (defun ensure-told (pkg)
   "PKG, or what of it is asked for, is about to be compiled: its build script is
@@ -274,13 +291,14 @@ be the script from then on. => its exit code."
            (*lisp-callers* nil)
            (pkg (resolve-package directory :root root :features features
                                            :no-default-features t :kinds '(:build)))
-           (file (pkg-script-file pkg)))
+           (file (pkg-script-file pkg))
+           (*files-read* (make-hash-table :test 'equal)))
       (load-target pkg (cons (format nil "build-script-~A" (pathname-name file)) file) *crate-package*
                    (compile-dependencies pkg :kinds '(:build)))
       (loop for (name . value) in environment
             do (if value (sb-posix:setenv name value 1) (sb-posix:unsetenv name)))
       (set-current-dir directory)
-      (close (open (sb-ext:parse-native-namestring started) :direction :output :if-exists :supersede))
+      (write-form (files-asked) (sb-ext:parse-native-namestring started))
       (setf *args* (list (sb-ext:native-namestring file)))
       (call-main))))
 

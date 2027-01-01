@@ -43,6 +43,7 @@
 #    Both work on a copy, since cargo writes a Cargo.lock beside a manifest.
 #    tests/kept.sh then checks what clrust keeps of such a package between runs:
 #    when the crates that it needs are compiled again, and when they are not.
+#    tests/kept_by_path.sh does the same for those that it has by their path.
 # 4. tests/interop.lisp checks what rustc cannot: calls between Lisp and Rust,
 #    restarts, macros, redefinition. tests/contract.lisp finds what compiled
 #    code uses of the runtime, in the Lisp of the programs here (those of
@@ -61,7 +62,7 @@
 #    It then compiles a use of every impl that a program uses by writing
 #    something, and has every type that is not Copy moved. Before any of
 #    that it looks at what reading the library's declarations has left in
-#    the compiler, which every executable would carry. It takes half a
+#    the compiler, which every start of it would carry. It takes half a
 #    minute, and goes on beside the programs. tests/std_paths.lisp asks the
 #    compiler of every path that the library's own modules give a program:
 #    whether a `use` of it names anything, by each of `std`, `core` and
@@ -84,9 +85,11 @@
 #    Lisp and loaded into another, which runs the checks at the end of the file:
 #    among them, that what the fasl defines has the names there that it had
 #    where the fasl was made.
-# 7. examples/crew.rs is built into a standalone executable, which has to print
-#    what the program prints when it is run from its source: its threads are
-#    then the threads of a Lisp that was saved and started again.
+# 7. tests/executables.sh builds some of the programs into executables, a program
+#    or two for each part of the runtime, and runs those as the programs are run
+#    above: there is no compiler in them, so what the runtime still asked of it
+#    would be missed there and nowhere else. They go on beside the programs.
+#    By itself, tests/executables.sh all does it with every one of them.
 # 8. conformance/test_run.py checks the scorer of conformance/run.py: how it tells
 #    that a program prints in no one order, and how it compares what such a
 #    program printed. It needs python3, as the scorer does, and is left out
@@ -280,9 +283,10 @@ if ! "$here/bin/clrust" eval '()' > /dev/null 2> "$tmp/image.err" < /dev/null; t
   cat "$tmp/image.err"; echo "the compiler could not be made ready"; exit 1
 fi
 
-# The library's impls against rustc's take half a minute, and what is kept of a
-# package a quarter of one: those checks are started here, go on beside the
-# programs, and are looked at when all the rest is over.
+# The library's impls against rustc's take half a minute, what is kept of a package
+# a quarter of one, and so do the executables and what is kept of crates by path:
+# those checks are started here, go on beside the programs, and are looked at when
+# all the rest is over.
 longer=$((seconds * 5))
 if [ -z "$only" ]; then
   limited "$tmp/impls.late" "$longer" "${SBCL:-sbcl}" --noinform --non-interactive \
@@ -290,6 +294,10 @@ if [ -z "$only" ]; then
   impls=$!
   limited "$tmp/kept.late" "$longer" "$here/tests/kept.sh" > "$tmp/kept.out" 2>&1 < /dev/null &
   kept=$!
+  limited "$tmp/by_path.late" "$longer" "$here/tests/kept_by_path.sh" > "$tmp/by_path.out" 2>&1 < /dev/null &
+  by_path=$!
+  limited "$tmp/executables.late" "$longer" "$here/tests/executables.sh" > "$tmp/executables.out" 2>&1 < /dev/null &
+  executables=$!
 fi
 
 for src in $sources; do
@@ -569,28 +577,6 @@ if [ -z "$only" ]; then
     fail=$((fail + 1))
   fi
 
-  mkdir "$tmp/built.dir"
-  if limited "$tmp/built.late" "$longer" "$here/bin/clrust" build "$here/examples/crew.rs" -o "$tmp/built" \
-       > "$tmp/built.log" 2>&1 < /dev/null; then
-    (cd "$tmp/built.dir" && limited "$tmp/built.late" "$seconds" "$tmp/built") \
-      < /dev/null > "$tmp/built.got" 2> "$tmp/built.err"
-    echo "exit: $?" >> "$tmp/built.got"
-    if [ -f "$tmp/built.late" ]; then
-      echo "FAIL built (not over after $seconds seconds)"; fail=$((fail + 1))
-    elif ! diff -u "$here/tests/crew.expected" "$tmp/built.got" > "$tmp/built.diff"; then
-      echo "FAIL built"; head -40 "$tmp/built.diff"; head -12 "$tmp/built.err"; fail=$((fail + 1))
-    elif ! same_panic "$here/tests/crew.panic" "$tmp/built.err"; then
-      echo "FAIL built (panic message)"
-      echo "  expected: $(cat "$here/tests/crew.panic")"
-      echo "  got:      $(cat "$tmp/built.err")"
-      fail=$((fail + 1))
-    else
-      echo "ok   built"; pass=$((pass + 1))
-    fi
-  else
-    echo "FAIL built (no executable)"; head -20 "$tmp/built.log"; fail=$((fail + 1))
-  fi
-
   # the time limit itself: what does not end is stopped, with what it started
   if [ "$seconds" -gt 0 ]; then
     limited "$tmp/limit.late" 1 sh -c 'sleep 30 & echo $! > "$0"; wait' "$tmp/limit.pid"
@@ -638,6 +624,20 @@ if [ -z "$only" ]; then
   else
     [ -f "$tmp/kept.late" ] && echo "FAIL kept (not over after $longer seconds)"
     head -60 "$tmp/kept.out"; fail=$((fail + 1))
+  fi
+
+  if wait "$by_path"; then
+    grep "^ok" "$tmp/by_path.out"; pass=$((pass + 1))
+  else
+    [ -f "$tmp/by_path.late" ] && echo "FAIL kept by path (not over after $longer seconds)"
+    head -60 "$tmp/by_path.out"; fail=$((fail + 1))
+  fi
+
+  if wait "$executables"; then
+    grep "^ok" "$tmp/executables.out"; pass=$((pass + 1))
+  else
+    [ -f "$tmp/executables.late" ] && echo "FAIL executables (not over after $longer seconds)"
+    head -60 "$tmp/executables.out"; fail=$((fail + 1))
   fi
 
   # the library's impls against rustc's, which went on beside all of that: each

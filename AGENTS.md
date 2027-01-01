@@ -23,7 +23,7 @@ bin/clrust expand FILE.rs         # print the Lisp it compiles to
 bin/clrust eval 'RUST'            # one expression or some statements
 bin/clrust test DIR               # a package of cargo's, given as a file is; run, build and expand too
 
-tests/run.sh                      # the whole suite: 867 checks, a minute and a half
+tests/run.sh                      # the whole suite: 868 checks, some two minutes
 tests/run.sh NAME                 # one Rust program of the suite, or the packages of tests/crates/NAME
 tests/run.sh --rustc NAME         # write NAME's expected output again, from rustc
 sbcl --noinform --non-interactive --load tests/interop.lisp    # the Lisp-side checks alone
@@ -33,6 +33,8 @@ python3 tests/std_sigs.py         # the same for tests/std_sigs.expected: the li
 python3 tests/std_paths.py        # the same for tests/std_paths.expected: the library's paths
 python3 tests/docs.py             # every link between the pages
 tests/kept.sh                     # what is kept of the crates that a package needs, alone
+tests/kept_by_path.sh             # the same of those that it has by their path
+tests/executables.sh [all|NAME]   # programs built into executables and run: some, all or one
 tests/emacs.sh                    # the Emacs side; only on a machine doing nothing else
 ```
 
@@ -48,8 +50,8 @@ After a build, `grep -a -c WARNING build/image.log` must print 0.
 | `src/ownership/`: `moves`, `lifetimes`, `borrows`, `drops` | ownership: what is refused, and where a value is dropped |
 | `src/backend/`: `codegen`, `gen-*` | the tree to Lisp forms |
 | `src/library/`: `std.rs`, `std/`, `proc_macro.rs`, `functions`, `builtins*.lisp`, `layouts`, `type-names`, `declare` | the standard library: its modules, types, traits, impls and functions, declared in Rust and read when the compiler is built; and what a call of a function becomes, where its declaration does not say so |
-| `src/runtime/`: `runtime`, `rt-*` | what compiled code calls when it runs; it needs nothing of the compiler |
-| `src/tools/`: `driver`, `late`, `toml`, `cargo`, `build-scripts`, `kept`, `crates`, `repl`, `cli`, `emacs`, `macroexpand` | loading, what Lisp calls generic Rust by, `Cargo.toml`, the crates that a package needs, their build scripts and what is kept of them, the prompt, the command line, the editor's entry points |
+| `src/runtime/`: `runtime`, `rt-*` | what compiled code calls when it runs, and what a program starts and ends with (`rt-main`); it needs nothing of the compiler |
+| `src/tools/`: `driver`, `late`, `toml`, `cargo`, `build-scripts`, `kept`, `crates`, `executables`, `repl`, `cli`, `emacs`, `macroexpand` | loading, what Lisp calls generic Rust by, `Cargo.toml`, the crates that a package needs, their build scripts and what is kept of them, `clrust build`, which takes the compiler out, the prompt, the command line, the editor's entry points |
 | `src/runtime/package.lisp`, `src/package.lisp` | the three packages: `RUST`, the 61 names that a Lisp program uses; `CLRUST.RUNTIME`, whose exports are what compiled code may use; `CLRUST.COMPILER`, also called `CLRUST`, the rest |
 | `tests/` | `*.rs` valid programs; `refuse/` programs that rustc refuses; `unit/` programs with tests; `crates/` packages of cargo's; `interop.lisp`; `repl.in`; `cli.in` |
 | `conformance/`, `bench/` | the three scorers and their reports; the benchmarks |
@@ -180,7 +182,13 @@ Read the decision that covers a part before redesigning it.
   has to differ is listed in the check with the reason, and in
   `docs/known-gaps.md`. The check also fails if declaring the library
   leaves something in the compiler that only the reading needed, since
-  every executable would carry it.
+  every start of it would carry it.
+- **There is no compiler in an executable** (`src/tools/executables.lisp`). What
+  the runtime asks of the compiler through a symbol's properties, a special
+  variable or a record of a type is gone there, and only a program that was
+  built shows it: after a change to what the two share, run
+  `tests/executables.sh all` (four minutes, for the system looks at each new
+  executable before its first start).
 - **`tests/syn_text_crlf.rs` and `tests/files/syn_ledger/mod.rs` begin with
   a byte-order mark and end their lines with CR LF on purpose.** Do not
   write them again with a tool that tidies either. So does
