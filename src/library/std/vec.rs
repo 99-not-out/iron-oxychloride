@@ -2,6 +2,7 @@
 
 use crate::borrow::{Borrow, BorrowMut};
 use crate::collections::{BinaryHeap, TryReserveError, VecDeque};
+use crate::ffi::CString;
 use crate::fmt::Debug;
 use crate::hash::Hash;
 use crate::io::Write;
@@ -143,6 +144,7 @@ impl<T: Hash> Hash for Vec<T> {}
 
 impl From<&str> for Vec<u8> {}
 impl From<String> for Vec<u8> {}
+impl From<CString> for Vec<u8> {}
 impl<T: Clone> From<&[T]> for Vec<T> {}
 impl<T: Clone> From<&mut [T]> for Vec<T> {}
 impl<T, const N: usize> From<[T; N]> for Vec<T> {}

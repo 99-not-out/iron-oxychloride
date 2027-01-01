@@ -1,0 +1,21 @@
+chart_room::approaches first.rs 32 chart_room::approaches::beside beside.rs
+chart_room::bay::shoal chart_room::bay::shoal::same at bay/inner/rock.rs:2 chart_room::bay::shoal::spit::sand; chart_room::bay::rock at bay/inner/rock.rs:2
+chart_room::north Lead { feet: 3 } chart_room::south Lead { feet: 4 }
+Lead { feet: 1 } "deep/../deep/sounding.rs"
+a system that it knows
+chart_room::drawer::top chart_room::drawer::left::bottom!
+18 at items.rs:18 6
+Compass { bearing: 0 } 30
+chart_room::annex Compass { bearing: 90 }
+[("perch", -2), ("beacon", 11), ("buoy", 0)] 3
+"red: danger\r\ngreen: “clear”\n" 2
+[67, 72, 0, 255, 13, 10] 32
+red: danger
+green: “clear”
+sand at   7
+13
+9 4
+32
+67 10
+declared in a block
+exit: 0

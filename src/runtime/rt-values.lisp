@@ -1522,6 +1522,14 @@ has both keywords: the compiler, which knows the enum, does not ask here."
        (setf (slot-value target name) (slot-value source name)))))
   nil)
 
+(defun unfilled (type &optional length)
+  "A struct of the TYPE with nothing in it yet, or a row of LENGTH things: a
+static that something points at before it has its value, which ASSIGN-INTO then
+gives it."
+  (if length
+      (make-array length)
+      (allocate-instance (find-class type))))
+
 (defun moved-out (object)
   "A new heap object that holds what OBJECT holds. `mem::replace(&mut x, y)`
 gives back what `x` held, and `x` goes on being the object it was: so what is

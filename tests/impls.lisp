@@ -132,6 +132,9 @@ of these: rustc writes that `'static` of its own accord.)"
     ("Not" "Ipv4Addr" "the same") ("Not" "Ipv6Addr" "the same")
     ("BitAndAssign" "Ipv4Addr" "the same") ("BitAndAssign" "Ipv6Addr" "the same")
     ("BitOrAssign" "Ipv4Addr" "the same") ("BitOrAssign" "Ipv6Addr" "the same")
+    ("FromStr" "CString" "text for C is made by `CString::new`, and not by `parse`")
+    ("Index<RangeFull>" "CString" "nor is it cut by a range: `to_bytes_with_nul` is")
+    ("Index<RangeFrom<usize>>" "CStr" "the same")
     ("Into<Box<dyn Error>>" "Box<dyn Error + Send + Sync>"
      "Send and Sync are read and not kept, so the two types are one"))
   "The pairs of which the compiler does not answer as rustc does, and why:
@@ -322,8 +325,8 @@ use of one is written.")
 
 (defun unsized-written-p (type)
   "Is TYPE, as it is written, one that no variable holds: a str, a slice, a
-`dyn` type, a Path or an OsStr by itself?"
-  (or (member type '("str" "Path" "OsStr") :test #'string=)
+`dyn` type, a Path, an OsStr or a CStr by itself?"
+  (or (member type '("str" "Path" "OsStr" "CStr") :test #'string=)
       (eql 0 (search "dyn " type))
       (and (char= (char type 0) #\[) (not (find #\; type)))))
 

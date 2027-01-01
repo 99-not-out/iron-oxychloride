@@ -330,11 +330,13 @@ whatever the type has not itself. With
 `Error` come `Box<dyn Error>`, `?` converting an error through `From`, and
 `source()`. Printed with `~A`, a boxed error is its message.
 
-A closure is made into a trait object wherever one is asked for: a
-`Box<dyn Fn(u8) -> u8>`, a `&dyn Fn(u8) -> u8`, a `&mut dyn FnMut()`, an
-`Rc<dyn Fn(u8) -> u8>` and a `Box<dyn FnOnce() -> String>` are each the Lisp
-function that the closure is. A `&mut Box<dyn Solid>` is a place that holds
-one, so that `*solid = Box::new(Cube { side: 2.0 });` puts another there.
+A closure is made into a trait object wherever one is asked for: a `Box<dyn
+Fn(u8) -> u8>`, a `&dyn Fn(u8) -> u8`, a `&mut dyn FnMut()`, an `Rc<dyn Fn(u8)
+-> u8>` and a `Box<dyn FnOnce() -> String>` are each the Lisp function that
+the closure is. One that is in a `Box` or behind a reference is a closure
+again where a function takes an `impl Fn(u8) -> u8`. A `&mut Box<dyn Solid>`
+is a place that holds one, so that `*solid = Box::new(Cube { side: 2.0 });`
+puts another there.
 
 A trait of the program's can be implemented for a `&T`, for a `&mut T` and for
 closures, `impl<F: FnMut(u32) -> u32> Hand for F`, as well as for a type by its
@@ -405,6 +407,35 @@ An `Rc<dyn Hand>` is another owner of the same cell, so the count is one count
 however an owner sees what is in it. What is there is seen as the trait object
 that it would be in a `Box`: a struct is one as it stands, and a number or a
 `char` is put in an object that knows its type.
+
+Of the library's own traits, the operators, the comparisons and `IntoIterator`
+can be implemented for a `&T` of the program's. And a trait with no functions
+in it, which only says something of a type, can be implemented for the type of
+one of the library's iterators:
+
+```rust
+/// Nothing is left to do when one of these is thrown away.
+trait Trivial {}
+
+impl<T> Trivial for std::slice::Iter<'_, T> {}
+impl Trivial for u32 {}
+
+fn kept<T: Trivial>(thing: T) -> std::mem::ManuallyDrop<T> {
+    std::mem::ManuallyDrop::new(thing)
+}
+
+fn main() {
+    println!("{} {:?}", *kept(7), kept([1, 2].iter()).next());
+}
+```
+
+```
+7 Some(1)
+```
+
+Every iterator of the library's is [of one type
+here](generics.md#over-any-iterator), so all of them are `Trivial` then, where
+rustc holds to the one that was named.
 
 A `fmt` of the program's is handed a `Formatter` that has what Rust's has: the
 width, the precision and the flags that were asked for, `pad` and
@@ -557,6 +588,47 @@ A struct of the program's gets its method where some Rust makes one an object,
 and it calls the function that the impl is compiled to,
 `PORCH.LISTENER<KNOCK>.HEAR`. That is the function to call from Lisp with a
 `Porch` that no Rust has made an object of.
+
+### An object that is an iterator
+
+An object of a trait that has `Iterator` above it is an iterator too, and can
+be asked for the next, adapted and gone through. One of a trait above which
+there is `fmt::Write` or `io::Write` can be written to, by `write!` as well:
+
+```rust
+trait Queue: Iterator<Item = String> {
+    fn left(&self) -> usize;
+}
+
+struct Tugs(Vec<&'static str>);
+
+impl Iterator for Tugs {
+    type Item = String;
+    fn next(&mut self) -> Option<String> {
+        self.0.pop().map(String::from)
+    }
+}
+
+impl Queue for Tugs {
+    fn left(&self) -> usize {
+        self.0.len()
+    }
+}
+
+fn main() {
+    let mut queue: Box<dyn Queue> = Box::new(Tugs(vec!["Ada", "Bee", "Cob"]));
+    println!("{:?}, and {} more", queue.next(), queue.left());
+    for (place, tug) in queue.enumerate() {
+        println!("{place} {tug}");
+    }
+}
+```
+
+```
+Some("Cob"), and 2 more
+0 Bee
+1 Ada
+```
 
 ### What an object's type implements
 
@@ -749,6 +821,67 @@ $ bin/clrust sack.rs
 `sack.weigh()` is the trait's, which takes the sack as it is, and not the one
 that is the sack's own and takes a reference.
 
+Two traits may give one type a method of the same name. The one that is meant
+is the one that is in scope: that the module declares, or that a `use` has
+brought in, `as _` included. Of a type parameter it is the one that its bounds
+name, whatever else is in scope:
+
+```rust
+trait Weighed {
+    fn load(&self) -> u32;
+}
+
+mod customs {
+    // for all that is weighed, under a name that is taken already
+    pub trait Taxed {
+        fn load(&self) -> u32;
+    }
+    impl<T: super::Weighed> Taxed for T {
+        fn load(&self) -> u32 {
+            super::Weighed::load(self) * 2
+        }
+    }
+}
+
+struct Crate(u32);
+
+impl Weighed for Crate {
+    fn load(&self) -> u32 {
+        self.0
+    }
+}
+
+fn duty(cargo: &Crate) -> u32 {
+    customs::Taxed::load(cargo)
+}
+
+mod office {
+    use super::{customs::Taxed, Crate, Weighed as _};
+
+    // both traits are in scope here, and the bound says which is meant
+    pub fn total<T: Taxed>(cargo: &[T]) -> u32 {
+        cargo.iter().map(|each| each.load()).sum()
+    }
+    pub fn stamped() -> u32 {
+        total(&[Crate(1), Crate(2)])
+    }
+}
+
+fn main() {
+    let cargo = Crate(40);
+    println!("{} {} {}", cargo.load(), duty(&cargo), office::stamped());
+}
+```
+
+```
+40 80 6
+```
+
+Where two that are in scope fit, and no bound decides, it is rustc's `multiple
+applicable items in scope` (E0034). A method of a trait that is not in scope
+is called all the same where there is no other: rustc asks for the `use`
+(E0599).
+
 ## A method that a trait provides
 
 The body of a method that a trait provides is checked where the trait is
@@ -892,14 +1025,74 @@ A function that is handed on is the closure that calls it:
 (iter-map (vec-iter fleet) (lambda (arg#0) (rig.sails arg#0)))
 ```
 
-which is what `.map(|ship| ship.sails())` compiles to, but for the name of
-the variable. Kept in a variable, `let sails = Rig::sails;`, it is typed
-where it stands: it is the function of the one type that has the trait, and
-where several have it the type has to be said, `<Sloop as Rig>::sails`. Which impl a path means is asked of the table above, so one
-that there is no impl for is refused as rustc refuses it: `Clone::clone(&x)`
-of a type that is not `Clone` is E0277, and `Sloop::missing(&sloop)` is
-``no associated function or constant named `missing` found for struct
-`Sloop` in the current scope`` (E0599).
+which is what `.map(|ship| ship.sails())` compiles to, but for the name of the
+variable. Kept in a variable, `let sails = Rig::sails;`, it is the function of
+whichever type it is called with further on.
+
+By the trait's path alone, which type is meant may be said later than the
+call: by the field that a value goes to, or by what a closure is called with.
+
+```rust
+trait Parse: Sized {
+    fn parse(text: &str) -> Result<Self, String>;
+    fn shown(&self) -> String;
+}
+
+impl Parse for u32 {
+    fn parse(text: &str) -> Result<u32, String> {
+        text.parse().map_err(|_| format!("{text} is no number"))
+    }
+    fn shown(&self) -> String {
+        format!("no. {self}")
+    }
+}
+
+impl Parse for String {
+    fn parse(text: &str) -> Result<String, String> {
+        Ok(text.to_string())
+    }
+    fn shown(&self) -> String {
+        format!("'{self}'")
+    }
+}
+
+struct Buoy {
+    name: String,
+    number: u32,
+}
+
+fn buoy(text: &str) -> Result<Buoy, String> {
+    let (first, second) = text.split_once(' ').ok_or("one word")?;
+    let number = Parse::parse(first)?;
+    let name = Parse::parse(second)?;
+    Ok(Buoy { name, number })
+}
+
+fn main() {
+    let label = |part| Parse::shown(&part);
+    match buoy("7 Wick") {
+        Ok(Buoy { name, number }) => println!("{} {}", label(name), number.shown()),
+        Err(why) => println!("{why}"),
+    }
+    println!("{:?}", buoy("Wick 7").err());
+}
+```
+
+```
+'Wick' no. 7
+Some("Wick is no number")
+```
+
+Where nothing says it, that is refused: `cannot call associated function on
+trait without specifying the corresponding impl type` (E0790). A path may also
+go through a type that a trait associates: `Self::Unit::default()` and
+`T::Item::parse(text)` are the functions of whatever type that is.
+
+Which impl a path means is asked of the table above, so one that there is no
+impl for is refused as rustc refuses it: `Clone::clone(&x)` of a type that is
+not `Clone` is E0277, and `Sloop::missing(&sloop)` is ``no associated function
+or constant named `missing` found for struct `Sloop` in the current scope``
+(E0599).
 
 ## `IntoIterator`
 

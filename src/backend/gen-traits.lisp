@@ -15,8 +15,14 @@
   "FORM is a value whose type has the Iterator impl IMPL: the same thing as
 one of the runtime's own iterators. It can be gone through from its end where
 the type is a DoubleEndedIterator as well, and knows how long it is where it is
-an ExactSizeIterator."
+an ExactSizeIterator. What is in an object is asked for its functions when it
+runs (REGISTRY-KEY)."
   (setf *calls-functions* t)
+  (when (eq (type-head (timpl-self-type impl)) :dyn)
+    (flet ((above (name)
+             (and (find (std-trait name) (object-impls (timpl-self-type impl)) :key #'timpl-trait) t)))
+      (return-from user-iter-form
+        `(object-iter ,form ,(above "DoubleEndedIterator") ,(above "ExactSizeIterator")))))
   (flet ((method (impl name)
            (let ((sig (and impl (gethash name (timpl-methods impl)))))
              (and (fsig-p sig) `#',(fsig-sym sig))))
@@ -66,6 +72,7 @@ CONVERSION is how, as FIND-CONVERSION found it."
     (:heap (heap-from-form to `(vec-from ,form)))
     (:to-vec `(to-vec ,form ,@(clone-how (second (prune to)))))
     (:bytes `(vec-from (str-bytes ,form)))
+    (:c-bytes `(vec-from (c-text-bytes ,form)))
     (:to-string `(to-string ,form))
     (:path-buf `(fs-path-from ,form))
     (:error-kind `(io-error-of-kind ,form))
@@ -114,6 +121,9 @@ the type TO, by `TryFrom`: a Result. HOW is as FIND-TRY-CONVERSION found it."
     (:sure `(ok ,(conversion-form (second how) form to)))
     ;; from one integer type to another: the number fits, or it does not
     (:int `(int-try-from ,form ,(int-bits to) ,(int-signed-p to)))
+    (:non-zero `(int-try-non-zero ,form))
+    ;; (between two that are not 0, as between the numbers that they are)
+    (:number (try-conversion-form (list :int) form (number-inner from) (number-inner to)))
     (:bool `(int-try-bool ,form))
     (:char `(char-try-from ,form))
     (:char-code `(char-try-into ,form ,(int-bits to)))
@@ -130,6 +140,8 @@ the type TO, by `TryFrom`: a Result. HOW is as FIND-TRY-CONVERSION found it."
     (:fn (call-form (second how) form))
     (:call `(,(second how) ,form))
     (:int `(parse-int ,form ,(int-bits to) ,(int-signed-p to)))
+    (:non-zero (let ((int (prune (number-inner to))))
+                 `(parse-non-zero ,form ,(int-bits int) ,(int-signed-p int))))
     (:float `(parse-float ,form ,(float-zero to)))
     (:bool `(parse-bool ,form))
     (:char `(parse-char ,form))
@@ -340,6 +352,10 @@ METHOD of IMPL: the key to register it under."
                     ("finish" :hasher-finish)
                     ("write" :hasher-write)
                     (t (intern (substitute #\- #\_ (string-upcase method)) :keyword))))
+                 ;; OBJECT-ITER goes through an object by these
+                 ((and (is "Iterator") (string= method "next")) :iter-next)
+                 ((and (is "Iterator") (string= method "size_hint")) :iter-hint)
+                 ((and (is "DoubleEndedIterator") (string= method "next_back")) :iter-back)
                  ;; rt-io.lisp reads and writes through these
                  ((and (is "Read") (string= method "read")) :io-read)
                  ((and (is "Write") (string= method "write")) :io-write)

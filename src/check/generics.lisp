@@ -912,6 +912,10 @@ what is true of the struct it turned out to be."
   (when (listp *uses*) (push use *uses*))
   use)
 
+(defun impl-as-written (impl)
+  "The impl of the table that IMPL, one that is ready for use, was made from."
+  (if (timpl-use impl) (use-template (timpl-use impl)) impl))
+
 (defun note-chosen (value &optional (depth 2))
   "VALUE is being noted about a node. An impl it leads to is in use."
   (typecase value
@@ -973,13 +977,23 @@ is only one of the functions NODE may mean: noting it about a node chooses it."
               do (let ((binding (assoc name bindings :test #'string=))
                        (syn (nth i (written-arguments node)))
                        (const (cdr (assoc (const-key name) (gfn-env gfn) :test #'string=))))
-                   ;; one that stands for a closure is not there to be given
-                   (when binding
-                     (must-unify node (cdr binding)
-                                 ;; (now that it is known what it is for)
-                                 (if (and syn (or const (const-value-p given) (value-named-by syn)))
-                                     (argument-for syn const)
-                                     given)))))))
+                   ;; one that stands for a closure is not there to be given,
+                   ;; nor is one that stands for an iterator: but what that is
+                   ;; an iterator of is
+                   (if binding
+                       (must-unify node (cdr binding)
+                                   ;; (now that it is known what it is for)
+                                   (if (and syn (or const (const-value-p given) (value-named-by syn)))
+                                       (argument-for syn const)
+                                       given))
+                       (let ((standing (cdr (assoc name (gfn-env gfn) :test #'string=))))
+                         (when (and (eq (type-head standing) :iter) (not (tv-p (prune given))))
+                           (let ((item (associated-type given "Item" (std-trait "Iterator"))))
+                             (when item
+                               (must-unify node
+                                           (let ((*subst-given* t))
+                                             (subst-params (second standing) bindings))
+                                           item))))))))))
     (let* ((*awaited* '())
            (sig (let ((*subst-given* t)) (subst-sig (gfn-sig gfn) bindings)))
            (bounds (let ((*subst-given* t))
@@ -2425,7 +2439,7 @@ exists for it: a struct, an enum, a reference."
       (:std "struct")
       (t (cond ((eq ty :unit) "unit type")
                ((or (keywordp ty) (null ty))
-                (if (member ty '(:string :path-buf :os-string)) "struct" "type"))
+                (if (member ty '(:string :path-buf :os-string :c-str :c-string)) "struct" "type"))
                (t "struct"))))))
 
 (defun impl-bound-p (use bound)

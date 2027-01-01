@@ -1,0 +1,7 @@
+Route { steps: [Named(Name("quay")), Named(Name("buoy")), Counted(3)] }
+false
+Ok(12) Err("<number too large to fit in target type>")
+Ok(true) Err("<provided string was not `true` or `false`>")
+Ok(Depth(2.5)) Err("<no depth>")
+["<7>", "<cannot parse integer from empty string>", "<invalid digit found in string>"]
+exit: 0

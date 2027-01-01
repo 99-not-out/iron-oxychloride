@@ -1,0 +1,5 @@
+// An expression, which may name what is in scope where it is included.
+{
+    let spare = tide - 1;
+    if spare < 0 { base } else { base * tide + spare }
+}

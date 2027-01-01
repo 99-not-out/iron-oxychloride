@@ -1,0 +1,10 @@
+Ok(Pair { left: 12, comma: Comma, right: "quay" })
+Err("a comma, and not Word(\"quay\")")
+Ok(Pair { left: "a", comma: Comma, right: Pair { left: 1, comma: Comma, right: 2 } })
+Err("on the right: on the right: a number, and not Word(\"b\")")
+Ok(("north", 4))
+Err("nothing more")
+true 40 ["the letter q", "the number 7", "z", "z"] [5, 5, 5]
+Err("number too large to fit in target type") false
+Err(300)
+exit: 0

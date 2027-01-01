@@ -227,7 +227,11 @@ the types that are named are not the same.)"
   ;; written it as one before: the `$name` that it was written for this time,
   ;; which is where the token is from then on, for all that is said of it (see
   ;; WRITTEN-AS-TREE in macros.lisp)
-  at)
+  at
+  ;; the comments before it that document something, the last first: each
+  ;; (inner-p text line col). To a macro they are attributes: see
+  ;; WITH-DOC-ATTRIBUTES there
+  docs)
 
 (defvar *text-sources* (make-hash-table :test 'eq :weakness :key :synchronized t)
   "A text that was read as Rust -> (text name line-offset), which is what
@@ -415,7 +419,8 @@ is still there, so that every other line has the number it has in the file.
   (let ((pos 0) (line 1) (col 1) (n (length src)) (toks '())
         ;; in a string that has an escape which is wrong: where what the
         ;; string spells goes on, past the rest of that escape
-        (mute 0))
+        (mute 0)
+        (docs '()))
     (labels
         ((peek (&optional (k 0))
            (let ((i (+ pos k))) (if (< i n) (char src i) nil)))
@@ -431,7 +436,18 @@ is still there, so that every other line has the number it has in the file.
                (setf (tok-alone before) (or (eq kind :eof) (/= (tok-end before) p)))))
            (let ((tok (make-tok kind val l c p pos src)))
              (when (eq kind :eof) (setf (tok-alone tok) t))
+             (when docs (setf (tok-docs tok) docs docs '()))
              (push tok toks)))
+         (note-doc (start l c block)
+           ;; `///` and `//!`, `/**` and `/*!`, up to here; and not `////`,
+           ;; `/***` or `/**/`
+           (let* ((end (if block (- pos 2) pos))
+                  (mark (and (> end (+ start 2)) (char src (+ start 2))))
+                  (after (and (> end (+ start 3)) (char src (+ start 3))))
+                  (own (if block #\* #\/)))
+             (when (or (eql mark #\!)
+                       (and (eql mark own) (not (eql after own))))
+               (push (list (char= mark #\!) (subseq src (+ start 3) end) l c) docs))))
          (looking-at (s)
            (let ((end (+ pos (length s))))
              (and (<= end n) (string= s src :start2 pos :end2 end))))
@@ -447,7 +463,8 @@ is still there, so that every other line has the number it has in the file.
          (scan-escape (mode limit bl bc)
            ;; Just past a backslash, which is at line BL and column BC, in a
            ;; literal that ends at LIMIT of the text. MODE is what the literal
-           ;; is: :STR, :CHAR, :BYTES or :BYTE. => the character that the
+           ;; is: :STR, :CHAR, :BYTES, :BYTE, or :C for c"...", where a byte
+           ;; that an escape gives stands as OS-BYTES has it. => the character that the
            ;; escape spells, which for the last two has the code of a byte;
            ;; or NIL where it is no escape of Rust's, and then that has been
            ;; said. This goes as rustc's `scan_escape` does, so that what is
@@ -486,9 +503,9 @@ is still there, so that every other line has the number it has in the file.
                                       (let ((value (+ (* 16 (hex-digit hi)) (hex-digit lo))))
                                         ;; (a byte may be any; a character of
                                         ;; this kind is one of ASCII's)
-                                        (if (or bytes (< value 128))
-                                            (code-char value)
-                                            (wrong "out of range hex escape"))))))))))
+                                        (cond ((or bytes (< value 128)) (code-char value))
+                                              ((eq mode :c) (code-char (+ #xDC00 value)))
+                                              (t (wrong "out of range hex escape")))))))))))
                    (#\u
                     (if (not (eql (take) #\{))
                         (wrong "incorrect unicode escape sequence")
@@ -535,9 +552,15 @@ is still there, so that every other line has the number it has in the file.
          (emit-text (text bytes l c p)
            ;; a string, or for b"..." the bytes it spells: every character of
            ;; one is ASCII or came from a \x escape, so its code is its byte
-           (if bytes
-               (emit :bytes (map 'simple-vector #'char-code text) l c p)
-               (emit :str text l c p)))
+           (case bytes
+             ((nil) (emit :str text l c p))
+             ;; (and for c"..." those of its UTF-8, with the 0 that ends them)
+             (:c (emit :c-str (concatenate 'simple-vector (os-bytes text) '(0)) l c p))
+             (t (emit :bytes (map 'simple-vector #'char-code text) l c p))))
+         (no-zero (ch bytes l c)
+           ;; CH, a character of a c"...", may not be what ends one
+           (when (and (eq bytes :c) (eql ch (code-char 0)))
+             (lex-fault l c "null characters in C string literals are not supported")))
          (lex-string (l c p &optional bytes)
            (adv)                        ; opening quote
            ;; It ends at the first quote that has no backslash of its own
@@ -556,7 +579,8 @@ is still there, so that every other line has the number it has in the file.
              (loop while (< pos limit)
                    do (let* ((at pos) (cl line) (cc col) (ch (adv)))
                         (cond ((char/= ch #\\)
-                               (cond ((and bytes (> (char-code ch) 127))
+                               (no-zero ch bytes cl cc)
+                               (cond ((and (eq bytes t) (> (char-code ch) 127))
                                       (lex-fault cl cc "non-ASCII character in byte string literal"))
                                      ((>= at mute) (write-char ch out))))
                               ;; a backslash at the end of a line spells nothing, and
@@ -565,7 +589,9 @@ is still there, so that every other line has the number it has in the file.
                                (loop while (and (< pos limit)
                                                 (member (peek) '(#\Space #\Tab #\Newline #\Return)))
                                      do (adv)))
-                              (t (let ((e (scan-escape (if bytes :bytes :str) limit cl cc)))
+                              (t (let ((e (scan-escape (case bytes ((nil) :str) (:c :c) (t :bytes))
+                                                       limit cl cc)))
+                                   (no-zero e bytes cl cc)
                                    (when (and e (>= at mute)) (write-char e out)))))))
              (adv)                      ; closing quote
              (emit-text (get-output-stream-string out) bytes l c p)))
@@ -586,7 +612,8 @@ is still there, so that every other line has the number it has in the file.
                (unless end (lex-unterminated l c "E0748" "raw string"))
                (loop while (< pos end)
                      do (let ((cl line) (cc col) (ch (adv)))
-                          (when (and bytes (> (char-code ch) 127))
+                          (no-zero ch bytes cl cc)
+                          (when (and (eq bytes t) (> (char-code ch) 127))
                             (setf clean nil)
                             (lex-fault cl cc "non-ASCII character in raw byte string literal"))))
                (dotimes (i (length closer)) (adv))
@@ -706,8 +733,12 @@ is still there, so that every other line has the number it has in the file.
           (cond
             ((null ch) (emit :eof nil l c p) (return))
             ((member ch '(#\Space #\Tab #\Newline #\Return #\Page)) (adv))
-            ((looking-at "//") (loop until (or (>= pos n) (eql (peek) #\Newline)) do (adv)))
-            ((looking-at "/*") (skip-block-comment l c))
+            ((looking-at "//")
+             (loop until (or (>= pos n) (eql (peek) #\Newline)) do (adv))
+             (note-doc p l c nil))
+            ((looking-at "/*")
+             (skip-block-comment l c)
+             (note-doc p l c t))
             ((char= ch #\") (lex-string l c p))
             ;; (`r#` begins a raw string wherever it does not begin a name, as
             ;; in `r#type`: see below)
@@ -719,6 +750,11 @@ is still there, so that every other line has the number it has in the file.
             ((and (char= ch #\b) (eql (peek 1) #\r) (member (peek 2) '(#\" #\#)))
              (adv)
              (lex-raw-string l c p t))
+            ;; and c"..." and cr"..." are text for C
+            ((and (char= ch #\c) (eql (peek 1) #\")) (adv) (lex-string l c p :c))
+            ((and (char= ch #\c) (eql (peek 1) #\r) (member (peek 2) '(#\" #\#)))
+             (adv)
+             (lex-raw-string l c p :c))
             ;; byte literal: b'a' is a u8
             ((and (char= ch #\b) (eql (peek 1) #\')) (adv) (lex-quote l c p t))
             ((char= ch #\') (lex-quote l c p))

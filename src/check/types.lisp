@@ -160,6 +160,20 @@ that differ in this alone are the same type."
     (when (eq (type-head ty) :box) (setf ty (prune (second ty))))
     (and (eq (type-head ty) :fn) (eq (fourth ty) :once))))
 
+(defun boxed-fn (ty)
+  "The `dyn Fn(..)` that TY is a Box of, or a Box of a Box. NIL of any other type."
+  (let ((in (prune ty)))
+    (and (eq (type-head in) :box)
+         (progn (loop while (eq (type-head in) :box) do (setf in (prune (second in))))
+                (and (eq (type-head in) :fn) in)))))
+
+(defun called-as-p (ty wanted)
+  "May TY, a closure's type, be called as often, and by as many, as WANTED asks?
+An `Fn` is an `FnMut` too, and both are an `FnOnce`. What says nothing of it may."
+  (let ((kinds '(:shared :mut :once)))
+    (<= (or (position (fourth ty) kinds) 0)
+        (or (position (fourth wanted) kinds) 2))))
+
 (defun type-parts (ty)
   "The types that TY, which is not atomic, is made of."
   (ecase (car ty)
@@ -271,6 +285,10 @@ a const parameter stands for? It is a Lisp integer, a Lisp character, or
 
 (defparameter *opaque-types*
   '((:path . "Path") (:path-buf . "PathBuf") (:os-str . "OsStr") (:os-string . "OsString")
+    (:c-str . "CStr") (:c-string . "CString") (:nul-error . "NulError")
+    (:into-string-error . "IntoStringError")
+    (:from-bytes-with-nul-error . "FromBytesWithNulError")
+    (:from-bytes-until-nul-error . "FromBytesUntilNulError")
     (:path-display . "path::Display") (:strip-prefix-error . "StripPrefixError")
     (:io-error . "io::Error") (:file . "File") (:open-options . "OpenOptions")
     (:metadata . "Metadata") (:file-type . "FileType") (:dir-entry . "DirEntry")
@@ -313,6 +331,7 @@ builtins-io.lisp for what can be done with each.")
 (defparameter *copy-opaque-types*
   '(:file-type :utf8-error :try-from-int-error :try-from-slice-error
     :char-try-from-error :try-from-char-error
+    :from-bytes-with-nul-error :from-bytes-until-nul-error
     :duration :instant :system-time :thread-id :type-id
     :wait-timeout-result :recv-error :exit-status :exit-code :empty :sink :fmt-arguments
     :ipv4-addr :ipv6-addr :socket-addr-v4 :socket-addr-v6)
@@ -346,7 +365,8 @@ program, and a Command shuts what it was given to hand on. See drops.lisp.")
     (once-lock "OnceLock" 1) (once-cell "OnceCell" 1)
     (lazy-lock "LazyLock" 1) (lazy-cell "LazyCell" 1) (local-key "LocalKey" 1)
     (discriminant "Discriminant" 1) (peek-mut "PeekMut" 1)
-    (manually-drop "ManuallyDrop" 1) (maybe-uninit "MaybeUninit" 1) (unsafe-cell "UnsafeCell" 1))
+    (manually-drop "ManuallyDrop" 1) (maybe-uninit "MaybeUninit" 1) (unsafe-cell "UnsafeCell" 1)
+    (non-zero "NonZero" 1))
   "The types of the standard library that are a thing of their own at run
 time and take type arguments: symbol, Rust name, how many; and the module
 whose type it is, where another module has one of the same name. `BufReader<File>`
@@ -721,6 +741,11 @@ to hold such a value, as a LazyLock may in its closure?"
 which is nothing but a T here. TY is pruned."
   (and (eq (type-head ty) :std) (eq (second ty) 'manually-drop) (third ty)))
 
+(defun number-inner (ty)
+  "What integer the type TY is, when it is a `NonZero<T>`, which is nothing but
+that number here. TY is pruned."
+  (and (eq (type-head ty) :std) (eq (second ty) 'non-zero) (third ty)))
+
 (defun place-inner (ty)
   "What the type TY is a place for, when it is a `MaybeUninit<T>`. It is a T
 here, or :UNINIT where there is none yet. TY is pruned."
@@ -815,7 +840,7 @@ For these, `&mut T` is simply the object. For everything else it is a locative."
                ;; (an Rc is the pointer, and it is the pointer that `*r = ..` replaces)
                ;; (nor can what is in no place yet be changed in it)
                (:std (cond ((kept-inner ty) (container-type-p (third ty)))
-                           (t (not (member (second ty) '(rc weak arc sync-weak maybe-uninit))))))
+                           (t (not (member (second ty) '(rc weak arc sync-weak maybe-uninit non-zero))))))
                ;; (and so is a `Box<dyn Trait>`: what is put in its place may be
                ;; of another type than what was there, and so another object)
                (:box (and (not (eq (type-head (prune (second ty))) :dyn))
@@ -846,7 +871,7 @@ For these, `&mut T` is simply the object. For everything else it is a locative."
                (:ptr t)
                ;; what a channel hands back when it did not take it; and which
                ;; variant something is, whatever that is
-               (:std (or (eq (second ty) 'discriminant)
+               (:std (or (member (second ty) '(discriminant non-zero))
                          (and (member (second ty) '(send-error try-send-error manually-drop
                                                     maybe-uninit))
                               (copy-type-p (third ty)))))
@@ -916,7 +941,7 @@ out of a place has to duplicate it to keep Rust's value semantics."
                        ((hash-map hash-set) 'hash-table)
                        ((vec-deque linked-list binary-heap) 'vector)
                        ((btree-map btree-set) 'sorted-map)
-                       (manually-drop (cl-type (third ty)))
+                       ((manually-drop non-zero) (cl-type (third ty)))
                        (t t)))
                (t t))))))
 
@@ -1103,6 +1128,7 @@ parser to call. Those that are defined meanwhile are gone afterwards."
          (*recursion-limit* (crate-recursion-limit crate))
          (*macros-defined* '())
          (*macro-items* '())
+         (*crate-names* '())
          (*macros-ahead* '())
          (*modules-in-doubt* '()))
     (funcall thunk)))

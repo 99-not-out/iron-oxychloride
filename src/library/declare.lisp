@@ -45,6 +45,7 @@ declaration keeps are gone with it, and not carried in every image."
          (*macros-handed-on* '())
          (*macros-defined* '())
          (*macro-items* '())
+         (*crate-names* '())
          (*macros-ahead* '())
          (*modules-in-doubt* '())
          (*objects* nil))
@@ -61,6 +62,7 @@ that of `chart::axis` would be chart/axis.rs."
   (let ((*library-text* t)
         (*source-file* (pathname *library-file*))
         (*module-names* (list "std"))
+        (*module-home* (cons (folder-of (pathname *library-file*)) "std"))
         (*module-files* '()))
     (flatten-modules (parse-program *library-source*))))
 
@@ -533,7 +535,11 @@ as what a call becomes is: see DEFEMIT."
   (let ((emit (declared-emitter item path '())))
     (when emit
       (let ((*self-type* self-type))
-        (setf (gethash path *library-constants*)
+        ;; (one of `NonZero<u8>` is not that of every NonZero)
+        (setf (gethash (if (and (consp self-type) (not (type-has-params-p self-type)))
+                           (list self-type (getf (cdr item) :name))
+                           path)
+                       *library-constants*)
               (cons (resolve (resolve-type (getf (cdr item) :type)))
                     (funcall emit (and self-type (list (cons "Self" self-type))))))))))
 

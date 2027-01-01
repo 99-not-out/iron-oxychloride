@@ -37,24 +37,25 @@ programs, which is the most honest list of all.
 - **A few things are taken that rustc refuses.** `let x = y.into();` compiles
   where nothing says what `x` is to be: it is what `y` is. (So a `bool` that a
   closure turns `into()` a number, with nothing to say which number, stays a
-  `bool`, and `flags.into_iter().map(|f| f.into()).sum::<u32>()` is refused for
-  that, E0277, and not because nothing says, E0283.) A method is called on a
-  number that nothing gave a type to, `2.pow(2)`, which is an `i32` then. A
-  method of a trait of the library's is called without the `use` of the trait,
-  `v.write_all(b"ahoy")` of a `Vec<u8>`; and so `v.split(10)` of one is the
-  `split` of `BufRead`, where rustc wants the closure of a slice's.
-  `catch_unwind` takes any closure, whether or not it is `UnwindSafe`:
-  `AssertUnwindSafe(f)` is `f`. (What a panic was raised with comes back as the
-  `Box<dyn Any + Send>` that it is in Rust. One thing in it differs: rustc
+  `bool`, and `flags.into_iter().map(|f| f.into()).sum::<u32>()` is refused
+  for that, E0277, and not because nothing says, E0283.) A method is called on
+  a number that nothing gave a type to, `2.pow(2)`, which is an `i32` then. A
+  method of a trait is called without the `use` of the trait, where no trait
+  that is in scope has one of that name: `v.write_all(b"ahoy")` of a
+  `Vec<u8>`. So `v.split(10)` of one is the `split` of `BufRead`, where rustc
+  wants the closure of a slice's. `catch_unwind` takes any closure, whether or
+  not it is `UnwindSafe`, and any type is taken for a `T: UnwindSafe`:
+  `AssertUnwindSafe(f)` is `f`. (What a panic was raised with comes back as
+  the `Box<dyn Any + Send>` that it is in Rust. One thing in it differs: rustc
   writes a literal that is an argument into the text, so `panic!("berth {}",
   7)` is raised with a `&'static str` there, and with a `String` here.) And a
-  function can have the name of something that a `use` brings in beside it: the
-  name is then the function's. A crate that is `#![no_std]` can name `std` all
-  the same. Two impls of one trait that both fit a type (E0119) are both taken,
-  and which of them is called is not promised; a trait that one type derives
-  twice is taken as well. And a `&mut` that is in a variable can be handed on
-  by a plain `let` twice, `let a = x; let b = x;`: it is lent each time, as it
-  is to a call, where rustc has moved it (E0382).
+  function can have the name of something that a `use` brings in beside it:
+  the name is then the function's. A crate that is `#![no_std]` can name `std`
+  all the same. Two impls of one trait that both fit a type (E0119) are both
+  taken, and which of them is called is not promised; a trait that one type
+  derives twice is taken as well. And a `&mut` that is in a variable can be
+  handed on by a plain `let` twice, `let a = x; let b = x;`: it is lent each
+  time, as it is to a call, where rustc has moved it (E0382).
 - **A method takes `self`, `&self` or `&mut self`**, which may be written
   `self: Self`, `self: &Self` and `self: &mut Self`. A `self` of another
   type, `self: Box<Self>` or `self: &Rc<Self>`, is refused by name.
@@ -65,9 +66,9 @@ programs, which is the most honest list of all.
   the number that a variant is given, `Big = 300` under `#[repr(u8)]`, nor
   in a number that is cast where the length of an array is written,
   `[0u8; 300 as u8 as usize]`.
-- **Not read:** a bound on an associated type where the trait is named,
-  `impl Iterator<Item: Display>`; a C string, `c"quay"`; and an `if let` as
-  what an arm of a `match` asks, `n if let Some(m) = spare =>`.
+- **Not read:** a bound on an associated type where the trait is named, `impl
+  Iterator<Item: Display>`; and an `if let` as what an arm of a `match` asks,
+  `n if let Some(m) = spare =>`.
 - **A file is tidied as it is read, and other text is not.** A byte order
   mark, `\r\n` at the ends of lines and a `#!` first line are dealt with
   where a file is read. Text that is handed over as a string, to `rust:eval`
@@ -187,49 +188,50 @@ programs, which is the most honest list of all.
   literals, constants, arithmetic and the library: `Ebb = 1 << 4`. A `const fn`
   of the program's in one is refused, and so is another variant's number,
   `Flow = Tide::Ebb as isize + 1`.
-- **An `Rc` of an array is no `Rc` of a slice**: `let row: Rc<[i32]> =
-  Rc::new([1, 2, 3]);` is `mismatched types`. `Rc::from` makes one.
+- **A struct of yours does not lose sight of what it holds.** A
+  `Box<Lid<Slate>>` is not taken for a `Box<Lid<dyn Shape>>`, where `Lid` is a
+  `struct Lid<T: ?Sized>(T)`: it is `mismatched types`. Of the library's types
+  a `Box`, an `Rc`, an `Arc`, a `Weak`, and a `RefCell`, a `Mutex` or an
+  `RwLock` in one of those do. And of the statics only a struct, an array or a
+  tuple may [lead back to
+  itself](compiler-guide.md#statics-that-lead-to-each-other): an enum that
+  does is refused.
 - **Traits stop short, too.** A trait of yours can be implemented for `&T`,
-  for `&mut T` and [for closures](reference/traits.md#what-a-program-can-implement),
-  and an operator of the library's, and `IntoIterator`, for the two
+  for `&mut T` and [for
+  closures](reference/traits.md#what-a-program-can-implement), and an operator
+  or a comparison of the library's, and `IntoIterator`, for the two
   references: `impl Add for &Grid` is what `&a + &b` calls, and `Grid + Grid`
-  is then another impl's. No other trait of the library's can be. `dyn Shape`
-  and `dyn Shape + Send` are [one type](reference/traits.md#what-an-objects-type-implements),
-  so that an impl for each is taken only where the two say the same. An
-  `impl Shape for Box<T>` is called for what is known to be a `Box`,
-  `boxed.area()`, and where the box is made a `dyn Shape`, and not where it is
-  handed to `Shape::area(&boxed)`: a `Box` is the value that it holds, and it is
-  what `T` implements that is found there. So that is taken as well, and `&boxed`
-  as a `&dyn Shape`, where only `Slate` is a `Shape` and no `Box<Slate>` is, which
-  rustc refuses. (A bound is held to it: `Box<Slate>` is not handed over for a
-  `T: Shape`.) Of an
-  `Rc<RefCell<dyn Trait>>`, and of an `Arc` of a `Mutex` or an `RwLock`, what
-  is in the cell has to be a struct: a number, a tuple or an enum there is
-  refused by name. So it is with a `Weak<dyn Trait>`.
-  `Iterator`, `fmt::Write` and the `Read` and `Write` of `std::io` can be
-  implemented by structs only. An object of a trait of yours that has
-  `Iterator` above it, `Box<dyn Queue>`, has what `Queue` itself has and is not
-  gone through: `next` is not found on it. One of a trait that has `Write` above
-  it cannot be written to, which is said when it runs. Where a value [derefs to](reference/traits.md#a-deref-of-the-programs)
-  a `dyn FnMut` and is called, it is its `deref` that is, and not its
-  `deref_mut`. Of [a function that is named by a
-  path](reference/traits.md#by-a-path), a few things differ. `Named::made()`,
-  by the trait's path, has to be told its type where it stands: where only what
-  is done with the value afterwards says which type it is, it is `type
-  annotations needed`. A function of a trait is not called by the path of an
-  associated type, `Self::Unit::default()`: it is `<Self::Unit as
-  Default>::default()`, or `Default::default()`. Of a trait of the program's,
-  `let count = Tally::count;` is the function of the one type that has the
-  trait, and where several have it, it is `type annotations needed`, until the
-  type is said: `<Tin as Tally>::count`. And `f64::from` is not handed on in a
-  program that has an `impl From` for `f64` of its own. `.map(Into::into)` and
-  `.map(T::into)` are what they are in Rust, and `.map(<T as Into<f64>>::into)`
-  is not there; nor does the `u32` of `Into::<u32>::into(7u8)` say what comes
-  of it, where nothing else does. What a `fmt` had written before it failed is
-  not kept, as it is by rustc's `write!` to a `String`. A program's own `impl
-  RangeBounds` is for its own calls: `drain` and `range` do not take it. A
-  trait with a method that asks more of `Self` in a `where` of its own, `where
-  Self: Laden`, can be made a trait object, which rustc refuses (E0038).
+  is then another impl's. No other trait of the library's can be: not
+  `Iterator`, `Extend` or `Write`. One that has no functions, a mark, can be
+  implemented for a type of the library's iterators, `impl<T> Trivial for
+  std::slice::Iter<'_, T> {}`, and every iterator has the mark then, since
+  they are one type; one that has functions cannot. `dyn Shape` and
+  `dyn Shape + Send` are [one
+  type](reference/traits.md#what-an-objects-type-implements), so that an impl for each is taken only where the two say the same. An `impl
+  Shape for Box<T>` is called for what is known to be a `Box`, `boxed.area()`,
+  and where the box is made a `dyn Shape`, and not where it is handed to
+  `Shape::area(&boxed)`: a `Box` is the value that it holds, and it is what
+  `T` implements that is found there. So that is taken as well, and `&boxed`
+  as a `&dyn Shape`, where only `Slate` is a `Shape` and no `Box<Slate>` is,
+  which rustc refuses. (A bound is held to it: `Box<Slate>` is not handed over
+  for a `T: Shape`.) Of an `Rc<RefCell<dyn Trait>>`, and of an `Arc` of a
+  `Mutex` or an `RwLock`, what is in the cell has to be a struct: a number, a
+  tuple or an enum there is refused by name. So it is with a `Weak<dyn
+  Trait>`. `Iterator`, `fmt::Write` and the `Read` and `Write` of `std::io`
+  can be implemented by structs only. An object of a trait of yours that has
+  `Iterator` above it, `Box<dyn Queue>`, is gone through by its `next`: a
+  method that `Iterator` provides and the type has written again, an `nth` of
+  its own, is not called through the object. Where a value [derefs
+  to](reference/traits.md#a-deref-of-the-programs) a `dyn FnMut` and is
+  called, it is its `deref` that is, and not its `deref_mut`. Of [a function
+  that is named by a path](reference/traits.md#by-a-path), two things differ.
+  `f64::from` is not handed on in a program that has an `impl From` for `f64`
+  of its own, and `.map(<T as Into<f64>>::into)` is not there. What a `fmt`
+  had written before it failed is not kept, as it is by rustc's `write!` to a
+  `String`. A program's own `impl RangeBounds` is for its own calls: `drain`
+  and `range` do not take it. A trait with a method that asks more of `Self`
+  in a `where` of its own, `where Self: Laden`, can be made a trait object,
+  which rustc refuses (E0038).
 - **`#[derive]` writes the impl that it names, with the bounds that rustc
   gives it**, so a type that does not derive `Debug`, `Clone` or `PartialEq`
   is not shown, cloned or compared. Some mistakes with one are said
@@ -327,61 +329,59 @@ programs, which is the most honest list of all.
   writes a call of itself without end is not stopped as a `macro_rules!`
   one is, by the recursion limit: it ends as an internal error, `the
   compiler ran out of stack`.
-- **Not every `use` brings a [macro](reference/macros.md).** One that a
-  `use` names is brought, `use util::helper;`, and one that is called by its
-  path is found; but `use util::*;` brings no macro of the program's, and one
-  of the library's has only the name that it has there: `use vec as list;` is
-  refused. The standard library's `include!`, `include_str!` and
-  `include_bytes!` are refused by name,
-  and those that are known are read only where an expression is: `concat!` is
-  no pattern here. There are no procedural macros: `#[derive]` knows the
-  library's nine traits, and a macro that needs more than `macro_rules!` can be
-  [written in Lisp](lisp-interop.md#macros-written-in-lisp). What a macro matches as a fragment has to be
-  Rust that clrust reads, so syntax that is missing here is missing in a
-  call's arguments too, unless it is only passed on as `tt`. Where a call is
-  wrong rustc sometimes reads on and says more, or says it of another token:
-  clrust says the first thing that is wrong, in rustc's words where it has
-  them. Where rustc lists what could have come at a place, `expected one of`
-  and six tokens, clrust names one. Where what a macro wrote stops short,
-  rustc says that the expansion `ends with an incomplete expression`: clrust
-  says so where an expression or the path of a macro was cut short, and
-  elsewhere says what it expected and that the expansion ended. Of a name
-  where an item was to begin clrust has rustc's words. Of some other words
-  there, `unsafe` or `default` before a name, a keyword in the wrong case,
-  rustc has more to say than clrust's `expected an item`, and a macro that
-  is called there by a longer path is refused as such a path is anywhere:
-  so is one whose name a macro matched with types, or as a longer path.
-  Among items, after a visibility that no item follows, rustc goes on to say
-  that what comes next is no item, or is left unread: clrust says the
-  visibility. What rustc says as it reads what a rule might match as an
-  `item`, of a `pub` on a macro in it, is said by clrust only where that
+- **Not every `use` brings a [macro](reference/macros.md).** One that a `use`
+  names is brought, `use util::helper;`, and one that is called by its path is
+  found; but `use util::*;` brings no macro of the program's, and a macro of
+  the library's is named with its crate, `use std::vec as list;`, where rustc
+  takes `use vec as list;` too. `include!` is read where an expression, an
+  item or a statement is, and not as a pattern or a type; what is wrong with
+  the types of an expression that it brings in is pointed at the `include!`,
+  and not in the file. There are no procedural macros: `#[derive]` knows the
+  library's nine traits, and a macro that needs more than `macro_rules!` can
+  be [written in Lisp](lisp-interop.md#macros-written-in-lisp). What a macro
+  matches as a fragment has to be Rust that clrust reads, so syntax that is
+  missing here is missing in a call's arguments too, unless it is only passed
+  on as `tt`. Where a call is wrong rustc sometimes reads on and says more, or
+  says it of another token: clrust says the first thing that is wrong, in
+  rustc's words where it has them. Where rustc lists what could have come at a
+  place, `expected one of` and six tokens, clrust names one. Where what a
+  macro wrote stops short, rustc says that the expansion `ends with an
+  incomplete expression`: clrust says so where an expression or the path of a
+  macro was cut short, and elsewhere says what it expected and that the
+  expansion ended. Of a name where an item was to begin clrust has rustc's
+  words. Of some other words there, `unsafe` or `default` before a name, a
+  keyword in the wrong case, rustc has more to say than clrust's `expected an
+  item`, and a macro that is called there by a longer path is refused as such
+  a path is anywhere: so is one whose name a macro matched with types, or as a
+  longer path. Among items, after a visibility that no item follows, rustc
+  goes on to say that what comes next is no item, or is left unread: clrust
+  says the visibility. What rustc says as it reads what a rule might match as
+  an `item`, of a `pub` on a macro in it, is said by clrust only where that
   rule is the one that fits. Where statements are, a call in braces after a
   `pub` is an expression to rustc, and here the statement that it would be
   without the `pub`; and attributes in front of a `$reach:vis` that matched
-  nothing are an item's here, where rustc takes an expression too. A
-  pattern in which a repetition of nothing can be gone round without end
-  keeps rustc matching until it is stopped: clrust refuses the call. `vec!`,
-  `assert_eq!`, `dbg!` and `matches!` are `macro_rules!` macros in rustc's
-  library, which say `no rules expected` of what they cannot take: here they
-  say that an expression was expected. `$$` and `${...}` in what a rule
-  writes, which rustc keeps for later, are tokens like any others here. What
-  is wrong with the types of what a macro wrote is pointed at where rustc
-  points, unless the macro is in another file or an earlier line of the
-  prompt: then it is pointed at the call, or at the caller's token where
-  rustc would point at a `$name` in the other file. Types that do not fit,
-  or a move, at a token that two functions handed on to the same `$name` are
-  one mistake here: rustc says it of each function, where it has anything
-  more to show of each. An exported macro that another macro writes, or that
-  is in the file of a `mod name;` which a macro writes, is known only below
-  the call that writes it. The standard library's own macros count nothing
-  towards the depth that
-  `#![recursion_limit]` limits. A macro that is defined at the prompt sees
-  the prompt's variables as they are when it is called. What a failed
-  `assert!` says of its condition is broken into lines as rustc breaks it,
-  but for a line that is too long inside a pattern, which is left whole.
-  `rust:macroexpand`
-  leaves the calls inside what it shows as they are, as Lisp's does, and the
-  printer does not break a long line.
+  nothing are an item's here, where rustc takes an expression too. A pattern
+  in which a repetition of nothing can be gone round without end keeps rustc
+  matching until it is stopped: clrust refuses the call. `vec!`, `assert_eq!`,
+  `dbg!` and `matches!` are `macro_rules!` macros in rustc's library, which
+  say `no rules expected` of what they cannot take: here they say that an
+  expression was expected. `$$` and `${...}` in what a rule writes, which
+  rustc keeps for later, are tokens like any others here. What is wrong with
+  the types of what a macro wrote is pointed at where rustc points, unless the
+  macro is in another file or an earlier line of the prompt: then it is
+  pointed at the call, or at the caller's token where rustc would point at a
+  `$name` in the other file. Types that do not fit, or a move, at a token that
+  two functions handed on to the same `$name` are one mistake here: rustc says
+  it of each function, where it has anything more to show of each. An exported
+  macro that another macro writes, or that is in the file of a `mod name;`
+  which a macro writes, is known only below the call that writes it. The
+  standard library's own macros count nothing towards the depth that
+  `#![recursion_limit]` limits. A macro that is defined at the prompt sees the
+  prompt's variables as they are when it is called. What a failed `assert!`
+  says of its condition is broken into lines as rustc breaks it, but for a
+  line that is too long inside a pattern, which is left whole.
+  `rust:macroexpand` leaves the calls inside what it shows as they are, as
+  Lisp's does, and the printer does not break a long line.
 
 ## Crates
 
@@ -403,30 +403,21 @@ programs, which is the most honest list of all.
 
 ## Modules, tests and `#[cfg]`
 
-- **[Modules](reference/modules.md) stop at the function.**
-  A macro of the library's is called under one of its crates' three names,
-  `std`, `core` and `alloc`,
-  or under none: after `extern crate alloc as heap;` it is
-  still `alloc::vec!`, and not `heap::vec!`. What a block declares, a
-  function or a constant, a
-  struct or a trait, is known in that block alone, as in Rust; Lisp knows it
-  by its name and what it is declared in, `HALF#PORT`. A module is the one
-  thing that a function declares which is kept in the module around the
-  function: two functions that each declare a `mod` of one name are refused
-  here unless the two are declared alike, where rustc tells them apart. A
-  trait's methods can be called wherever a value has them, without the `use`
-  of the trait that rustc asks for; so two traits that are declared in two
-  blocks, and give one type a method of one name, are
-  `multiple applicable items` here. A function that is typed at the `rust>`
-  prompt can declare items in its body; a block that is typed there by
-  itself, or in a `let`, cannot. `#[path]` is refused. The file of a module,
-  opened in Emacs, is compiled as a program of its own: `C-c C-c` on the
-  `mod name;` line of the file that declares it compiles it as the module
-  that it is, from what is on disk. A `pub use ... as` another name, and a
-  `pub use` of a module, give Lisp no new symbol and no new package: Rust
-  code can use the new path, and Lisp uses the old one. `lisp!` and the
-  names of an `extern "Lisp"` block are read in the crate's package, whatever
-  module they are written in.
+- **[Modules](reference/modules.md) stop at the function.** What a block
+  declares, a function or a constant, a struct or a trait, is known in that
+  block alone, as in Rust; Lisp knows it by its name and what it is declared
+  in, `HALF#PORT`. A module is the one thing that a function declares which is
+  kept in the module around the function: two functions that each declare a
+  `mod` of one name are refused here unless the two are declared alike, where
+  rustc tells them apart. A function that is typed at the `rust>` prompt can
+  declare items in its body; a block that is typed there by itself, or in a
+  `let`, cannot. The file of a module, opened in Emacs, is compiled as a
+  program of its own: `C-c C-c` on the `mod name;` line of the file that
+  declares it compiles it as the module that it is, from what is on disk. A
+  `pub use ... as` another name, and a `pub use` of a module, give Lisp no new
+  symbol and no new package: Rust code can use the new path, and Lisp uses the
+  old one. `lisp!` and the names of an `extern "Lisp"` block are read in the
+  crate's package, whatever module they are written in.
 - **[Tests](reference/tests.md) are run one after
   another**, in the thread that asked for them, where Rust starts a thread
   for each: `--test-threads` is taken and ignored, and no other option of
@@ -441,32 +432,31 @@ programs, which is the most honest list of all.
   element of an array or an argument of a call it is a syntax error.
   `#![cfg(...)]` at the top of a file is ignored. `rust:*cfg*` has the names
   listed [on the page about `#[cfg]`](reference/cfg.md) and no others: not
-  `target_feature`, nor `target_has_atomic`. `cfg!(test)` is true at the
-  `rust>` prompt and under `clrust eval`, as it is under `clrust test`: only
-  a file that is run or built is compiled without its tests.
+  `target_feature`. `cfg!(test)` is true at the `rust>` prompt and under
+  `clrust eval`, as it is under `clrust test`: only a file that is run or
+  built is compiled without its tests.
 
 ## The standard library
 
 - **The standard library is a subset.** What there is of it is declared, in
-  Rust, in [`src/library/std.rs`](../src/library/std.rs) and a file for each of
-  its modules under `src/library/std/`: that is the list. Of the 1,535 stable
-  functions that Rust's library has on the types and in the modules that
-  programs use most, 1,346 are there, 88 in a hundred; and of the 189 that are
-  not, 71 are unsafe or about raw pointers. What is most missed of the rest:
-  `Wrapping`, `Saturating` and the `NonZero` types of `std::num` (the numbers
-  have `wrapping_add` and its kin), the `kind()` of a `ParseIntError`,
-  `Box::pin` and `std::pin`, `Path::components`,
-  `char::decode_utf16`, and the `_mut` forms of `first_chunk`, `as_chunks` and
-  theirs, since an array is a row of its own here and not a part of a slice. A
-  missing method is a compile error naming it. A `PhantomData<String>` is shown
-  by `{:?}` as that, and by rustc with the whole path of the type,
-  `PhantomData<alloc::string::String>`. A `dyn Any + Send` is written `dyn Any`
-  in a message, and a panic hook is not told where the panic was:
-  `PanicHookInfo::location` is not there. And `any::type_name` is rustc's
-  word for word, but for what is one type here and several there: any
-  iterator is an `impl Iterator<Item = u8>`, a closure and a function are a
-  `fn(u8) -> u8`, `+ Send` is left out, and an item that is declared inside a
-  method of a trait's impl has another path.
+  Rust, in [`src/library/std.rs`](../src/library/std.rs) and a file for each
+  of its modules under `src/library/std/`: that is the list. Of the 1,535
+  stable functions that Rust's library has on the types and in the modules
+  that programs use most, 1,349 are there, 88 in a hundred; and of the 186
+  that are not, 71 are unsafe or about raw pointers. What is most missed of
+  the rest: `Wrapping` and `Saturating` of `std::num` (the numbers have
+  `wrapping_add` and its kin), the `kind()` of a `ParseIntError`, `Box::pin`
+  and `std::pin`, `Path::components`, `char::decode_utf16`, and the `_mut`
+  forms of `first_chunk`, `as_chunks` and theirs, since an array is a row of
+  its own here and not a part of a slice. A missing method is a compile error
+  naming it. A `PhantomData<String>` is shown by `{:?}` as that, and by rustc
+  with the whole path of the type, `PhantomData<alloc::string::String>`. A
+  `dyn Any + Send` is written `dyn Any` in a message, and a panic hook is not
+  told where the panic was: `PanicHookInfo::location` is not there. And
+  `any::type_name` is rustc's word for word, but for what is one type here and
+  several there: any iterator is an `impl Iterator<Item = u8>`, a closure and
+  a function are a `fn(u8) -> u8`, `+ Send` is left out, and an item that is
+  declared inside a method of a trait's impl has another path.
 - **Every name of Rust's library is known, and some are only known by
   name.** A `use` of what Rust has nothing of is rustc's E0432, and so is any
   path that leads nowhere. Of what Rust has and clrust has not, some hundreds
@@ -479,19 +469,21 @@ programs, which is the most honest list of all.
   item of a module: a macro (`use vec as list;`), a derive, an attribute, or a
   type of the language's (`use u8 as Byte;`), none of which clrust does.
 - **A few of the library's impls are known and not carried out.** A bound that
-  names one is met, and the program that uses one is refused in clrust's words:
-  ``trying a `&[u8]` as a `&[u8; 4]` is in Rust's library, and clrust does not
-  carry it out yet``. A slice is tried as an array, `[u8; 4]`, and not as a
-  reference to one. A `LazyCell` and a `LazyLock` are not made `From` a value,
-  and what one has made is read through it and not changed; nor is the type of
-  what makes it ever written, `LazyLock<u8, fn() -> u8>`. The `args` and the `envs` of a `Command` take
-  the library's own kinds of text, and not what a type of the program's lends
-  by its `impl AsRef<OsStr>`, which `arg` does take. `{:?}` of a
-  `thread::Builder` is let through, and shows what it is in Lisp. `()` is not
-  extended, and a pair of collections is neither extended by pairs nor
-  collected into: `unzip` makes one. One coercion is missing beside them: a
-  `Box<[u8; 2]>` is not taken where a `Box<[u8]>` is wanted, which is made from
-  a `Vec` instead.
+  names one is met, and the program that uses one is refused in clrust's
+  words: ``trying a `&[u8]` as a `&[u8; 4]` is in Rust's library, and clrust
+  does not carry it out yet``. A slice is tried as an array, `[u8; 4]`, and
+  not as a reference to one. A `LazyCell` and a `LazyLock` are not made `From`
+  a value, and what one has made is read through it and not changed; nor is
+  the type of what makes it ever written, `LazyLock<u8, fn() -> u8>`. The
+  `args` and the `envs` of a `Command` take the library's own kinds of text,
+  and not what a type of the program's lends by its `impl AsRef<OsStr>`, which
+  `arg` does take. `{:?}` of a `thread::Builder` is let through, and shows
+  what it is in Lisp. `()` is not extended, and a pair of collections is
+  neither extended by pairs nor collected into: `unzip` makes one.
+- **A [C string](compiler-guide.md#c-strings) has no address**, since there is
+  no C to give it to: `as_ptr`, `into_raw` and `from_raw` are not there, nor
+  is a `Cow<CStr>` made from one. A `FromBytesWithNulError` is no enum to be
+  matched.
 - **The other collections are simple inside.** A `VecDeque` and a `LinkedList`
   are vectors, as a `Vec` is: what is put at the front, or taken from it, moves
   everything behind it along by a place. A `BTreeMap` and a `BTreeSet` are a

@@ -48,4 +48,11 @@ pub fn set_hook(hook: Box<dyn Fn(&PanicHookInfo<'_>) + Sync + Send + 'static>);
 #[lisp = "take-panic-hook"]
 pub fn take_hook() -> Box<dyn Fn(&PanicHookInfo<'_>) + Sync + Send + 'static>;
 
-unsupported! { trait RefUnwindSafe, UnwindSafe; type Location, PanicInfo; }
+// (What a panic left half done can be seen again through: nothing here asks,
+// as nothing asks of a closure that `catch_unwind` is given.)
+#[lisp]
+pub trait UnwindSafe {}
+#[lisp]
+pub trait RefUnwindSafe {}
+
+unsupported! { type Location, PanicInfo; }

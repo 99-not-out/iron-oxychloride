@@ -157,6 +157,21 @@ program says of every object of a trait comes before what is in one."
   (setf (getf (gethash type *object-impls*) key) function)
   type)
 
+(defun object-iter (object back exact)
+  "What is in OBJECT, an object of a trait of yours that has Iterator above it,
+as one of our iterators: USER-ITER of what its type was registered with. BACK
+and EXACT say that the trait has DoubleEndedIterator and ExactSizeIterator above
+it as well."
+  (let ((object (if (dyn-box-p object) (dyn-box-value object) object)))
+    (if (iter-p object)
+        object
+        (user-iter (fdefinition (or (impl-of object :iter-next)
+                                    (error "~S is no iterator of Rust's." object)))
+                   object
+                   :back (and back (fdefinition (impl-of object :iter-back)))
+                   :hint (let ((hint (impl-of object :iter-hint))) (and hint (fdefinition hint)))
+                   :exact exact))))
+
 (defun register-impl (type-sym key function)
   "Record that the Rust type named TYPE-SYM has its own FUNCTION for KEY:
 :eq, :cmp, :partial-cmp, :clone, :display, :debug, :source, and what else
@@ -553,6 +568,12 @@ that the impl goes on to is set in as far as its first."
                      (dotimes (i indent) (write-char #\Space stream)))))
         (fmt-checked (funcall custom value (make-formatter stream spec))))))
 
+;; a NonZero is the number that it is, and shows as that
+(setf (get 'non-zero 'debug-writer)
+      (lambda (value type stream indent) (write-debug value (third type) stream indent))
+      (get 'non-zero 'shown-as)
+      (lambda (value type) (values value (third type))))
+
 (defun write-debug (value type stream indent)
   (when (loc-p value) (setf value (loc-value value)))
   (if (keywordp type)
@@ -734,7 +755,10 @@ that the impl goes on to is set in as far as its first."
         (write-items stream indent "TryFromIntError(" ")"
                      (list (cons nil (lambda (stream indent)
                                        (declare (ignore indent))
-                                       (write-string (if (eq kind :pos-overflow) "PosOverflow" "NegOverflow")
+                                       (write-string (case kind
+                                                       (:pos-overflow "PosOverflow")
+                                                       (:zero "Zero")
+                                                       (t "NegOverflow"))
                                                      stream)))))))
 
 (defun debug-string (value type &optional pretty spec)

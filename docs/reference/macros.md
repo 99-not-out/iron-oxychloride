@@ -273,7 +273,54 @@ mod rig {
 6 8
 ```
 
-A macro that is exported is there for [another crate](crates.md) as well.
+A macro that is exported is there for [another crate](crates.md) as well. One
+of the library's can be given another name by its path, `use std::vec as
+row;`.
+
+A doc comment is an attribute to a macro, as it is in Rust: `/// One.` matches
+`#[doc = $note:literal]`. And `stringify!` and `concat!` are text wherever
+text can be, in a pattern too.
+
+```rust
+macro_rules! signals {
+    ($(#[doc = $note:literal] $name:ident = $code:literal;)+) => {
+        $(
+            #[doc = $note]
+            #[derive(Debug)]
+            struct $name;
+        )+
+
+        fn read(text: &str) -> String {
+            match text {
+                $(concat!("signal ", $code) => format!("{:?}:{}", $name, $note),)+
+                _ => format!("{text}?"),
+            }
+        }
+    };
+}
+
+signals! {
+    /// I am altering my course to starboard.
+    Starboard = "E";
+    /// I am operating astern propulsion.
+    Astern = "S";
+}
+
+fn main() {
+    println!(
+        "{}\n{}\n{}",
+        read("signal S"),
+        read("signal E"),
+        read("signal Q")
+    );
+}
+```
+
+```
+Astern: I am operating astern propulsion.
+Starboard: I am altering my course to starboard.
+signal Q?
+```
 
 `println!`, `format!`, `vec!`, `assert!`, `matches!` and the others of the
 standard library's that are known here are not written in Rust: the compiler

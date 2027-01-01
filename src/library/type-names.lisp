@@ -81,6 +81,7 @@
     ("core::num" "num" "FpCategory")
     ("core::num::error" "num" "ParseIntError" "TryFromIntError")
     ("core::num::float_parse" "num" "ParseFloatError")
+    ("core::num::nonzero" "num" "NonZero")
     ("core::ops::arith" "ops" "Add" "AddAssign" "Div" "DivAssign" "Mul" "MulAssign" "Neg" "Rem"
      "RemAssign" "Sub" "SubAssign")
     ("core::ops::bit" "ops" "BitAnd" "BitAndAssign" "BitOr" "BitOrAssign" "BitXor" "BitXorAssign"
@@ -96,6 +97,8 @@
     ("core::result" "result" "Result")
     ("core::slice::index" "slice" "SliceIndex")
     ("core::slice::iter" "slice" "Iter")
+    ("core::ffi::c_str" "ffi" "CStr" "FromBytesUntilNulError" "FromBytesWithNulError")
+    ("alloc::ffi::c_str" "ffi" "CString" "IntoStringError" "NulError")
     ("core::str::error" "str" "ParseBoolError" "Utf8Error")
     ("core::str::iter" "str" "Chars")
     ("core::sync::atomic" "sync::atomic" "Ordering")

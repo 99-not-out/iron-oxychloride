@@ -1324,6 +1324,8 @@ written: it takes whatever it is given."
 
 (defun write-octets (writer bytes)
   "Write BYTES, a Rust [u8], to WRITER."
+  ;; (an object of a trait of the program's that has Write above it)
+  (when (dyn-box-p writer) (setf writer (dyn-box-value writer)))
   (let ((count (write-what-fits writer bytes)))
     (when count
       (when (< count (length bytes))

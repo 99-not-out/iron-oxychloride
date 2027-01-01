@@ -333,6 +333,8 @@ TARGS are the types of a turbofish on it."
           ;; (these are types of the compiler's own: see TYPE-PARTS)
           ((library-generic-named name module) (library-generic-of name targs nil module))
           ((library-opaque-type name module))
+          ;; another name of one of them: `NonZeroU8`
+          ((library-alias-type path targs (constantly nil)))
           (t (let ((adt (library-type-at path)))
                (and adt
                     (let ((ty (adt-type adt)))
@@ -346,6 +348,18 @@ TARGS are the types of a turbofish on it."
 MODULE, of those whose functions the library declares: NIL if there is none."
   (if (string= name "Formatter") :formatter (opaque-type-named name module)))
 
+(defun associated-type-named (name)
+  "The type that NAME is, where FOLD-VALUE-PATH made it of a type and one that
+is associated with it: `Self::Unit`, `G::Unit`. NIL of any other name."
+  (let* ((at (search "::" name))
+         (subject (and at (subseq name 0 at)))
+         (type (and at (if (string= subject "Self")
+                           *self-type*
+                           (cdr (assoc subject *type-env* :test #'string=))))))
+    (and type
+         (or (cdr (assoc name *type-env* :test #'string=))
+             (projection type (subseq name (+ at 2)) nil)))))
+
 (defun type-named (name &optional targs)
   "The type a path segment names: Self, a primitive, an alias, a struct or
 enum. TARGS are the types of a turbofish on it, as in `Pair::<i32>::new`; the
@@ -354,6 +368,7 @@ type arguments of a generic struct or enum are otherwise left to inference."
         ((type-name-keyword name))
         ((string= name "str") :str)
         ((cdr (assoc name *type-env* :test #'string=)))
+        ((associated-type-named name))
         ((alias-type name targs))
         ;; (one of the library's is named by the path that it is declared
         ;; at: see LIBRARY-OWNER-TYPE)
@@ -577,7 +592,7 @@ EXPECTED is the type that is wanted of it, if that is known."
                                              const))))
                            (candidates (and owner-type (not method) (not const)
                                             (candidates-with
-                                             (trait-function-candidates owner-type name decided)
+                                             (trait-functions-by-path node owner-type name decided)
                                              (decided-arguments node)))))
                       ;; (of a type parameter, it is the bound's trait that is asked)
                       (when (parameter-type-p owner-type)
@@ -586,6 +601,11 @@ EXPECTED is the type that is wanted of it, if that is known."
                                (decide node (timpl-trait (car (first candidates))) 0 nil
                                        (timpl-args (car (first candidates)))))))
                       (cond (method (found :fn :fsig method) (fn-value-type method))
+                            ;; NonZeroU8::MAX, NonZero::<u8>::MAX
+                            ((multiple-value-bind (type value) (library-constant-of owner-type name)
+                               (when type
+                                 (found :literal :value value)
+                                 type)))
                             (const (check-member-privacy const node name)
                                    (found :global :gvar const) (gvar-type const))
                             ((and candidates (null (cdr candidates)))
@@ -693,6 +713,10 @@ with items of the type ITEM."
                      ;; (behind a `&mut`, each thing is there to be changed)
                      (must-unify arg item (list :ref (second ty) (second inner)))
                      (when (second ty) (setf (info arg :coerce) (list :lent-items inner))))
+                    ((and (second ty) (iterator-impl inner)) ; a `&mut` of one of yours
+                     (let ((impl (iterator-impl inner)))
+                       (must-unify arg item (iterator-item-type impl))
+                       (setf (info arg :coerce) (list :iter impl))))
                     ((fit-gone-into arg ty item)) ; impl IntoIterator for &Locker
                     (t (rust-error arg "`~A` is not an iterator" (type-string ty))))))
       (t (let ((impl (iterator-impl ty)))  ; a type of yours with `impl Iterator`
@@ -1011,7 +1035,7 @@ WANTED-ARGUMENTS makes of PARAMS."
                      ;; Point::origin(), Lorry::parked("LRY 1"): a function of one of the type's traits
                      (candidates (and owner-type (not method) (not made)
                                       (candidates-with
-                                       (trait-function-candidates owner-type name decided)
+                                       (trait-functions-by-path node owner-type name decided)
                                        (decided-arguments node))))
                      (chosen (and candidates
                                   (choose-candidate node args candidates
@@ -1128,20 +1152,24 @@ what is wanted: `Box::new(|n| ..)`, where that is a `Box<dyn Fn(u8) -> u8>`."
   (setf (info node :args-checked) nil)
   (case (car callee)
     (:path (check-path-call node callee args expected))
-    (:qpath (check-qualified-call node callee args expected)) ; <Lorry as Vehicle>::parked("LRY 1")
+    (:qpath (if (open-path-p callee)
+                (check-path-call node callee args expected)
+                (check-qualified-call node callee args expected))) ; <Lorry as Vehicle>::parked("LRY 1")
     (t (check-indirect-call node callee args))))
 
 ;;; ------------------------------------------------------------------
 ;;; Places and mutability
 
-(defun through-refs (ty)
-  "How a value of type TY reaches what it refers to: :mut, :shared or :owned."
-  (let ((ty (prune ty)))
+(defun through-refs (ty &optional pointer)
+  "How a value of type TY reaches what it refers to, or what is of the type
+POINTER on the way there: :mut, :shared or :owned."
+  (let ((ty (prune ty)) (pointer (and pointer (resolve pointer))))
     (loop
       (case (type-head ty)
         (:ref (return (if (second ty) :mut :shared)))
         (:box (setf ty (prune (second ty))))
         (t (cond
+             ((and pointer (equal (resolve ty) pointer)) (return :owned))
              ;; what a RefMut has borrowed is changed by whoever may change the RefMut
              ((or (mut-guard-p ty) (kept-inner ty)) (setf ty (prune (third ty))))
              ;; what an Rc holds has other owners, who do not expect it to
@@ -1201,9 +1229,10 @@ whatever may be done through an Rc.)"
           ;; borrowed: for whoever may change the Box, or the RefMut
           (t (place-problem expr)))))
 
-(defun reach-problem (expr)
-  "NIL if what EXPR leads to (through any references) may be mutated."
-  (ecase (through-refs (ty-of expr))
+(defun reach-problem (expr &optional pointer)
+  "NIL if what EXPR leads to (through any references) may be mutated: with
+POINTER, the type of an Rc, say, that Rc itself and not what it points at."
+  (ecase (through-refs (ty-of expr) pointer)
     (:mut nil)
     (:shared "it is behind a `&` reference")
     (:owned (place-problem expr))))
@@ -1566,10 +1595,12 @@ NO-METHOD-ERROR."
                           (found sig trait (bound-args (first (gfn-bounds (library-trait-fn trait name))))
                                  nil))))
                     (theirs ()
-                      (unless out-of-scope
-                        (multiple-value-bind (sig impl) (trait-method node self name expected kinds)
+                      (multiple-value-bind (sig impl passed)
+                            (trait-method node self name expected kinds nil nil
+                                          (if out-of-scope :out :in))
+                          (when passed (setf passed-over t))
                           (when sig
-                            (found sig (and impl (timpl-trait impl)) (and impl (timpl-args impl)) t))))))
+                            (found sig (and impl (timpl-trait impl)) (and impl (timpl-args impl)) t)))))
                (theirs)
                (the-librarys)
                ;; what an iterator is asked, of a range or of a type of the
@@ -2071,7 +2102,8 @@ at: which is one of them, or what the last of them is lent as (METHOD-DEREF)."
                              ;; `impl Read for &[u8]`: it is the reference itself that
                              ;; changes, so that is what has to be mutable
                              (place-problem recv)
-                             (reach-problem recv))))
+                             ;; (`rc.clone_from(&other)`, of the Rc as well)
+                             (reach-problem recv (and (pointee self-type) self-type)))))
             (when problem
               (rust-error node "cannot call `.~A()`, which needs `&mut self`: ~A" name problem)))
           (require-index-mut-through recv :borrow (expr-start recv)))
@@ -2545,12 +2577,20 @@ program's that carries it out, where it is one: the `eq` of its `impl
 PartialEq<R> for L`, or the `partial_cmp` of its `impl PartialOrd<R> for L`;
 or the method that OP itself is, where the impl writes that again, which is
 then noted as answering for OP as it is (COMPARISON-METHOD). What two
-references refer to is what is compared, and what two boxes hold."
+references refer to is what is compared, and what two boxes hold: unless the
+program has an impl for the types as they are, `impl PartialEq<R> for &L`."
   (unless (info node :cmp-method)
-    (multiple-value-bind (method as-it-is) (comparison-method op (peel left) (peel right))
-      (when method
-        (setf (info node :cmp-method) method
-              (info node :cmp-as-it-is) as-it-is)))))
+    (flet ((try (left right)
+             (multiple-value-bind (method as-it-is) (comparison-method op left right)
+               (when method
+                 (setf (info node :cmp-method) method
+                       (info node :cmp-as-it-is) as-it-is)
+                 t))))
+      (or (loop for l = (prune left) then (prune (third l))
+                for r = (prune right) then (prune (third r))
+                thereis (and (not (tv-p r)) (try l r))
+                while (and (ref-type-p l) (ref-type-p r)))
+          (try (peel left) (peel right))))))
 
 (defun settle-comparison (trait left right final)
   "The body that a comparison of a LEFT with a RIGHT is in has been gone

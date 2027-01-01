@@ -2,11 +2,14 @@
 
 use crate::borrow::{Borrow, Cow};
 use crate::convert::Infallible;
-use crate::fmt::{Debug, Write};
+use crate::error::Error;
+use crate::fmt::{Debug, Display, Write};
 use crate::hash::Hash;
 use crate::ops::{Deref, DerefMut, Index, IndexMut, RangeFull};
 use crate::path::PathBuf;
-use crate::str::FromStr;
+use crate::rc::Rc;
+use crate::str::{from_utf8, FromStr, Utf8Error};
+use crate::sync::Arc;
 
 // (`core` and `alloc` have a module of this name, for the text and the types
 // of C; the two types that are made here are `std`'s alone)
@@ -20,9 +23,6 @@ pub struct OsString;
 #[unsupported] pub mod os_str {}
 #[core] #[alloc] #[unsupported] pub mod c_str {}
 
-#[core] #[unsupported] pub struct CStr;
-#[core] #[unsupported] pub struct FromBytesUntilNulError;
-#[core] #[unsupported] pub struct FromBytesWithNulError;
 #[core] #[unsupported] pub struct VaList;
 #[core] #[unsupported] pub struct c_char;
 #[core] #[unsupported] pub struct c_double;
@@ -37,12 +37,29 @@ pub struct OsString;
 #[core] #[unsupported] pub struct c_ulong;
 #[core] #[unsupported] pub struct c_ulonglong;
 #[core] #[unsupported] pub struct c_ushort;
+// Text for C: bytes that are not 0, and the 0 that ends them.
+#[core]
+#[lisp = "c-str"]
+pub struct CStr;
+#[core]
+#[lisp = "from-bytes-until-nul-error"]
+pub struct FromBytesUntilNulError;
+// (in Rust an enum: docs/known-gaps.md)
+#[core]
+#[lisp = "from-bytes-with-nul-error"]
+pub struct FromBytesWithNulError;
+#[alloc]
+#[lisp = "c-string"]
+pub struct CString;
+#[alloc]
+#[lisp = "nul-error"]
+pub struct NulError;
+#[alloc]
+#[lisp = "into-string-error"]
+pub struct IntoStringError;
 // (what a pointer to is to what C has no name for)
 #[core] pub enum c_void {}
-#[alloc] #[unsupported] pub struct CString;
 #[alloc] #[unsupported] pub struct FromVecWithNulError;
-#[alloc] #[unsupported] pub struct IntoStringError;
-#[alloc] #[unsupported] pub struct NulError;
 
 impl OsStr {
     #[lisp = "os-text"]
@@ -97,3 +114,83 @@ either_way!(PartialEq; OsString, &str);
 either_way!(PartialEq; OsStr, str);
 impl PartialOrd<str> for OsStr {}
 impl PartialOrd<str> for OsString {}
+
+// ------------------------------------------------------------------
+// Text for C. (No pointer to it is to be had: there is no C here.)
+
+impl CStr {
+    #[lisp = "c-text-checked"]
+    pub fn from_bytes_with_nul(bytes: &[u8]) -> Result<&CStr, FromBytesWithNulError>;
+    #[lisp = "c-text-until"]
+    pub fn from_bytes_until_nul(bytes: &[u8]) -> Result<&CStr, FromBytesUntilNulError>;
+    pub unsafe fn from_bytes_with_nul_unchecked(bytes: &[u8]) -> &CStr;
+    pub fn to_bytes_with_nul(&self) -> &[u8];
+    pub fn to_bytes(&self) -> &[u8] {
+        let all = self.to_bytes_with_nul();
+        &all[..all.len() - 1]
+    }
+    pub fn count_bytes(&self) -> usize { self.to_bytes_with_nul().len() - 1 }
+    pub fn is_empty(&self) -> bool { self.count_bytes() == 0 }
+    pub fn to_str(&self) -> Result<&str, Utf8Error> { from_utf8(self.to_bytes()) }
+    pub fn to_string_lossy(&self) -> Cow<'_, str> { String::from_utf8_lossy(self.to_bytes()) }
+}
+#[lisp = "c-text-of"]
+fn c_text_of(bytes: Vec<u8>) -> Result<CString, NulError>;
+impl CString {
+    pub fn new<T: Into<Vec<u8>>>(text: T) -> Result<CString, NulError> { c_text_of(text.into()) }
+    #[lisp = "c-text-made"]
+    pub unsafe fn from_vec_unchecked(bytes: Vec<u8>) -> CString;
+    pub fn as_c_str(&self) -> &CStr;
+    pub fn as_bytes(&self) -> &[u8] { self.as_c_str().to_bytes() }
+    pub fn as_bytes_with_nul(&self) -> &[u8];
+    pub fn into_bytes(self) -> Vec<u8> { self.as_bytes().to_vec() }
+    pub fn into_bytes_with_nul(self) -> Vec<u8> { self.as_bytes_with_nul().to_vec() }
+}
+#[lisp = "c-text-not-text"]
+fn not_text(own: CString, error: Utf8Error) -> IntoStringError;
+impl CString {
+    pub fn into_string(self) -> Result<String, IntoStringError> {
+        match self.to_str() {
+            Ok(text) => Ok(text.to_string()),
+            Err(error) => Err(not_text(self.clone(), error)),
+        }
+    }
+    pub fn into_boxed_c_str(self) -> Box<CStr> { Box::from(self) }
+}
+impl IntoStringError {
+    #[lisp = "c-text-error-bytes"]
+    pub fn into_cstring(self) -> CString;
+    #[lisp = "c-text-error-position"]
+    pub fn utf8_error(&self) -> Utf8Error;
+}
+impl NulError {
+    #[lisp = "c-text-error-position"]
+    pub fn nul_position(&self) -> usize;
+    #[lisp = "c-text-error-bytes"]
+    pub fn into_vec(self) -> Vec<u8>;
+}
+
+implement!(Debug, PartialEq, Eq, PartialOrd, Ord, Hash for CStr);
+implement!(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash for CString);
+impl Default for &CStr {}
+impl ToOwned for CStr { type Owned = CString; }
+impl From<&CStr> for CString {}
+impl Borrow<CStr> for CString {}
+impl AsRef<CStr> for CStr {}
+impl AsRef<CStr> for CString {}
+impl Deref for CString { type Target = CStr; }
+either_way!(PartialEq; CString, CStr);
+either_way!(PartialEq; CString, &CStr);
+implement!(Debug, Clone, PartialEq, Eq, Display, Error for NulError, FromBytesWithNulError,
+           FromBytesUntilNulError, IntoStringError);
+implement!(Copy for FromBytesWithNulError, FromBytesUntilNulError);
+impl From<Box<CStr>> for CString {}
+impl Clone for Box<CStr> {}
+impl Default for Box<CStr> {}
+macro_rules! holders_of_c_text {
+    ($($holder:ident),+) => {$(
+        impl From<&CStr> for $holder<CStr> {}
+        impl From<CString> for $holder<CStr> {}
+    )+};
+}
+holders_of_c_text!(Box, Rc, Arc);

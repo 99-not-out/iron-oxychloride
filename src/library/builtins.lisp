@@ -46,6 +46,7 @@ away: its value is what FIRST gave."
           ((eq ty :char) (code-char 0))
           ((member ty '(:string :os-string)) '(new-string))
           ((eq ty :path-buf) '(make-fs-path ""))
+          ((eq ty :c-string) ''#(0))
           ((eq ty :unit) nil)
           ((member ty '(:duration :exit-code)) 0)
           ((eq ty :sink) :sink)
@@ -64,6 +65,7 @@ away: its value is what FIRST gave."
                ;; `&str` and `&OsStr`, and `&[T]` or `&mut [T]`: of nothing
                (:ref (let ((of (prune (third ty))))
                        (cond ((member of '(:str :os-str)) "")
+                             ((eq of :c-str) ''#(0))
                              ((eq (type-head of) :slice) '(vector)))))
                (:ptr '(null-pointer))
                ((:adt)
@@ -98,6 +100,17 @@ away: its value is what FIRST gave."
 
 ;;; What a call of a function of an integer's becomes, and what its constants
 ;;; are: they are declared in src/library/std/num.rs, for each of the types.
+
+(defemit ("std::num::NonZero::get" "std::num::NonZero::new_unchecked") () (number) number)
+(defemit "std::num::NonZero::new" () (number)
+  (let ((given (gensym "NUMBER")))
+    `(let ((,given ,number)) (if (eql ,given 0) :none (some ,given)))))
+
+;; (the least that one without a sign is, is 1)
+(defemit "std::num::NonZero::MIN" ((of "Self")) ()
+  (let ((int (prune (number-inner of)))) (if (int-signed-p int) (int-min int) 1)))
+(defemit "std::num::NonZero::MAX" ((of "Self")) () (int-max (prune (number-inner of))))
+(defemit "std::num::NonZero::BITS" ((of "Self")) () (int-bits (prune (number-inner of))))
 
 (defemit "{integer}::MIN" ((int "Self")) () (int-min int))
 (defemit "{integer}::MAX" ((int "Self")) () (int-max int))
@@ -749,6 +762,7 @@ type. (The `Target` of the library's `Deref` for each: src/library/std.rs.)"
       (:string :str)
       (:path-buf :path)
       (:os-string :os-str)
+      (:c-string :c-str)
       (t (case (type-head ty)
            (:vec (list :slice (second ty)))
            (:box (second ty)))))))
@@ -959,6 +973,10 @@ itself, a row, an Option or a Result, is that iterator as it is.)"
            `(vec-iter-mut ,form))
           ((and (not ref) (iterator-impl ty)) (user-iter-form form (iterator-impl ty)))
           ((into-iterator-impl ty) (into-iter-form form (into-iterator-impl ty)))
+          ;; (a Box is what it holds, and so is a `&mut` of an object)
+          ((and (iterator-behind ty) (not (into-iterator-impl inner))
+                (or (eq (type-head ty) :box) (iterator-impl (iterator-behind ty))))
+           (gone-through-form form (iterator-behind ty)))
           (t form))))
 
 (defun flattened-form (it each)
@@ -1290,21 +1308,25 @@ any. What a Box holds of a str or of a row is a String or a Vec."
 
 (defemit "std::clone::Clone::clone" ((type "Self")) (x) (cloned-form x type))
 
-;; `*a = b.clone()`, where nothing has to be dropped. (Where something has, the
-;; library's types each do it in an order of their own.)
+;; `*a = b.clone()`: the clone is made, and then what was there is dropped. (A
+;; Vec does that with each thing in it in turn, in the places that it has.)
 (defemit "std::clone::Clone::clone_from" ((type "Self")) (place from)
-  (when (needs-drop-p type)
-    (refuse-call "`clone_from` is not supported for `~A`, which has something to drop"
-                 (type-string type)))
-  (if (container-type-p type)
-      `(assign-into ,place ,(cloned-form from type))
-      `(progn (setf (loc-value ,place) ,(cloned-form from type)) nil)))
+  (cond ((and (eq (type-head type) :vec) (needs-drop-p type))
+         (let ((elt (second type)))
+           `(vec-clone-from ,place ,from ',(drop-descriptor elt) ,@(clone-how elt))))
+        ((container-type-p type) (assign-into-form place (cloned-form from type) type))
+        ((needs-drop-p type)
+         `(let* ((target ,place) (new ,(cloned-form from type)))
+            ,(drop-form `(shiftf (loc-value target) new) type)
+            nil))
+        (t `(progn (setf (loc-value ,place) ,(cloned-form from type)) nil))))
 
 (defun owned-form (x type)
   "The form of what owns a thing like the one that X, a form of a `&` to a
 TYPE, refers to: `x.to_owned()`."
   (let ((owned (held-as-owned type)))
     (cond ((eq owned :string) `(to-string ,x))
+          ((eq owned :c-string) x)      ; (nothing changes one)
           (owned `(to-vec ,x ,@(clone-how (second (prune type)))))
           ((eq type :path) `(fs-path-from ,x))
           ((eq type :os-str) `(to-string ,x))
@@ -1657,7 +1679,7 @@ are taken, `impl Extend<&T> for Vec<T>`. NIL of any other type."
   "Is TY a type that is only ever met behind a pointer, which then carries
 its length, or its vtable, beside the address?"
   (let ((ty (prune ty)))
-    (or (eq ty :str)
+    (or (member ty '(:str :c-str))
         (eq (type-head ty) :slice)
         (and (eq (type-head ty) :dyn) (not (third ty))))))
 
@@ -1717,6 +1739,7 @@ worked out here: an enum with fields, a closure, a trait object."
             ((eq ty :char) (list 4 4 (- (ash 1 32) #x110000)))
             ((member ty '(:unit :never)) (list 0 1 0))
             ((eq ty :string) (list 24 8 (ash 1 63)))
+            ((eq ty :c-string) (list 16 8 1)) ; (a Box of the bytes)
             ((atom ty) nil)
             (t (case (car ty)
                  (:vec (list 24 8 (ash 1 63)))
@@ -1736,6 +1759,9 @@ worked out here: an enum with fields, a closure, a trait object."
                                        (list (+ size align) align 254))))))
                  (:adt (adt-layout ty))
                  (:std (cond ((kept-inner ty) (type-layout (kept-inner ty)))
+                             ((number-inner ty) ; (0 is the one pattern that it never is)
+                              (let ((inner (type-layout (number-inner ty))))
+                                (and inner (list (first inner) (second inner) 1))))
                              ;; (what may be anything has no pattern that it never is)
                              ((or (place-inner ty) (eq (second ty) 'unsafe-cell))
                               (let ((inner (type-layout (third ty))))
@@ -1756,6 +1782,7 @@ the one of them that is asked about, if one is."
              (funcall part layout))))
     (cond ((null value) (part-of type))
           ;; (a str is as long as it is, and so is a slice)
+          ((eq type :c-str) (if (eq part #'first) `(length ,value) `(progn ,value 1)))
           ((eq type :str) (if (eq part #'first) `(str-len ,value) `(progn ,value 1)))
           ((eq (type-head type) :slice)
            (let ((each (part-of (second type))))

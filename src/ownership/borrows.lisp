@@ -1943,11 +1943,12 @@ what MODE says."
 (defun closure-in-type-p (ty)
   "Can a value of the type TY be a closure, or have one in it? Of a closure
 that is copied out of a place it is not known here whether it is Copy, as the
-type says: one that owns what it took is not, and is moved."
+type says: one that owns what it took is not, and is moved; nor is an `impl
+FnMut(u8)`, which may be either."
   (let ((ty (prune ty)))
     (and (consp ty)
          (case (car ty)
-           (:fn (null (fourth ty)))
+           (:fn (not (unsafe-fn-type-p ty)))
            (:tuple (cl:some #'closure-in-type-p (cdr ty)))
            ((:array :option) (closure-in-type-p (second ty)))
            (:result (or (closure-in-type-p (second ty)) (closure-in-type-p (third ty))))

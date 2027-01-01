@@ -114,17 +114,53 @@ that is there twice E0761, and one that is not UTF-8 is said to be that, at
 the `mod` that asks for it. After any of the three, what the program names
 in that module is said not to be found, where rustc says no more of it.
 
-A program that is a file is one crate, and the library's three are there
-with it, `std`, `core` and `alloc`. Any other is there for a package that has
-a `Cargo.toml`: [Crates](crates.md) is about those. The library's three have
-the modules that they have in Rust, and
-each has what it has there: `core::cmp::max` is `std::cmp::max` and
-`alloc::vec::Vec` is `std::vec::Vec`, and there is no `core::vec`.
-A path may start at `std` or `core`, and at `alloc` once `extern crate alloc;`
-has said that it is there; `alloc::format!` is `format!`.
-`extern crate core as base;` gives the crate one more name, as a `use`
-would. `#![no_std]` is read and ignored. So a library that is written to do
-without `std` is compiled as it stands:
+A `#[path]` on the `mod` says which file it is, from where the file is that
+says so, and the modules of that one are looked for beside it. And a file can
+be taken in as it stands: `include!` reads Rust from it, items where an item
+can be and an expression where one can, and `include_str!` and
+`include_bytes!` are what it has in it. Each is found from the file that the
+call is written in.
+
+```rust
+// the file that the module is in, where it is not rigging.rs
+#[path = "parts/mast.rs"]
+mod rigging;
+
+// what a file has, as it stands: items here, and an expression below
+include!("parts/sizes.rs");
+
+const LICENCE: &str = include_str!("parts/licence.txt");
+
+fn main() {
+    let sails: [(&str, u32); 2] = include!("parts/sails.in");
+    for (name, area) in sails {
+        println!("{name}: {} sq ft", rigging::cut(area) + HEM);
+    }
+    println!("{} ({} bytes)", LICENCE.trim(), include_bytes!("parts/licence.txt").len());
+}
+```
+
+With `parts/mast.rs`, `parts/sizes.rs`, `parts/licence.txt` and
+`parts/sails.in` beside it, of which the last is `[("jib", 12), ("main",
+30)]`:
+
+```
+jib: 112 sq ft
+main: 274 sq ft
+Free to all. (13 bytes)
+```
+
+A program that is a file is one crate, and the library's three are there with
+it, `std`, `core` and `alloc`. Any other is there for a package that has a
+`Cargo.toml`: [Crates](crates.md) is about those. The library's three have the
+modules that they have in Rust, and each has what it has there:
+`core::cmp::max` is `std::cmp::max` and `alloc::vec::Vec` is `std::vec::Vec`,
+and there is no `core::vec`. A path may start at `std` or `core`, and at
+`alloc` once `extern crate alloc;` has said that it is there; `alloc::format!`
+is `format!`. `extern crate core as base;` gives the crate one more name, as a
+`use` would, for its macros too, and `extern crate self as harbour;` is a name
+for the program's own. `#![no_std]` is read and ignored. So a library that is
+written to do without `std` is compiled as it stands:
 
 ```rust
 #![no_std]

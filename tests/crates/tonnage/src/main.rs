@@ -1,5 +1,8 @@
+extern crate plank as wood;
+
 use hull::log::Journal;
 use hull::{build, count, Hold, Wood};
+use plank::knot;
 use plank::*;
 use std::sync::atomic::Ordering;
 
@@ -43,6 +46,7 @@ fn main() {
     );
     println!("{}", plank::weigh!(Crate::of("rope", 5)));
     println!("{} {}", weigh!(7u32), 7u32.label());
+    println!("{} {}", wood::tagged!(mast), knot!(3));
     drop(hold);
 
     let journal = Journal::default();

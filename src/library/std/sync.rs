@@ -5,6 +5,7 @@ pub mod mpsc;
 
 use crate::borrow::Borrow;
 use crate::error::Error;
+use crate::ffi::CStr;
 use crate::fmt::{Debug, Display};
 use crate::hash::Hash;
 use crate::mem;
@@ -153,6 +154,7 @@ impl Once {
 pointer!(Arc);
 impl<T: ?Sized> Clone for Arc<T> {}
 impl Default for Arc<str> {}
+impl Default for Arc<CStr> {}
 impl<T> Default for Arc<[T]> {}
 holding!(Arc, Mutex, RwLock, OnceLock, LazyLock);
 impl<T: ?Sized> From<Box<T>> for Arc<T> {}

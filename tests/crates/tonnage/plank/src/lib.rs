@@ -91,6 +91,34 @@ macro_rules! weigh {
     };
 }
 
+/// What the macros of this crate write calls of, wherever they are called.
+#[doc(hidden)]
+pub mod inside {
+    pub use core::{concat, stringify};
+}
+
+/// A name with a mark before it, by the library's macros as this crate has them.
+#[macro_export]
+macro_rules! tagged {
+    ($name:ident) => {
+        $crate::inside::concat!("#", $crate::inside::stringify!($name))
+    };
+}
+
+// (nobody else's: a macro has its name, and is for all)
+mod knot;
+
+#[macro_export]
+macro_rules! knot {
+    ($turns:expr) => {
+        $crate::tied($turns)
+    };
+}
+
+pub fn tied(turns: usize) -> String {
+    knot::drawn(turns)
+}
+
 pub fn report(name: &str, thing: &dyn Labelled) -> String {
     format!("{name}: {}", thing.said())
 }

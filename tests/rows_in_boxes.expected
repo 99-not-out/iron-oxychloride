@@ -1,0 +1,48 @@
+[]
+[2]
+[5, 5, 5]
+[1, 2, 3, 4] [9]
+15 0
+[300, 20] ["fore", "aft"]
+[['a'], ['b', 'c']]
+[7, 8, 7] 3
+[1, -1]
+1 [2, 3] 2
+[7, 8, 7, 9]
+raft
+gone
+  burning 1
+  burning 2
+fewer
+  burning 4
+  burning 5
+  copying 6
+  burning 3
+more
+  copying 7
+  burning 106
+  copying 8
+  copying 9
+[Plank(107), Plank(108), Plank(109)]
+one
+  copying 11
+  burning 10
+  burning 11
+  burning 111
+  copying 13
+  burning 12
+  burning 13
+counted
+  burning 14
+2 Plank(15)
+end
+  burning 15
+  burning 113
+  burning 7
+  burning 8
+  burning 9
+  burning 6
+  burning 107
+  burning 108
+  burning 109
+exit: 0

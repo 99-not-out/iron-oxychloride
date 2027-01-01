@@ -591,17 +591,88 @@ value: the line is a statement."
   (let ((found (probe-file path)))
     (and found (or (pathname-name found) (pathname-type found)) t)))
 
-(defun module-file-paths (names)
-  "Where the file of a module is looked for, as rustc looks: NAMES are the
-names of the modules that it is in, the outermost first, and its own. Two
-paths: `a/b.rs` and `a/b/mod.rs` for `a::b`, beside the file that the program
-was read from."
-  (let* ((root (pathname *source-file*))
-         (directory (append (or (pathname-directory root) (list :relative)) (butlast names)))
-         (name (car (last names))))
-    (values (make-pathname :directory directory :name name :type "rs" :version nil :defaults root)
-            (make-pathname :directory (append directory (list name)) :name "mod" :type "rs"
-                           :version nil :defaults root))))
+(defun folder-of (file)
+  "The folder that FILE, a pathname, is in."
+  (make-pathname :name nil :type nil :version nil :defaults file))
+
+(defun folder-inside (folder name)
+  "The folder NAME in FOLDER."
+  (make-pathname :directory (append (or (pathname-directory folder) (list :relative)) (list name))
+                 :defaults folder))
+
+(defun file-folder ()
+  "The folder of the file that is being read, which a path that is written in
+it is from. (Of what is typed at the prompt, the folder that Lisp is in.)"
+  (cond (*file-folder*)
+        (*source-file* (folder-of (pathname *source-file*)))
+        (t (make-pathname))))
+
+(defun path-from (folder path &optional as-folder)
+  "The file, or the folder, that the string PATH names, from FOLDER."
+  (merge-pathnames (sb-ext:parse-native-namestring path nil *default-pathname-defaults*
+                                                   :as-directory as-folder)
+                   folder nil))
+
+;;; Where the files of modules are. A file that is found by the name of its
+;;; module, `a.rs` of `mod a;`, has those of the modules that it declares in
+;;; the folder `a` beside it. One that is a `mod.rs`, the file of the program
+;;; and one that `#[path]` leads to have them beside it. A HOME is either: see
+;;; *MODULE-HOME*. A module that is written out, `mod b { .. }`, adds a folder.
+
+(defun module-home ()
+  "Where the files of the modules declared where the parser is are looked for."
+  (or *module-home* (list (file-folder))))
+
+(defun home-folder (home)
+  (if (cdr home) (folder-inside (car home) (cdr home)) (car home)))
+
+(defun home-inside (home name path)
+  "The home of the modules in `mod NAME { .. }`, which is where HOME is that of
+its own. PATH is what a #[path] on it says, if one is: the folder itself."
+  (list (if path (path-from (car home) path t) (folder-inside (home-folder home) name))))
+
+(defun module-file-paths (name home)
+  "Where the file of the module NAME is looked for, as rustc looks, if HOME is
+where it is declared: two paths, `a/b.rs` and `a/b/mod.rs` for `a::b`."
+  (let ((folder (home-folder home)))
+    (values (make-pathname :name name :type "rs" :version nil :defaults folder)
+            (make-pathname :name "mod" :type "rs" :version nil
+                           :defaults (folder-inside folder name)))))
+
+(defun module-file (name home path)
+  "The file of the module NAME that is declared at HOME, `mod NAME;`, with PATH
+what a #[path] on it says or NIL: that file, and the home of the modules that
+it declares. NIL if there is none, or if there are two."
+  (if path
+      (let ((file (path-from (if (cdr home) (car home) (home-folder home)) path)))
+        (and (file-there-p file) (values file (list (folder-of file)))))
+      (multiple-value-bind (beside inside) (module-file-paths name home)
+        (let ((beside-p (file-there-p beside)) (inside-p (file-there-p inside)))
+          (cond ((eq (and beside-p t) (and inside-p t)) nil)
+                (beside-p (values beside (cons (folder-of beside) name)))
+                (t (values inside (list (folder-of inside)))))))))
+
+(defun no-module-file-error (item home path)
+  "Say why MODULE-FILE found none for ITEM, `mod name;`."
+  (let ((name (getf (cdr item) :name)))
+    (if path
+        (module-file-error item nil '() "couldn't find file `~A`"
+                           (sb-ext:native-namestring (path-from (car home) path)))
+        (multiple-value-bind (beside inside) (module-file-paths name home)
+          (let ((beside-name (sb-ext:native-namestring beside))
+                (inside-name (sb-ext:native-namestring inside)))
+            (if (file-there-p beside)
+                (module-file-error
+                 item "E0761" '("help: delete or rename one of them to remove the ambiguity")
+                 "file for module `~A` found at both ~S and ~S" name beside-name inside-name)
+                (module-file-error
+                 item "E0583"
+                 (list (format nil "help: to create the module `~A`, create file ~S or ~S"
+                               name beside-name inside-name)
+                       (format nil "if there is a `mod ~A` elsewhere in the crate already, ~
+                                    import it with `use crate::...` instead"
+                               name))
+                 "file not found for module `~A`" name)))))))
 
 (defparameter *not-utf-8-words* "couldn't read `~A`: stream did not contain valid UTF-8"
   "What rustc says of a file that is not UTF-8, which is named in it.")
@@ -620,43 +691,56 @@ declares: an error that the compiler goes on after."
     (keep-move-errors (list (loc-error loc (apply #'format nil fmt args)
                                            :code code :notes (mapcar #'list notes))))))
 
-(defun look-ahead-in-module-file (names)
+(defun look-ahead-in-module-file (names home said)
   "NAMES name a module, the outermost first, that is declared further on to be
-in a file of its own. Before anything is read as a program, find the macros in
-that file that are the crate's, and in the files of the modules that it
-declares in turn: see NOTE-EXPORTED-MACROS. Nothing is said here of a file
-that is not there, or cannot be read: that is said when the module is read,
-and so is what is wrong with the macros that are found (see *FILES-AHEAD*)."
+in a file of its own: at HOME, and with a #[path] on it that says SAID, if one
+is. Before anything is read as a program, find the macros in that file that
+are the crate's, and in the files of the modules that it declares in turn: see
+NOTE-EXPORTED-MACROS. Nothing is said here of a file that is not there, or
+cannot be read: that is said when the module is read, and so is what is wrong
+with the macros that are found (see *FILES-AHEAD*)."
   (when (and *source-file* (listp *files-ahead*))
-    (multiple-value-bind (beside inside) (module-file-paths names)
-      (let ((beside-p (file-there-p beside))
-            (inside-p (file-there-p inside)))
-        (when (if beside-p (not inside-p) inside-p)
-          (let* ((file (if beside-p beside inside))
-                 (shown (sb-ext:native-namestring file))
-                 (true (ignore-errors (truename file)))
-                 (text (and true
-                            (not (assoc true *files-ahead* :test #'equal))
-                            (not (equal true (ignore-errors (truename *source-file*))))
-                            (ignore-errors (read-file file)))))
-            (when text
-              (with-source ((list text shown 0))
-                (let ((entry (list true text nil))
-                      (*move-errors* (list nil)))
-                  (handler-case
-                      (call-with-tokens text
-                        (lambda ()
-                          (setf (third entry) *toks*)
-                          (push entry *files-ahead*)
-                          (note-exported-macros names)
-                          (setf (cdddr entry) (car *move-errors*))))
-                    ;; (then it is read as if nobody had looked)
-                    (rust-compile-error ()
-                      (setf *files-ahead* (remove entry *files-ahead*)))))))))))))
+    (multiple-value-bind (file home) (module-file (car (last names)) home said)
+      (when file
+        (let* ((shown (sb-ext:native-namestring file))
+               (true (ignore-errors (truename file)))
+               (text (and true
+                          (not (assoc true *files-ahead* :test #'equal))
+                          (not (equal true (ignore-errors (truename *source-file*))))
+                          (ignore-errors (read-file file)))))
+          (when text
+            (with-source ((list text shown 0))
+              (let ((entry (list true text nil))
+                    (*file-folder* (folder-of file))
+                    (*module-home* home)
+                    (*move-errors* (list nil)))
+                (handler-case
+                    (call-with-tokens text
+                      (lambda ()
+                        (setf (third entry) *toks*)
+                        (push entry *files-ahead*)
+                        (note-exported-macros names)
+                        (setf (cdddr entry) (car *move-errors*))))
+                  ;; (then it is read as if nobody had looked)
+                  (rust-compile-error ()
+                    (setf *files-ahead* (remove entry *files-ahead*))))))))))))
 
 (defvar *module-file-stack* nil
-  "The files of modules that are being read, the innermost first, and after
-them the file of the program: each (truename . the name it is shown by).")
+  "The files of modules that are being read, and those that are included, the
+innermost first, and after them the file of the program: each (truename . the
+name it is shown by).")
+
+(defun files-being-read ()
+  "*MODULE-FILE-STACK*, with the program's file in it."
+  (or *module-file-stack*
+      (and *source-file*
+           (list (cons (ignore-errors (truename *source-file*))
+                       (sb-ext:native-namestring *source-file*))))))
+
+(defun note-module-file (shown)
+  "The file that is shown as SHOWN is one of those that the program is in."
+  (unless (member shown *module-files* :test #'equal)
+    (setf *module-files* (append *module-files* (list shown)))))
 
 (defun read-module-file-here (item)
   "ITEM is `mod name;`, which the parser has just read, in the modules that
@@ -664,75 +748,118 @@ them the file of the program: each (truename . the name it is shown by).")
 its file, read now as part of what is being read, in turn with what is around
 the declaration; and the text of that file as its :SOURCE, for what is said
 of those items."
-  (read-module-file item (reverse *module-names*)
-                    (or *module-file-stack*
-                        (and *source-file*
-                             (list (cons (ignore-errors (truename *source-file*))
-                                         (sb-ext:native-namestring *source-file*)))))))
-
-(defun read-module-file (item names stack)
-  "READ-MODULE-FILE-HERE, for ITEM: the module that NAMES name, the outermost
-first. STACK is the files being read."
-  (let ((name (getf (cdr item) :name)))
-    (cond ((attr-named (getf (cdr item) :attrs) "path")
+  (let ((said (attr-named (getf (cdr item) :attrs) "path")))
+    (cond ((and said (null (second said)))
            (setf (getf (cdr item) :file) nil)
-           (module-file-error item nil '()
-                              "`#[path]` is not supported: the file of `mod ~A;` is looked for ~
-                               where its name says"
-                              name))
-          ((null *source-file*))        ; (FLATTEN-MODULES says what is wrong with that)
+           (module-file-error item nil '() "malformed `path` attribute input"))
+          ;; (FLATTEN-MODULES says what is wrong with that)
+          ((not (or *source-file* *file-folder*)))
           (t
            (setf (getf (cdr item) :file) nil)
-           (multiple-value-bind (beside inside) (module-file-paths names)
-             (let ((beside-p (file-there-p beside))
-                   (inside-p (file-there-p inside))
-                   (beside-name (sb-ext:native-namestring beside))
-                   (inside-name (sb-ext:native-namestring inside)))
-               (cond ((and beside-p inside-p)
-                      (module-file-error
-                       item "E0761" '("help: delete or rename one of them to remove the ambiguity")
-                       "file for module `~A` found at both ~S and ~S" name beside-name inside-name))
-                     ((not (or beside-p inside-p))
-                      (module-file-error
-                       item "E0583"
-                       (list (format nil "help: to create the module `~A`, create file ~S or ~S"
-                                     name beside-name inside-name)
-                             (format nil "if there is a `mod ~A` elsewhere in the crate already, ~
-                                          import it with `use crate::...` instead"
-                                     name))
-                       "file not found for module `~A`" name))
-                     (t
-                      (let* ((file (if beside-p beside inside))
-                             (shown (if beside-p beside-name inside-name))
-                             (true (truename file))
-                             (around (member true stack :key #'car :test #'equal)))
-                        (if around
-                            ;; the files from that one in to this, and that one again
-                            (module-file-error
-                             item nil '() "circular modules: ~{~A~^ -> ~}"
-                             (append (reverse (mapcar #'cdr (ldiff stack (cdr around))))
-                                     (list shown)))
-                            (let* ((ahead (and (listp *files-ahead*)
-                                               (assoc true *files-ahead* :test #'equal)))
-                                   (text (cond (ahead (second ahead))
-                                               ;; (a file that is not UTF-8 is a module with
-                                               ;; nothing in it, of which that has been said)
-                                               (t (handler-case (read-file file)
-                                                    (not-utf-8 ()
-                                                      (module-file-error item nil '()
-                                                                         *not-utf-8-words* shown)
-                                                      ""))))))
-                              ;; what was found wrong with its macros, looking ahead
-                              (when (cdddr ahead)
-                                (keep-move-errors (shiftf (cdddr ahead) nil)))
-                              (setf *module-files* (append *module-files* (list shown)))
-                              (with-source ((list text shown 0))
-                                ;; (the modules that this one declares are read as it is)
-                                (let* ((*module-file-stack* (cons (cons true shown) stack))
-                                       (items (parse-program text)))
-                                  (setf (getf (cdr item) :items) items)
-                                  ;; (after the rest: an item starts with its name)
-                                  (nconc item (list :source (list text shown 0))))))))))))))))
+           (let ((home (module-home)))
+             (multiple-value-bind (file inner) (module-file (getf (cdr item) :name) home
+                                                            (second said))
+               (if file
+                   (read-module-file item file inner)
+                   (no-module-file-error item home (second said)))))))))
+
+(defun read-module-file (item file home)
+  "READ-MODULE-FILE-HERE, for ITEM, whose file is FILE. HOME is where those of
+the modules are that it declares."
+  (let* ((stack (files-being-read))
+         (shown (sb-ext:native-namestring file))
+         (true (truename file))
+         (around (member true stack :key #'car :test #'equal)))
+    (if around
+        ;; the files from that one in to this, and that one again
+        (module-file-error item nil '() "circular modules: ~{~A~^ -> ~}"
+                           (append (reverse (mapcar #'cdr (ldiff stack (cdr around))))
+                                   (list shown)))
+        (let* ((ahead (and (listp *files-ahead*) (assoc true *files-ahead* :test #'equal)))
+               (text (cond (ahead (second ahead))
+                           ;; (a file that is not UTF-8 is a module with
+                           ;; nothing in it, of which that has been said)
+                           (t (handler-case (read-file file)
+                                (not-utf-8 ()
+                                  (module-file-error item nil '() *not-utf-8-words* shown)
+                                  ""))))))
+          ;; what was found wrong with its macros, looking ahead
+          (when (cdddr ahead)
+            (keep-move-errors (shiftf (cdddr ahead) nil)))
+          (note-module-file shown)
+          (with-source ((list text shown 0))
+            ;; (the modules that this one declares are read as it is)
+            (let* ((*module-file-stack* (cons (cons true shown) stack))
+                   (*file-folder* (folder-of file))
+                   (*module-home* home)
+                   (*included-at* nil)
+                   (items (parse-program text)))
+              (setf (getf (cdr item) :items) items)
+              ;; (after the rest: an item starts with its name)
+              (nconc item (list :source (list text shown 0)))))))))
+
+;;; ------------------------------------------------------------------
+;;; What a file includes: `include!`, `include_str!` and `include_bytes!`
+
+(defun text-of-file (path at)
+  "The text of the file that the string PATH names, all that it holds, for
+`include_str!` at the token AT. Or what stands in its place, if it cannot be
+read, which is said."
+  (let* ((file (path-from (file-folder) path))
+         (shown (sb-ext:native-namestring file)))
+    (handler-case (if (file-there-p file)
+                      (file-characters file)
+                      (no-such-file shown at))
+      (not-utf-8 () (failed-expansion at "`~A` wasn't a utf-8 file" shown)))))
+
+(defun bytes-of-file (path at)
+  "TEXT-OF-FILE, of `include_bytes!`: a vector of the bytes."
+  (let ((file (path-from (file-folder) path)))
+    (if (file-there-p file)
+        (with-open-file (in file :element-type '(unsigned-byte 8))
+          (let ((bytes (make-array (file-length in))))
+            (read-sequence bytes in)
+            bytes))
+        (no-such-file (sb-ext:native-namestring file) at))))
+
+(defun no-such-file (shown at)
+  (failed-expansion at "couldn't read `~A`: No such file or directory (os error 2)" shown))
+
+(defun file-begins-with-item-p (path)
+  "Is an item what comes first in the file that the string PATH names?"
+  (let ((file (path-from (file-folder) path)))
+    (and (file-there-p file)
+         (handler-case (call-with-tokens (read-file file)
+                         (lambda () (or (attribute-start-p) (item-start-p))))
+           ((or not-utf-8 rust-compile-error) () nil)))))
+
+(defun call-with-included-file (path at reader)
+  "What READER makes of the text of the file that PATH names, for `include!` at
+the token AT: NIL if that is wrong, or is not there to be read, which is said."
+  (let* ((file (path-from (file-folder) path))
+         (shown (sb-ext:native-namestring file))
+         (true (ignore-errors (truename file)))
+         (stack (files-being-read)))
+    (flet ((wrong (fmt &rest args)
+             (apply #'failed-expansion at fmt args)
+             nil))
+      (cond
+        ((not (file-there-p file)) (wrong "couldn't find file `~A`" shown))
+        ((member true stack :key #'car :test #'equal)
+         (wrong "recursion limit reached while expanding `include!`"))
+        (t
+         (let ((text (handler-case (read-file file)
+                       (not-utf-8 () (wrong *not-utf-8-words* shown)))))
+           (when text
+             (note-module-file shown)
+             (with-source ((list text shown 0))
+               (let ((*module-file-stack* (cons (cons true shown) stack))
+                     (*file-folder* (folder-of file))
+                     (*module-home* (list (folder-of file))))
+                 (handler-case (funcall reader text)
+                   (rust-compile-error (e)
+                     (keep-expansion-error e)
+                     nil)))))))))))
 
 ;;; ------------------------------------------------------------------
 ;;; When it is the compiler that goes wrong
@@ -915,6 +1042,7 @@ compiled."
          (*recursion-limit* (crate-recursion-limit *crate*))
          (*macros-defined* '())
          (*macro-items* '())
+         (*crate-names* '())
          (*macros-ahead* '())
          (*modules-in-doubt* '())
          (*files-ahead* '())
@@ -1497,17 +1625,22 @@ the command line makes pathnames of the names that it is given. A string is
 a name of Lisp's, as it is to every function that is given one."
   (if (pathnamep file) (sb-ext:native-namestring file) (namestring file)))
 
-(defun read-file (path)
-  "What the file at PATH holds, as Rust to read: see SOURCE-TEXT. One that
-is not UTF-8 is not read, by rustc or here: a NOT-UTF-8 is signalled, which
-says so as rustc does."
+(defun file-characters (path)
+  "What the file at PATH holds, every character of it. One that is not UTF-8
+is not read, by rustc or here: a NOT-UTF-8 is signalled, which says so as
+rustc does."
   (handler-case
       (with-open-file (in path :external-format :utf-8)
         (let* ((text (make-string (file-length in)))
                (n (read-sequence text in)))
-          (source-text (subseq text 0 n))))
+          (subseq text 0 n)))
     (sb-int:stream-decoding-error ()
       (error 'not-utf-8 :path (if (pathnamep path) (shown-file-name path) path)))))
+
+(defun read-file (path)
+  "What the file at PATH holds, as Rust to read: see SOURCE-TEXT, and
+FILE-CHARACTERS for one that is not UTF-8."
+  (source-text (file-characters path)))
 
 ;;; ------------------------------------------------------------------
 ;;; The API

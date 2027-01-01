@@ -1,0 +1,4 @@
+E0277 14:11 expected an `Fn(u32)` closure, found `dyn FnOnce(u32) -> u32`
+E0277 18:11 expected an `Fn(u32)` closure, found `dyn FnMut(u32) -> u32`
+E0277 22:14 expected an `FnMut(u32, char)` closure, found `dyn FnOnce(u32, char)`
+E0382 27:14 use of moved value: `f`

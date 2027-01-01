@@ -25,6 +25,15 @@ impl<T: ?Sized> Box<T> {
 impl<T> Box<T> {
     pub fn new_uninit() -> Box<MaybeUninit<T>> { Box::new(MaybeUninit::uninit()) }
 }
+// (Rust has these in the impls of `[T]` and of `str`, each with a
+// `self: Box<Self>`: a method of a Box all the same)
+impl<T> Box<[T]> {
+    pub fn into_vec(self) -> Vec<T> { Vec::from(self) }
+}
+impl Box<str> {
+    pub fn into_string(self) -> String { String::from(self) }
+    pub fn into_boxed_bytes(self) -> Box<[u8]> { Box::from(self) }
+}
 
 pointer!(Box);
 impl<T: Clone> Clone for Box<T> {}

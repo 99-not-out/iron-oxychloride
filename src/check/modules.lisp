@@ -21,6 +21,7 @@
 
 ;;; (the type checker, which is loaded after this, says what these are)
 (defvar *type-env*)
+(defvar *self-type*)
 (defvar *undo-log*)
 (defvar *move-errors*)
 
@@ -206,6 +207,12 @@ written."
   (let* ((name (key-name key))
          (mark (and (stringp name) (position #\# name))))
     (if mark (subseq name 0 mark) name)))
+
+(defun written-name (key)
+  "KEY with the modules in it, and without what OWN-NAME put after the name."
+  (let* ((name (key-name key))
+         (mark (and (stringp name) (position #\# name))))
+    (if mark (subseq key 0 (- (length key) (- (length name) mark))) key)))
 
 (defun folded-p (name)
   "Is NAME, the first name of a path, a key that FOLD-PATH put there?"
@@ -399,8 +406,10 @@ all of the crate: `alloc`, after `extern crate alloc;`."
 
 (defun named-crate-binding (name &optional (crate *crate*))
   "The crate that `extern crate NAME;` asks for, as a module: one of the
-library's, or one that CRATE depends on."
-  (or (crate-binding name crate) (library-root-binding name)))
+library's, one that CRATE depends on, or CRATE, which the parser says
+`crate` of where `self` was written."
+  (or (and (string= name "crate") (make-binding :module (root-module crate) :pub nil nil))
+      (crate-binding name crate) (library-root-binding name)))
 
 (defun crate-binding (name &optional (crate *crate*))
   "What NAME means where it names a crate that CRATE depends on: that crate,
@@ -974,7 +983,37 @@ sense of, and that has been said."
 whatever is being compiled is given up."
   (multiple-value-bind (folded failed) (let ((*path-use* use)) (fold-path segs ns))
     (when failed (quiet-failure))
-    folded))
+    ;; `Self::Unit::of`, `G::Unit::TEN`, `Self::Unit { n: 1 }`: of a type that
+    ;; is associated with one, which ASSOCIATED-TYPE-NAMED knows by both
+    ;; their names. (Of an enum it is the variant that is meant, if it has one.)
+    (if (and (eq folded segs) (cdr segs) (open-subject-p (first segs))
+             (or (cddr segs)
+                 (and (eq use :struct) (not (resolve-adt-path segs nil)))))
+        (fold-associated-type segs)
+        folded)))
+
+(defun open-subject-p (name)
+  "Is NAME, the first of a path, `Self` or a type parameter that is in scope?"
+  (and (stringp name)
+       (or (and (string= name "Self") *self-type* t)
+           (and (assoc name *type-env* :test #'string=) t))))
+
+(defun fold-associated-type (segs)
+  "SEGS, `G::Unit::TEN`, with the associated type for its first name."
+  (let ((name (format nil "~A::~A" (first segs) (second segs))))
+    (when (cdddr segs)
+      (coded-error (segment-loc segs 0) "E0223" "ambiguous associated type")
+      (quiet-failure))
+    (unless (associated-type-named name)
+      ;; (rustc asks no trait of a `Self` that is a type of the program's own,
+      ;; in an impl that is of no trait)
+      (if (and (string= (first segs) "Self") (own-type-p *self-type*)
+               (notany (lambda (entry) (eql (search "Self::" (car entry)) 0)) *type-env*))
+          (coded-error (segment-loc segs 0) "E0223" "ambiguous associated type")
+          (coded-error (segment-loc segs 1) "E0220" "associated type `~A` not found for `~A`"
+                       (second segs) (first segs)))
+      (quiet-failure))
+    (cons name (cddr segs))))
 
 (defvar *scope-around-constant* '()
   "In a `const { .. }`, the variables that are in scope around it, none of
@@ -1246,8 +1285,8 @@ were written? (An item says where its name is, after :AT.)"
 (defun flatten-modules (items)
   "ITEMS are the items of a program, written in the crate itself. => all of
 the items in them, with those of a module where the module was, and after
-them the items that are inside functions; each placed in the module that it
-is in (see PLACE-ITEM), with its key for a name. The second value is the
+them the items that are inside functions and constants; each placed in the
+module that it is in (see PLACE-ITEM), with its key for a name. The second value is the
 `use` declarations among them, those of blocks too: USE-DECLs."
   (let ((flat '()) (nested '()) (uses '())
         ;; (module namespace name) => what was declared by that name, as it
@@ -1263,6 +1302,19 @@ is in (see PLACE-ITEM), with its key for a name. The second value is the
                  ((:fn :const :static) '(:value))
                  (:struct (if (eq (getf (cdr item) :style) :named) '(:type) '(:type :value)))
                  ((:enum :trait :type-alias) '(:type))))
+             (blank-p (item)
+               ;; `const _: () = ..;`, of which there may be many
+               (and (eq (car item) :const) (equal (getf (cdr item) :name) "_")))
+             (give (name module)
+               ;; NAME for an item in MODULE, or NAME#2 and so on where that is given
+               (let ((name (if (gethash (cons module name) given)
+                               (loop for n from 2
+                                     for next = (format nil "~A#~D" name n)
+                                     unless (gethash (cons module next) given)
+                                       return next)
+                               name)))
+                 (setf (gethash (cons module name) given) t)
+                 name))
              (own-names (stmts module path)
                ;; STMTS may be the statements of a block. An item among them
                ;; is kept in the module around the block, as every item is
@@ -1281,21 +1333,16 @@ is in (see PLACE-ITEM), with its key for a name. The second value is the
                                 (let ((name (getf (cdr item) :name))
                                       (spaces (namespaces item)))
                                   (when (and name spaces)
-                                    (dolist (ns spaces)
-                                      (when (member (cons ns name) seen :test #'equal)
-                                        (rust-error item "the name `~A` is defined multiple times" name))
-                                      (push (cons ns name) seen))
-                                    (let* ((own (own-name name path))
-                                           ;; (another block of the function may declare one too)
-                                           (own (if (gethash (cons module own) given)
-                                                    (loop for n from 2
-                                                          for next = (format nil "~A#~D" own n)
-                                                          unless (gethash (cons module next) given)
-                                                            return next)
-                                                    own)))
-                                      (setf (gethash (cons module own) given) t
-                                            (getf (cdr item) :name) own)
-                                      (push (list (list "self" own) name nil) imports))))))))
+                                    (unless (blank-p item)
+                                      (dolist (ns spaces)
+                                        (when (member (cons ns name) seen :test #'equal)
+                                          (rust-error item "the name `~A` is defined multiple times" name))
+                                        (push (cons ns name) seen)))
+                                    ;; (another block of the function may declare one too)
+                                    (let ((own (give (own-name name path) module)))
+                                      (unless (blank-p item)
+                                        (push (list (list "self" own) name nil) imports))
+                                      (setf (getf (cdr item) :name) own))))))))
                  (when imports
                    ;; (the `use` goes first, and the list is still the list that it was)
                    (setf (cdr stmts) (cons (car stmts) (cdr stmts))
@@ -1323,8 +1370,7 @@ is in (see PLACE-ITEM), with its key for a name. The second value is the
              (inside-of (x path)
                ;; PATH, and what X adds to it for what is inside X
                (case (car x)
-                 (:fn (append path (list (shown-name (getf (cdr x) :name)))))
-                 (:trait (append path (list (shown-name (getf (cdr x) :name)))))
+                 ((:fn :trait :const :static) (append path (list (shown-name (getf (cdr x) :name)))))
                  (:impl (append path
                                 (list (format nil "~A~@[~~~A~]"
                                               (syntax-label (getf (cdr x) :type))
@@ -1351,11 +1397,17 @@ is in (see PLACE-ITEM), with its key for a name. The second value is the
                             (add inner child nil inside source nil)))))
                      ((and inside (eq (car item) :use))) ; of a block: see BLOCK-FRAME
                      (t
+                      ;; (those of a block have been given theirs, and not
+                      ;; those of a module that is in one)
+                      (when (blank-p item)
+                        (setf (getf (cdr item) :name) (give "_" module)))
                       (one-thing item module inside)
                       (setf uses (revappend (place-item item module frames) uses))
+                      ;; (one from a file that is included has its own)
+                      (setf source (or (getf (cdr item) :source) source))
                       (when source (setf (getf (cdr item) :source) source))
                       (if inside (push item nested) (push item flat))
-                      (when (member (car item) '(:fn :impl :trait))
+                      (when (member (car item) '(:fn :impl :trait :const :static))
                         (walk item module frames source path)))))
              (walk (x module frames source path)
                (when (consp x)
@@ -1424,17 +1476,19 @@ not be named from where it is."
                                 "too many leading `super` keywords within `~A`" (module-words module)))
                  (setf said t)))
               ((:unresolved nil) nil))))
+        ;; (a macro is called by the name that its `use` gives it: see
+        ;; BRING-MACROS-IN. Nothing else is called that because of it; and a
+        ;; private module that has the macro's name is not what is named.)
+        (when (and (not (use-decl-glob use))
+                   (if (cdr segs)
+                       (macro-brought segs)
+                       (macro-named-p (first segs))))
+          (setf found t private nil))
         (when private
           (destructuring-bind (ns n binding by) private
             (report-private segs n binding by ns)
             (setf said t)))
-        ;; (a macro is called by the name that its `use` gives it: see
-        ;; BRING-MACROS-IN. Nothing else is called that because of it.)
-        (unless (or found
-                    (and (not (use-decl-glob use))
-                         (if (cdr segs)
-                             (macro-by-path (butlast segs) (car (last segs)))
-                             (macro-named-p (first segs)))))
+        (unless found
           (setf (use-decl-failed use) t)
           (unless said
             ;; which name is the first that names nothing?
@@ -1460,10 +1514,6 @@ not be named from where it is."
                             (and (string= (second segs) "thread_local")
                                  (string= (first segs) "std")))))
                   ((module-macro-p (butlast segs) (car (last segs))))
-                  ((and (= n 1) (null (cddr segs)) (library-root-p (first segs))
-                        (member (second segs) *macros-not-here* :test #'string=))
-                   (coded-error (segment-loc segs n) nil
-                                "the standard library's `~A!` is not supported" (second segs)))
                   ;; (said where the path begins, or the part of it that is
                   ;; inside the braces of a `use a::{b, c};`)
                   ((= n (1- (length segs)))

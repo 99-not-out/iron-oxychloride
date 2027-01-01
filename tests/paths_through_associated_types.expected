@@ -1,0 +1,14 @@
+Metre(4) Metre(14)
+Fathom(400) Fathom(120) Fathom(410)
+[Metre(1), Metre(2), Metre(3)]
+[Fathom(1), Fathom(2), Fathom(3)]
+Some(Metre(12)) in m / None in ftm
+(7, 7) (7, 7)
+(3, 3) (3, 3)
+0 ""
+{"1": 1, "3": 2}
+[Slack, Spring(5), Neap { height: 2 }]
+[0, 5, 2]
+Page { lines: [Slack, Spring(5), Neap { height: 2 }], number: 8 }
+11
+exit: 0

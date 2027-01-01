@@ -106,10 +106,10 @@
    #:float-sinh #:float-sqrt #:float-tan #:float-tanh #:float-to-int #:float-to-int-unchecked
    #:float< #:float<= #:float> #:float>= #:fmt #:int-checked-pow #:int-clamp #:int-from-bytes
    #:int-ilog10 #:int-ilog2 #:int-isqrt #:int-pow #:int-reverse-bits #:int-rotate
-   #:int-saturating-pow #:int-swap-bytes #:int-to-bytes #:int-try-bool #:int-try-from #:int-wrapping-pow #:loc
+   #:int-saturating-pow #:int-swap-bytes #:int-to-bytes #:int-try-bool #:int-try-from #:int-try-non-zero #:int-wrapping-pow #:loc
    #:make-vec #:new-string #:option-and-then #:option-as-mut #:option-get-or-insert
    #:option-insert #:option-map #:option-replace #:option-take #:option-transpose #:parse-bool #:parse-char #:parse-float
-   #:parse-int #:program-args #:push-str #:result-transpose #:rows-join #:saturate #:slice #:slice-clone-from #:slice-fill
+   #:parse-int #:parse-non-zero #:program-args #:push-str #:result-transpose #:rows-join #:saturate #:slice #:slice-clone-from #:vec-clone-from #:slice-fill
    #:slice-copy-from #:slice-copy-within #:slice-of #:slice-chunk-by #:slice-split #:slice-strip
    #:vec-binary-search-by #:vec-try-reserve #:vec-dedup-by #:vec-retain-mut #:vec-split-first-mut #:vec-split-last-mut
    #:slice-repeat #:slice-rotate-left #:slice-rotate-right #:slice-split-at
@@ -140,7 +140,7 @@
    #:u128+ #:u128- #:u128* #:u128/ #:u128-rem #:u128-neg #:u128<< #:u128>>
    #:usize+ #:usize- #:usize* #:usize/ #:usize-rem #:usize-neg #:usize<< #:usize>>
    ;; --- rt-values.lisp: what is known of each struct and enum; iterators; clone, equality and order
-   #:as-iter #:lent-one-iter #:assert-eq-failed #:assert-failed #:assign-into #:both-ends #:char-range-iter
+   #:as-iter #:lent-one-iter #:assert-eq-failed #:assert-failed #:assign-into #:unfilled #:both-ends #:char-range-iter
    #:clone-value #:copy-value #:do-iter #:enum-compare #:float-total-cmp #:forward-only #:iter
    #:iter-all #:iter-any #:iter-chain #:iter-cloned #:iter-cmp #:iter-collect #:iter-collect-ok
    #:iter-collect-some #:iter-collect-string #:iter-count #:iter-cycle #:iter-enumerate
@@ -155,7 +155,7 @@
    #:lisp-value #:list-iter #:match-failed #:missing-field #:moved-out #:ordering #:ordering-of
    #:ordering-reverse #:ordering-test #:partial-ordering #:range-from-iter #:number-after #:range-iter
    #:rust-compare #:rust-equal #:rust-less #:rust-object #:str-char-indices #:string-extend
-   #:swap-values #:iter-size-hint #:iter-try-fold #:iter-try-for-each #:endless #:user-iter #:vec-extend #:vec-iter #:vec-iter-mut
+   #:swap-values #:iter-size-hint #:iter-try-fold #:iter-try-for-each #:endless #:user-iter #:object-iter #:vec-extend #:vec-iter #:vec-iter-mut
    #:iter-items-left #:iter-text-left #:str-chars
    ;; --- what `==` is for a type that says so itself, and the like (docs/adr/0022): the
    ;; functions that are handed the function of the type that is held
@@ -179,7 +179,8 @@
    #:fs-path-join #:fs-path-parent #:fs-path-pop #:fs-path-push #:fs-path-set-extension
    #:fs-path-set-file-name #:fs-path-starts-with #:fs-path-strip-prefix #:fs-path-text
    #:fs-path-with-extension #:fs-path-with-file-name #:iter-collect-os-string
-   #:iter-collect-path #:make-fs-path #:os-bytes #:os-from-bytes #:os-into-string #:os-len #:os-push #:os-string-extend #:os-text
+   #:iter-collect-path #:make-fs-path #:c-text-checked #:c-text-until #:c-text-of #:c-text-made #:c-text-bytes #:c-text-not-text
+   #:c-text-error-bytes #:c-text-error-position #:os-bytes #:os-from-bytes #:os-into-string #:os-len #:os-push #:os-string-extend #:os-text
    #:os-to-str #:os-to-string-lossy #:own-text
    ;; --- rt-io.lisp: std::io and std::fs
    #:%make-var-error-not-unicode #:buffer-reader #:byte-reader-pos #:current-dir #:cursor-inner
@@ -241,7 +242,7 @@
    #:call-borrowing #:call-borrowing-mut #:cell-borrow #:cell-borrow-mut #:cell-try-borrow
    #:cell-try-borrow-mut #:clone-as #:drop-all #:drop-as #:dropping-unless #:guard-value
    #:cell-guard-cell #:guard-part #:guard-part-if #:guard-part-mut #:guard-part-mut-if #:guard-parts
-   #:guard-parts-mut #:discriminant #:manually-drop #:maybe-uninit #:unsafe-cell
+   #:guard-parts-mut #:discriminant #:manually-drop #:maybe-uninit #:non-zero #:unsafe-cell
    #:hash-map-clear-dropping #:hash-map-insert-dropping #:hash-map-remove-dropping
    #:hash-set-insert-dropping #:hash-set-remove-dropping #:held-error-value #:make-lock-cell
    #:cow-add #:cow-borrowed #:cow-borrowed-p #:cow-clone #:cow-owned #:cow-owned-p #:cow-value

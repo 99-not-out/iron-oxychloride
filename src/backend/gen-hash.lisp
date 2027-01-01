@@ -59,6 +59,7 @@ the two they are, as an enum does. The form gives nothing."
         ((member ty '(:str :string)) `(hasher-write-str ,state ,x))
         ((eq ty :unit) `(progn ,x nil))
         ((member ty '(:os-str :os-string)) `(hasher-write-os-str ,state ,x))
+        ((member ty '(:c-str :c-string)) `(hash-seq ,x ,state ,(held :u8) ,@(numbers-size :u8)))
         ;; (a SystemTime counts from the epoch, and feeds what the time
         ;; since then would: seconds that may be below nothing, and the rest)
         ((member ty '(:duration :system-time)) `(hasher-write-duration ,state ,x))

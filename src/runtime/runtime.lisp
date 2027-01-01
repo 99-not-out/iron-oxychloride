@@ -1253,6 +1253,7 @@ as it is."
         (cond ((string= kind "Empty") "cannot parse integer from empty string")
               ((string= kind "InvalidDigit") "invalid digit found in string")
               ((string= kind "PosOverflow") "number too large to fit in target type")
+              ((string= kind "Zero") "number would be zero for non-zero type")
               (t "number too small to fit in target type"))
         (if (string= kind "Empty")
             "cannot parse float from empty string"
@@ -1266,6 +1267,10 @@ as it is."
   (cond ((< n (if signed (- (ash 1 (1- bits))) 0)) (err :neg-overflow))
         ((>= n (ash 1 (if signed (1- bits) bits))) (err :pos-overflow))
         (t (ok n))))
+
+(defun int-try-non-zero (n)
+  "NonZero::try_from(n): Ok(n), but of 0."
+  (if (eql n 0) (err :zero) (ok n)))
 
 (defun int-try-bool (n)
   "bool::try_from(n): Ok(false) of 0 and Ok(true) of 1, and no other number is one."
@@ -1323,9 +1328,10 @@ if not, V comes back as the error."
 
 (setf (get :try-from-int-error 'display-text)
       (lambda (kind)
-        (if (eq kind :pos-overflow)
-            "number too large to fit in target type"
-            "number too small to fit in target type")))
+        (case kind
+          (:pos-overflow "number too large to fit in target type")
+          (:zero "number would be zero for non-zero type")
+          (t "number too small to fit in target type"))))
 
 (defmethod print-object ((e parse-failure) stream)
   (print-unreadable-object (e stream)
@@ -1354,6 +1360,13 @@ spaces, no underscores."
                  (cond ((= value (wrap-int value bits signed)) (ok value))
                        ((minusp value) (fail "NegOverflow"))
                        (t (fail "PosOverflow")))))))))
+
+(defun parse-non-zero (s bits signed)
+  "str::parse::<NonZero<iN>>() => Result<NonZero<iN>, ParseIntError>."
+  (let ((result (parse-int s bits signed)))
+    (if (and (ok-p result) (eql (ok-value result) 0))
+        (err (make-parse-failure "ParseIntError" "Zero"))
+        result)))
 
 ;;; ParseBoolError, what `"yes".parse::<bool>()` fails with; and ParseCharError,
 ;;; what a char is not read from: text that is empty, :EMPTY-STRING, and text
@@ -1628,6 +1641,16 @@ DROP-HOW says."
     (let ((new (clone-as (aref from i) clone-how)))
       (drop-as (aref v i) drop-how)
       (setf (aref v i) new))))
+
+(defun vec-clone-from (v from drop-how &optional (clone-how t))
+  "`v.clone_from(&from)` of a Vec of what has something to drop: what V has too
+much of is dropped, each place that is left is given a clone, as
+SLICE-CLONE-FROM does it, and clones of the rest of FROM go after them."
+  (let ((n (min (length v) (length from))))
+    (vec-truncate-dropping v n drop-how)
+    (slice-clone-from v (subseq from 0 n) drop-how clone-how)
+    (loop for i from n below (length from)
+          do (vec-push v (clone-as (aref from i) clone-how)))))
 
 (defun slice-fill (v x &optional drop-how (clone-how t))
   "`fill`: X in every place of V. Each place but the last gets a clone of X,

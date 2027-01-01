@@ -1,0 +1,6 @@
+E0220 17:15 associated type `Until` not found for `Self`
+E0223 25:9 ambiguous associated type
+E0220 30:8 associated type `Units` not found for `G`
+E0599 34:14 no associated function or constant named `twenty` found for associated type `<G as Gauge>::Unit` in the current scope
+E0599 38:14 no associated function or constant named `TWENTY` found for associated type `<G as Gauge>::Unit` in the current scope
+E0223 42:5 ambiguous associated type

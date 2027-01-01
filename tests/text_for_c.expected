@@ -1,0 +1,34 @@
+"port" "star\"board\\n" "a"
+c"tab\t" cr"raw"
+"é\xff\x01 \'quoted\' \"twice\"\t☃"
+[112, 111, 114, 116] [112, 111, 114, 116, 0]
+true 7
+Ok("port") Err(Utf8Error { valid_up_to: 0, error_len: Some(1) })
+�t�
+8 own "cast off" [99, 97, 115, 116, 32, 111, 102, 102]
+lent "cast off" true
+nul byte found in provided data at position: 4; 4 NulError(4, [99, 97, 115, 116, 0, 111, 102, 102])
+Ok("cast\0off")
+"ends"; "ends"
+data provided contains an interior nul byte at byte position 3, InteriorNul { position: 3 }; "two"
+data provided is not nul terminated, NotNulTerminated; data provided does not contain a nul, FromBytesUntilNulError(())
+ok
+nul byte found in provided data at position: 1
+C string contained non-utf8 bytes
+Err(
+    IntoStringError {
+        inner: "\xc8",
+        error: Utf8Error {
+            valid_up_to: 0,
+            error_len: None,
+        },
+    },
+)
+Some(30) None
+["boom", "mast"] true
+Label { text: "", size: 0 }
+Label { text: "boom", size: 2 } true
+"port" "port" 1
+5 16
+[98, 111, 111, 109, 0]
+exit: 0

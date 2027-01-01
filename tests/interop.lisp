@@ -443,8 +443,8 @@ tokens they were)."
        (compile-error "struct Lamp; fn carried(lamp: &dyn Portable) {}")
        "error[E0405]: cannot find trait `Portable` in this scope")
 (check "one of Rust's prelude that is not known here is refused, but not as unknown to Rust"
-       (compile-error "struct Lamp; impl Unpin for Lamp {}")
-       "error: the standard library's `std::marker::Unpin` is not supported")
+       (compile-error "fn trimmed<T: AsyncFn>(lamp: T) -> T { lamp }")
+       "error: the standard library's `std::ops::AsyncFn` is not supported")
 (check "nor is one that a `use` brought in"
        (compile-error "use std::process::Termination; fn trimmed<T: Termination>(lamp: T) -> T { lamp }")
        "error: the standard library's `std::process::Termination` is not supported")
@@ -469,17 +469,16 @@ tokens they were)."
                                      "fn age(m: &std::collections::HashMap<Name, u8>, of: &Name) -> Option<u8> { m.get(of).copied() }"))
          :compiled))
 
-;; A function of a trait that is kept as a value is typed where it stands, which
-;; rustc leaves to the call that comes after. Where several types have the trait
-;; and nothing there says which is meant, that is what is said: the first of them
-;; is not taken for it, to be found wrong at the call.
+;; A function of a trait that is kept as a value is the function of whichever
+;; type the call after it says. Where nothing does, that is what is said: the
+;; first type that has the trait is not taken for it.
 (check "a trait's function kept as a value, where two types have it and nothing says which"
        (compile-error "trait Tally { fn count(&self) -> usize; }
                        struct Jar(usize);
                        struct Tin(usize);
                        impl Tally for Jar { fn count(&self) -> usize { self.0 } }
                        impl Tally for Tin { fn count(&self) -> usize { self.0 * 10 } }
-                       fn counted() -> usize { let count = Tally::count; count(&Tin(3)) }")
+                       fn counted() { let count = Tally::count; }")
        "error: type annotations needed: `Tally::count(..)` does not say whose implementation it means; write `<Type as Tally>::count(..)`")
 (check "and so it is of one that takes the value itself"
        (compile-error "trait Tally { fn spent(self) -> usize; }
@@ -487,17 +486,18 @@ tokens they were)."
                        struct Tin(usize);
                        impl Tally for Jar { fn spent(self) -> usize { self.0 } }
                        impl Tally for Tin { fn spent(self) -> usize { self.0 * 10 } }
-                       fn counted() -> usize { let spent = Tally::spent; spent(Tin(3)) }")
+                       fn counted() { let spent = Tally::spent; }")
        "error: type annotations needed: `Tally::spent(..)` does not say whose implementation it means; write `<Type as Tally>::spent(..)`")
 (check "nor one that a `use` of all that a module has may have brought in"
-       (compile-error "use std::panic::*; fn trimmed<T: RefUnwindSafe>(lamp: T) -> T { lamp }")
-       "error: the standard library's `std::panic::RefUnwindSafe` is not supported")
+       (compile-error "use std::process::*; fn trimmed<T: Termination>(lamp: T) -> T { lamp }")
+       "error: the standard library's `std::process::Termination` is not supported")
 (check "nor one that is named by its path"
        (compile-error "fn carried(lamp: &dyn std::process::Termination) {}")
        "error: the standard library's `std::process::Termination` is not supported")
 (check "an impl that is refused for a reason of this compiler's own is all that is said"
-       (compile-errors "struct Lamp; impl Unpin for Lamp {} fn trimmed() -> u32 { no_such_wick }")
-       '("error: the standard library's `std::marker::Unpin` is not supported"))
+       (compile-errors "struct Lamp; impl std::process::Termination for Lamp {}
+                        fn trimmed() -> u32 { no_such_wick }")
+       '("error: the standard library's `std::process::Termination` is not supported"))
 (check "and so is a trait that asks for one that is not known here"
        (compile-errors "use std::process::Termination; trait Keyed: Termination {}
                         fn trimmed() -> u32 { no_such_wick }")
@@ -532,8 +532,8 @@ tokens they were)."
        (compile-error "fn alone(one: &mut u8) -> &mut [u8] { core::slice::from_mut(one) }")
        "error: the standard library's `std::slice::from_mut` is not supported")
 (check "one that `core` has and `std` hands on, by `core`'s path"
-       (compile-error "fn spelled(text: &core::ffi::CStr) -> usize { 0 }")
-       "error: the standard library's `std::ffi::CStr` is not supported")
+       (compile-error "fn spelled(letter: core::ffi::c_char) -> usize { 0 }")
+       "error: the standard library's `std::ffi::c_char` is not supported")
 (check "and what `std` has there and `core` has not is no name of `core`'s"
        (compile-error "fn spelled(text: &core::ffi::OsStr) -> usize { 0 }")
        "error[E0425]: cannot find type `OsStr` in module `core::ffi`")
@@ -554,20 +554,35 @@ tokens they were)."
 (check "the things in an array have commas between them"
        (compile-error "fn pair() -> [u8; 2] { [1 2] }") "error: expected `,`, found `2`")
 
-;; the standard library's macros: those that there are not are said to be
-;; that, and not to be unknown, which to Rust they are not
-(check "a macro of the standard library that is not known here, said to be that"
-       (compile-error "fn berth() -> &'static str { include_str!(\"berth.txt\") }")
-       "error: the standard library's `include_str!` is not supported")
-(check "by the library's path too"
+;; what a file is to include is from the folder of the file that says so: of a
+;; text that is in no file, from the folder that Lisp is in
+(let ((*default-pathname-defaults*
+        (merge-pathnames "files/" (or *load-truename* *default-pathname-defaults*))))
+  (check "a file is included by a program that is in no file: from the folder that Lisp is in"
+         (rust:eval "include_str!(\"charts/form.txt\")" :package :clrust-interop-test)
+         "{} at {:>3}")
+  (check "and an expression"
+         (rust:eval "{ let (base, tide) = (4, 2); include!(\"charts/depth.in\") }"
+                    :package :clrust-interop-test)
+         9)
+  (check "and items, where a statement could be as well: the file tells which"
+         (progn (rust:eval "include!(\"charts/marks.in\");" :package "MARKED")
+                (rust:eval "MARKS[1].1 + 1" :package "MARKED"))
+         12)
+  (check "and the modules that it declares are in files beside it"
+         (progn (rust:eval "include!(\"charts/items.rs\");" :package "SCALED")
+                (rust:eval "annex::describe()" :package "SCALED"))
+         "main::annex Compass { bearing: 90 }"))
+(check "a file that is not there is said not to be, by the library's path too"
        (compile-error "fn manifest() -> &'static str { ::core::include_str!(\"manifest.txt\") }")
-       "error: the standard library's `include_str!` is not supported")
-(check "and where no expression is read"
+       "error: couldn't read `manifest.txt`: No such file or directory (os error 2)")
+(check "and where items are"
        (compile-error "include!(\"stores.rs\");")
-       "error: the standard library's `include!` is not supported")
+       "error: couldn't find file `stores.rs`")
+;; the standard library's macros, where they are not read
 (check "one that is known, where it is not read: in a pattern"
-       (compile-error "fn hailed(call: &str) -> bool { match call { concat!(\"a\", \"hoy\") => true, _ => false } }")
-       "error: `concat!` is not supported here: only where an expression is read")
+       (compile-error "fn hailed(call: &str) -> bool { match call { format!(\"ahoy\") => true, _ => false } }")
+       "error: `format!` is not supported here: only where an expression is read")
 (check "or where an item is, by the library's path"
        (compile-error "mod quay { std::println!(\"cast off\"); }")
        "error: `println!` is not supported here: only where an expression is read")
@@ -3651,9 +3666,9 @@ mod south { pub struct Gate; impl crate::Swing for Gate { fn creak(&self) -> u32
 (check "what is not read from a file has no files beside it"
        (compile-error "mod adrift; fn afloat() -> bool { true }")
        "error: `mod adrift;` is a module in a file of its own, which can only be found for a program that is in a file itself")
-(check "the file of a module is where its name says: #[path] is not known here"
-       (compile-error "#[path = \"lee/shore.rs\"] mod windward;")
-       "error: `#[path]` is not supported: the file of `mod windward;` is looked for where its name says")
+(check "nor one that #[path] could name"
+       (compile-error "#[path = \"lee/shore.rs\"] mod windward; fn afloat() -> bool { true }")
+       "error: `mod windward;` is a module in a file of its own, which can only be found for a program that is in a file itself")
 
 ;;; ------------------------------------------------------------------
 ;;; #[test]: a program's tests, compiled when they are asked for and run from Lisp

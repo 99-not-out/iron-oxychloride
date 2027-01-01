@@ -17,7 +17,7 @@ that are set, as strings, and of (name . value) for those with a value."
                         :openbsd "openbsd" :netbsd "netbsd" :sunos "solaris" t "unknown"))
            (windows (string= os "windows"))
            (family (if windows "windows" "unix")))
-      (list family
+      (list* family
             (cons "target_family" family)
             (cons "target_os" os)
             (cons "target_arch"
@@ -29,7 +29,12 @@ that are set, as strings, and of (name . value) for those with a value."
             (cons "target_pointer_width" (princ-to-string sb-vm:n-word-bits))
             (cons "target_endian" (if (member :big-endian *features*) "big" "little"))
             ;; a panic is a condition: it unwinds
-            (cons "panic" "unwind")))))
+            (cons "panic" "unwind")
+            ;; (on a machine of 64 bits rustc names all of these)
+            (loop for width in (if (= sb-vm:n-word-bits 64)
+                                   '("8" "16" "32" "64" "128" "ptr")
+                                   '("8" "16" "32" "ptr"))
+                  collect (cons "target_has_atomic" width))))))
 
 (defvar *cfg* (host-cfg)
   "What #[cfg(...)] and cfg!(...) are asked of, when Rust is compiled: a list

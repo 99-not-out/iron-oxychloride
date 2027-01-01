@@ -23,7 +23,7 @@ bin/clrust expand FILE.rs         # print the Lisp it compiles to
 bin/clrust eval 'RUST'            # one expression or some statements
 bin/clrust test DIR               # a package of cargo's, given as a file is; run, build and expand too
 
-tests/run.sh                      # the whole suite: 764 checks, a minute and a half
+tests/run.sh                      # the whole suite: 791 checks, a minute and a half
 tests/run.sh NAME                 # one Rust program of the suite, or the packages of tests/crates/NAME
 tests/run.sh --rustc NAME         # write NAME's expected output again, from rustc
 sbcl --noinform --non-interactive --load tests/interop.lisp    # the Lisp-side checks alone
@@ -175,7 +175,8 @@ Read the decision that covers a part before redesigning it.
   every executable would carry it.
 - **`tests/syn_text_crlf.rs` and `tests/files/syn_ledger/mod.rs` begin with
   a byte-order mark and end their lines with CR LF on purpose.** Do not
-  write them again with a tool that tidies either.
+  write them again with a tool that tidies either. So does
+  `tests/files/charts/legend.txt` hold a CR LF.
 
 ## The documentation
 

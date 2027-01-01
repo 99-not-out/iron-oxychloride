@@ -304,6 +304,24 @@ noted, each with the type of the reference that it begins with."
               (first steps)
               (list* :steps ty steps)))))
 
+(defun array-as-row (node actual expected)
+  "NODE, a Box, an Rc or an Arc of an array, of the type ACTUAL, where one of a
+row of any length is EXPECTED. True if that is what the two are. What such a
+Box holds is a Vec here, and is made of the array; an Rc goes on sharing it."
+  (flet ((held (ty)
+           (case (type-head ty)
+             (:box (prune (second ty)))
+             (:std (and (member (second ty) '(rc arc)) (prune (third ty)))))))
+    (let ((from (held actual)) (to (held expected)))
+      (and from to
+           (eq (type-head actual) (type-head expected))
+           (or (eq (type-head actual) :box) (eq (second actual) (second expected)))
+           (eq (type-head from) :array)
+           (eq (type-head to) :slice)
+           (unify (second from) (second to))
+           (progn (when (eq (type-head actual) :box) (setf (info node :coerce) (list :row)))
+                  t)))))
+
 (defun coerce-to (node actual expected)
   "Require the expression NODE, of type ACTUAL, to fit where EXPECTED is
 wanted. A coercion that changes how the value is represented is noted in
@@ -385,6 +403,7 @@ NODE's info under :COERCE, for GEN to carry out."
                    ((and (eq xi :str) (eq ai :string)))             ; &String -> &str
                    ((and (eq xi :path) (eq ai :path-buf)))          ; &PathBuf -> &Path
                    ((and (eq xi :os-str) (eq ai :os-string)))       ; &OsString -> &OsStr
+                   ((and (eq xi :c-str) (eq ai :c-string)))         ; &CString -> &CStr
                    ((and (eq (type-head xi) :slice)                 ; &Vec<T> -> &[T]
                          (member (type-head ai) '(:vec :array))
                          (unify (second xi) (second ai))))
@@ -419,12 +438,30 @@ NODE's info under :COERCE, for GEN to carry out."
                 (unify (peel a) x))
            ;; (what is kept there is the reference, and not what the closure owns)
            (setf (info node :coerce) (list :lent-fn)))
+          ;; Box<dyn Fn()> is callable where an `F: Fn()` is wanted, and is
+          ;; what it holds. (It is no `fn()`.)
+          ((and (boxed-fn a) (eq (type-head x) :fn) (not (fn-pointer-type-p x))
+                (could-unify (boxed-fn a) x))
+           (unless (called-as-p (boxed-fn a) x)
+             (let ((*as-rustc-names* t) (found (boxed-fn a)))
+               (flet ((kind (ty)
+                        (ecase (fourth ty) (:shared "Fn") (:mut "FnMut") (:once "FnOnce")))
+                      (said (types) (format nil "~{~A~^, ~}" (mapcar #'type-said types))))
+                 (error (loc-error (expr-start node)
+                                   (format nil "expected an `~A(~A)` closure, found `dyn ~A(~A)~:[ -> ~A~;~]`"
+                                           (kind x) (said (second found))
+                                           (kind found) (said (second found))
+                                           (eq (prune (third found)) :unit)
+                                           (type-said (third found)))
+                                   :code "E0277")))))
+           (unify (boxed-fn a) x))
           ;; T -> impl Trait, Box<T> -> Box<dyn Trait>
           ((and (member (type-head x) '(:dyn :iter)) (unsize-coercion node a x)))
           ((and (eq (type-head x) :box) (eq (type-head a) :box)
                 (member (type-head (prune (second x))) '(:dyn :iter))
                 (unsize-coercion node (prune (second a)) (prune (second x)) (cons a x))))
           ((shared-as-object node a x)) ; Rc<T> -> Rc<dyn Trait>
+          ((array-as-row node a x))     ; Box<[T; 3]> -> Box<[T]>, and of an Rc
           ((unify a x))
           (t (type-mismatch node x a)))))
 
@@ -1212,7 +1249,7 @@ and APPLIED are RESOLVE-PATH-TYPE's. NIL if the library has none of the name."
                 (and (std-trait name)
                      (rust-error syn "`~A` is a trait, not a type: write `dyn ~:*~A` or `impl ~:*~A`" name)))))
 
-(defparameter *marker-traits* '("Send" "Sync" "Sized" "Unpin")
+(defparameter *marker-traits* '("Send" "Sync" "Sized" "Unpin" "UnwindSafe" "RefUnwindSafe")
   "Bounds that say nothing a garbage-collected, single-threaded Rust needs to know.")
 
 (defvar *impls-for-objects* '()
@@ -2296,6 +2333,7 @@ the fields of what is returned have the types that go with them."
            (cond ((string= name "Self") (adt-of *self-type*))
                  ((assoc name *type-env* :test #'string=)
                   (adt-of (cdr (assoc name *type-env* :test #'string=))))
+                 ((associated-type-named name) (adt-of (associated-type-named name)))
                  ;; (one of the library's is found by the path that it is
                  ;; declared at, below: a name that is left is the crate's own)
                  (t (let ((alias (alias-type name)))
@@ -2734,6 +2772,12 @@ TYPE: now, before what is in it is asked for."
                (when var (setf (var-mut var) (or (var-mut var) :late))))))
          (and init (eq (prune (ty-of init)) :never)))))))
 
+(defun only-behind-a-pointer-p (ty)
+  "Is TY a type that no expression can be of, `str` or `[T]`? Where one is
+wanted, of `&if long { text } else { String::new() }` as a `&str`, what is
+behind the `&` only has to lead to that: a String does."
+  (or (unsized-type-p ty) (and (member (prune ty) '(:path :os-str)) t)))
+
 (defun check-block-contents (stmts tail expected)
   "Returns the type of a block's contents."
   (let ((diverges nil)
@@ -2750,7 +2794,9 @@ TYPE: now, before what is in it is asked for."
         (when (eq (car stmt) :expr) (pass-definitions (second stmt)))
         (when (check-statement stmt) (setf diverges t)))
       (when tail (pass-definitions tail)))
-    (cond (tail (let ((ty (check-expr tail expected)))
+    (cond (tail (let ((ty (if (and expected (only-behind-a-pointer-p expected))
+                              (check-expr tail nil expected)
+                              (check-expr tail expected))))
                   (if diverges :never ty)))
           (diverges :never)
           (t :unit))))

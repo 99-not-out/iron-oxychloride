@@ -351,6 +351,109 @@ name. An empty EXTENSION takes the old one off."
                (write-escaped c stream #\")))
   (write-char #\" stream))
 
+;;; Text for C, a CStr or a CString, is a row of bytes that are not 0 and the
+;;; 0 that ends them. What was given to be one and is not says why in a
+;;; C-TEXT-ERROR, whichever of Rust's types of error it is.
+
+(defstruct (c-text-error (:constructor c-text-error (text bytes position)) (:copier nil))
+  text                                  ; what it prints as
+  bytes                                 ; what was given, or NIL if that was only lent
+  position)                             ; where there is a 0, if one is the trouble; or the
+                                        ; Utf8Error of bytes that are no text
+
+(defun c-text-not-text (bytes error)
+  "CString::into_string, of BYTES that are not UTF-8, as ERROR says."
+  (c-text-error "C string contained non-utf8 bytes" bytes error))
+
+(defun c-text-checked (bytes)
+  "CStr::from_bytes_with_nul: BYTES, if their only 0 is the last of them."
+  (let ((position (position 0 bytes)))
+    (cond ((null position)
+           (err (c-text-error "data provided is not nul terminated" nil nil)))
+          ((= (1+ position) (length bytes)) (ok bytes))
+          (t (err (c-text-error (format nil "data provided contains an interior nul byte at ~
+                                             byte position ~D"
+                                        position)
+                                nil position))))))
+
+(defun c-text-until (bytes)
+  "CStr::from_bytes_until_nul: BYTES as far as the first 0 of them."
+  (let ((position (position 0 bytes)))
+    (if position
+        (ok (subseq bytes 0 (1+ position)))
+        (err (c-text-error "data provided does not contain a nul" nil nil)))))
+
+(defun c-text-of (bytes)
+  "CString::new, of a Vec<u8>."
+  (let ((position (position 0 bytes)))
+    (if position
+        (err (c-text-error (format nil "nul byte found in provided data at position: ~D" position)
+                           bytes position))
+        (ok (c-text-made bytes)))))
+
+(defun c-text-made (bytes)
+  "BYTES, which have no 0, with the one that ends them."
+  (concatenate 'simple-vector bytes #(0)))
+
+(defun write-c-text (bytes stream indent)
+  "The {:?} of a CStr: what is no text of it, and of ASCII what does not print,
+as the byte that it is."
+  (declare (ignore indent))
+  (write-char #\" stream)
+  (loop for c across (os-from-bytes (c-text-bytes bytes))
+        for code = (char-code c)
+        do (cond ((find c "'\"\\") (format stream "\\~C" c))
+                 ((<= 32 code 126) (write-char c stream))
+                 ((stray-byte-p c) (format stream "\\x~(~2,'0X~)" (- code #xDC00)))
+                 ((or (> code 127) (find c '(#\Tab #\Newline #\Return))) (write-escaped c stream #\"))
+                 (t (format stream "\\x~(~2,'0X~)" code))))
+  (write-char #\" stream))
+
+(setf (get :c-str 'debug-writer) 'write-c-text
+      (get :c-string 'debug-writer) 'write-c-text)
+
+(defun c-text-bytes (bytes)
+  "BYTES, a CStr or a CString, without the 0."
+  (subseq bytes 0 (1- (length bytes))))
+
+(dolist (type '(:nul-error :from-bytes-with-nul-error :from-bytes-until-nul-error
+                :into-string-error))
+  (setf (get type 'display-text) 'c-text-error-text))
+
+(setf (get :nul-error 'debug-writer)
+      (lambda (e stream indent)
+        (write-items stream indent "NulError(" ")"
+                     (list (cons nil (lambda (stream indent)
+                                       (write-debug (c-text-error-position e) :usize stream indent)))
+                           (cons nil (lambda (stream indent)
+                                       (write-debug (c-text-error-bytes e) '(:vec :u8)
+                                                    stream indent))))))
+      (get :into-string-error 'debug-writer)
+      (lambda (e stream indent)
+        (write-items stream indent "IntoStringError" "}"
+                     (list (cons "inner" (lambda (stream indent)
+                                           (write-c-text (c-text-error-bytes e) stream indent)))
+                           (cons "error" (lambda (stream indent)
+                                           (write-debug (c-text-error-position e) :utf8-error
+                                                        stream indent))))
+                     :braces t))
+      (get :from-bytes-until-nul-error 'debug-writer)
+      (lambda (e stream indent)
+        (declare (ignore e))
+        (write-items stream indent "FromBytesUntilNulError(" ")"
+                     (list (cons nil (lambda (stream indent)
+                                       (declare (ignore indent))
+                                       (write-string "()" stream))))))
+      (get :from-bytes-with-nul-error 'debug-writer)
+      (lambda (e stream indent)
+        (if (c-text-error-position e)
+            (write-items stream indent "InteriorNul" "}"
+                         (list (cons "position"
+                                     (lambda (stream indent)
+                                       (write-debug (c-text-error-position e) :usize stream indent))))
+                         :braces t)
+            (write-string "NotNulTerminated" stream))))
+
 (dolist (type '(:path :path-buf :path-display :os-str :os-string))
   (setf (get type 'debug-writer)
         (lambda (value stream indent)

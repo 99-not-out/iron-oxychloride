@@ -484,6 +484,94 @@ The pages are named for what each thing becomes, because that is what
 explains how it behaves. None of them needs any Lisp to read for what it
 says of Rust.
 
+Three things are too small for a page of their own.
+
+### Statics that lead to each other
+
+A `static` may point at itself, or at one that points back, if it is a struct,
+an array or a tuple. Each of them is there before any is filled.
+
+```rust
+struct Light {
+    name: &'static str,
+    next: &'static Light,
+}
+
+static SKERRY: Light = Light {
+    name: "Skerry",
+    next: &MOLE,
+};
+static MOLE: Light = Light {
+    name: "Mole",
+    next: &SKERRY,
+};
+
+fn main() {
+    println!(
+        "{} {}",
+        SKERRY.next.name,
+        std::ptr::eq(MOLE.next.next, &MOLE)
+    );
+}
+```
+
+```
+Mole true
+```
+
+### Numbers that are not zero
+
+`NonZero<u32>` and its other name, `NonZeroU32`, are a number that is known
+not to be 0. Here one is that number and nothing more, so to Lisp it is an
+integer.
+
+```rust
+use std::num::{NonZero, NonZeroU32};
+
+fn share(cargo: u32, holds: NonZeroU32) -> u32 {
+    cargo / holds
+}
+
+fn main() {
+    let holds = NonZero::new(4u32);
+    println!("{:?} {:?}", holds, holds.map(|n| share(100, n)));
+    println!("{:?} {:?}", NonZeroU32::new(0), "0".parse::<NonZeroU32>());
+}
+```
+
+```
+Some(4) Some(25)
+None Err(ParseIntError { kind: Zero })
+```
+
+### C strings
+
+`CString`, `CStr` and the literal `c"Wick"` are text for C: bytes, with a 0 to
+end them. They are made, compared, shown and made into other text as in Rust.
+There is no C here to be handed one, so they have no address.
+
+```rust
+use std::ffi::{CStr, CString};
+
+fn main() -> Result<(), std::ffi::NulError> {
+    let name = CString::new("Wick")?;
+    println!(
+        "{name:?} {:?} {}",
+        name.as_bytes_with_nul(),
+        name.to_str() == Ok("Wick")
+    );
+    println!("{:?}", CStr::from_bytes_until_nul(b"Leith\0Hull\0"));
+    println!("{}", CString::new("a\0b").unwrap_err());
+    Ok(())
+}
+```
+
+```
+"Wick" [87, 105, 99, 107, 0] true
+Ok("Leith")
+nul byte found in provided data at position: 1
+```
+
 ---
 
 [All the documentation](README.md)

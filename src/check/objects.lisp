@@ -392,6 +392,8 @@ it is said."
       ;; (what a trait of the library gives every type that implements it goes
       ;; by the value, and so needs no telling: `hash`)
       (when (and tm (generic-method-p (tmethod-item tm))
+                 ;; (an object that is an iterator has what each of them has)
+                 (not (member (trait-known-as trait) *gone-through-traits* :test #'string=))
                  (or (null taking) (member (tmethod-self-kind tm) taking))
                  (not (library-trait-fn trait name)))
         (rust-error node "the method `~A` cannot be called on a trait object: it has type ~
@@ -643,7 +645,8 @@ the same for a trait that is given nothing."
   "The method TM as its trait provides it, checked with SELF for its `Self`, an
 object of the trait: (fn-item fsig asks-self), for the generic function SYM. NIL
 where it does not check so, or makes another Lisp struct for each `Self`. ENV:
-what the trait's type parameters are. ASKS-SELF: see *ANY-SELF*."
+what the trait's type parameters are. ASKS-SELF: see *ANY-SELF* and
+GONE-THROUGH-OBJECT-P; each impl then has the method for itself."
   (let ((item (copy-ast (tmethod-item tm)))
         (sig nil)
         (*any-self* (list (resolve self))))
@@ -653,7 +656,18 @@ what the trait's type parameters are. ASKS-SELF: see *ANY-SELF*."
                        (make-signature item path sym :self-type self)))
            (check-fn item sig))
          (not (made-of-p (fsig-ret sig) (resolve self)))
-         (list item sig (and (rest *any-self*) t)))))
+         (list item sig (or (and (rest *any-self*) t) (gone-through-object-p self))))))
+
+(defun gone-through-object-p (object)
+  "Has the trait of OBJECT, a `dyn` type, Iterator above it, or another of
+those that the library goes through a value by? A method that the trait
+provides then goes through an object by what its type was registered with: that
+does for an object, and for a Lisp class, where a type of Rust's has a function
+to be called, and may have been registered with none, as a range is."
+  (and (cl:some (lambda (impl)
+                  (member (trait-known-as (timpl-trait impl)) *gone-through-traits* :test #'string=))
+                (object-impls object))
+       t))
 
 ;;; ------------------------------------------------------------------
 ;;; Where a value is made an object

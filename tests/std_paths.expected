@@ -1100,6 +1100,12 @@ no	use alloc::ffi::c_void
 yes	use std::ffi::os_str
 no	use core::ffi::os_str
 no	use alloc::ffi::os_str
+yes	type 0 0 std::ffi::CStr
+yes	type 0 0 std::ffi::CString
+yes	type 0 0 std::ffi::FromBytesUntilNulError
+yes	type 0 0 std::ffi::FromBytesWithNulError
+yes	type 0 0 std::ffi::IntoStringError
+yes	type 0 0 std::ffi::NulError
 yes	type 0 0 std::ffi::OsStr
 yes	type 0 0 std::ffi::OsString
 yes	type 0 0 std::ffi::c_void
@@ -2103,6 +2109,7 @@ yes	use std::num::FpCategory::Normal
 yes	use core::num::FpCategory::Normal
 no	use alloc::num::FpCategory::Normal
 yes	type 0 0 std::num::FpCategory
+yes	type 0 1 std::num::NonZero
 yes	type 0 0 std::num::ParseFloatError
 yes	type 0 0 std::num::ParseIntError
 yes	type 0 0 std::num::TryFromIntError
@@ -2419,6 +2426,8 @@ yes	use std::panic::take_hook
 no	use core::panic::take_hook
 no	use alloc::panic::take_hook
 yes	type 1 0 std::panic::PanicHookInfo
+yes	trait 0 std::panic::RefUnwindSafe
+yes	trait 0 std::panic::UnwindSafe
 yes	use std::path::Ancestors
 no	use core::path::Ancestors
 no	use alloc::path::Ancestors

@@ -364,6 +364,17 @@ that does: the parser keeps the `'b: 'a` of a function, and drops that of an
                thereis (eql 0 (search (format nil "~A<'a, 'b>" name) self)))
        (list "'b: 'a")))
 
+(defun boxed-self (self)
+  "What a function of an impl of SELF is found by in Rust: of `Box<[T]>` and
+of `Box<str>`, `[T]` and `str`, whose own impls have it with a `self:
+Box<Self>`."
+  (let ((end (1- (length self))))
+    (if (or (string= self "Box<str>")
+            (and (> end 5) (string= (subseq self 0 5) "Box<[")
+                 (char= (char self (1- end)) #\])))
+        (subseq self 4 end)
+        self)))
+
 (defun question-text (impl fn path &key without more by)
   "The line of Rust that compiles if Rust's library has the function that FN
 declares, in the `impl` IMPL or, where IMPL is NIL, at PATH: with WITHOUT,
@@ -457,7 +468,7 @@ after which come those of BY."
                      for i from 0
                      unless (or (eql i without) (find i own-asked :key #'first)) collect bound))
          (called (if impl
-                     (format nil "<~A>::~A" *self* (getf fn-plist :name))
+                     (format nil "<~A>::~A" (boxed-self *self*) (getf fn-plist :name))
                      path))
          ;; (a parameter of its own that nothing it takes says is given to it)
          (own (loop for (name) in (getf fn-plist :generics)

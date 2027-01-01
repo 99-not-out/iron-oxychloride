@@ -75,6 +75,11 @@ called as `crate::name!`, and by their names in the crate's own module.")
 item of the module, which a path leads to. Each is (name . the macro's own
 name), of any module: see NOTE-EXPORTED-MACROS.")
 
+(defvar *crate-names* '()
+  "The names that an `extern crate` gave to crates that have another, as (name
+. the other): \"std\" after `extern crate std as base;`, and \"crate\" after
+`extern crate self as tool;`.")
+
 (defvar *macros-ahead* '()
   "The macros of the crate that are not exported, found before it is read:
 (name . a function that gives the RMACRO). One that is an item may be called
@@ -98,6 +103,21 @@ what it is compiling, wherever in it they are.")
 (defparameter *recursion-limit* 128
   "How many macro calls deep the parser goes before it gives up, as rustc
 does: the crate says another number with #![recursion_limit = \"...\"].")
+
+(defvar *file-folder* nil
+  "The folder of the file that is being read, a pathname, if that is not the
+program's own file: what a path that is written in it is from (see
+FILE-FOLDER in driver.lisp).")
+
+(defvar *module-home* nil
+  "Where the files of the modules are that are declared where the parser is:
+(folder . name), the folder NAME in FOLDER, or FOLDER itself without one. NIL
+where nothing has said so: then it is the folder of the program's file (see
+MODULE-HOME in driver.lisp).")
+
+(defun path-said (attrs)
+  "The path that `#[path = \"..\"]` among ATTRS says: a string, or NIL."
+  (second (attr-named attrs "path")))
 
 (defvar *module-names* '()
   "The names of those modules, the innermost first.")
@@ -231,12 +251,19 @@ that nothing more will be said about, as the library's own is once it has
 been declared."
   (setf *written-locs* (make-hash-table :test 'eq :weakness :key :synchronized t)))
 
+(defvar *included-at* nil
+  "While an expression is read that is in a file of its own, `include!(..)`:
+the place (line . col) of the call. The nodes of it are all said to be there,
+since what is said of a node is said of the file that the node's item is in.")
+
 (defun tok-loc (tok)
   "Where the token TOK is, (line . col), in the text that is being read. A
 token that a macro of another file wrote is where the call of that macro is:
 what is said of a node is said of the file that the node's item is in. (So a
 token that is where a `$name` of another file is, see TOK-AT, is where it was
 written, to this.)"
+  (when *included-at*
+    (return-from tok-loc *included-at*))
   (let* ((there (tok-at tok))
          (tok (if (and there (not (foreign-source there))) there tok))
          (foreign (foreign-source tok))
@@ -374,6 +401,7 @@ method is called on, if a macro wrote it: see *HYGIENE*.")
     (:group-close "the end of what a macro matched")
     (:str (format nil "string ~S" (tok-val tok)))
     (:bytes "a byte string")
+    (:c-str "a C string")
     (:int (format nil "`~D`" (car (tok-val tok))))
     (:float "a float literal")
     (:char (format nil "character `~A`" (tok-val tok)))
@@ -469,7 +497,7 @@ of whatever kind, or an expression in braces? (A
 name alone, `Ring<u8, SLOTS>`, is read as the type that it looks like: what
 it names is asked when it is known what it stands for. See ARGUMENT-FOR.)"
   (let ((tok (cur)))
-    (or (member (tok-kind tok) '(:int :float :str :bytes :char))
+    (or (member (tok-kind tok) '(:int :float :str :bytes :c-str :char))
         (at-punct "{")
         (and (at-punct "-") (or (tok-is (la) :int) (tok-is (la) :float)))
         (at-kw "true") (at-kw "false")
@@ -488,7 +516,7 @@ Rust has besides types and lifetimes, a constant, which is a literal or
 stands in braces?"
   (let ((tok (cur)))
     (or (may-begin-p "ty" tok)
-        (member (tok-kind tok) '(:int :float :str :bytes :char))
+        (member (tok-kind tok) '(:int :float :str :bytes :c-str :char))
         (tok-is tok :punct "{") (tok-is tok :punct "-")
         (tok-is tok :kw "true") (tok-is tok :kw "false"))))
 
@@ -573,6 +601,19 @@ whole of it, `std::ptr`, or by the module's name?"
                  :test #'string=)
          t)))
 
+(defun macro-from (path name)
+  "Where the macro NAME is from that is called by the path PATH, the names
+before its own: T if it is named as one that the crate exports, the library's
+name if as one of its own, and PATH by any other. NIL if by none, as one of a
+library's module counts: that has it by its name."
+  (let* ((known (cdr (assoc (first path) *crate-names* :test #'equal)))
+         (path (if known (cons known (rest path)) path)))
+    (cond ((or (null path) (module-macro-p path name)) nil)
+          ((cdr path) path)
+          ((string= (first path) "crate") t)
+          ((member (first path) '("std" "core" "alloc") :test #'string=) (first path))
+          (t path))))
+
 (defun macro-call-ahead (&optional reading)
   "If a call of a macro comes next, `name!(...)` with brackets of any kind,
 or `crate::name!(...)`, or `std::name!(...)` => (values k name-token from):
@@ -606,8 +647,7 @@ that is cut short, and that is signalled (see NO-MACRO-BRACKETS)."
              (values 3 (la 2) t))
             (t (multiple-value-bind (n path) (path-ahead)
                  (let ((k (and n (bang-at n))))
-                   (and k (values k (la (1- n))
-                                  (and (not (module-macro-p path (tok-val (la (1- n))))) path))))))))))
+                   (and k (values k (la (1- n)) (macro-from path (tok-val (la (1- n)))))))))))))
 
 (defun braced-macro-ahead-p ()
   "Does a call of a macro with braces come next, `name! { ... }`?"
@@ -1156,10 +1196,14 @@ not(..), all(.., ..) or any(.., ..). CFG-HOLDS-P answers it."
                    (t (rust-error tok "`~A(..)` is not a cfg condition: there are `not`, `all` and `any`"
                                   name)))))
           ((accept-punct "=")
-           (let ((value (next)))
-             (unless (tok-is value :str)
-               (rust-error value "expected a string after `~A =`, found ~A" name (describe-tok value)))
-             (list :is name (tok-val value))))
+           (flet ((value ()
+                    (let ((value (next)))
+                      (unless (tok-is value :str)
+                        (rust-error value "expected a string after `~A =`, found ~A" name
+                                    (describe-tok value)))
+                      (list :is name (tok-val value)))))
+             ;; (a macro may have been given it: `target_has_atomic = $width`)
+             (if (at-group "literal") (in-group (value)) (value))))
           ((string= name "true") (list :lit t))
           ((string= name "false") (list :lit nil))
           (t (list :flag name)))))
@@ -1321,8 +1365,35 @@ of: so brackets are matched, and nothing else about it is looked at."
              (loop
                (cond ((or (at-punct "}") (tok-is (cur) :eof)) (return nil))
                      ((accept-punct ";") (return nil))
+                     ((at-kw-of "if" "while" "match" "for")
+                      (next)
+                      (return (through-condition)))
                      ((at-punct "{") (skip-balanced) (return t))
-                     (t (skip-balanced))))))
+                     (t (skip-balanced)))))
+           (at-kw-of (&rest words)
+             (and (eq (tok-kind (cur)) :kw) (member (tok-val (cur)) words :test #'string=)))
+           (through-condition ()
+             ;; the same, just past the `if` of `if match x { .. } && y { .. }`:
+             ;; braces that are part of an expression there are not those that
+             ;; are looked for
+             (let ((operand t)          ; true where an expression begins
+                   (arms 0))            ; how many `match`es have still to come to theirs
+               (loop
+                 (cond ((or (at-punct "}") (tok-is (cur) :eof)) (return nil))
+                       ((accept-punct ";") (return nil))
+                       ((at-punct "{")
+                        (skip-balanced)
+                        (cond (operand (setf operand nil))
+                              ((plusp arms) (decf arms))
+                              (t (return t))))
+                       ((at-kw-of "match") (next) (incf arms) (setf operand t))
+                       (t (setf operand (or (at-kw-of "unsafe" "in")
+                                            (and (eq (tok-kind (cur)) :punct)
+                                                 (member (tok-val (cur))
+                                                         '("=" "!" "&&" "||" "==" "!=" "<" "<=" ">="
+                                                           "+" "-" "*" "/" "%" "&")
+                                                         :test #'string=))))
+                          (skip-balanced)))))))
     (let ((block (ecase (configured-out-ending)
                    (:semicolon (to-semicolon) nil)
                    (:braces (through-braces))
@@ -2427,8 +2498,9 @@ the item begins."
                  (after *macro-scope*))
              ;; (not of a module that a macro is only being shown: see SKIM;
              ;; nor of one in a block, of which FLATTEN-MODULES has more to say)
-             (unless (or *skim* *in-block*)
-               (let ((*macro-scope* *macro-scope*)
+             (unless (or *skim* (and *in-block* (not (path-said attrs))))
+               (let ((*in-block* nil)
+                     (*macro-scope* *macro-scope*)
                      (*macros-by-glob* *macros-by-glob*)
                      (*module-depth* (1+ *module-depth*))
                      (*module-names* (cons name *module-names*))
@@ -2444,6 +2516,7 @@ the item begins."
                                  (*macros-by-glob* *macros-by-glob*)
                                  (*module-depth* (1+ *module-depth*))
                                  (*module-names* (cons name *module-names*))
+                                 (*module-home* (home-inside (module-home) name (path-said attrs)))
                                  (*lint-levels* *lint-levels*)
                                  (*at-prompt* nil))
                              (prog1 (loop until (accept-punct "}")
@@ -2514,8 +2587,9 @@ library's three: `extern crate alloc;` makes `alloc` a name where it is
 written, and everywhere in the crate if that is the crate itself; `extern
 crate alloc as heap;` makes `heap` that. `std` and `core` are names without
 it, and so is a crate that this one depends on. `#[macro_use]` on it, which is
-among ATTRS, brings the macros of the crate in. => a `use` that says it is
-this (see EXTERN-USE-P), or nothing for `as _`."
+among ATTRS, brings the macros of the crate in. `extern crate self as tool;`
+makes `tool` the crate itself. => a `use` that says it is this (see
+EXTERN-USE-P), or nothing for `as _`."
   (let* ((name-tok (cur))
          (name (if (member (tok-kind name-tok) '(:ident :kw))
                    (tok-val (next))
@@ -2527,14 +2601,20 @@ this (see EXTERN-USE-P), or nothing for `as _`."
     (expect-punct ";")
     (when (and (attr-named attrs "macro_use") (crate-asked-for name))
       (setf *macros-by-glob* (append (macros-given-by (crate-asked-for name)) *macros-by-glob*)))
-    (cond ((not (or (library-root-p name) (crate-asked-for name)))
+    (when alias
+      (push (cons alias (if (string= name "self") "crate" name)) *crate-names*))
+    (cond ((and (string= name "self") (not alias) (not nameless))
+           (error (token-error extern "`extern crate self;` requires renaming")))
+          ((string= name "self") (setf name "crate"))
+          ((not (or (library-root-p name) (crate-asked-for name)))
            (error (token-error extern (format nil "can't find crate for `~A`" name)
-                               :code "E0463" :label "can't find crate")))
-          (nameless (list :spliced :items '()))
-          (t (list :use :imports (list (list (mark-segments (list name) (list name-tok))
-                                             (and alias (string/= alias name) alias)
-                                             nil))
-                        :pub pub :extern-crate t)))))
+                               :code "E0463" :label "can't find crate"))))
+    (if nameless
+        (list :spliced :items '())
+        (list :use :imports (list (list (mark-segments (list name) (list name-tok))
+                                       (and alias (string/= alias name) alias)
+                                       nil))
+                  :pub pub :extern-crate t))))
 
 (defun parse-extern (&optional pub attrs)
   (let ((extern (expect-kw "extern")))
@@ -2595,6 +2675,44 @@ text that is read again is read as it was the first time.)")
         (loop until (tok-is (cur) :eof)
               append (spliced-items (parse-item)))))))
 
+(defun parse-included-expression (text)
+  "TEXT is that of a file that is included where an expression is read, and
+holds one expression."
+  (call-with-tokens text
+    (lambda ()
+      (let ((e (parse-expr)))
+        (unless (at-eof)
+          (rust-error (cur) "include macro expected single expression in source"))
+        e))))
+
+(defun parse-included-items (text)
+  "TEXT is that of a file that is included among the items of a module: its
+items. What is said of each is said of that file."
+  (let ((*included-at* nil))
+    (loop for item in (parse-program text)
+          do (unless (getf (cdr item) :source)
+               (nconc item (list :source (list text *source-name* *line-offset*))))
+          collect item)))
+
+(defun included-items-ahead-p ()
+  "Does `include!(\"..\");` come next, of a file that begins as items do? At
+the prompt, and in a file that Lisp loads, either items or an expression may
+be meant, and the file is what tells."
+  (multiple-value-bind (k name-tok exported) (macro-call-ahead)
+    (when k
+      (let* ((macro (find-macro (tok-val name-tok) exported))
+             (open (+ *pos* k 1))
+             (end (tree-end *toks* open))
+             (path (svref *toks* (1+ open))))
+        (and (if macro
+                 (equal (library-macro-meant macro) "include")
+                 (and (string= (tok-val name-tok) "include")
+                      (or (null exported) (library-macro-p "include" exported))))
+             (eql end (+ open 3))
+             (eq (tok-kind path) :str)
+             (tok-is (svref *toks* end) :punct ";")
+             (file-begins-with-item-p (tok-val path)))))))
+
 (defun parse-repl-input (src)
   "Parse SRC as REPL input: any mix of items and statements, with an optional
 trailing expression. Returns (values items statements tail-expression)."
@@ -2627,5 +2745,8 @@ trailing expression. Returns (values items statements tail-expression)."
                                   (t (statement)))))
                          ((item-start-p)
                           (setf items (revappend (spliced-items (parse-item)) items)))
+                         ((included-items-ahead-p)
+                          (setf items (revappend (spliced-items (parse-macro-elsewhere :items))
+                                                 items)))
                          (t (statement)))))
         (values (nreverse items) (nreverse stmts) tail)))))

@@ -491,20 +491,63 @@ file is loaded into a fresh image."
                                               (list `',(drop-descriptor inner)))))))
       (values `(defparameter ,(gvar-sym gvar) ,(progn-form (float-safe (in-frame (list value))))
                  ,(format nil "~A ~A: ~A" (if (eq (gvar-kind gvar) :const) "const" "static")
-                          (gvar-name gvar) (type-string (gvar-type gvar))))
+                          (written-name (gvar-name gvar)) (type-string (gvar-type gvar))))
               *referenced-globals*
               *calls-functions*))))
 
+(defun row-length (type)
+  "How many things an array or a tuple of the TYPE holds; NIL of any other type."
+  (case (type-head type)
+    (:array (let ((length (prune (third type)))) (and (integerp length) length)))
+    (:tuple (length (rest type)))))
+
 (defun order-globals (entries)
   "ENTRIES is a list of (gvar form references). Returns the forms, each after
-the globals its initializer reads."
-  (let ((done '()) (result '()))
-    (labels ((visit (entry)
+the globals its initializer reads.
+
+Statics may point at themselves, and at each other: `static OPEN: State =
+State { next: &SHUT }`, and SHUT's at OPEN. A reference to a struct is the
+struct, and one to an array or a tuple is that, so each of those is there
+before any of them is filled."
+  (let ((done '()) (result '()) (first '()))
+    (labels ((its (entry)
+               (loop for g in (third entry)
+                     for dependency = (assoc g entries)
+                     when dependency collect dependency))
+             (leads-to-itself-p (entry)
+               (let ((seen '()) (open (its entry)))
+                 (loop while open
+                       do (let ((next (pop open)))
+                            (when (eq next entry) (return t))
+                            (unless (or (member next seen) (member next first))
+                              (push next seen)
+                              (setf open (append (its next) open)))))))
+             (visit (entry)
                (unless (member entry done)
                  (push entry done)
-                 (dolist (g (third entry))
-                   (let ((dependency (assoc g entries)))
-                     (when dependency (visit dependency))))
-                 (push (second entry) result))))
+                 (mapc #'visit (its entry))
+                 (destructuring-bind (operator name value &rest more) (second entry)
+                   (push (if (member entry first)
+                             `(assign-into ,name ,value)
+                             (list* operator name value more))
+                         result)))))
+      (dolist (entry entries)
+        (when (and (eq (gvar-kind (first entry)) :static)
+                   (or (struct-type-p (gvar-type (first entry)))
+                       (row-length (gvar-type (first entry))))
+                   (leads-to-itself-p entry))
+          (push entry first)))
+      (dolist (entry entries)
+        (when (and (not (member entry first)) (leads-to-itself-p entry))
+          (rust-error (gvar-value (first entry))
+                      "the value of `~A` leads back to itself, which only that of a `static` ~
+                       that is a struct, an array or a tuple may"
+                      (shown-name (gvar-name (first entry))))))
       (mapc #'visit entries))
-    (nreverse result)))
+    (append (loop for (nil (operator name nil . more)) in (reverse first)
+                  for (gvar) in (reverse first)
+                  for length = (row-length (gvar-type gvar))
+                  collect `(,operator ,name (unfilled ',(cl-type (gvar-type gvar))
+                                                      ,@(and length (list length)))
+                                      ,@more))
+            (nreverse result))))

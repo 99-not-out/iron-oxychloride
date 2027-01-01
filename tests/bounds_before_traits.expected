@@ -1,0 +1,6 @@
+5 3
+(5, 1)
+3 letters, 3 letters, 1
+Some("quoted 7 letters")
+("", "\"\"") (0, "0")
+exit: 0

@@ -1,0 +1,6 @@
+(3, "full stop after a word")
+(1, "full stop")
+(1, "no end") (1, "what is that?")
+north east south north true
+[[4, 8, 15], [4, 8, 15]] 3
+exit: 0

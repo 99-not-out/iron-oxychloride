@@ -408,6 +408,7 @@ read: see gen-hash.lisp, which has to feed what this does.)"
           ((:str :string) (hasher-write-str state x))
           (:unit nil)
           ((:os-str :os-string) (hasher-write-os-str state x))
+          ((:c-str :c-string) (hash-as x '(:slice :u8) state))
           ((:duration :system-time) (hasher-write-duration state x))
           (t (hash-into x state)))
         (case (first type)

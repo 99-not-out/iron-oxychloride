@@ -289,7 +289,7 @@ may stand in front of it. => NIL if a #[cfg] leaves it out."
                   (mark ntok (cddr e))))
                ;; neither a name nor a number: rustc says so, and reads on
                ;; as if there had been no `.`
-               ((member (tok-kind (cur)) '(:punct :str :bytes :char :lifetime))
+               ((member (tok-kind (cur)) '(:punct :str :bytes :c-str :char :lifetime))
                 (keep-expansion-error
                  (token-error (tok-place (cur))
                               (format nil "unexpected token: ~A" (token-descr (cur))))))
@@ -323,6 +323,7 @@ may stand in front of it. => NIL if a #[cfg] leaves it out."
             ;; (the names in the braces of a format string are the string's)
             (:str (next) (note-hygiene tok (list :lit-str (tok-val tok))))
             (:bytes (next) (list :lit-bytes (tok-val tok)))
+            (:c-str (next) (c-string tok))
             (:char (next) (list :lit-char (tok-val tok)))
             (:lifetime
              (next)
@@ -549,12 +550,10 @@ true of one that has `::` in front (see ROOTED)."
                (t (note-hygiene tok (list :path segs targs)))))
         ;; macro invocation: name!(...), crate::name!(...), std::name!(...)
         ((and (at-punct "!")
-              (or (null (cdr segs))
-                  (and (null (cddr segs))
-                       (member (first segs) '("crate" "std" "core" "alloc") :test #'string=))
-                  (macro-by-path (butlast segs) (car (last segs)))
-                  (module-macro-p (butlast segs) (car (last segs)))
-                  (crate-asked-for (first segs)))
+              (let ((from (macro-from (butlast segs) (car (last segs)))))
+                (or (atom from)
+                    (macro-by-path from (car (last segs)))
+                    (crate-asked-for (first from))))
               (null targs)
               (member (tok-val (la)) '("(" "[" "{") :test #'equal)
               (eq (tok-kind (la)) :punct))
@@ -564,13 +563,7 @@ true of one that has `::` in front (see ROOTED)."
                        tok)))
            (next)
            (parse-macro-call (car (last segs)) name-tok
-                             (cond ((or (null (cdr segs))
-                                        (module-macro-p (butlast segs) (car (last segs))))
-                                    nil)
-                                   ((cddr segs) (butlast segs))
-                                   ((string= (first segs) "crate") t)
-                                   ((library-root-p (first segs)) (first segs))
-                                   (t (butlast segs)))
+                             (macro-from (butlast segs) (car (last segs)))
                              at)))
         ;; a macro by any other path, which Rust has for one that a `use`
         ;; made an item of: and here a macro is no item
@@ -619,6 +612,18 @@ true of one that has `::` in front (see ROOTED)."
                           (push (mark ftok (list name value)) fields)))))
              (unless (at-punct "}") (expect-punct ",")))
     (list :struct-lit segs (nreverse fields) base targs)))
+
+(defun c-string (tok)
+  "What the literal TOK, `c\"text\"`, stands for: a CStr of its bytes."
+  (flet ((marked (node) (mark tok node)))
+    (marked
+     (list :block '()
+           (marked (list :call
+                         (marked (list :path (rooted (list "std" "ffi" "CStr"
+                                                           "from_bytes_with_nul_unchecked"))
+                                       '()))
+                         (list (marked (list :lit-bytes (tok-val tok))))))
+           t))))
 
 (defun expression-expected (tok)
   "Signal that an expression was to begin at TOK, and none does: in rustc's words."
@@ -674,7 +679,8 @@ given as expressions: the checker knows what each makes of those.")
 expression is read?"
   (and (or (member name *checked-macros* :test #'string=)
            (member name '("concat" "cfg" "try" "vec" "matches" "stringify" "line" "column" "file"
-                          "module_path" "compile_error" "env" "option_env" "addr_of" "addr_of_mut")
+                          "module_path" "compile_error" "env" "option_env" "addr_of" "addr_of_mut"
+                          "include" "include_str" "include_bytes")
                    :test #'string=))
        t))
 
@@ -683,8 +689,9 @@ expression is read?"
 the path LIBRARY, \"std\", \"core\" or \"alloc\"? `core` has none that
 prints, or that makes a String or a Vec; `alloc` has the two that make those,
 and no other; `lisp!` is nobody's but ours, and those of a module are not
-its (see *MACROS-OF-MODULES*)."
+its (see *MACROS-OF-MODULES*). By any other path, a list, it has none."
   (and (own-macro-p name)
+       (stringp library)
        (not (member name '("lisp" "addr_of" "addr_of_mut") :test #'string=))
        (let ((heap (member name '("format" "vec") :test #'string=)))
          (cond ((string= library "std") t)
@@ -720,19 +727,47 @@ that the variable has as this is compiled: a string, or the option of one."
             (t (wrong at "environment variable `~A` not defined at compile time"
                       (second (first args))))))))
 
-(defun parse-macro-call (name tok &optional from (at tok))
+(defun parse-include-call (name at close as)
+  "What `include!`, `include_str!` or `include_bytes!`, NAME, called at AT, is
+given, up to CLOSE: the path of a file, from the folder of the file that the
+call is in. => what stands for the call; for `include!`, that is the
+expression in the file, or its items where AS is :ITEMS, and :NONE if it
+could not be read."
+  (let* ((start (cur)) (args (comma-list (close) (parse-expr)))
+         (path (and (eq (first (first args)) :lit-str) (second (first args)))))
+    (flet ((said (node) (if (eq as :items) :none node)))
+      (cond ((/= (length args) 1) (said (failed-expansion at "~A! takes 1 argument" name)))
+            ((null path) (said (failed-expansion start "argument must be a string literal")))
+            ((string= name "include_str")
+             (let ((text (text-of-file path at))) (if (stringp text) (list :lit-str text) text)))
+            ((string= name "include_bytes")
+             (let ((bytes (bytes-of-file path at)))
+               (if (vectorp bytes) (list :lit-bytes bytes) bytes)))
+            ((eq as :items)
+             (let ((items '()))
+               (if (call-with-included-file
+                    path at (lambda (text) (setf items (parse-included-items text)) t))
+                   items
+                   :none)))
+            (t (let ((*included-at* (tok-loc at)))
+                 (or (call-with-included-file path at #'parse-included-expression)
+                     (poisoned at))))))))
+
+(defun parse-macro-call (name tok &optional from (at tok) as)
   "A call of the macro NAME, where an expression is read: TOK is its name,
 and the bracket that opens what it is given comes next. FROM is T of
 `crate::name!(...)`, and the library's name of `std::name!(...)`: see
-MACRO-CALL-AHEAD; AT is the token that the call starts at. A macro_rules!
+MACRO-CALL-AHEAD; AT is the token that the call starts at, and AS is for
+`include!` (see PARSE-INCLUDE-CALL). A macro_rules!
 macro writes the expression, and what it wrote is read in place of the call;
 the rest are known here or to the checker."
   (when *skim*                          ; where it ends is all that is asked
     (skip-balanced)
     (return-from parse-macro-call (list :tuple nil)))
   (let ((macro (find-macro name from at)))
-    (when macro
-      (return-from parse-macro-call (expand-expression macro tok))))
+    (cond ((null macro))
+          ((library-macro-meant macro) (setf name (library-macro-meant macro) from nil))
+          (t (return-from parse-macro-call (expand-expression macro tok)))))
   (let ((start *pos*) (end (tree-end *toks* *pos*)))
     (unless end (rust-error (la (length *toks*)) "this file contains an unclosed delimiter"))
     (flet ((given () (tokens-string *toks* (1+ start) (1- end)))
@@ -765,6 +800,8 @@ the rest are known here or to the checker."
              (apply #'concatenate 'string (comma-list (close) (concat-piece)))))
       ((member name '("env" "option_env") :test #'string=)
        (parse-environment-call name at close))
+      ((member name '("include" "include_str" "include_bytes") :test #'string=)
+       (parse-include-call name at close as))
       ((string= name "cfg")             ; answered here, like the attribute
        (let ((holds (cfg-holds-p (parse-cfg-condition))))
          (accept-punct ",")

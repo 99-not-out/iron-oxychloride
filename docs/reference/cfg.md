@@ -23,7 +23,9 @@ rust:*cfg*
 ;; => ("unix" ("target_family" . "unix") ("target_os" . "macos")
 ;;     ("target_arch" . "aarch64") ("target_vendor" . "apple") ("target_env" . "")
 ;;     ("target_pointer_width" . "64") ("target_endian" . "little")
-;;     ("panic" . "unwind"))
+;;     ("panic" . "unwind") ("target_has_atomic" . "8") ("target_has_atomic" . "16")
+;;     ("target_has_atomic" . "32") ("target_has_atomic" . "64")
+;;     ("target_has_atomic" . "128") ("target_has_atomic" . "ptr"))
 
 (rust:load "units.rs")
 (sounding 12)                          ; => "12 ft, on Unix"

@@ -99,6 +99,8 @@ asked for more: a trait object, an iterator, another type by way of Into."
         ;; (a `&mut` to a closure is a locative: the closure is what is in it)
         (:lent-fn (lent-fn-form (values (deref-all form ty)) (peel ty)))
         (:upcast form)
+        ;; (an array in a Box, as a row of any length: see ARRAY-AS-ROW)
+        (:row `(vec-from ,form))
         (:iter (user-iter-form form (second coerce)))
         (:into-iter (into-iter-form form (second coerce)))
         ;; a `Range<T>` that is a value of its own: see builtins-ranges.lisp
@@ -208,6 +210,7 @@ as far as it goes."
                   (setf form `(cow-value ,form)
                         ty (prune (cow-inner ty))))
                  ((and (kept-inner ty) (not to-lazy)) (setf ty (prune (kept-inner ty))))
+                 ((number-inner ty) (setf ty (prune (number-inner ty))))
                  (t (return)))
            (when (and layers (zerop (decf layers))) (return)))))
     (values form ty)))

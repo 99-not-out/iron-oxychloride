@@ -7,6 +7,7 @@ no: a plank of 13 is longer than 12 TooLong { length: 13 }
 [50, 80] on 2
 Crate::of("rope", 5): 5 of rope
 7u32: 7 each 7 each
+#mast o~o~o~
 the main hold is emptied of 3
 2 lines, the last: Mast { feet: 60 } Mast { height: 18.5 }
 a plank of 99 is longer than 12

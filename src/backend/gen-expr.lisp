@@ -408,7 +408,7 @@ of a call for OPERANDS-FORM."
 
 (defun negate-form (ty x)
   "`-x`, where the form X computes a number of the type TY."
-  (let ((ty (prune ty)))
+  (let ((ty (operand-number ty)))
     (cond ((float-type-p ty) (if (realp x) (- x) `(- ,x)))
           ((integerp x) (- x))
           (*overflow-checks* `(,(int-op ty "-NEG") ,x))

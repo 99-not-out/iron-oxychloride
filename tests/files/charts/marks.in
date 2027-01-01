@@ -1,0 +1,6 @@
+/// A table, as another program might have written it.
+pub static MARKS: [(&str, i16); 3] = [
+    ("perch", -2),
+    ("beacon", 11),
+    ("buoy", 0),
+];

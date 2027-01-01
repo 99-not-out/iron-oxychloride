@@ -1,4 +1,6 @@
-# These two hold a byte-order mark and CR LF line ends on purpose: git is to
-# leave them as they are, whatever core.autocrlf is where they are checked out.
+# These hold a byte-order mark or CR LF line ends on purpose: git is to leave
+# them as they are, whatever core.autocrlf is where they are checked out.
 tests/syn_text_crlf.rs -text
 tests/files/syn_ledger/mod.rs -text
+tests/files/charts/legend.txt -text
+tests/files/charts/stamp.bin -text

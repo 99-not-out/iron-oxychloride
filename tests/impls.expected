@@ -12,7 +12,7 @@ use
 	use std::convert::{TryFrom, TryInto};
 	use std::env::VarError;
 	use std::error::Error;
-	use std::ffi::{OsStr, OsString};
+	use std::ffi::{CStr, CString, FromBytesUntilNulError, FromBytesWithNulError, IntoStringError, NulError, OsStr, OsString};
 	use std::fmt::{self, Binary, Debug, Display, LowerExp, LowerHex, Octal, UpperExp, UpperHex};
 	use std::fs::{DirEntry, File, FileType, Metadata, OpenOptions};
 	use std::collections::hash_map::DefaultHasher;
@@ -25,7 +25,7 @@ use
 	use std::marker::PhantomData;
 	use std::net::{AddrParseError, IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, SocketAddrV4};
 	use std::net::{SocketAddrV6, TcpListener, TcpStream, ToSocketAddrs};
-	use std::num::{ParseFloatError, ParseIntError, TryFromIntError};
+	use std::num::{NonZero, ParseFloatError, ParseIntError, TryFromIntError};
 	use std::ops::{Add, AddAssign, BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign};
 	use std::ops::{Deref, DerefMut};
 	use std::ops::{Div, DivAssign, Index, IndexMut, Mul, MulAssign, Neg, Not, Range, RangeInclusive};
@@ -222,6 +222,10 @@ types
 	RangeToInclusive<usize>
 	RangeFrom<u8>
 	RangeFull
+	NonZero<u8>
+	NonZero<i32>
+	&NonZero<i32>
+	Option<NonZero<u32>>
 	Reverse<i32>
 	Reverse<f64>
 	PhantomData<i32>
@@ -280,6 +284,16 @@ types
 	OsStr
 	&OsStr
 	OsString
+	CStr
+	&CStr
+	CString
+	Box<CStr>
+	Rc<CStr>
+	Arc<CStr>
+	NulError
+	FromBytesWithNulError
+	FromBytesUntilNulError
+	IntoStringError
 	File
 	OpenOptions
 	Metadata
@@ -404,6 +418,9 @@ Display
 	RecvError
 	TryRecvError
 	RecvTimeoutError
+	NonZero<u8>
+	NonZero<i32>
+	&NonZero<i32>
 	SystemTimeError
 	TryFromFloatSecsError
 	Ipv4Addr
@@ -419,6 +436,10 @@ Display
 	&'static mut String
 	&'static mut i32
 	StripPrefixError
+	NulError
+	FromBytesWithNulError
+	FromBytesUntilNulError
+	IntoStringError
 	io::Error
 	io::ErrorKind
 	fmt::Error
@@ -457,6 +478,9 @@ LowerHex
 	usize
 	&i32
 	&mut i32
+	NonZero<u8>
+	NonZero<i32>
+	&NonZero<i32>
 	&'static mut i32
 UpperHex
 	i8
@@ -473,6 +497,9 @@ UpperHex
 	usize
 	&i32
 	&mut i32
+	NonZero<u8>
+	NonZero<i32>
+	&NonZero<i32>
 	&'static mut i32
 Binary
 	i8
@@ -489,6 +516,9 @@ Binary
 	usize
 	&i32
 	&mut i32
+	NonZero<u8>
+	NonZero<i32>
+	&NonZero<i32>
 	&'static mut i32
 Octal
 	i8
@@ -505,6 +535,9 @@ Octal
 	usize
 	&i32
 	&mut i32
+	NonZero<u8>
+	NonZero<i32>
+	&NonZero<i32>
 	&'static mut i32
 LowerExp
 	i8
@@ -524,6 +557,9 @@ LowerExp
 	&i32
 	&mut i32
 	&f64
+	NonZero<u8>
+	NonZero<i32>
+	&NonZero<i32>
 	&'static mut i32
 UpperExp
 	i8
@@ -543,6 +579,9 @@ UpperExp
 	&i32
 	&mut i32
 	&f64
+	NonZero<u8>
+	NonZero<i32>
+	&NonZero<i32>
 	&'static mut i32
 fmt::Write
 	String
@@ -589,6 +628,7 @@ fmt::Pointer
 	&HashSet<i32>
 	&HashSet<f64>
 	&BTreeSet<i32>
+	&NonZero<i32>
 	&'static SocketAddr
 	&'static [SocketAddr]
 	&'static TcpStream
@@ -599,6 +639,10 @@ fmt::Pointer
 	&'static mut String
 	&'static mut i32
 	&OsStr
+	&CStr
+	Box<CStr>
+	Rc<CStr>
+	Arc<CStr>
 	fn() -> u8
 	fn(i32) -> i32
 	fn(i32, i32) -> bool
@@ -772,6 +816,10 @@ Debug
 	RangeToInclusive<usize>
 	RangeFrom<u8>
 	RangeFull
+	NonZero<u8>
+	NonZero<i32>
+	&NonZero<i32>
+	Option<NonZero<u32>>
 	Reverse<i32>
 	Reverse<f64>
 	PhantomData<i32>
@@ -824,6 +872,16 @@ Debug
 	OsStr
 	&OsStr
 	OsString
+	CStr
+	&CStr
+	CString
+	Box<CStr>
+	Rc<CStr>
+	Arc<CStr>
+	NulError
+	FromBytesWithNulError
+	FromBytesUntilNulError
+	IntoStringError
 	File
 	OpenOptions
 	Metadata
@@ -1017,6 +1075,10 @@ Clone
 	RangeToInclusive<usize>
 	RangeFrom<u8>
 	RangeFull
+	NonZero<u8>
+	NonZero<i32>
+	&NonZero<i32>
+	Option<NonZero<u32>>
 	Reverse<i32>
 	Reverse<f64>
 	PhantomData<i32>
@@ -1061,6 +1123,15 @@ Clone
 	StripPrefixError
 	&OsStr
 	OsString
+	&CStr
+	CString
+	Box<CStr>
+	Rc<CStr>
+	Arc<CStr>
+	NulError
+	FromBytesWithNulError
+	FromBytesUntilNulError
+	IntoStringError
 	OpenOptions
 	Metadata
 	FileType
@@ -1168,6 +1239,10 @@ Copy
 	RangeTo<usize>
 	RangeToInclusive<usize>
 	RangeFull
+	NonZero<u8>
+	NonZero<i32>
+	&NonZero<i32>
+	Option<NonZero<u32>>
 	Reverse<i32>
 	Reverse<f64>
 	PhantomData<i32>
@@ -1199,6 +1274,9 @@ Copy
 	fmt::Arguments<'static>
 	fmt::Alignment
 	&OsStr
+	&CStr
+	FromBytesWithNulError
+	FromBytesUntilNulError
 	FileType
 	io::ErrorKind
 	fmt::Error
@@ -1328,6 +1406,7 @@ Default
 	Range<f64>
 	Range<usize>
 	RangeFull
+	Option<NonZero<u32>>
 	Reverse<i32>
 	Reverse<f64>
 	PhantomData<i32>
@@ -1348,6 +1427,11 @@ Default
 	PathBuf
 	&OsStr
 	OsString
+	&CStr
+	CString
+	Box<CStr>
+	Rc<CStr>
+	Arc<CStr>
 	Cursor<Vec<u8>>
 	fmt::Error
 	Range<&str>
@@ -1478,6 +1562,10 @@ PartialEq
 	RangeToInclusive<usize>
 	RangeFrom<u8>
 	RangeFull
+	NonZero<u8>
+	NonZero<i32>
+	&NonZero<i32>
+	Option<NonZero<u32>>
 	Reverse<i32>
 	Reverse<f64>
 	PhantomData<i32>
@@ -1520,6 +1608,16 @@ PartialEq
 	OsStr
 	&OsStr
 	OsString
+	CStr
+	&CStr
+	CString
+	Box<CStr>
+	Rc<CStr>
+	Arc<CStr>
+	NulError
+	FromBytesWithNulError
+	FromBytesUntilNulError
+	IntoStringError
 	FileType
 	Cursor<Vec<u8>>
 	io::ErrorKind
@@ -1657,6 +1755,10 @@ Eq
 	RangeToInclusive<usize>
 	RangeFrom<u8>
 	RangeFull
+	NonZero<u8>
+	NonZero<i32>
+	&NonZero<i32>
+	Option<NonZero<u32>>
 	Reverse<i32>
 	PhantomData<i32>
 	PhantomData<File>
@@ -1698,6 +1800,16 @@ Eq
 	OsStr
 	&OsStr
 	OsString
+	CStr
+	&CStr
+	CString
+	Box<CStr>
+	Rc<CStr>
+	Arc<CStr>
+	NulError
+	FromBytesWithNulError
+	FromBytesUntilNulError
+	IntoStringError
 	FileType
 	Cursor<Vec<u8>>
 	io::ErrorKind
@@ -1823,6 +1935,10 @@ PartialOrd
 	VecDeque<i32>
 	VecDeque<u8>
 	LinkedList<i32>
+	NonZero<u8>
+	NonZero<i32>
+	&NonZero<i32>
+	Option<NonZero<u32>>
 	Reverse<i32>
 	Reverse<f64>
 	PhantomData<i32>
@@ -1856,6 +1972,12 @@ PartialOrd
 	OsStr
 	&OsStr
 	OsString
+	CStr
+	&CStr
+	CString
+	Box<CStr>
+	Rc<CStr>
+	Arc<CStr>
 	io::ErrorKind
 	fmt::Error
 	TypeId
@@ -1946,6 +2068,10 @@ Ord
 	VecDeque<i32>
 	VecDeque<u8>
 	LinkedList<i32>
+	NonZero<u8>
+	NonZero<i32>
+	&NonZero<i32>
+	Option<NonZero<u32>>
 	Reverse<i32>
 	PhantomData<i32>
 	PhantomData<File>
@@ -1978,6 +2104,12 @@ Ord
 	OsStr
 	&OsStr
 	OsString
+	CStr
+	&CStr
+	CString
+	Box<CStr>
+	Rc<CStr>
+	Arc<CStr>
 	io::ErrorKind
 	fmt::Error
 	TypeId
@@ -2072,6 +2204,10 @@ Hash
 	RangeToInclusive<usize>
 	RangeFrom<u8>
 	RangeFull
+	NonZero<u8>
+	NonZero<i32>
+	&NonZero<i32>
+	Option<NonZero<u32>>
 	Reverse<i32>
 	PhantomData<i32>
 	PhantomData<File>
@@ -2105,6 +2241,12 @@ Hash
 	OsStr
 	&OsStr
 	OsString
+	CStr
+	&CStr
+	CString
+	Box<CStr>
+	Rc<CStr>
+	Arc<CStr>
 	FileType
 	io::ErrorKind
 	fmt::Error
@@ -2147,6 +2289,10 @@ Error
 	TryFromFloatSecsError
 	AddrParseError
 	StripPrefixError
+	NulError
+	FromBytesWithNulError
+	FromBytesUntilNulError
+	IntoStringError
 	io::Error
 	fmt::Error
 	ParseIntError
@@ -2329,6 +2475,8 @@ BitOr
 	&i32
 	&HashSet<i32>
 	&BTreeSet<i32>
+	NonZero<u8>
+	NonZero<i32>
 	Ipv4Addr
 	Ipv6Addr
 BitXor
@@ -2387,6 +2535,8 @@ Neg
 	f64
 	&i32
 	&f64
+	NonZero<i32>
+	&NonZero<i32>
 Not
 	i8
 	i16
@@ -2512,6 +2662,8 @@ BitOrAssign
 	u128
 	usize
 	bool
+	NonZero<u8>
+	NonZero<i32>
 	Ipv4Addr
 	Ipv6Addr
 BitXorAssign
@@ -2748,6 +2900,7 @@ Index<RangeFull>
 	[u8; 16]
 	[u16; 8]
 	OsString
+	CString
 	Vec<Cow<'static, str>>
 RangeBounds<usize>
 	Range<usize>
@@ -2782,6 +2935,7 @@ Index<RangeFrom<usize>>
 	Vec<Rc<i32>>
 	[u8; 16]
 	[u16; 8]
+	CStr
 	Vec<Cow<'static, str>>
 Index<RangeFrom<usize>, Output = str>
 	str
@@ -3339,6 +3493,7 @@ Into<Vec<u8>>
 	Box<[u8]>
 	VecDeque<u8>
 	[u8; 16]
+	CString
 	Cow<'static, [u8]>
 Into<PathBuf>
 	String
@@ -3368,6 +3523,10 @@ Into<Box<dyn Error>>
 	TryFromFloatSecsError
 	AddrParseError
 	StripPrefixError
+	NulError
+	FromBytesWithNulError
+	FromBytesUntilNulError
+	IntoStringError
 	io::Error
 	fmt::Error
 	ParseIntError
@@ -3422,6 +3581,7 @@ TryFrom<u8>
 	bool
 	char
 	AtomicU8
+	NonZero<u8>
 	ExitCode
 TryFrom<usize>
 	i8
@@ -3509,6 +3669,7 @@ TryInto<u8>
 	usize
 	bool
 	char
+	NonZero<u8>
 TryInto<i64>
 	i8
 	i16
@@ -3762,6 +3923,8 @@ FromStr
 	bool
 	char
 	String
+	NonZero<u8>
+	NonZero<i32>
 	Ipv4Addr
 	Ipv6Addr
 	IpAddr
@@ -3770,6 +3933,7 @@ FromStr
 	SocketAddr
 	PathBuf
 	OsString
+	CString
 FromStr<Err = AddrParseError>
 	Ipv4Addr
 	Ipv6Addr
@@ -3790,6 +3954,8 @@ FromStr<Err = ParseIntError>
 	u64
 	u128
 	usize
+	NonZero<u8>
+	NonZero<i32>
 FromStr<Err = ParseBoolError>
 	bool
 AsRef<str>
@@ -4007,6 +4173,10 @@ ToOwned
 	RangeToInclusive<usize>
 	RangeFrom<u8>
 	RangeFull
+	NonZero<u8>
+	NonZero<i32>
+	&NonZero<i32>
+	Option<NonZero<u32>>
 	Reverse<i32>
 	Reverse<f64>
 	PhantomData<i32>
@@ -4053,6 +4223,16 @@ ToOwned
 	OsStr
 	&OsStr
 	OsString
+	CStr
+	&CStr
+	CString
+	Box<CStr>
+	Rc<CStr>
+	Arc<CStr>
+	NulError
+	FromBytesWithNulError
+	FromBytesUntilNulError
+	IntoStringError
 	OpenOptions
 	Metadata
 	FileType
@@ -4156,6 +4336,9 @@ ToString
 	RecvError
 	TryRecvError
 	RecvTimeoutError
+	NonZero<u8>
+	NonZero<i32>
+	&NonZero<i32>
 	SystemTimeError
 	TryFromFloatSecsError
 	Ipv4Addr
@@ -4171,6 +4354,10 @@ ToString
 	&'static mut String
 	&'static mut i32
 	StripPrefixError
+	NulError
+	FromBytesWithNulError
+	FromBytesUntilNulError
+	IntoStringError
 	io::Error
 	io::ErrorKind
 	fmt::Error
@@ -4314,6 +4501,7 @@ Deref
 	&HashSet<i32>
 	&HashSet<f64>
 	&BTreeSet<i32>
+	&NonZero<i32>
 	&'static SocketAddr
 	&'static [SocketAddr]
 	&'static TcpStream
@@ -4327,6 +4515,11 @@ Deref
 	&'static mut i32
 	&OsStr
 	OsString
+	&CStr
+	CString
+	Box<CStr>
+	Rc<CStr>
+	Arc<CStr>
 	Cow<'static, str>
 	Cow<'static, [u8]>
 	Cow<'static, [f64]>
@@ -4412,6 +4605,7 @@ DerefMut
 	&'static mut String
 	&'static mut i32
 	OsString
+	Box<CStr>
 	Vec<Cow<'static, str>>
 Any
 	i8
@@ -4587,6 +4781,10 @@ Any
 	RangeToInclusive<usize>
 	RangeFrom<u8>
 	RangeFull
+	NonZero<u8>
+	NonZero<i32>
+	&NonZero<i32>
+	Option<NonZero<u32>>
 	Reverse<i32>
 	Reverse<f64>
 	PhantomData<i32>
@@ -4645,6 +4843,16 @@ Any
 	OsStr
 	&OsStr
 	OsString
+	CStr
+	&CStr
+	CString
+	Box<CStr>
+	Rc<CStr>
+	Arc<CStr>
+	NulError
+	FromBytesWithNulError
+	FromBytesUntilNulError
+	IntoStringError
 	File
 	OpenOptions
 	Metadata
@@ -5062,6 +5270,10 @@ said
 	Never	RangeToInclusive<usize>	E0277	the trait bound `std::ops::RangeToInclusive<usize>: Never` is not satisfied
 	Never	RangeFrom<u8>	E0277	the trait bound `std::ops::RangeFrom<u8>: Never` is not satisfied
 	Never	RangeFull	E0277	the trait bound `RangeFull: Never` is not satisfied
+	Never	NonZero<u8>	E0277	the trait bound `NonZero<u8>: Never` is not satisfied
+	Never	NonZero<i32>	E0277	the trait bound `NonZero<i32>: Never` is not satisfied
+	Never	&NonZero<i32>	E0277	the trait bound `&NonZero<i32>: Never` is not satisfied
+	Never	Option<NonZero<u32>>	E0277	the trait bound `Option<NonZero<u32>>: Never` is not satisfied
 	Never	Reverse<i32>	E0277	the trait bound `Reverse<i32>: Never` is not satisfied
 	Never	Reverse<f64>	E0277	the trait bound `Reverse<f64>: Never` is not satisfied
 	Never	PhantomData<i32>	E0277	the trait bound `PhantomData<i32>: Never` is not satisfied
@@ -5120,6 +5332,16 @@ said
 	Never	OsStr	E0277	the trait bound `OsStr: Never` is not satisfied
 	Never	&OsStr	E0277	the trait bound `&OsStr: Never` is not satisfied
 	Never	OsString	E0277	the trait bound `OsString: Never` is not satisfied
+	Never	CStr	E0277	the trait bound `CStr: Never` is not satisfied
+	Never	&CStr	E0277	the trait bound `&CStr: Never` is not satisfied
+	Never	CString	E0277	the trait bound `CString: Never` is not satisfied
+	Never	Box<CStr>	E0277	the trait bound `Box<CStr>: Never` is not satisfied
+	Never	Rc<CStr>	E0277	the trait bound `Rc<CStr>: Never` is not satisfied
+	Never	Arc<CStr>	E0277	the trait bound `Arc<CStr>: Never` is not satisfied
+	Never	NulError	E0277	the trait bound `NulError: Never` is not satisfied
+	Never	FromBytesWithNulError	E0277	the trait bound `FromBytesWithNulError: Never` is not satisfied
+	Never	FromBytesUntilNulError	E0277	the trait bound `FromBytesUntilNulError: Never` is not satisfied
+	Never	IntoStringError	E0277	the trait bound `IntoStringError: Never` is not satisfied
 	Never	File	E0277	the trait bound `File: Never` is not satisfied
 	Never	OpenOptions	E0277	the trait bound `OpenOptions: Never` is not satisfied
 	Never	Metadata	E0277	the trait bound `Metadata: Never` is not satisfied

@@ -1,0 +1,42 @@
+None Some(200)
+Some(-7) Some(9)
+-128 127
+1 170141183460469231731687303715884105727 64
+1099511627776
+Berth(3) 2
+true None
+Some(Berth(4))
+None Some(Berth(9))
+Some("six") None
+{-3, 1, 5}
+true Less
+[   6] [0006] [6  ] +6 0x6 110 6
+6 -128 7
+Some(10) None
+Some(36) None
+10 4294967295
+Some(216) 4294967295
+29 1 2
+false 2 0
+Some(8)
+12 12 12
+true false
+None None
+-128
+(3, 2)
+7 22
+5
+6 12
+6 8
+Ok(3) Err("number would be zero for non-zero type")
+true
+Ok(41) Err(ParseIntError { kind: Zero })
+Ok(-4)
+number would be zero for non-zero type
+number too large to fit in target type
+cannot parse integer from empty string
+invalid digit found in string
+[8, 1] 6
+2 2
+more than two: 3
+exit: 0

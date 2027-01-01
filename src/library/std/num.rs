@@ -2,8 +2,12 @@
 // read or made of another. (What a trait gives it is with each trait.)
 
 use crate::cmp::Ordering;
+use crate::convert::{From, TryFrom};
 use crate::error::Error;
-use crate::fmt::{Debug, Display};
+use crate::fmt::{Binary, Debug, Display, LowerExp, LowerHex, Octal, UpperExp, UpperHex};
+use crate::hash::Hash;
+use crate::ops::{BitOr, BitOrAssign, Div, DivAssign, Neg, Rem, RemAssign};
+use crate::str::FromStr;
 
 #[lisp = "parse-int-error"]
 pub struct ParseIntError;
@@ -17,9 +21,7 @@ implement!(Display, Debug, Clone, Copy, PartialEq, Eq for TryFromIntError);
 implement!(Error for ParseIntError, ParseFloatError, TryFromIntError);
 
 unsupported! {
-    type IntErrorKind, NonZero, NonZeroI128, NonZeroI16, NonZeroI32, NonZeroI64,
-         NonZeroI8, NonZeroIsize, NonZeroU128, NonZeroU16, NonZeroU32, NonZeroU64, NonZeroU8,
-         NonZeroUsize, Saturating, Wrapping;
+    type IntErrorKind, Saturating, Wrapping;
 }
 
 // Does the quotient that was looked for not fit, where it is not by 0?
@@ -550,3 +552,153 @@ macro_rules! float {
 }
 
 float!(f32 u32 4, f64 u64 8,);
+
+// A number that is not 0. (It is that number here, and so are what it is
+// made of and what is made of it, where nothing is asked.)
+#[lisp = "non-zero"]
+pub struct NonZero<T>;
+
+// What one may be of. (Rust's own trait for it is not one that a program may
+// name yet.)
+trait ZeroablePrimitive {}
+implement!(ZeroablePrimitive for i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize);
+
+impl<T: ZeroablePrimitive> NonZero<T> {
+    pub fn new(number: T) -> Option<NonZero<T>>;
+    pub unsafe fn new_unchecked(number: T) -> NonZero<T>;
+    pub fn get(self) -> T;
+}
+
+// The one that NUMBER is known to be.
+macro_rules! not_zero {
+    ($number:expr) => { unsafe { NonZero::new_unchecked($number) } };
+}
+
+// What one of any integer has, with its name of its own.
+macro_rules! non_zero {
+    ($($name:ident $int:ident)*) => { $(
+        pub type $name = NonZero<$int>;
+
+        impl NonZero<$int> {
+            pub const MIN: NonZero<$int>;
+            pub const MAX: NonZero<$int>;
+            pub const BITS: u32;
+
+            pub fn leading_zeros(self) -> u32 { self.get().leading_zeros() }
+            pub fn trailing_zeros(self) -> u32 { self.get().trailing_zeros() }
+            pub fn count_ones(self) -> NonZero<u32> { not_zero!(self.get().count_ones()) }
+            pub fn checked_mul(self, other: NonZero<$int>) -> Option<NonZero<$int>> {
+                NonZero::new(self.get().checked_mul(other.get())?)
+            }
+            pub fn saturating_mul(self, other: NonZero<$int>) -> NonZero<$int> {
+                not_zero!(self.get().saturating_mul(other.get()))
+            }
+            pub fn checked_pow(self, exponent: u32) -> Option<NonZero<$int>> {
+                NonZero::new(self.get().checked_pow(exponent)?)
+            }
+            pub fn saturating_pow(self, exponent: u32) -> NonZero<$int> {
+                not_zero!(self.get().saturating_pow(exponent))
+            }
+        }
+
+        impl From<NonZero<$int>> for $int {}
+        impl TryFrom<$int> for NonZero<$int> { type Error = TryFromIntError; }
+        impl FromStr for NonZero<$int> { type Err = ParseIntError; }
+        impl BitOr for NonZero<$int> { type Output = NonZero<$int>; }
+        impl BitOr<$int> for NonZero<$int> { type Output = NonZero<$int>; }
+        impl BitOr<NonZero<$int>> for $int { type Output = NonZero<$int>; }
+        impl BitOrAssign for NonZero<$int> {}
+        impl BitOrAssign<$int> for NonZero<$int> {}
+        implement!(Display, Debug, Binary, Octal, LowerHex, UpperHex, LowerExp, UpperExp, Clone, Copy,
+                   PartialEq, Eq, PartialOrd, Ord, Hash for NonZero<$int>);
+    )* };
+}
+non_zero!(NonZeroU8 u8 NonZeroU16 u16 NonZeroU32 u32 NonZeroU64 u64 NonZeroU128 u128
+          NonZeroUsize usize NonZeroI8 i8 NonZeroI16 i16 NonZeroI32 i32 NonZeroI64 i64
+          NonZeroI128 i128 NonZeroIsize isize);
+
+macro_rules! non_zero_unsigned {
+    ($($int:ident)*) => { $(
+        impl NonZero<$int> {
+            pub fn checked_add(self, other: $int) -> Option<NonZero<$int>> {
+                NonZero::new(self.get().checked_add(other)?)
+            }
+            pub fn saturating_add(self, other: $int) -> NonZero<$int> {
+                not_zero!(self.get().saturating_add(other))
+            }
+            pub fn checked_next_power_of_two(self) -> Option<NonZero<$int>> {
+                NonZero::new(self.get().checked_next_power_of_two()?)
+            }
+            pub fn is_power_of_two(self) -> bool { self.get().is_power_of_two() }
+            pub fn ilog2(self) -> u32 { self.get().ilog2() }
+            pub fn ilog10(self) -> u32 { self.get().ilog10() }
+        }
+
+        // (there is no dividing by 0 to be had)
+        impl Div<NonZero<$int>> for $int { type Output = $int; }
+        impl Rem<NonZero<$int>> for $int { type Output = $int; }
+        impl DivAssign<NonZero<$int>> for $int {}
+        impl RemAssign<NonZero<$int>> for $int {}
+    )* };
+}
+non_zero_unsigned!(u8 u16 u32 u64 u128 usize);
+
+macro_rules! non_zero_signed {
+    ($($int:ident $unsigned:ident)*) => { $(
+        impl NonZero<$int> {
+            pub fn abs(self) -> NonZero<$int> { not_zero!(self.get().abs()) }
+            pub fn checked_abs(self) -> Option<NonZero<$int>> {
+                NonZero::new(self.get().checked_abs()?)
+            }
+            pub fn saturating_abs(self) -> NonZero<$int> { not_zero!(self.get().saturating_abs()) }
+            pub fn wrapping_abs(self) -> NonZero<$int> { not_zero!(self.get().wrapping_abs()) }
+            pub fn unsigned_abs(self) -> NonZero<$unsigned> { not_zero!(self.get().unsigned_abs()) }
+            pub fn is_positive(self) -> bool { self.get() > 0 }
+            pub fn is_negative(self) -> bool { self.get() < 0 }
+            pub fn checked_neg(self) -> Option<NonZero<$int>> {
+                NonZero::new(self.get().checked_neg()?)
+            }
+            pub fn wrapping_neg(self) -> NonZero<$int> { not_zero!(self.get().wrapping_neg()) }
+        }
+
+        impl Neg for NonZero<$int> { type Output = NonZero<$int>; }
+        impl Neg for &NonZero<$int> { type Output = NonZero<$int>; }
+    )* };
+}
+non_zero_signed!(i8 u8 i16 u16 i32 u32 i64 u64 i128 u128 isize usize);
+
+// From one that it holds every number of, and tried From the others.
+macro_rules! non_zero_from {
+    ($($from:ident => $($to:ident),+;)*) => { $($(
+        impl From<NonZero<$from>> for NonZero<$to> {}
+    )+)* };
+}
+macro_rules! non_zero_tried_from {
+    ($($from:ident => $($to:ident),+;)*) => { $($(
+        impl TryFrom<NonZero<$from>> for NonZero<$to> { type Error = TryFromIntError; }
+    )+)* };
+}
+non_zero_from! {
+    u8 => u16, u32, u64, u128, usize, i16, i32, i64, i128, isize;
+    u16 => u32, u64, u128, usize, i32, i64, i128;
+    u32 => u64, u128, i64, i128;
+    u64 => u128, i128;
+    i8 => i16, i32, i64, i128, isize;
+    i16 => i32, i64, i128, isize;
+    i32 => i64, i128;
+    i64 => i128;
+}
+non_zero_tried_from! {
+    u8 => i8;
+    u16 => u8, i8, i16, isize;
+    u32 => u8, u16, usize, i8, i16, i32, isize;
+    u64 => u8, u16, u32, usize, i8, i16, i32, i64, isize;
+    u128 => u8, u16, u32, u64, usize, i8, i16, i32, i64, i128, isize;
+    usize => u8, u16, u32, u64, u128, i8, i16, i32, i64, i128, isize;
+    i8 => u8, u16, u32, u64, u128, usize;
+    i16 => u8, u16, u32, u64, u128, usize, i8;
+    i32 => u8, u16, u32, u64, u128, usize, i8, i16, isize;
+    i64 => u8, u16, u32, u64, u128, usize, i8, i16, i32, isize;
+    i128 => u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, isize;
+    isize => u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128;
+}

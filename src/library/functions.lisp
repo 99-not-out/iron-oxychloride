@@ -189,6 +189,7 @@ declared once, for `[T]`, and a Vec and an array find it there."
       (:string :str)
       (:path-buf :path)
       (:os-string :os-str)
+      (:c-string :c-str)
       (t (and (member (type-head ty) '(:vec :array))
               (list :slice (second ty)))))))
 
@@ -232,6 +233,13 @@ take as many.)"
          (entry (and kind (first (gethash (cons kind name) *library-methods*)))))
     (and entry
          (length (fsig-all-params (if (gfn-p entry) (gfn-sig entry) entry))))))
+
+(defun library-constant-of (type name)
+  "The constant NAME that the library declares for the type TYPE alone, of
+those that its name makes, `NonZero<u8>::MAX` => (values type value)."
+  (let ((entry (and (consp type)
+                    (gethash (list (resolve type) name) *library-constants*))))
+    (when entry (values (car entry) (cdr entry)))))
 
 (defun library-function (segs)
   "The function that the path SEGS names, as FOLD-PATH has made it, where

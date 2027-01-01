@@ -1,0 +1,12 @@
+4 on the quay / 1 on the quay
+4 at sea / 2 at sea
+5 on the quay 1 ashore | 5 at sea 2 afloat
+("6 on the quay", "1 on the quay")
+("6 at sea", "2 at sea", "afloat")
+("7 on the quay", 1, "ashore", "log of 0")
+8 on the quay 8 on the quay 8 on the quay (ashore)
+8 in the hold 8 at sea 8 at sea 8 at sea (afloat)
+log of 9 afloat's
+ashore's afloat's
+#3
+exit: 0

@@ -13,13 +13,16 @@
 ;;; can be coerced to its own type, they are. So a `&String` and a `&str` are
 ;;; two `&str`s, in either order.
 
-(defstruct (meeting (:constructor %make-meeting (wanted)))
+(defstruct (meeting (:constructor %make-meeting (wanted hint)))
   wanted                                ; the type, if something else says it
+  hint                                  ; what the first is told to be like, if nothing does
   type                                  ; what those so far have come to; NIL if none has a value
   (exprs '()))                          ; those that have a value, the last first
 
 (defun make-meeting (expected)
-  (%make-meeting (and expected (not (open-type-p expected)) expected)))
+  (if (and expected (only-behind-a-pointer-p expected))
+      (%make-meeting nil expected)
+      (%make-meeting (and expected (not (open-type-p expected)) expected) nil)))
 
 (defun coerces-p (from to)
   "Would a reference of the type FROM do where one of the type TO is wanted?"
@@ -57,7 +60,7 @@ each branch. (A block that was told of TO has seen to it.)"
          (ty (cond (wanted (check-expr expr wanted))
                    ;; (what a block is told to expect, it holds its value to)
                    ((and so-far (not (plain-reference-p so-far))) (check-expr expr nil so-far))
-                   (t (check-expr expr)))))
+                   (t (check-expr expr nil (and (null so-far) (meeting-hint meeting)))))))
     (unless (eq (prune ty) :never)
       (cond (wanted (setf (meeting-type meeting) wanted))
             ((null so-far) (setf (meeting-type meeting) ty))
@@ -96,7 +99,8 @@ through: a `&&str` as a `&str`, a `&Rc<T>` as a `&T`, a `&mut T` as a `&T`?"
                         (or (keywordp from) (and (tv-p from) (not (open-type-p from)))))
                    (and (eq to :str) (eq from :string))
                    (and (eq to :path) (eq from :path-buf))
-                   (and (eq to :os-str) (eq from :os-string))))))
+                   (and (eq to :os-str) (eq from :os-string))
+                   (and (eq to :c-str) (eq from :c-string))))))
       (cond ((and (ref-type-p ty) (ref-type-p wanted))
              (or (loses-p (third ty) (third wanted))
                  (and (plain-reference-p wanted) (not (open-type-p (third ty)))
@@ -294,6 +298,10 @@ whatever else is cast, which is of the type it is of."
     ;; `&raw mut x` is a pointer to what `x` is, and that is known at once
     (when (and (eq (car operand) :ref) (fourth operand) (ref-type-p (prune source)))
       (unify (third (prune source)) (third target)))
+    ;; `field as fn(_) -> _`: what is left open is what the function says, and
+    ;; that is known at once too
+    (when (and (fn-pointer-type-p source) (fn-pointer-type-p target) (could-unify source target))
+      (unify source target))
     (defer
       (let ((s (prune source)) (dst (prune target)))
         ;; What kind of cast it is, is said here once and for all: the
@@ -603,6 +611,7 @@ reference to anything (see UNCOVERED-ROWS)."
 
 (defparameter *library-shapes*
   '((:string . "String { .. }") (:path-buf . "PathBuf { .. }") (:os-string . "OsString { .. }")
+    (:c-string . "CString { .. }")
     (:duration . "Duration { .. }") (:instant . "Instant(_)") (:system-time . "SystemTime(_)")
     (:io-error . "std::io::Error { .. }") (:file . "File { .. }")
     (:parse-int-error . "ParseIntError { .. }") (:parse-float-error . "ParseFloatError { .. }")
