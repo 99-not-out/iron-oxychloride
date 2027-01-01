@@ -1,0 +1,56 @@
+own
+15
+  red lands
+  red is gone
+15
+  blue lands
+  blue is gone
+7
+5
+  green is gone
+1
+2 4
+  white is gone
+[3, 2, 1]
+boxed objects
+  grey twice
+  grey is gone
+grey: 40
+  a trip twice
+  out is gone
+a trip: 6
+  a trip twice
+a trip: 0
+  a closure twice
+a closure: 5
+shared objects
+  black is passed on
+  round
+  black is passed on
+2 3
+  far is passed on
+  round
+  far is passed on
+1 1
+  back is passed on
+  round
+  back is passed on
+1 1
+  round
+7 7
+2
+  black is gone
+1
+  far is gone
+  last is passed on
+  round
+  last is passed on
+  last is gone
+  round
+4 18
+promises
+4
+a <4>
+b <4>
+  end is gone
+exit: 0

@@ -1,0 +1,8 @@
+tide 4\tknots\r\n
+\"it\'s\" a \\
+\x00\x07\x1f ~\x7f\x80\xff
+caf\xc3\xa9
+4
+Some(92) Some(97)
+[120, 57]
+exit: 0

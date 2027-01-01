@@ -304,7 +304,7 @@ a const parameter stands for? It is a Lisp integer, a Lisp character, or
     (:duration . "Duration") (:float-secs-error . "TryFromFloatSecsError") (:instant . "Instant") (:default-hasher . "DefaultHasher")
     (:random-state . "RandomState")
     (:system-time . "SystemTime") (:system-time-error . "SystemTimeError")
-    (:thread . "Thread") (:thread-id . "ThreadId") (:thread-builder . "thread::Builder")
+    (:location . "Location") (:thread . "Thread") (:thread-id . "ThreadId") (:thread-builder . "thread::Builder")
     (:thread-scope . "thread::Scope") (:panic-hook-info . "PanicHookInfo") (:type-id . "TypeId")
     (:condvar . "Condvar") (:wait-timeout-result . "WaitTimeoutResult") (:recv-error . "RecvError")
     (:barrier . "Barrier") (:barrier-wait-result . "BarrierWaitResult")
@@ -332,7 +332,7 @@ builtins-io.lisp for what can be done with each.")
   '(:file-type :utf8-error :try-from-int-error :try-from-slice-error
     :char-try-from-error :try-from-char-error
     :from-bytes-with-nul-error :from-bytes-until-nul-error
-    :duration :instant :system-time :thread-id :type-id
+    :duration :instant :system-time :thread-id :type-id :location
     :wait-timeout-result :recv-error :exit-status :exit-code :empty :sink :fmt-arguments
     :ipv4-addr :ipv6-addr :socket-addr-v4 :socket-addr-v6)
   "Those of *OPAQUE-TYPES* that are Copy. The suite holds the list to rustc
@@ -428,7 +428,7 @@ what it says: the library has another type of the same name somewhere.")
 
 (defparameter *written-with-path*
   '((:io-error . "std::io::Error") (:fmt-error . "std::fmt::Error") (:once . "std::sync::Once")
-    (:thread-builder . "Builder") (:path-display . "std::path::Display<'_>")
+    (:location . "Location<'_>") (:thread-builder . "Builder") (:path-display . "std::path::Display<'_>")
     (:stdin-lock . "StdinLock<'_>") (:stdout-lock . "StdoutLock<'_>")
     (:stderr-lock . "StderrLock<'_>") (:thread-scope . "Scope<'_, '_>")
     (:panic-hook-info . "PanicHookInfo<'_>") (:formatter . "Formatter<'_>")
@@ -956,6 +956,8 @@ out of a place has to duplicate it to keep Rust's value semantics."
   ret
   self-kind                             ; nil, :value, :ref or :mut
   self-type
+  receiver                              ; of a method with a `self: Rc<Self>`: that type, and of
+                                        ; `self: &Rc<Self>` the same, for a SELF-KIND of :ref
   kind                                  ; :fn or :extern
   conv                                  ; per parameter: NIL, or how an argument is converted: see
                                         ; CHECK-ARGS
@@ -980,6 +982,8 @@ out of a place has to duplicate it to keep Rust's value semantics."
                                         ; has to be dropped: a crate that uses it has such values
   unsafe                                ; true of an `unsafe fn`; :SINCE-2024, of one that is
                                         ; none in a crate of an earlier edition: see FSIG-UNSAFE-P
+  tracks                                ; true of a `#[track_caller]`: it is told where it was
+                                        ; called from (see TOLD-FROM)
   late)                                 ; of a method that a type made of a generic one has for
                                         ; itself: the function that Lisp calls it by: see LATE-NAME
 
@@ -1047,21 +1051,28 @@ type parameters of its impl."
   (depth 0)                             ; how many closures it was declared inside
   once)                                 ; holds a closure that calling uses up
 
+(defun fsig-called-on (f)
+  "The type of the value that the method F is called on, without the `&` that
+its SELF-KIND says: a `Self`, or a pointer to one."
+  (or (fsig-receiver f) (fsig-self-type f)))
+
 (defun fsig-all-params (f)
   "Parameter types including the receiver, as Lisp sees the function."
   (if (fsig-self-kind f)
       (cons (ecase (fsig-self-kind f)
-              (:value (fsig-self-type f))
-              (:ref (list :ref nil (fsig-self-type f)))
-              (:mut (list :ref t (fsig-self-type f))))
+              (:value (fsig-called-on f))
+              (:ref (list :ref nil (fsig-called-on f)))
+              (:mut (list :ref t (fsig-called-on f))))
             (fsig-params f))
       (fsig-params f)))
 
 (defun fsig-string (f)
   (format nil "fn ~A(~{~A~^, ~})~:[ -> ~A~;~]"
           (fsig-name f)
-          (append (case (fsig-self-kind f)
-                    (:value (list "self")) (:ref (list "&self")) (:mut (list "&mut self")))
+          (append (if (fsig-receiver f)
+                      (list (format nil "self: ~A" (type-string (first (fsig-all-params f)))))
+                      (case (fsig-self-kind f)
+                        (:value (list "self")) (:ref (list "&self")) (:mut (list "&mut self"))))
                   (loop for ty in (fsig-params f)
                         for name in (fsig-param-names f)
                         collect (format nil "~A: ~A" name (type-string ty))))

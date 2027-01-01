@@ -172,6 +172,7 @@
    #:number-string #:text-for-to-string
    #:make-dyn-box #:dyn-is #:dyn-downcast #:dyn-downcast-box #:dyn-type-id #:type-id-of
    #:panic-any #:resume-unwind #:set-panic-hook #:take-panic-hook #:panic-carried #:panic-with-text
+   #:called-from #:calling-from #:location-column #:location-file #:location-line
    #:option-of #:forget-method #:register-adt #:register-dyn-impl #:register-impl #:register-object-impl
    ;; --- rt-path.lisp: std::path and std::ffi
    #:as-fs-path #:fs-path-absolute-p #:fs-path-ancestors #:fs-path-ends-with #:fs-path-extend
@@ -248,8 +249,8 @@
    #:cow-add #:cow-borrowed #:cow-borrowed-p #:cow-clone #:cow-owned #:cow-owned-p #:cow-value
    #:iter-behind-cows #:make-cow-borrowed #:make-cow-owned #:runtime-record #:shown-as #:shown-as-cow #:write-cow-debug
    #:shown-as-first #:write-first-debug
-   #:key-pointee #:make-weak-ref #:note-temp #:owning-closure #:owns-p #:rc-cell-strong #:rc-cell-value
-   #:rc-cell-weak #:rc-as-object #:rc-clone #:rc-downgrade #:rc-get-mut #:rc-into-inner #:rc-make-mut
+   #:key-pointee #:make-weak-ref #:note-temp #:owning-closure #:owns-p #:rc-cell #:rc-cell-strong #:rc-cell-value
+   #:rc-cell-weak #:rc-as-object #:rc-of-object #:shared-impl #:rc-clone #:rc-downgrade #:rc-get-mut #:rc-into-inner #:rc-make-mut
    #:rc-try-unwrap #:rc-unwrap-or-clone #:ref-cell #:ref-cell-replace #:ref-cell-swap
    #:take-if-owning #:unwrap-or-dropping #:vec-clear-dropping #:vec-dedup-dropping
    #:vec-truncate-dropping #:weak-clone #:weak-ptr-eq #:weak-strong-count #:weak-upgrade

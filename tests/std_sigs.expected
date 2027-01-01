@@ -19,6 +19,7 @@ yes	<[T; N]>::each_ref	array	yes	fn Q<'s, T, const N: usize>() where T: 's { let
 yes	<[T; N]>::each_mut	array	yes	fn Q<'s, T, const N: usize>() where T: 's { let _: fn(&'s mut [T; N]) -> [&'s mut T; N] = <[T; N]>::each_mut; }
 yes	<[T; N]>::map	array	yes	fn Q<T, const N: usize, F, U>() where F: FnMut(T) -> U { let _: fn([T; N], F) -> [U; N] = <[T; N]>::map::<F, U>; }
 E0277	<[T; N]>::map without F: FnMut(T) -> U	array	no	fn Q<T, const N: usize, F, U>() { let _: fn([T; N], F) -> [U; N] = <[T; N]>::map::<F, U>; }
+yes	std::ascii::escape_default	ascii	yes	fn Q() { let _: fn(u8) -> EscapeDefault = std::ascii::escape_default; }
 yes	<Own>::borrow	borrow	yes	fn Q<'s, Own, Borrowed>() where Own: Borrow<Borrowed>, Own: 's, Borrowed: 's { let _: fn(&'s Own) -> &'s Borrowed = <Own>::borrow; }
 yes	<Own>::borrow_mut	borrow	yes	fn Q<'s, Own, Borrowed>() where Own: BorrowMut<Borrowed>, Own: 's, Borrowed: 's { let _: fn(&'s mut Own) -> &'s mut Borrowed = <Own>::borrow_mut; }
 yes	<Own>::to_owned	borrow	yes	fn Q<'s, Own>() where Own: ToOwned, Own: 's { let _: fn(&'s Own) -> <Own>::Owned = <Own>::to_owned; }
@@ -3195,6 +3196,10 @@ yes	<PanicHookInfo<'e1>>::payload	panic	yes	fn Q<'e1, 's>() where 'e1: 's { let 
 yes	<PanicHookInfo<'e1>>::payload_as_str	panic	yes	fn Q<'e1, 's>() where 'e1: 's { let _: fn(&'s PanicHookInfo<'e1>) -> Option<&'s str> = <PanicHookInfo<'e1>>::payload_as_str; }
 yes	std::panic::set_hook	panic	yes	fn Q() { let _: fn(Box<dyn Fn(&PanicHookInfo<'_>) -> () + Sync + Send + 'static>) = std::panic::set_hook; }
 yes	std::panic::take_hook	panic	yes	fn Q() { let _: fn() -> Box<dyn Fn(&PanicHookInfo<'_>) -> () + Sync + Send + 'static> = std::panic::take_hook; }
+yes	<Location<'a>>::caller	panic	yes	fn Q<'a>() { let _: fn() -> &'static Location<'static> = <Location<'a>>::caller; }
+yes	<Location<'a>>::file	panic	yes	fn Q<'a, 's>() where 'a: 's { let _: fn(&'s Location<'a>) -> &'a str = <Location<'a>>::file; }
+yes	<Location<'a>>::line	panic	yes	fn Q<'a, 's>() where 'a: 's { let _: fn(&'s Location<'a>) -> u32 = <Location<'a>>::line; }
+yes	<Location<'a>>::column	panic	yes	fn Q<'a, 's>() where 'a: 's { let _: fn(&'s Location<'a>) -> u32 = <Location<'a>>::column; }
 yes	<Path>::new	path	yes	fn Q<'e1, S>() where S: AsRef<OsStr>, S: 'e1 { let _: fn(&'e1 S) -> &'e1 Path = <Path>::new; }
 E0277	<Path>::new without S: AsRef<OsStr>	path	no	fn Q<'e1, S>() where S: 'e1 { let _: fn(&'e1 S) -> &'e1 Path = <Path>::new; }
 yes	<Path>::as_os_str	path	yes	fn Q<'s>() { let _: fn(&'s Path) -> &'s OsStr = <Path>::as_os_str; }

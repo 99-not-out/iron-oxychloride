@@ -141,7 +141,7 @@ for three impls is three trees."
 
 (defun signature-syntax (fn-item)
   (let ((plist (cdr fn-item)))
-    (list (getf plist :self) (mapcar #'second (getf plist :params)) (getf plist :ret))))
+    (list (getf plist :self) (getf plist :self-pointer) (mapcar #'second (getf plist :params)) (getf plist :ret))))
 
 (defun generic-method-p (fn-item)
   "Does the fn FN-ITEM have type parameters that stand for types still to be
@@ -847,12 +847,25 @@ itself: the module that it is in goes without saying there."
 (defun impl-path (impl name)
   (format nil "<~A as ~A>::~A" (type-string (timpl-self-type impl)) (impl-trait-string impl) name))
 
+(defun called-on-a-cell-p (trait tm)
+  "Does TM, a method of TRAIT, take an Rc or an Arc, `self: Rc<Self>`? What is
+there when the program runs is then no object of a class of its own, and says
+by what it holds which function is meant: see SHARED-IMPL."
+  (let ((syn (getf (cdr (tmethod-item tm)) :self-pointer)))
+    (and syn
+         (call-with-trait-names
+          trait (lambda ()
+                  (with-trait-scope (trait)
+                    (let ((ty (prune (resolve-type syn))))
+                      (and (rc-inner ty) (not (eq (type-head ty) :box))))))))))
+
 (defun impl-method-symbol (impl tm where)
   "The Lisp function for IMPL's version of the trait method TM: the trait's
 generic function when a struct implements a trait of yours, else a function
 of the impl's own."
   (cond ((timpl-params impl) nil)       ; a template: each impl made from it has its own
-        ((and (tmethod-sym tm) (struct-type-p (timpl-self-type impl)))
+        ((and (tmethod-sym tm) (struct-type-p (timpl-self-type impl))
+              (not (called-on-a-cell-p (timpl-trait impl) tm)))
          (tmethod-sym tm))
         (t (lisp-symbol (format nil "~A.~A" (impl-name-prefix impl) (lisp-name (tmethod-name tm)))
                         :function (impl-path impl (tmethod-name tm)) where))))
@@ -878,6 +891,14 @@ only says what the method looks like: see TENTATIVE-IMPL.)"
               :crate *crate* :source (source-context))))
 
 (defun check-conformance (member sig wanted)
+  (when (and (fsig-self-kind sig) (fsig-self-kind wanted)
+             (not (if (fsig-receiver wanted)
+                      (and (fsig-receiver sig)
+                           (could-unify (fsig-receiver sig) (fsig-receiver wanted)))
+                      (null (fsig-receiver sig)))))
+    (coded-error (node-loc (or (getf (cdr member) :self-pointer) member)) "E0053"
+                 "method `~A` has an incompatible type for trait" (getf (cdr member) :name))
+    (return-from check-conformance nil))
   (unless (and (eq (fsig-self-kind sig) (fsig-self-kind wanted))
                (= (length (fsig-params sig)) (length (fsig-params wanted)))
                (every #'could-unify (fsig-params sig) (fsig-params wanted))
@@ -885,6 +906,7 @@ only says what the method looks like: see TENTATIVE-IMPL.)"
     (rust-error member "method `~A` has an incompatible type for the trait~%  the trait says: ~A~%   the impl says: ~A"
                 (getf (cdr member) :name) (fsig-string wanted) (fsig-string sig)))
   ;; (whoever calls it knows it by the trait, and goes by what that says)
+  (when (fsig-tracks wanted) (setf (fsig-tracks sig) t))
   (unless (eq (fsig-unsafe sig) (fsig-unsafe wanted))
     (coded-error (node-loc member) "E0053" "method `~A` has an incompatible type for trait"
                  (getf (cdr member) :name))))
@@ -1932,6 +1954,16 @@ is taken (see ITERABLE-PARAMETER-P)?"
   (and (fsig-conv sig)
        (if (fsig-self-kind sig) (cons nil (fsig-conv sig)) (fsig-conv sig))))
 
+(defun bounds-rule-out-p (candidate types params)
+  "Is CANDIDATE, an (impl . fsig) pair, of a generic impl whose own bounds
+cannot hold where arguments of TYPES are given to it? For PARAMS see
+CHOOSE-CANDIDATE. Nothing is settled by asking."
+  (let* ((impl (car candidate)) (template (timpl-template impl)))
+    (and template
+         (with-trial-unification
+           (and (arguments-fit-p types (cdr candidate) params #'unify)
+                (not (bounds-may-hold-p template (timpl-bindings impl))))))))
+
 (defun choose-candidate (node args candidates what
                          &key (params #'fsig-all-params) optional expected)
   "CANDIDATES are (impl . fsig) pairs that a call with the arguments ARGS may
@@ -1951,6 +1983,12 @@ arguments do not, as in `let s: String = celsius.convert();`."
             (fitting (remove-if-not
                       (lambda (candidate) (arguments-fit-p types (cdr candidate) params))
                       candidates))
+            ;; `impl<T: AsRef<str>> PartialEq<T>` and `impl PartialEq<Kind>`:
+            ;; not the one for every T that is something, of what is not that
+            (fitting (or (and (cdr fitting)
+                              (remove-if (lambda (candidate) (bounds-rule-out-p candidate types params))
+                                         fitting))
+                         fitting))
             ;; `impl From<&Name>` and `impl From<Name>`: the one that takes
             ;; the argument as it is, before one that takes what it refers to
             (fitting (or (and (cdr fitting)
@@ -2097,7 +2135,7 @@ whether a `use` has brought the trait in or not."
                         (bounds-first
                          (remove-if-not (lambda (candidate)
                                           (let ((kind (fsig-self-kind (cdr candidate))))
-                                            (and kind (or (null taking) (member kind taking))
+                                            (and kind (taken-by-p (cdr candidate) taking)
                                                  (or (null scope)
                                                      (eq (eq scope :in)
                                                          (and (in-scope-for-p
@@ -3327,7 +3365,12 @@ value is true: it answers for OP as it is, as rustc has it."
              (trait (std-trait (if equality "PartialEq" "PartialOrd")))
              (impl (find-if (lambda (impl)
                               (and (could-unify (timpl-self-type impl) l)
-                                   (could-unify (first (timpl-args impl)) r)))
+                                   (could-unify (first (timpl-args impl)) r)
+                                   ;; (one for every T that is something is
+                                   ;; none for an R that is not that)
+                                   (not (eq (impl-verdict (or (timpl-template impl) impl)
+                                                          l (list r) nil nil)
+                                            :no))))
                             ;; (of a type of the library's, only what the
                             ;; program wrote for it: the library's own impls
                             ;; have no method to name)

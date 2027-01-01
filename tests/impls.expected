@@ -32,6 +32,7 @@ use
 	use std::ops::{Bound, RangeBounds, RangeFrom, RangeFull, RangeTo, RangeToInclusive};
 	use std::ops::{Rem, RemAssign, Shl, ShlAssign, Shr, ShrAssign, Sub, SubAssign};
 	use std::panic::PanicHookInfo;
+	use std::panic::Location;
 	use std::path::{Path, PathBuf, StripPrefixError};
 	use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitCode, ExitStatus, Output, Stdio};
 	use std::rc::Rc;
@@ -338,6 +339,7 @@ types
 	VarError
 	Thread
 	ThreadId
+	Location<'static>
 	TryReserveError
 	FromUtf16Error
 	Bound<u8>
@@ -474,6 +476,7 @@ Display
 	BorrowError
 	BorrowMutError
 	VarError
+	Location<'static>
 	TryReserveError
 	FromUtf16Error
 	PanicHookInfo<'static>
@@ -974,6 +977,7 @@ Debug
 	VarError
 	Thread
 	ThreadId
+	Location<'static>
 	TryReserveError
 	FromUtf16Error
 	Bound<u8>
@@ -1221,6 +1225,7 @@ Clone
 	VarError
 	Thread
 	ThreadId
+	Location<'static>
 	TryReserveError
 	Bound<u8>
 	Bound<String>
@@ -1363,6 +1368,7 @@ Copy
 	TryFromSliceError
 	Utf8Error
 	ThreadId
+	Location<'static>
 	Bound<u8>
 	(Bound<usize>, Bound<usize>)
 	(Bound<&str>, Bound<&str>)
@@ -1727,6 +1733,7 @@ PartialEq
 	FromUtf8Error
 	VarError
 	ThreadId
+	Location<'static>
 	TryReserveError
 	Bound<u8>
 	Bound<String>
@@ -1929,6 +1936,7 @@ Eq
 	FromUtf8Error
 	VarError
 	ThreadId
+	Location<'static>
 	TryReserveError
 	Bound<u8>
 	Bound<String>
@@ -2095,6 +2103,7 @@ PartialOrd
 	Arc<OsStr>
 	io::ErrorKind
 	fmt::Error
+	Location<'static>
 	TypeId
 	Cow<'static, str>
 	Cow<'static, [u8]>
@@ -2237,6 +2246,7 @@ Ord
 	Arc<OsStr>
 	io::ErrorKind
 	fmt::Error
+	Location<'static>
 	TypeId
 	Cow<'static, str>
 	Cow<'static, [u8]>
@@ -2386,6 +2396,7 @@ Hash
 	io::ErrorKind
 	fmt::Error
 	ThreadId
+	Location<'static>
 	Bound<u8>
 	Bound<String>
 	(Bound<usize>, Bound<usize>)
@@ -4625,6 +4636,7 @@ ToOwned
 	VarError
 	Thread
 	ThreadId
+	Location<'static>
 	TryReserveError
 	Bound<u8>
 	Bound<String>
@@ -4754,6 +4766,7 @@ ToString
 	BorrowError
 	BorrowMutError
 	VarError
+	Location<'static>
 	TryReserveError
 	FromUtf16Error
 	PanicHookInfo<'static>
@@ -5293,6 +5306,7 @@ Any
 	VarError
 	Thread
 	ThreadId
+	Location<'static>
 	TryReserveError
 	FromUtf16Error
 	Bound<u8>
@@ -5799,6 +5813,7 @@ said
 	Never	VarError	E0277	the trait bound `VarError: Never` is not satisfied
 	Never	Thread	E0277	the trait bound `Thread: Never` is not satisfied
 	Never	ThreadId	E0277	the trait bound `ThreadId: Never` is not satisfied
+	Never	Location<'static>	E0277	the trait bound `Location<'static>: Never` is not satisfied
 	Never	TryReserveError	E0277	the trait bound `TryReserveError: Never` is not satisfied
 	Never	FromUtf16Error	E0277	the trait bound `FromUtf16Error: Never` is not satisfied
 	Never	Bound<u8>	E0277	the trait bound `Bound<u8>: Never` is not satisfied

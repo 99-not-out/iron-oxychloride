@@ -87,6 +87,23 @@ harmless, converted) to be a value of the Rust type TY."
                         ',(cl-type ty) ,(type-string ty)))
           (t `(lisp-value ,form ',(cl-type ty) ,(type-string ty))))))
 
+(defun where-called (node)
+  "Where the program that is running is told that the call NODE is: (file line
+column), as `file!()` and its like say it there (see CALL-SITE)."
+  (let* ((loc (if (eq (car node) :method-call) (name-loc node) (expr-start node)))
+         (written (and loc (gethash loc *written-locs*)))
+         (site (and written (call-site written))))
+    (list (or *source-name* "")
+          (+ (cond (site (tok-line site)) (loc (car loc)) (t 0)) *line-offset*)
+          (cond (site (tok-col site)) (loc (cdr loc)) (t 0)))))
+
+(defun told-from (node sig form)
+  "FORM, which is the call NODE of SIG. A `#[track_caller]` is told where it is
+called from; but not by another, whose own caller it is that is asked about."
+  (if (and (fsig-tracks sig) (not *told-from*))
+      `(calling-from ,(where-called node) ,form)
+      form))
+
 (defgen (:call callee args)
   (if (eq (info node :call) :rewrite)
       (gen-forward (info node :rewrite))
@@ -102,10 +119,10 @@ harmless, converted) to be a value of the Rust type TY."
                     (cond ((in-line-p sig)
                            (with-closures-dropped node (fsig-all-params sig) (fsig-keeps sig)
                                                   args arg-forms
-                             (lambda (forms) (apply (fsig-emit sig) forms))))
+                             (lambda (forms) (told-from node sig (apply (fsig-emit sig) forms)))))
                           ((eq (fsig-kind sig) :extern)
                            (from-lisp `(,(fsig-sym sig) ,@arg-forms) (fsig-ret sig)))
-                          (t `(,(fsig-sym sig) ,@arg-forms)))))))
+                          (t (told-from node sig `(,(fsig-sym sig) ,@arg-forms))))))))
           (:funcall
            (if (consumed-callee-p callee)
                ;; an FnOnce: the call is the end of the closure, and of what it owned
@@ -248,7 +265,7 @@ nobody's until the call takes it, how that value is dropped: see OPERAND-HOW."
                (with-closures-dropped node (cons nil (fsig-params callee)) (fsig-keeps callee)
                                       (cons recv args) forms
                  (lambda (forms) (apply (fsig-emit callee) forms)))
-               `(,(fsig-sym callee) ,@forms)))))))
+               (told-from node callee `(,(fsig-sym callee) ,@forms))))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Fields, indexing, references
@@ -1091,7 +1108,8 @@ for each key, the key and its value; of a set, each thing that is in it."
 
 (defgen (:closure params ret body &optional move)
   ;; written out twice: see "What a closure takes" in drops.lisp
-  (let* ((depth (or (info node :depth) (1+ (length *closure-frames*))))
+  (let* ((*told-from* nil)
+         (depth (or (info node :depth) (1+ (length *closure-frames*))))
          (frame (make-cframe :depth depth))
          (function (let ((*closure-frames* (cons frame *closure-frames*)))
                      (gen-closure-function node)))

@@ -56,9 +56,10 @@ programs, which is the most honest list of all.
   derives twice is taken as well. And a `&mut` that is in a variable can be
   handed on by a plain `let` twice, `let a = x; let b = x;`: it is lent each
   time, as it is to a call, where rustc has moved it (E0382).
-- **A method takes `self`, `&self` or `&mut self`**, which may be written
-  `self: Self`, `self: &Self` and `self: &mut Self`. A `self` of another
-  type, `self: Box<Self>` or `self: &Rc<Self>`, is refused by name.
+- **A method takes `self`, a reference to it, or a `Box`, an `Rc` or an `Arc`
+  of it**, and that by reference as well: `self: Rc<Self>`, `self: &Arc<Self>`.
+  A `self: Pin<&mut Self>` is not there, as `Pin` is not, nor is a box in a
+  box, `self: Box<Rc<Self>>`.
 - **A number that does not fit its type is refused as rustc's lint refuses
   it**, ``literal out of range for `u8` ``, and let through by
   `#[allow(overflowing_literals)]` as it is there. One such number is said
@@ -460,7 +461,10 @@ programs, which is the most honest list of all.
   naming it. A `PhantomData<String>` is shown by `{:?}` as that, and by rustc
   with the whole path of the type, `PhantomData<alloc::string::String>`. A
   `dyn Any + Send` is written `dyn Any` in a message, and a panic hook is not
-  told where the panic was: `PanicHookInfo::location` is not there. And
+  told where the panic was: `PanicHookInfo::location` is not there.
+  (`Location::caller` is. In a function that is `#[track_caller]` and is called
+  through a `fn` pointer or an object, it gives the last place that was told,
+  where rustc gives the function's own.) And
   `any::type_name` is rustc's word for word, but for what is one type here and
   several there: any iterator is an `impl Iterator<Item = u8>`, a closure and
   a function are a `fn(u8) -> u8`, `+ Send` is left out, and an item that is

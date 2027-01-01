@@ -8,6 +8,9 @@ build), arithmetic wraps silently.")
 
 (defvar *fn-block* nil "Name of the block that `return` leaves.")
 (defvar *fn-block-used* nil)
+(defvar *told-from* nil
+  "True in the body of a `#[track_caller]`, which is told where it was called
+from, and not in a closure there.")
 (defvar *uses-floats* nil "Set when the body being generated does float arithmetic.")
 (defvar *uses-lisp* nil "Set when the body being generated contains lisp!(...).")
 (defvar *referenced-globals* nil "Consts and statics the code being generated reads.")
@@ -130,6 +133,9 @@ is only lent, and so is what it holds."
         (:steps
          (dolist (step (cddr coerce) form)
            (setf form (converted-form form step ty))))
+        ;; (the place of a place: what is there is the reference)
+        (:through (loop repeat (third coerce) do (setf form (through-form form)))
+         form)
         ;; a `Deref` of the program's: what is lent it may have been a `&mut`
         (:own-deref
          (destructuring-bind (sig from) (rest coerce)
@@ -192,8 +198,8 @@ it comes after."
 (defun own-self-forms (sig self forms)
   "FORMS, the body of a function with the signature SIG, in which the
 variable SELF is the receiver. Taken by value, it is the function's to drop."
-  (if (and (eq (fsig-self-kind sig) :value) (needs-drop-p (fsig-self-type sig)))
-      `((let ((,self ,self)) ,@(owned-forms self (fsig-self-type sig) forms)))
+  (if (and (eq (fsig-self-kind sig) :value) (needs-drop-p (fsig-called-on sig)))
+      `((let ((,self ,self)) ,@(owned-forms self (fsig-called-on sig) forms)))
       forms))
 
 (defun deref-all (form ty &optional to-rc to-guard layers to-lazy to)

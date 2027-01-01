@@ -289,7 +289,7 @@ The compiler places every item of a program in its module before it checks anyth
 
 The kinds of item:
 
-- **`(:fn &key name params ret body self pub attrs at generics where lifetimes self-lifetime outlives self-hygiene unsafe)`**: A function. `body` is NIL for one that a trait or an `extern` block only declares. `self` says how a method takes `self`: `:value`, `:ref` for `&self`, `:mut` for `&mut self`. `at` is where its name is written. `lifetimes` are those it is declared with, each with the ones that it outlives; `self-lifetime` is the one in `&'a self`; `outlives` has each type parameter that is bound by lifetimes, with them. `self-hygiene` is there when a macro wrote the `self`. `unsafe` is true of an `unsafe fn`.
+- **`(:fn &key name params ret body self pub attrs at generics where lifetimes self-lifetime outlives self-hygiene self-pointer unsafe)`**: A function. `body` is NIL for one that a trait or an `extern` block only declares. `self` says how a method takes `self`: `:value`, `:ref` for `&self`, `:mut` for `&mut self`; and `self-pointer` is there for one that is written with a pointer to a `Self`: the `Rc<Self>` of `self: Rc<Self>` and of `self: &Rc<Self>`. `at` is where its name is written. `lifetimes` are those it is declared with, each with the ones that it outlives; `self-lifetime` is the one in `&'a self`; `outlives` has each type parameter that is bound by lifetimes, with them. `self-hygiene` is there when a macro wrote the `self`. `unsafe` is true of an `unsafe fn`.
   - `name`: `string`
   - `params`: `(list parameter)`
   - `ret`: `(optional type)`
@@ -304,6 +304,7 @@ The kinds of item:
   - `self-lifetime`: `(optional string)`
   - `outlives`: `(list (list string))`
   - `self-hygiene`: `anything`
+  - `self-pointer`: `(optional type)`
   - `unsafe`: `boolean`
 - **`(:struct &key name style fields pub attrs generics where lifetimes)`**: A struct. `style` is how it is written: `struct Mark;`, `struct Mark(u8);` or `struct Mark { depth: u8 }`. `lifetimes` is how many lifetimes it is declared with.
   - `name`: `string`

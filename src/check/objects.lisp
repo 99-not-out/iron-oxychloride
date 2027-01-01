@@ -216,6 +216,9 @@ be, `trait Shape: PartialEq`, which rustc sees sooner than the rest."
       (:assoc-type (self-said-p (mapcar #'third (getf plist :bounds))))
       (:fn (and (not (sized-only-p (getf plist :where)))
                 (or (null (getf plist :self))
+                    ;; (what an object is known by has to be in the pointer that
+                    ;; is given: in an `Rc<Self>`, and in no `&Rc<Self>`)
+                    (and (getf plist :self-pointer) (not (eq (getf plist :self) :value)))
                     (getf plist :generics)
                     (asked-of-self-p (getf plist :where))
                     (let ((types (cons (getf plist :ret) (mapcar #'second (getf plist :params)))))

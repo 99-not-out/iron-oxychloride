@@ -364,6 +364,9 @@ and PARSE-WHERE since, which may be of a type that has no size, as `T:
 (defvar *self-lifetime* nil
   "The lifetime of the last `&'a self` that PARSE-PARAMS read, if it had one.")
 
+(defvar *self-pointer* nil
+  "The type of the `self` that was read last, where that is a pointer to what
+it is a method of: see TYPED-SELF.")
 (defvar *self-hygiene* nil
   "The expansions that wrote the last `self` that PARSE-PARAMS read as what a
 method is called on, if a macro wrote it: see *HYGIENE*.")
@@ -700,7 +703,7 @@ that name."
   `(let ((*toks* ,toks) (*pos* 0) (*no-struct* nil) (*expansion* t) (*said-there* nil)
          (*configured* nil)
          (*generic-lifetimes* nil) (*where-lifetimes* nil) (*type-outlives* nil)
-         (*self-lifetime* nil) (*self-hygiene* nil))
+         (*self-lifetime* nil) (*self-hygiene* nil) (*self-pointer* nil))
      ,@body))
 
 ;;; ------------------------------------------------------------------
@@ -1215,7 +1218,10 @@ by DERIVE-WORDS."
 
 (defun parse-cfg-condition ()
   "What stands inside #[cfg(...)] and cfg!(...): a name, name = \"value\",
-not(..), all(.., ..) or any(.., ..). CFG-HOLDS-P answers it."
+not(..), all(.., ..) or any(.., ..). CFG-HOLDS-P answers it. A macro may have
+matched it, as a `meta`: `#[cfg(all($($asked),*))]`."
+  (when (at-group "meta")
+    (return-from parse-cfg-condition (in-group (parse-cfg-condition))))
   (let* ((tok (next)) (name (tok-val tok)))
     (unless (member (tok-kind tok) '(:ident :kw))
       (rust-error tok "expected a cfg condition, found ~A" (describe-tok tok)))
@@ -1286,6 +1292,11 @@ it does not fit its type is noted, where that is not to refuse it. => NODE."
     (error (token-error hash "`#![feature]` may not be used on the stable release channel"
                         :code "E0554"))))
 
+(defvar *left-out-from-within* nil
+  "While the items of a file or of a `mod x { .. }` are read: true once a
+`#![cfg(..)]` among them did not hold. Whatever it is that holds those items is
+then left out, and nothing more of it is read.")
+
 (defun parse-attributes ()
   "Parse any #[...] attributes; each becomes a list of the words inside,
 e.g. #[derive(Debug, Clone)] => (\"derive\" \"Debug\" \"Clone\").
@@ -1315,8 +1326,11 @@ leaves the attributes it stands for when the condition holds."
                         (setf written (append (only-docs hash) written))
                         (accept-punct ",")
                         (expect-punct ")")
-                        ;; #![cfg(...)] is about the whole crate, and that is here regardless
-                        (unless (or holds inner) (push (list "cfg-off") attrs))))
+                        ;; #![cfg(...)] is about what it is written inside
+                        (cond (holds)
+                              ;; (not where a macro is only being shown it)
+                              (inner (unless *skim* (setf *left-out-from-within* t)))
+                              (t (push (list "cfg-off") attrs)))))
                      ((and (at-ident "cfg_attr") (tok-is (la) :punct "("))
                       (next)
                       (next)
@@ -2075,15 +2089,13 @@ TYPED-SELF).")
 
 (defun typed-self ()
   "The cursor is at the type that the `self` of a method is written with,
-past `self:`. Read it. => (values kind lifetime): what the method is called
-on, as PARSE-PARAMS has it, and the lifetime of `self: &'a Self` if one is
-written. `Self` is `self`, `&Self` is `&self` and `&mut Self` is `&mut self`,
-and `Self` may be written out as the impl has it. Rust has other types for a
-`self` -- `Box<Self>`, `Rc<Self>`, whatever leads to a `Self` -- and none of
-them is to be had here: that is said, of the type."
-  (let* ((tok (cur))
-         (from *pos*)
-         (ty (parse-type)))
+past `self:`. Read it. => (values kind lifetime pointer): what the method is
+called on, as PARSE-PARAMS has it, and the lifetime of `self: &'a Self` if one
+is written. `Self` is `self`, `&Self` is `&self` and `&mut Self` is `&mut
+self`, and `Self` may be written out as the impl has it. Of any other, as
+`Box<Self>` and `&Rc<Self>` are, POINTER is the type without its `&`: whether
+it leads to a `Self` is asked when it is known (WRITTEN-RECEIVER)."
+  (let ((ty (parse-type)))
     (flet ((self-p (ty)
              (or (equal ty '(:t-path ("Self") nil))
                  (and *self-written* (equal ty *self-written*)))))
@@ -2091,12 +2103,9 @@ them is to be had here: that is said, of the type."
             ((and (eq (car ty) :t-ref) (self-p (third ty)))
              (values (if (second ty) :mut :ref)
                      (car (first (lifetimes-of ty)))))
-            ;; (a macro may match what it only leaves out, or says again)
-            (*skim* (values :value nil))
-            (t (rust-error tok "a `self` of the type `~A` is not supported: a method takes `self`, ~
-                                `&self` or `&mut self` here, which may be written `self: Self`, ~
-                                `self: &Self` and `self: &mut Self`"
-                           (tokens-string *toks* from *pos*)))))))
+            ((eq (car ty) :t-ref)
+             (values (if (second ty) :mut :ref) (car (first (lifetimes-of ty))) (third ty)))
+            (t (values :value nil ty))))))
 
 (defun stray-self-parameter ()
   "The cursor is at the first parameter of a function that is in no `impl`
@@ -2120,7 +2129,8 @@ an `impl` or a trait, and was written with a `self` all the same. That has
 been said, and the `self` is not among the parameters."
   (expect-punct "(")
   (setf *self-lifetime* nil
-        *self-hygiene* nil)
+        *self-hygiene* nil
+        *self-pointer* nil)
   (let ((self-kind nil) (params '()) (*said-there* t)
         (stray (and (not associated) (stray-self-parameter))))
     (when stray
@@ -2137,7 +2147,8 @@ been said, and the `self` is not among the parameters."
                (self)
                (setf self-kind :value)
                (when (accept-punct ":")
-                 (multiple-value-setq (self-kind *self-lifetime*) (typed-self))))
+                 (multiple-value-setq (self-kind *self-lifetime* *self-pointer*)
+                   (typed-self))))
               ((at-punct "&")
                (next)
                (when (tok-is (cur) :lifetime) (setf *self-lifetime* (tok-val (next))))
@@ -2262,6 +2273,7 @@ was an `unsafe` before the `fn`."
     (multiple-value-bind (params self-kind stray-self) (parse-params associated)
       (let* ((self-lifetime *self-lifetime*)
              (self-hygiene *self-hygiene*)
+             (self-pointer *self-pointer*)
              (ret (and (accept-punct "->") (parse-type)))
              (where (parse-where))
              (lifetimes (append lifetimes *where-lifetimes*))
@@ -2287,6 +2299,7 @@ was an `unsafe` before the `fn`."
                    :outlives outlives
                    ;; (a `self` that a macro wrote is the macro's: see *HYGIENE*)
                    (append (and self-hygiene (list :self-hygiene self-hygiene))
+                           (and self-pointer (list :self-pointer self-pointer))
                            (and unsafe (list :unsafe t))))))))
 
 (defun parse-field-list ()
@@ -2591,7 +2604,8 @@ the item begins."
   (let ((name (expect-ident)))
     (cond ((accept-punct ";")
            (let ((item (mark tok (list :mod :name name :file t :items '() :pub pub :attrs attrs)))
-                 (after *macro-scope*))
+                 (after *macro-scope*)
+                 (*left-out-from-within* nil))
              ;; (not of a module that a macro is only being shown: see SKIM;
              ;; nor of one in a block, of which FLATTEN-MODULES has more to say)
              (unless (or *skim* (and *in-block* (not (path-said attrs))))
@@ -2605,9 +2619,10 @@ the item begins."
                  (when (attr-named attrs "macro_use")
                    (setf after *macro-scope*)))
                (setf *macro-scope* after))
-             item))
+             (and (not *left-out-from-within*) item)))
           (t (expect-punct "{")
              (let* ((after *macro-scope*)
+                    (*left-out-from-within* nil)
                     (items (let ((*macro-scope* *macro-scope*)
                                  (*macros-by-glob* *macros-by-glob*)
                                  (*module-depth* (1+ *module-depth*))
@@ -2616,13 +2631,17 @@ the item begins."
                                  (*lint-levels* *lint-levels*)
                                  (*at-prompt* nil))
                              (prog1 (loop until (accept-punct "}")
-                                          append (spliced-items (parse-item)))
+                                          if *left-out-from-within*
+                                            do (skip-balanced)
+                                          else
+                                            append (spliced-items (parse-item)))
                                ;; the macros of a module are gone where it ends,
                                ;; unless #[macro_use] says that they stay
                                (when (attr-named attrs "macro_use")
                                  (setf after *macro-scope*))))))
                (setf *macro-scope* after)
-               (list :mod :name name :items items :pub pub :attrs attrs))))))
+               (and (not *left-out-from-within*)
+                    (list :mod :name name :items items :pub pub :attrs attrs)))))))
 
 (defun parse-const-tail (kind attrs pub mut &key value-optional)
   (let ((name (expect-ident))
@@ -2760,7 +2779,8 @@ text that is read again is read as it was the first time.)")
     (funcall thunk)))
 
 (defun parse-program (src)
-  "Parse SRC as a sequence of items. Returns a list of item nodes."
+  "Parse SRC as a sequence of items. Returns a list of item nodes: none, and
+*LEFT-OUT-FROM-WITHIN* is true, where a `#![cfg(..)]` in it leaves it all out."
   (call-with-tokens src
     (lambda ()
       ;; (the file of a module that was looked through ahead has been)
@@ -2768,8 +2788,9 @@ text that is read again is read as it was the first time.)")
       ;; (#![allow(..)] at the head of a file is about the file, and what its
       ;; modules hold: the file of one is read while this is bound)
       (let ((*lint-levels* *lint-levels*))
-        (loop until (tok-is (cur) :eof)
-              append (spliced-items (parse-item)))))))
+        (let ((items (loop until (or (tok-is (cur) :eof) *left-out-from-within*)
+                           append (spliced-items (parse-item)))))
+          (and (not *left-out-from-within*) items))))))
 
 (defun parse-included-expression (text)
   "TEXT is that of a file that is included where an expression is read, and

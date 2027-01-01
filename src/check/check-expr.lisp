@@ -1187,7 +1187,8 @@ POINTER on the way there: :mut, :shared or :owned."
                        (format nil "`~A` is not declared as mutable (write `let mut ~:*~A`)" (var-name var))))
              (g (and (not (gvar-mutable g))
                      (format nil "`~A` is not a `static mut`" (gvar-name g))))
-             (t "it is not a variable"))))
+             ;; (`Louder.visit_mut(&mut tree)`, of a `struct Louder;`: a value)
+             (t nil))))
     ((:field :index) (reach-problem (second expr)))
     (:unary (and (eq (second expr) :deref) (deref-problem (third expr))))
     (t nil)))
@@ -1418,7 +1419,7 @@ else is looked for. The third value is true where one was passed over."
   (let ((passed-over nil))
     (loop for (candidate . gfn) in (gethash name *library-trait-fns*)
           do (when (and (or (null trait) (eq candidate trait))
-                        (member (fsig-self-kind (gfn-sig gfn)) kinds)
+                        (taken-by-p gfn kinds)
                         (may-implement-p ty candidate args)
                         ;; (an object that is given something of the trait has a
                         ;; function for it: see HAS-FUNCTIONS-P)
@@ -1466,8 +1467,9 @@ other is."
   (destructuring-bind (trait steps route &optional args) decision
     (declare (ignore args))             ; (DECIDED-ARGUMENTS has them for these types)
     (let* ((step (nth steps chain))
+           (*called-on* (and step (eq route :pointer) (nth (1- steps) chain)))
            (self (and step (ecase route
-                             ((nil) step)
+                             ((nil :pointer) step)
                              (:reference (list :ref nil step))
                              (:mut-reference (list :ref t step))))))
       (cond
@@ -1499,7 +1501,10 @@ other is."
                            (and (trait-std trait)
                                 (values (library-trait-method node self name '(:value :ref :mut) targs
                                                               :trait trait :args args))))))
-           (and found (method-as-found found self step route (and theirs t)))))))))
+           (and found
+                (if *called-on*
+                    (values found *called-on* nil)
+                    (method-as-found found self step route (and theirs t))))))))))
 
 (defun method-as-found (sig self step route theirs)
   "SIG is a method for the type SELF, which is STEP, a step of the auto-deref,
@@ -1573,10 +1578,10 @@ NO-METHOD-ERROR."
                        ;; type that `Self` is has the trait's methods)
                        (and (not decision)
                             (let ((sig (default-self-method ty name)))
-                              (and sig (member (fsig-self-kind sig) kinds) sig)))
+                              (and sig (taken-by-p sig kinds) sig)))
                        (inherent-method ty name node targs kinds)
                        (library-method ty name node targs kinds))))
-             (when sig (return-from lookup-method (values sig ty nil)))
+             (when sig (return-from lookup-method (values sig (or *called-on* ty) nil)))
              (unless associated (setf associated (associated-only ty name)))))
          (given (self kinds step index route out-of-scope)
            ;; one that a trait gives SELF, which is STEP, the one with INDEX,
@@ -1585,8 +1590,12 @@ NO-METHOD-ERROR."
                     ;; (of a type parameter, it is the bound's trait that is
                     ;; called: and of the trait with the type arguments that the
                     ;; bound gives it, where a type may implement it with others)
-                    (when (of-a-parameter-p self) (decide node trait index route args))
-                    (return-from lookup-method (method-as-found sig self step route theirs))))
+                    (when (of-a-parameter-p self)
+                      (decide node trait index (if *called-on* :pointer route) args))
+                    (return-from lookup-method
+                      (if *called-on*
+                          (values sig *called-on* nil)
+                          (method-as-found sig self step route theirs)))))
              (flet ((the-librarys ()
                       (multiple-value-bind (sig trait passed)
                           (and (not (own-deref-behind-p self name))
@@ -1610,6 +1619,12 @@ NO-METHOD-ERROR."
                (when (null route)
                  (let ((sig (iterator-method self name node targs kinds)))
                    (when sig (return-from lookup-method (values sig self nil))))))))
+         (by-pointer (step next kinds index out-of-scope)
+           ;; a method of what STEP points at, which is called on the pointer
+           (when (and next (or (eq (type-head step) :box) (rc-inner step)))
+             (let ((*called-on* step))
+               (own next kinds)
+               (given next kinds next (1+ index) nil out-of-scope))))
          (go-over (out-of-scope)
            (loop with above = nil
                  for step in steps
@@ -1627,7 +1642,10 @@ NO-METHOD-ERROR."
                                          (t '(:mut)))))
                           (come-to (and above (ref-type-p above) (if (second above) :mut :ref))))
                       (own step '(:value))
-                      (when to (own next to))
+                      (by-pointer step next '(:value) index out-of-scope)
+                      (when to
+                        (own next to)
+                        (by-pointer next (nth (+ index 2) steps) to (1+ index) out-of-scope))
                       (given step '(:value) step index nil out-of-scope)
                       (when to (given next to next (1+ index) nil out-of-scope))
                       ;; borrowed, and borrowed to be changed: but for what has
@@ -1635,6 +1653,7 @@ NO-METHOD-ERROR."
                       (dolist (kind '(:ref :mut))
                         (unless (eq kind come-to)
                           (own step (list kind))
+                          (by-pointer step next (list kind) index out-of-scope)
                           (given step (list kind) step index nil out-of-scope)
                           (given (list :ref (eq kind :mut) step) '(:value) step index
                                  (if (eq kind :ref) :reference :mut-reference)
@@ -1707,25 +1726,33 @@ own by that name that takes no `self`, and so is no method."
 
 (defun method-givers (name)
   "The traits that have a method called NAME, each with how the method takes
-`self`: ((trait . self-kind) ...). Those of the program are among them; and
+`self`, or :POINTER where that is a pointer to a `Self`, `self: Rc<Self>`:
+((trait . self-kind) ...). Those of the program are among them; and
 those of the library, which declare the methods that are not carried out here
 as well."
   (let ((givers '()))
     (dolist (trait (all-traits))
       (let ((method (gethash name (trait-methods trait))))
         (when (and method (tmethod-self-kind method))
-          (push (cons trait (tmethod-self-kind method)) givers))))
+          (push (cons trait (if (getf (cdr (tmethod-item method)) :self-pointer)
+                                :pointer
+                                (tmethod-self-kind method)))
+                givers))))
     (nreverse givers)))
 
 (defun selves-of (chain self-kind)
   "The types that the `Self` of a method may be, where it is called on a
 receiver that derefs through CHAIN: each step, which is borrowed for a method
-that takes `&self` or `&mut self`; and for one that takes `self`, each step
-and then a `&` and a `&mut` to it, as rustc tries them."
-  (loop for step in chain
-        collect step
-        unless (member self-kind '(:ref :mut))
-          collect (list :ref nil step) and collect (list :ref t step)))
+that takes `&self` or `&mut self`; for one that takes `self`, each step
+and then a `&` and a `&mut` to it, as rustc tries them; and for one that takes
+a pointer, what each pointer among them points at."
+  (if (eq self-kind :pointer)
+      (loop for (step next) on chain
+            when (and next (or (eq (type-head step) :box) (rc-inner step))) collect next)
+      (loop for step in chain
+            collect step
+            unless (member self-kind '(:ref :mut))
+              collect (list :ref nil step) and collect (list :ref t step))))
 
 (defun own-type-p (ty)
   "Is TY a struct or an enum of the program's own, or a trait object of
@@ -1758,6 +1785,8 @@ that are not carried out."
                        (implemented-p (std-trait "Iterator") chain)))
              (every (lambda (step)
                       (or (ref-type-p step) (own-type-p step)
+                          ;; (what these have takes no `self`: `Rc::clone(&rc)`)
+                          (eq (type-head step) :box) (rc-inner step)
                           ;; (a type parameter where it is written: what
                           ;; its bounds promise is all that it has)
                           (and *as-written* (parameter-type-p step))))
@@ -2544,9 +2573,11 @@ own to say, as it is for rustc. The impl of PartialEq for a Vec of one thing
 and a Vec of another asks that the one thing compares with the other, and the
 table answers that when both are known (CHECK-COMPARISON): a `vec![\"a\"]`
 is compared with a Vec<String>, and a `vec![1u32]` with a Vec<Feet> where the
-program has an `impl PartialEq<u32> for Feet`."
+program has an `impl PartialEq<u32> for Feet`. And of a struct or an enum of
+the program's, or a reference to one, nothing is said."
   (let ((ty (prune ty)))
-    (case (type-head ty)
+    (case (if (own-type-p (peel ty)) :own (type-head ty))
+      (:own (fresh))
       ((:vec :slice) (list (car ty) (fresh)))
       (:array (list :array (fresh) (third ty)))
       (:ref (list :ref (second ty) (comparison-hint (third ty))))

@@ -56,6 +56,30 @@ has its report for a message."
   "std::panic::resume_unwind(payload): the same, of which nothing is told."
   (error 'rust-panic :message (payload-message payload) :payload payload :told t))
 
+(defvar *called-from* '("" 0 0)
+  "Where the `#[track_caller]` that is running was called from, as a
+`std::panic::Location` is here: (file line column).")
+
+(defmacro calling-from (place call)
+  "CALL, which is at PLACE, and is told so."
+  `(let ((*called-from* ',place)) ,call))
+
+(defun called-from () *called-from*)
+(defun location-file (location) (first location))
+(defun location-line (location) (second location))
+(defun location-column (location) (third location))
+
+(setf (get :location 'display-text)
+      (lambda (location) (format nil "~{~A:~D:~D~}" location))
+      (get :location 'debug-writer)
+      (lambda (location stream indent)
+        (write-items stream indent "Location" "}"
+                     (loop for part in location
+                           for label in '("file" "line" "column")
+                           for type in '(:str :u32 :u32)
+                           collect (debug-item part type label))
+                     :braces t)))
+
 (sb-ext:defglobal **panic-hook** nil
   "What `set_hook` was given to be called for each panic; NIL for what tells of
 one on standard error.")

@@ -2112,7 +2112,7 @@ only to find where that ends: => the place. Nothing else comes of it (see
         (*pending-defs* *pending-defs*)
         (*warnings* *warnings*) (*move-errors* (list nil))
         (*generic-lifetimes* nil) (*where-lifetimes* nil) (*type-outlives* nil)
-        (*self-lifetime* nil) (*self-hygiene* nil))
+        (*self-lifetime* nil) (*self-hygiene* nil) (*self-pointer* nil))
     (unwind-protect (progn (funcall reader) *pos*)
       (loop for (tok val col pos) in *angle-journal*
             do (setf (tok-val tok) val (tok-col tok) col (tok-pos tok) pos)))))

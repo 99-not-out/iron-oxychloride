@@ -226,6 +226,12 @@ yes	use std::array::repeat
 yes	use core::array::repeat
 no	use alloc::array::repeat
 yes	type 0 0 std::array::TryFromSliceError
+yes	use std::ascii::EscapeDefault
+yes	use core::ascii::EscapeDefault
+no	use alloc::ascii::EscapeDefault
+yes	use std::ascii::escape_default
+yes	use core::ascii::escape_default
+no	use alloc::ascii::escape_default
 yes	use std::borrow::Borrow
 yes	use core::borrow::Borrow
 yes	use alloc::borrow::Borrow
@@ -2427,6 +2433,7 @@ no	use alloc::panic::set_hook
 yes	use std::panic::take_hook
 no	use core::panic::take_hook
 no	use alloc::panic::take_hook
+yes	type 1 0 std::panic::Location
 yes	type 1 0 std::panic::PanicHookInfo
 yes	trait 0 std::panic::RefUnwindSafe
 yes	trait 0 std::panic::UnwindSafe
@@ -4607,6 +4614,7 @@ no	use empty
 yes	use env
 no	use eq
 no	use error
+no	use escape_default
 no	use exists
 no	use exit
 yes	use f32

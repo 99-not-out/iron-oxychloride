@@ -1,0 +1,6 @@
+E0307 9:21 invalid `self` parameter type: `Vec<Kite>`
+E0307 10:22 invalid `self` parameter type: `u32`
+E0053 20:18 method `run` has an incompatible type for trait
+E0599 32:10 no method named `land` found for struct `Kite` in the current scope
+E0599 33:20 no method named `hold` found for struct `Box<Kite>` in the current scope
+E0599 34:10 no method named `held` found for struct `Kite` in the current scope

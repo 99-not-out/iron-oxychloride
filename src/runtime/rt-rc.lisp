@@ -343,6 +343,26 @@ the new one is an owner of it."
            cell)
           (t (make-rc (object (list :owner cell how)))))))
 
+(defun shared-impl (function cell)
+  "The implementation of the trait method FUNCTION for what CELL holds, an Rc of
+a trait object: one that takes the Rc, `self: Rc<Self>`. NIL where there is none
+but what the trait provides."
+  (let ((table (get function 'dyn-impls)) (held (rc-cell-value cell)))
+    (and table (gethash (if (dyn-box-p held) (dyn-box-type held) (type-of held)) table))))
+
+(defun rc-of-object (cell)
+  "CELL, an `Rc<dyn Trait>` that is given away, as the Rc of what is in it that
+the type's own function takes: see RC-AS-OBJECT, which made an object of it. An
+Rc of a struct is that already."
+  (let ((object (rc-cell-value cell)))
+    (if (dyn-box-p object)
+        (let ((how (dyn-box-drop object)))
+          (unless (and (consp how) (eq (car how) :owner))
+            (setf how (list :owner (make-rc (dyn-box-value object)) how)
+                  (dyn-box-drop object) how))
+          (prog1 (rc-clone (second how)) (rc-release cell)))
+        cell)))
+
 (defmacro note-temp (form temporaries how)
   "FORM's value, which is also put on the list in the variable TEMPORARIES:
 a value that nothing owns, to be dropped as HOW says when its statement is over."

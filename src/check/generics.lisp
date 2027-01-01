@@ -244,6 +244,7 @@ told from each other as USE-GFN does it."
       (setf (fsig-params sig) (mapcar #'told (fsig-params sig))
             (fsig-ret sig) (told (fsig-ret sig))
             (fsig-self-type sig) (told (fsig-self-type sig))
+            (fsig-receiver sig) (and (fsig-receiver sig) (told (fsig-receiver sig)))
             (fsig-env sig) (loop for (name . ty) in (fsig-env sig)
                                  collect (cons name (if (stringp ty) ty (told ty))))
             (gfn-self-type gfn) (told (gfn-self-type gfn))
@@ -589,6 +590,7 @@ it, in which a type parameter is not the template's: see KEPT-APART.")
       (setf (fsig-params copy) (mapcar #'written (fsig-params sig))
             (fsig-ret copy) (written (fsig-ret sig))
             (fsig-self-type copy) (and (fsig-self-type sig) (written (fsig-self-type sig)))
+            (fsig-receiver copy) (and (fsig-receiver sig) (written (fsig-receiver sig)))
             (fsig-asks copy) (mapcar (lambda (bound) (subst-bound bound bindings))
                                      (fsig-asks sig))
             (fsig-sym copy) nil
@@ -1230,11 +1232,31 @@ is of a `Span<i32>` if no other Span has a STEP."
             (unify self ty)
             (return (const-for-use gvar bindings))))))))
 
+(defvar *called-on* nil
+  "While a method is looked for that takes a pointer to what it is a method of,
+`self: Rc<Self>`: the type of the pointer that it is called on. NIL while it is
+one that takes a `self`, a `&self` or a `&mut self`.")
+
 (defun taken-by-p (entry kinds)
   "Does ENTRY, an FSIG or a GFN, take what it is called on in one of the ways
 KINDS, :VALUE, :REF and :MUT? Every function does where KINDS is NIL."
   (or (null kinds)
-      (member (fsig-self-kind (if (gfn-p entry) (gfn-sig entry) entry)) kinds)))
+      (let* ((sig (if (gfn-p entry) (gfn-sig entry) entry))
+             (receiver (fsig-receiver sig)))
+        (and (member (fsig-self-kind sig) kinds)
+             (if *called-on*
+                 ;; (an `Rc<Node<T>>` leads to what is there: the same Rc)
+                 (and receiver (pointer-alike-p receiver *called-on*))
+                 (null receiver))))))
+
+(defun pointer-alike-p (a b)
+  "Are A and B pointers of one kind, whatever they point at?"
+  (let ((a (prune a)) (b (prune b)))
+    (and (consp a) (consp b) (eq (car a) (car b))
+         (case (car a)
+           (:std (eq (second a) (second b)))
+           (:ref (eq (second a) (second b)))
+           (t t)))))
 
 (defvar *private-passed-over* nil
   "While a method is looked for along an auto-deref, a list of one: is there

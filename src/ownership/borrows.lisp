@@ -133,8 +133,10 @@ BLAMES are the expressions around it that rustc may say hand its value back,
 the outermost first.")
 (defvar *bthis* nil "The same, of the expression that is being gone over.")
 (defvar *lifetime-memo* nil "type -> how many lifetimes it has: see LIFETIMES-IN.")
-(defvar *gone-through* nil
-  "The types that LIFETIME-FREE-P has met on its way, or NIL outside it.")
+(defvar *structs-met* nil
+  "A list in a cons, while the fields of a struct or an enum are looked at: the
+structs and enums that they hold, each as often as it is held. See
+LIFETIMES-OF-STRUCT. NIL otherwise.")
 
 ;;; ------------------------------------------------------------------
 ;;; What a type can hold
@@ -148,22 +150,22 @@ given a HELD? It has a HELD in it: so in a `LockResult<G>`, which is a
          (member (second error) '(poison-error try-lock-error))
          (equal (third error) (resolve held)))))
 
-(defun lifetimes-in (ty &optional seen)
+(defun lifetimes-in (ty)
   "How many lifetimes the type TY has: 0, 1, or 2 for two or more, and for a
 type that cannot be told of. A value of a type with none holds no loan."
   (let ((ty (prune ty)))
     (flet ((sum (types)
              (let ((n 0))
                (dolist (part types (min 2 n))
-                 (incf n (lifetimes-in part seen))))))
+                 (incf n (lifetimes-in part))))))
       (cond ((tv-p ty) 2)
             ;; (what a path's `display` gives is a view of the path)
             ((atom ty) (if (eq ty :path-display) 1 0))
             (t (case (car ty)
-                 (:ref (min 2 (1+ (lifetimes-in (third ty) seen))))
-                 ((:box :vec :option :slice :array) (lifetimes-in (second ty) seen))
+                 (:ref (min 2 (1+ (lifetimes-in (third ty)))))
+                 ((:box :vec :option :slice :array) (lifetimes-in (second ty)))
                  (:result (if (lock-error-of-p (third ty) (second ty))
-                              (lifetimes-in (second ty) seen)
+                              (lifetimes-in (second ty))
                               (sum (list (second ty) (third ty)))))
                  (:tuple (sum (cdr ty)))
                  ;; (a raw pointer has borrowed nothing)
@@ -175,49 +177,96 @@ type that cannot be told of. A value of a type with none holds no loan."
                              ;; (it holds the closure that it is made by)
                              ((member (second ty) '(lazy-lock lazy-cell)) 2)
                              (t (sum (cddr ty)))))
-                 (:adt (cond (*gone-through* (adt-lifetimes ty seen))
+                 (:adt (cond (*structs-met* (push ty (car *structs-met*)) 0)
                              ((and *lifetime-memo* (gethash ty *lifetime-memo*)))
-                             ((lifetime-free-p ty) 0)
-                             (t (let ((n (adt-lifetimes ty seen)))
-                                  (when (and *lifetime-memo* (null seen))
-                                    (setf (gethash ty *lifetime-memo*) n))
-                                  n))))
+                             (t (lifetimes-of-struct ty))))
                  ;; a closure, an iterator, a trait object: whatever went into it
                  (t 2)))))))
 
-(defun adt-lifetimes (ty seen)
+(defparameter *nesting-of-a-type* 12
+  "How deep the types are, one in another, that LIFETIMES-OF-STRUCT looks at: a
+`Row<T>` that holds a `Row<(T, T)>` has no end of them, and what the first of
+those hold is what all of them do.")
+
+(defun nested-deeper-p (ty depth)
+  "Are there more than DEPTH types in TY, each in the one before?"
+  (and (consp ty)
+       (or (zerop depth)
+           (cl:some (lambda (part) (nested-deeper-p (prune part) (1- depth))) (cdr ty)))))
+
+(defun structs-below (ty)
+  "TY, a struct or an enum, and every one that is anywhere in it, each once: a
+table of each type -> (own . held), how many lifetimes it has by itself and
+which structs and enums its fields hold, one as often as it is held. OWN is 2
+if nothing is known of it."
+  (let ((table (make-hash-table :test 'equal)) (next (list ty)))
+    (loop while next
+          do (let ((ty (pop next)))
+               (unless (gethash ty table)
+                 (let ((adt (adt-of ty)) (*structs-met* (list '())) (own 0))
+                   (if adt
+                       (dolist (field (adt-field-types adt))
+                         (setf own (min 2 (+ own (lifetimes-in field)))))
+                       (setf own 2))
+                   (let ((held (remove-if (lambda (held) (nested-deeper-p held *nesting-of-a-type*))
+                                          (car *structs-met*))))
+                     (setf (gethash ty table) (cons own held)
+                           next (append held next)))))))
+    table))
+
+(defun one-way-p (from to table)
+  "Is there one way and no other from FROM to TO, of TABLE (see STRUCTS-BELOW),
+that comes by no type twice? There is at least one. It is the only one if
+without any of its steps there is none."
+  (labels ((way (without)
+             ;; => the types on a way, the last first; not by the step WITHOUT, a cons of two
+             (let ((seen (make-hash-table :test 'equal)) (next (list (list from))))
+               (setf (gethash from seen) t)
+               (loop while next
+                     do (let ((way (pop next)))
+                          (when (equal (first way) to) (return way))
+                          (dolist (held (cdr (gethash (first way) table)))
+                            (unless (or (gethash held seen)
+                                        (and without (equal (car without) (first way)) (equal (cdr without) held)))
+                              (setf (gethash held seen) t)
+                              (push (cons held way) next))))))))
+    (loop for (held holder) on (way nil)
+          always (or (null holder)
+                     (and (= 1 (count held (cdr (gethash holder table)) :test #'equal))
+                          (null (way (cons holder held))))))))
+
+(defun lifetimes-of-struct (ty)
   "The same for a struct or an enum: as many as its fields have between
-them, which is no fewer than it was declared with."
-  (let ((adt (adt-of ty)))
-    (cond ((null adt) 2)
-          (*gone-through*
-           (cond ((gethash ty *gone-through*) 0)
-                 ;; (`Row<T>` that holds a `Row<(T, T)>` has no end of types)
-                 ((> (count (second ty) seen) 3) 2)
-                 (t (setf (gethash ty *gone-through*) t)
-                    (lifetimes-of-fields adt (cons (second ty) seen)))))
-          ((member (second ty) seen) 0)
-          (t (lifetimes-of-fields adt (cons (second ty) seen))))))
-
-(defun lifetimes-of-fields (adt seen)
-  "How many the fields of ADT have between them, as far as two."
-  (let ((n 0))
-    (dolist (field (adt-field-types adt) n)
-      (setf n (min 2 (+ n (lifetimes-in field seen))))
-      (when (= n 2) (return n)))))
-
-(defun lifetime-free-p (ty)
-  "Is there no lifetime in TY, a struct or an enum, nor in anything that it is
-made of? Each type is gone through once, however many ways lead to it: the
-kinds of a syntax tree hold one another, and there are more ways among a dozen
-of them than can be gone. Where there is none, there is none in any of those
-either, and that is kept."
-  (let ((*gone-through* (make-hash-table :test 'equal)))
-    (when (zerop (lifetimes-in ty))
+them, which is no fewer than it was declared with. The kinds of a syntax tree
+hold one another, and there are more ways among a dozen of them than can be
+gone: so each is looked at once, and then it is asked of those with a lifetime
+of their own whether more than one way leads there. What has none, nor leads to
+one, is kept."
+  (let* ((table (structs-below ty))
+         (some '())                     ; those with a lifetime of their own
+         (holders (make-hash-table :test 'equal))
+         (leads (make-hash-table :test 'equal)))
+    (maphash (lambda (type about)
+               (when (plusp (car about)) (push type some))
+               (dolist (held (cdr about)) (push type (gethash held holders))))
+             table)
+    (let ((next some))
+      (loop while next
+            do (let ((type (pop next)))
+                 (unless (gethash type leads)
+                   (setf (gethash type leads) t
+                         next (append (gethash type holders) next))))))
+    (let ((n (if (gethash ty leads)
+                 (let ((n 0))
+                   (dolist (type some (min n 2))
+                     (incf n (if (or (equal type ty) (one-way-p ty type table)) (car (gethash type table)) 2))
+                     (when (>= n 2) (return 2))))
+                 0)))
       (when *lifetime-memo*
-        (loop for type being the hash-keys of *gone-through*
-              do (setf (gethash type *lifetime-memo*) 0)))
-      t)))
+        (loop for type being the hash-keys of table
+              unless (gethash type leads) do (setf (gethash type *lifetime-memo*) 0))
+        (setf (gethash ty *lifetime-memo*) n))
+      n)))
 
 (defun holds-p (ty) (plusp (lifetimes-in ty)))
 
@@ -959,13 +1008,19 @@ of what is taken through two references or more, nothing is said at all.)"
 (defun through-steps (value steps to)
   "VALUE, which a reference holds, as what is held by the reference that
 STEPS make of it, which is one of the type TO: see NOTE-STEPS."
-  (note :unwind)                        ; (each is a call: see UNWINDS-P)
-  (and value
-       (let ((from (loop for step in steps
-                         when (eq (first step) :own-deref) return (third step))))
-         (cons (car value)
-               (all-held (rehomed (cdr value)
-                                  (third (prune from)) (third (prune to))))))))
+  (when (eq (first (first steps)) :through)
+    ;; (what the inner reference was lent is held for as long as the outer one's)
+    (when value
+      (setf value (cons (union (car value) (all-held value) :test #'equal) (cdr value))))
+    (pop steps))
+  (let ((from (loop for step in steps
+                    when (eq (first step) :own-deref) return (third step))))
+    (cond ((null from) value)
+          (t (note :unwind)             ; (each is a call: see UNWINDS-P)
+             (and value
+                  (cons (car value)
+                        (all-held (rehomed (cdr value)
+                                           (third (prune from)) (third (prune to))))))))))
 
 (defparameter *macros-that-call*
   '("println" "print" "eprintln" "eprint" "format" "format_args"

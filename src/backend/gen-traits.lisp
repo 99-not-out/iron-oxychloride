@@ -168,6 +168,10 @@ are written the same. (What says of a closure that it is an `Fn` or an
                      (t (mapcar #'key part)))))
       (key type))))
 
+(defun held-type-key (type)
+  "OBJECT-TYPE-KEY; but of a struct, which is its own object, its class."
+  (if (struct-type-p type) (adt-sym (adt-of type)) (object-type-key type)))
+
 (defun dyn-form (form actual &optional (owned t))
   "FORM computes a value of the type ACTUAL (or a reference to one): the
 same as a trait object. OWNED says that the trait object is given the value
@@ -238,6 +242,13 @@ method."
        `((fmakunbound ',sym)))
      `((defgeneric ,sym (,self ,@vars)
          (:documentation ,doc)
+         ,@(when (called-on-a-cell-p trait tm)
+             ;; (what the trait provides is called on any)
+             `((:method ((,self rc-cell) ,@vars)
+                 (let ((own (shared-impl ',sym ,self)))
+                   (if own
+                       (funcall own (rc-of-object ,self) ,@vars)
+                       (call-next-method))))))
          (:method ((,self dyn-box) ,@vars)
            ,(if (let ((ret (getf (cdr (tmethod-item tm)) :ret)))
                   (and ret (simple-path-p ret "Self")))
@@ -261,6 +272,7 @@ receivers of the class SPECIALIZER."
   (with-codegen-state
     (let ((plist (cdr item))
           (name (fsig-sym sig))
+          (*told-from* (fsig-tracks sig))
           (self (var-sym (info item :self-var)))
           (vars '()) (wrappers '()) (ignored '()))
       (setf *fn-block* name)            ; DEFMETHOD's own block serves `return`
@@ -319,12 +331,14 @@ type has a function of its own to call, it is led to that."
   (let* ((type (object-methods-type made))
          (functions (object-methods-functions made))
          (adt (and (struct-type-p type) (adt-of type)))
-         (key (object-type-key type)))
+         (key (held-type-key type)))
     (loop for (name item sig) in (object-methods-work made)
           for sym = (cdr (assoc name (object-functions-names functions) :test #'string=))
           for *type-env* = (fsig-env sig)
           for *self-type* = type
-          collect (if adt
+          collect (if (and adt (not (called-on-a-cell-p
+                                     (object-functions-trait functions)
+                                     (gethash name (trait-methods (object-functions-trait functions))))))
                       (cons sym (gen-method item sig (adt-sym adt)))
                       (let ((own (forwarded-to item)))
                         (cons (or own (fsig-sym sig))
@@ -396,11 +410,11 @@ KEY: a struct, an enum, or a trait object."
     (if (and (tmethod-sym tm) (eq (fsig-sym sig) (tmethod-sym tm)))
         (gen-method item sig (adt-sym (adt-of self-type)))
         (append (gen-fn item sig)
-                ;; a trait of yours, for a type that is not a struct. (A `dyn
-                ;; Shape` is no more made an object of another trait than any
-                ;; type without a size is.)
+                ;; a trait of yours, for a type that is not a struct, or called
+                ;; on an Rc. (A `dyn Shape` is no more made an object of another
+                ;; trait than any type without a size is.)
                 (when (and (tmethod-sym tm) (not (eq (type-head self-type) :dyn)))
-                  `((register-dyn-impl ',(tmethod-sym tm) ',(object-type-key self-type)
+                  `((register-dyn-impl ',(tmethod-sym tm) ',(held-type-key self-type)
                                        ',(fsig-sym sig))))
                 (let ((key (registry-key impl (tmethod-name tm))))
                   (and key (list (registration self-type key (fsig-sym sig)))))))))

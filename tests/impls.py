@@ -77,6 +77,7 @@ use std::ops::{Div, DivAssign, Index, IndexMut, Mul, MulAssign, Neg, Not, Range,
 use std::ops::{Bound, RangeBounds, RangeFrom, RangeFull, RangeTo, RangeToInclusive};
 use std::ops::{Rem, RemAssign, Shl, ShlAssign, Shr, ShrAssign, Sub, SubAssign};
 use std::panic::PanicHookInfo;
+use std::panic::Location;
 use std::path::{Path, PathBuf, StripPrefixError};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitCode, ExitStatus, Output, Stdio};
 use std::rc::Rc;
@@ -372,6 +373,7 @@ BorrowMutError
 VarError
 Thread
 ThreadId
+Location<'static>
 TryReserveError
 FromUtf16Error
 Bound<u8>

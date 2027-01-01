@@ -1049,6 +1049,7 @@ compiled."
          (*files-ahead* '())
          (loose (loop for var being the hash-values of (crate-repl-vars *crate*)
                       append (type-vars-in (var-type var))))
+         (*left-out-from-within* nil)
          (kept nil))
     (unwind-protect
          (as-the-compiler
@@ -1946,6 +1947,11 @@ listening (as in `| head`) is no cause for comment."
 (defparameter *thread-stack-bytes* (* 2 1024 1024)
   "How much stack a thread has that is started in a saved Lisp.")
 
+(defparameter *bytes-between-collections* (floor (expt 2 30) 20)
+  "How much a saved Lisp makes before it looks for garbage. SBCL would have it
+be a twentieth of the heap, and the heap has room for much more than most
+programs ever use: what is used again soon is found in the processor's cache.")
+
 (defun new-thread-stack-bytes ()
   "How much stack SBCL gives the next thread that it starts."
   (sb-alien:extern-alien "thread_control_stack_size" sb-alien:unsigned-int))
@@ -1959,10 +1965,16 @@ that are started from here on have *THREAD-STACK-BYTES* each."
   (setf (new-thread-stack-bytes) *thread-stack-bytes*)
   nil)
 
+(defun heap-for-running ()
+  "A saved Lisp has started: see *BYTES-BETWEEN-COLLECTIONS*."
+  (setf (sb-ext:bytes-consed-between-gcs) *bytes-between-collections*)
+  nil)
+
 (defun stacks-for-saving ()
   "This Lisp is about to be saved as an executable: the main thread of that
 is to have *MAIN-STACK-BYTES* of stack, and every other thread of it
 *THREAD-STACK-BYTES*."
+  (pushnew 'heap-for-running sb-ext:*init-hooks*)
   ;; (On an Intel Mac, SBCL runs the main thread on the stack that the system
   ;; gave the process, which is 8 MB unless somebody has said otherwise, and
   ;; will not start at all if it is asked for as much as there is. There the
@@ -2019,7 +2031,9 @@ work happens in a fresh Lisp process, so this one carries on."
          (process
            (sb-ext:run-program
             sb-ext:*runtime-pathname*
-            (list "--noinform" "--no-sysinit" "--no-userinit" "--non-interactive"
+            (list "--dynamic-space-size" ; as much as this one has
+                  (format nil "~DMB" (floor (sb-ext:dynamic-space-size) (expt 2 20)))
+                  "--noinform" "--no-sysinit" "--no-userinit" "--non-interactive"
                   "--eval" "(require :asdf)"
                   "--eval" (format nil "(asdf:load-asd ~S)" asd)
                   "--eval" "(asdf:load-system :clrust)"

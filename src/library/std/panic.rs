@@ -3,6 +3,7 @@
 use crate::any::Any;
 use crate::boxed::Box;
 use crate::fmt::{Debug, Display};
+use crate::hash::Hash;
 
 // (the closure is the call's own, to drop)
 #[std]
@@ -55,4 +56,22 @@ pub trait UnwindSafe {}
 #[lisp]
 pub trait RefUnwindSafe {}
 
-unsupported! { type Location, PanicInfo; }
+// Where a call is, to a function that is marked `#[track_caller]`.
+#[lisp = "location"]
+pub struct Location<'a>;
+
+implement!(Debug, Display, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash for Location<'_>);
+
+impl<'a> Location<'a> {
+    #[track_caller]
+    #[lisp = "called-from"]
+    pub fn caller() -> &'static Location<'static>;
+    #[lisp = "location-file"]
+    pub fn file(&self) -> &'a str;
+    #[lisp = "location-line"]
+    pub fn line(&self) -> u32;
+    #[lisp = "location-column"]
+    pub fn column(&self) -> u32;
+}
+
+unsupported! { type PanicInfo; }

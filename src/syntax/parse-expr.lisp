@@ -1027,7 +1027,7 @@ a macro, which the next statement is then marked with (see *DEFS-BEFORE*)."
     (multiple-value-bind (stmts tail)
         ;; (the macros that are defined in a block are gone where it ends)
         (let ((*macro-scope* *macro-scope*) (*pending-defs* '()) (*at-prompt* nil)
-              (*in-block* t) (*said-there* t)
+              (*in-block* t) (*said-there* t) (*left-out-from-within* nil)
               (*lint-levels* *lint-levels*)) ; (#![allow(..)] in a body is about the body)
           (parse-statement-list (lambda () (at-punct "}"))))
       (mark-end (next) (mark tok (list :block stmts tail))))))

@@ -329,6 +329,7 @@ macro_rules! unsupported {
 
 #[core] pub mod any;
 #[core] pub mod array;
+#[core] pub mod ascii;
 #[core] #[alloc] pub mod borrow;
 #[alloc] pub mod boxed;
 #[core] pub mod cell;
@@ -375,7 +376,6 @@ pub mod thread;
 // The modules that Rust has beside these, and that are not made here.
 #[core] #[alloc] #[unsupported] pub mod alloc {}
 #[core] #[unsupported] pub mod arch {}
-#[core] #[unsupported] pub mod ascii {}
 #[core] #[unsupported] pub mod assert_matches {}
 #[unsupported] pub mod backtrace {}
 #[core] #[unsupported] pub mod future {}

@@ -462,6 +462,7 @@ file is loaded into a fresh image."
   (with-codegen-state
     (let ((plist (cdr item))
           (name (fsig-sym sig))
+          (*told-from* (fsig-tracks sig))
           (vars '()) (wrappers '()) (ignored '()))
       (setf *fn-block* name)            ; DEFUN's own block serves `return`
       (when (fsig-self-kind sig)

@@ -210,6 +210,32 @@ for with `RUST_BACKTRACE`. To see where a panic came from, run the program
 at [the `rust>` prompt](repl.md) instead: there a panic stops in the
 debugger with the stack still standing.
 
+A program can ask the same of its own functions. One that is
+`#[track_caller]` is told where it was called from, and
+`std::panic::Location::caller()` says so:
+
+```rust
+use std::panic::Location;
+
+#[track_caller]
+fn weigh(crates: u32) -> u32 {
+    let place = Location::caller();
+    println!("asked at line {}, column {}", place.line(), place.column());
+    crates * 40
+}
+
+fn main() {
+    let all = weigh(2) + weigh(3);
+    println!("{all}");
+}
+```
+
+```
+asked at line 11, column 15
+asked at line 11, column 26
+200
+```
+
 A second panic, while the first is on its way out, ends the program as it
 ends rustc's. With a `Flare` whose `drop` panics:
 
@@ -272,8 +298,11 @@ Built with `-O`, rustc's program does either a million deep.
 `thread::Builder::stack_size` and the variable `RUST_MIN_STACK` are taken
 and ignored. The sizes are those of `bin/clrust` and of the executables that
 it builds: clrust that is loaded into a Lisp of your own has the stacks
-which that Lisp was started with. And the heap is SBCL's: 1 GB, for
-everything that the program and the compiler have between them.
+which that Lisp was started with. And the heap has room for 8 GB, for
+everything that the program and the compiler have between them: addresses that
+are set aside, and memory only as it is used. An element of a `Vec` is a word
+of 8 bytes, whatever it is, so that a `Vec<u8>` takes eight times what it
+takes under rustc.
 
 ## Integer overflow, and `--release`
 

@@ -6203,29 +6203,34 @@ syn_twice(4u8);")
 syn_thrice(4u8);")))
        '("[3:16]" "[2:16]"))
 
-;;; What a method is called on. `self: Self`, `self: &Self` and `self: &mut
-;;; Self` are `self`, `&self` and `&mut self` (tests/syn_self_typed.rs). Rust
-;;; has other types for it, and clrust has none of them: it says so, of the
-;;; type that is written.
+;;; What a method is called on may be a pointer to a `Self`, `self: Rc<Self>`
+;;; (tests/self_by_pointer.rs). Its Lisp function is then given the pointer: a
+;;; Box is what is in it, and an Rc is a cell that Lisp makes one of.
 
-(check "a `self` that is a Box or an Rc of `Self` is refused by the name of its type"
-       (flet ((refused (receiver)
-                (let ((said (compile-error (format nil "struct SynParcel { weight: u32 }
-impl SynParcel { fn open(~A) -> u32 { self.weight } }" receiver))))
-                  ;; (after this it says what a method may take)
-                  (and (stringp said) (subseq said 0 (search ": a method takes" said))))))
-         (cl:list (refused "self: Box<Self>")
-                  (refused "mut self: Box<Self>")
-                  (refused "self: std::rc::Rc<Self>")
-                  (refused "self: &Box<Self>")))
-       '("error: a `self` of the type `Box<Self>` is not supported"
-         "error: a `self` of the type `Box<Self>` is not supported"
-         "error: a `self` of the type `std::rc::Rc<Self>` is not supported"
-         "error: a `self` of the type `&Box<Self>` is not supported"))
+(rust:eval "struct SynParcel { weight: u32 }
+impl SynParcel {
+    fn open(self: Box<Self>) -> u32 { self.weight }
+    fn owners(self: &std::rc::Rc<Self>) -> usize { std::rc::Rc::strong_count(self) }
+}
+trait SynPosted { fn post(self: std::rc::Rc<Self>) -> u32; }
+impl SynPosted for SynParcel { fn post(self: std::rc::Rc<Self>) -> u32 { self.weight + 1 } }"
+           :package :clrust-interop-test)
 
-(check "... and a macro that only matches such a method, and leaves it out, is let be"
+(check "a method with a `self: Rc<Self>` is a Lisp function that is given the Rc"
+       (let* ((parcel (make-syn-parcel :weight 7)) (rc (rust:make-rc parcel)))
+         (cl:list (syn-parcel.open parcel) (syn-parcel.owners rc)
+                  ;; (a generic function, which goes by what the Rc holds)
+                  (syn-posted.post rc)
+                  (typep #'syn-posted.post 'generic-function)))
+       '(7 1 8 t))
+
+(check "... and a type that leads to no `Self` is none for a `self`"
+       (compile-error "struct SynCrate; impl SynCrate { fn open(self: Vec<Self>) {} }")
+       "error[E0307]: invalid `self` parameter type: `Vec<SynCrate>`")
+
+(check "... but a macro that only matches such a method, and leaves it out, is let be"
        (rust:eval "macro_rules! syn_unwritten { ($($item:item)*) => { 0u8 }; }
-syn_unwritten! { struct SynCrate; impl SynCrate { fn open(self: Box<Self>) {} } }"
+syn_unwritten! { struct SynCrate; impl SynCrate { fn open(self: Vec<Self>) {} } }"
                   :package :clrust-interop-test)
        0)
 

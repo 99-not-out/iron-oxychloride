@@ -101,7 +101,8 @@ a method, a function or a constant of TRAIT, asked of a type parameter that
 is STEPS dereferences away from the receiver. It is noted of the node as it
 was written, and every instance of the body reads it there, and takes the
 impl of TRAIT for its own type (docs/adr/0023). ROUTE is :REFERENCE where
-the method is one of an impl for a reference to the parameter, and :COPIED
+the method is one of an impl for a reference to the parameter, :POINTER where it
+takes a pointer to one, `self: Rc<Self>`, and :COPIED
 where a `.clone()` copies a reference, the type behind it not being promised
 to be Clone; TRAIT is :CONVERSION for an `.into()`, which is the trait's
 whatever the type has of that name. TRAIT is :OWN of a method call that no
@@ -297,7 +298,9 @@ a body that is checked as written it may be one that a bound promises."
 by which it does. Those that are pointers of the library's alone are one
 step, (:deref type mut layers), and nothing else; where a `Deref` of the
 program's is called among them, (:own-deref function type), they are all
-noted, each with the type of the reference that it begins with."
+noted, each with the type of the reference that it begins with. And so they
+are after (:through type places): of a `&mut &mut T`, which is the place of a
+place, that many are gone through for the reference that is wanted."
   (when steps
     (setf (info node :coerce)
           (if (and (null (rest steps)) (eq (car (first steps)) :deref))
@@ -334,6 +337,8 @@ NODE's info under :COERCE, for GEN to carry out."
           ((and (ref-type-p a) (ref-type-p x))
            (let ((am (second a)) (xm (second x))
                  (ai (prune (third a))) (xi (prune (third x)))
+                 (from a)               ; what is left of A: see :THROUGH, in NOTE-STEPS
+                 (places 0) (relent nil)
                  (looked-through nil)   ; true once the :DEREF below is noted
                  (unboxed nil))         ; true once AI is what was in a box
              ;; a `&mut` where a reference is asked for by name is not given
@@ -345,16 +350,25 @@ NODE's info under :COERCE, for GEN to carry out."
              ;; &&T -> &T: a reference to a shared reference does where the
              ;; reference itself is wanted, and at run time is the same thing.
              ;; (Where a number is wanted that has still to be given its type,
-             ;; it is no reference that is wanted: `a.cmp(&b)`.)
+             ;; it is no reference that is wanted: `a.cmp(&b)`.) Nor is there
+             ;; more to a `&&mut T`, or to a `&mut &mut T` where a `&mut T` is
+             ;; wanted, but that what the inner one refers to is lent anew.
              (unless (or (and (tv-p xi) (eq (tv-kind xi) :any))
                          (member (type-head xi) '(:dyn :iter)))
-               (loop while (and (ref-type-p ai) (not (second ai))
+               (loop while (and (ref-type-p ai) (or (second ai) (not xm))
                                 (> (ref-depth ai) (ref-depth xi)))
-                     do (setf ai (prune (third ai))
-                              ;; (what is taken is the inner reference, which
-                              ;; was not lent what the outer one was: the
-                              ;; borrow checker is told so)
-                              (info node :seen-as) x)))
+                     do (when (second ai) (setf relent t))
+                        (when (locative-ref-p from) (incf places))
+                        (setf from ai
+                              ai (prune (third ai))))
+               (when (and xm am (ref-type-p ai) (> (ref-depth ai) (ref-depth xi)))
+                 (coded-error (expr-start node) "E0596" "cannot borrow data in a `&` reference as mutable")
+                 (return-from coerce-to t))
+               (unless (or relent (eq from a))
+                 ;; (what is taken is the inner reference, which was not lent
+                 ;; what the outer one was: the borrow checker is told so)
+                 (setf (info node :seen-as) x
+                       from a)))
              ;; &Rc<T> -> &T: what the Rc points at does where a reference to
              ;; it is wanted, and so does what a guard has borrowed; a `&mut
              ;; RefMut<T>` where a `&mut T` is. (Not where a trait object is:
@@ -365,7 +379,7 @@ NODE's info under :COERCE, for GEN to carry out."
              ;; a box is what is in it at run time, and there is nothing to
              ;; note of it. A type of the program's with a `Deref` of its own
              ;; is gone through by a call of that: see NOTE-STEPS.
-             (let ((from a) (layers 0) (steps '()))
+             (let ((layers 0) (steps '()))
                (flet ((leave-pointers ()
                         (when (plusp layers)
                           (push (list :deref from (and xm t) layers) steps))))
@@ -402,6 +416,11 @@ NODE's info under :COERCE, for GEN to carry out."
                                    (setf ai to
                                          looked-through t)))))
                  (leave-pointers)
+                 (when relent
+                   (when (and (not xm) (not looked-through) (locative-ref-p from)) (incf places))
+                   (setf steps (nreverse steps))
+                   (when (plusp places) (push (list :through a places) steps))
+                   (setf steps (nreverse steps)))
                  (note-steps node (nreverse steps) (list :ref xm ai))))
              (cond ((and xm (not am)) (type-mismatch node x a))
                    ((and (eq xi :str) (eq ai :string)))             ; &String -> &str
@@ -433,7 +452,7 @@ NODE's info under :COERCE, for GEN to carry out."
              ;; &mut T -> &T. (A node has room for one note. Where an Rc or a
              ;; guard was looked through, that note stays: what looks through
              ;; them reads what the `&mut` refers to first, as this would.)
-             (when (and am (not xm) (not looked-through))
+             (when (and am (not xm) (not looked-through) (not relent))
                (setf (info node :coerce) :shared))))
           ((and (ref-type-p a) (ptr-type-p x)) ; &T -> *const T, &mut T -> *mut T
            (when (and (second x) (not (second a))) (type-mismatch node x a))
@@ -1939,6 +1958,22 @@ for them is written for, a `fn(char) -> bool`. See CHECK-CLOSURE-ARGUMENT."
           (when impl
             (return (list :closure (subseq (timpl-self-type impl) 0 3)))))))))
 
+(defun written-receiver (syn self-type)
+  "SYN is the type of a `self: Rc<Self>`, in what is of the type SELF-TYPE: that
+type. It has to be a pointer that leads to a SELF-TYPE, and of those that Rust
+has for it, none of the program's own."
+  (let ((ty (resolve (resolve-type syn))) (self (resolve self-type)))
+    (loop for at = ty then (prune (case (type-head at)
+                                    (:ref (third at))
+                                    (:box (second at))
+                                    (t (or (rc-inner at) (return (refuse-receiver syn ty))))))
+          when (equal (resolve at) self) return ty)))
+
+(defun refuse-receiver (syn ty)
+  "Say that TY, written as SYN, is no type for a `self`."
+  (coded-error (node-loc syn) "E0307" "invalid `self` parameter type: `~A`" (type-said ty))
+  nil)
+
 (defun make-signature (item rust-path sym &key self-type extern (kind (if extern :extern :fn)) generic)
   "The signature of the fn ITEM. A type parameter of its own that stands for
 a closure or an iterator is simply that type; any other makes the function
@@ -1972,9 +2007,12 @@ then over (:param ...) types."
                  :ret (if (getf plist :ret) (resolve (resolve-type (getf plist :ret))) :unit)
                  :self-kind (getf plist :self)
                  :self-type self-type
+                 :receiver (and (getf plist :self-pointer)
+                                (written-receiver (getf plist :self-pointer) self-type))
                  :kind kind
                  :unsafe (and (getf plist :unsafe)
                               (if (attr-named (getf plist :attrs) "safe_before_2024") :since-2024 t))
+                 :tracks (and (attr-named (getf plist :attrs) "track_caller") t)
                  :env *type-env*
                  :flow (signature-flow item :library (eq *crate* *std-crate*))))))
 

@@ -882,6 +882,52 @@ applicable items in scope` (E0034). A method of a trait that is not in scope
 is called all the same where there is no other: rustc asks for the `use`
 (E0599).
 
+## Called on a pointer
+
+A method can ask for the pointer that its value is in, `self: Box<Self>`,
+`self: Rc<Self>`, `self: &Arc<Self>`. It is then a method of what is in one,
+and of nothing else: `parcel.run()`, of a `Parcel` that is in no box, is
+rustc's E0599.
+
+```rust
+use std::sync::Arc;
+
+trait Errand {
+    fn run(self: Box<Self>) -> u32;
+    fn hand_on(self: Arc<Self>) -> usize;
+}
+
+struct Parcel {
+    weight: u32,
+}
+
+impl Errand for Parcel {
+    fn run(self: Box<Self>) -> u32 {
+        self.weight
+    }
+    fn hand_on(self: Arc<Self>) -> usize {
+        Arc::strong_count(&self)
+    }
+}
+
+fn main() {
+    let errand: Box<dyn Errand> = Box::new(Parcel { weight: 4 });
+    println!("{}", errand.run());
+    let shared: Arc<dyn Errand> = Arc::new(Parcel { weight: 5 });
+    println!("{}", Arc::clone(&shared).hand_on());
+}
+```
+
+```
+4
+2
+```
+
+The Lisp function of such a method is given the pointer. A `Box` is what is in
+it, so there `run` is called as any method of an object is; an `Arc` is a cell,
+and `errand.hand-on` looks into that for the type whose function it is to call.
+A `self: Pin<&mut Self>` is not there yet: [`Pin` is missing](../known-gaps.md).
+
 ## A method that a trait provides
 
 The body of a method that a trait provides is checked where the trait is

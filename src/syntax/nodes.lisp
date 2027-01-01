@@ -823,10 +823,13 @@ them, and hands an item back as it found it.")
           (self (member nil :value :ref :mut)) (pub visibility) (attrs (list attribute))
           (at (optional position)) (generics (list generic)) (where (list where-clause))
           (lifetimes (list (list string))) (self-lifetime (optional string))
-          (outlives (list (list string))) (self-hygiene anything) (unsafe boolean))
+          (outlives (list (list string))) (self-hygiene anything) (self-pointer (optional type))
+          (unsafe boolean))
   "A function. BODY is NIL for one that a trait or an `extern` block only
 declares. SELF says how a method takes `self`: `:value`, `:ref` for `&self`,
-`:mut` for `&mut self`. AT is where its name is written. LIFETIMES are those
+`:mut` for `&mut self`; and SELF-POINTER is there for one that is written with
+a pointer to a `Self`: the `Rc<Self>` of `self: Rc<Self>` and of `self:
+&Rc<Self>`. AT is where its name is written. LIFETIMES are those
 it is declared with, each with the ones that it outlives; SELF-LIFETIME is
 the one in `&'a self`; OUTLIVES has each type parameter that is bound by
 lifetimes, with them. SELF-HYGIENE is there when a macro wrote the `self`.

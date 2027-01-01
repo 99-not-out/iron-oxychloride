@@ -1,0 +1,4 @@
+E0499 17:5 cannot borrow `*lent` as mutable more than once at a time
+E0597 26:22 `lent` does not live long enough
+E0597 36:16 `lent` does not live long enough
+E0499 45:5 cannot borrow `text` as mutable more than once at a time
