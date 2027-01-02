@@ -591,6 +591,7 @@ file is loaded into a fresh image."
         ;; the key, which makes a value for each thread that asks: see rt-threads.lisp
         (let ((inner (third (gvar-type gvar))))
           (setf value `(make-local-key (lambda () ,value)
+                                       ,(and (owns-something-p inner) t)
                                        ,@(and (needs-drop-p inner)
                                               (list `',(drop-descriptor inner)))))))
       (values `(defparameter ,(gvar-sym gvar) ,(progn-form (float-safe (in-frame (list value))))

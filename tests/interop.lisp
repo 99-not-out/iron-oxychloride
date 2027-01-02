@@ -515,8 +515,8 @@ tokens they were)."
        (compile-error "use std::os::unix::net; fn dialled(line: net::UnixStream) {}")
        "error: the standard library's `std::os::unix::net` is not supported")
 (check "one type of a module that is made here, and that is not"
-       (compile-error "use std::num::IntErrorKind; fn nothing() -> IntErrorKind { IntErrorKind::Empty }")
-       "error: the standard library's `std::num::IntErrorKind` is not supported")
+       (compile-error "use std::io::LineWriter; fn by_lines(line: LineWriter<Vec<u8>>) {}")
+       "error: the standard library's `std::io::LineWriter` is not supported")
 (check "one function, by its path"
        (compile-error "fn alone(one: &mut u8) -> &mut [u8; 1] { std::array::from_mut(one) }")
        "error: the standard library's `std::array::from_mut` is not supported")
@@ -524,8 +524,8 @@ tokens they were)."
        (compile-error "fn alone(one: &mut u8) -> &mut [u8] { core::slice::from_mut(one) }")
        "error: the standard library's `std::slice::from_mut` is not supported")
 (check "one that `core` has and `std` hands on, by `core`'s path"
-       (compile-error "fn spelled(letter: core::ffi::c_char) -> usize { 0 }")
-       "error: the standard library's `std::ffi::c_char` is not supported")
+       (compile-error "fn hashed(text: core::hash::SipHasher) -> usize { 0 }")
+       "error: the standard library's `std::hash::SipHasher` is not supported")
 (check "and what `std` has there and `core` has not is no name of `core`'s"
        (compile-error "fn spelled(text: &core::ffi::OsStr) -> usize { 0 }")
        "error[E0425]: cannot find type `OsStr` in module `core::ffi`")

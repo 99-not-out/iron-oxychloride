@@ -24,19 +24,23 @@ pub struct OsString;
 #[core] #[alloc] #[unsupported] pub mod c_str {}
 
 #[core] #[unsupported] pub struct VaList;
-#[core] #[unsupported] pub struct c_char;
-#[core] #[unsupported] pub struct c_double;
-#[core] #[unsupported] pub struct c_float;
-#[core] #[unsupported] pub struct c_int;
-#[core] #[unsupported] pub struct c_long;
-#[core] #[unsupported] pub struct c_longlong;
-#[core] #[unsupported] pub struct c_schar;
-#[core] #[unsupported] pub struct c_short;
-#[core] #[unsupported] pub struct c_uchar;
-#[core] #[unsupported] pub struct c_uint;
-#[core] #[unsupported] pub struct c_ulong;
-#[core] #[unsupported] pub struct c_ulonglong;
-#[core] #[unsupported] pub struct c_ushort;
+// (the numbers of C, as they are on the systems that this runs on)
+#[cfg(any(target_vendor = "apple", target_arch = "x86_64"))]
+#[core] pub type c_char = i8;
+#[cfg(not(any(target_vendor = "apple", target_arch = "x86_64")))]
+#[core] pub type c_char = u8;
+#[core] pub type c_schar = i8;
+#[core] pub type c_uchar = u8;
+#[core] pub type c_short = i16;
+#[core] pub type c_ushort = u16;
+#[core] pub type c_int = i32;
+#[core] pub type c_uint = u32;
+#[core] pub type c_long = i64;
+#[core] pub type c_ulong = u64;
+#[core] pub type c_longlong = i64;
+#[core] pub type c_ulonglong = u64;
+#[core] pub type c_float = f32;
+#[core] pub type c_double = f64;
 // Text for C: bytes that are not 0, and the 0 that ends them.
 #[core]
 #[lisp = "c-str"]

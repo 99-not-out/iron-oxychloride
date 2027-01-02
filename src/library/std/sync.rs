@@ -187,5 +187,5 @@ impl<T: ?Sized> DerefMut for RwLockWriteGuard<T> {}
 impl<T> Deref for LazyLock<T> { type Target = T; }
 impl<T> DerefMut for LazyLock<T> {}
 
-#[std] #[unsupported] pub const ONCE_INIT: ();
+#[std] pub const ONCE_INIT: Once;
 #[std] #[unsupported] pub struct OnceState;

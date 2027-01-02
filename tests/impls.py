@@ -53,7 +53,7 @@ use std::cmp::{Ordering, Reverse};
 use std::collections::hash_map::{Entry, OccupiedEntry, VacantEntry};
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, LinkedList};
 use std::collections::{TryReserveError, VecDeque};
-use std::char::{CharTryFromError, ParseCharError, TryFromCharError};
+use std::char::{CharTryFromError, DecodeUtf16Error, ParseCharError, TryFromCharError};
 use std::convert::{TryFrom, TryInto};
 use std::env::{JoinPathsError, VarError};
 use std::error::Error;
@@ -74,13 +74,13 @@ use std::ptr::NonNull;
 use std::marker::{PhantomData, PhantomPinned};
 use std::net::{AddrParseError, IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, SocketAddrV4};
 use std::net::{SocketAddrV6, TcpListener, TcpStream, ToSocketAddrs};
-use std::num::{NonZero, ParseFloatError, ParseIntError, Saturating, TryFromIntError, Wrapping};
+use std::num::{IntErrorKind, NonZero, ParseFloatError, ParseIntError, Saturating, TryFromIntError, Wrapping};
 use std::ops::{Add, AddAssign, BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign};
 use std::ops::{Deref, DerefMut};
 use std::ops::{Div, DivAssign, Index, IndexMut, Mul, MulAssign, Neg, Not, Range, RangeInclusive};
 use std::ops::{Bound, RangeBounds, RangeFrom, RangeFull, RangeTo, RangeToInclusive};
 use std::ops::{Rem, RemAssign, Shl, ShlAssign, Shr, ShrAssign, Sub, SubAssign};
-use std::panic::PanicHookInfo;
+use std::panic::{AssertUnwindSafe, PanicHookInfo};
 use std::pin::Pin;
 use std::task::{Context, Poll, Waker};
 use std::panic::Location;
@@ -96,7 +96,7 @@ use std::sync::mpsc::{Receiver, RecvError, RecvTimeoutError, SendError, Sender, 
 use std::sync::mpsc::{TryRecvError, TrySendError};
 use std::sync::{Arc, Barrier, BarrierWaitResult, Condvar, LazyLock, Mutex, MutexGuard, Once, OnceLock};
 use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError, WaitTimeoutResult};
-use std::thread::{JoinHandle, LocalKey, Scope, ScopedJoinHandle, Thread, ThreadId};
+use std::thread::{AccessError, JoinHandle, LocalKey, Scope, ScopedJoinHandle, Thread, ThreadId};
 use std::collections::binary_heap::PeekMut;
 use std::mem::Discriminant;
 use std::time::{Duration, Instant, SystemTime, SystemTimeError, TryFromFloatSecsError};
@@ -290,6 +290,12 @@ Wrapping<f64>
 Saturating<u8>
 Saturating<i32>
 &Saturating<i32>
+IntErrorKind
+AccessError
+AssertUnwindSafe<i32>
+AssertUnwindSafe<String>
+&AssertUnwindSafe<i32>
+AssertUnwindSafe<Ready<i32>>
 PhantomData<i32>
 PhantomPinned
 PhantomData<File>
@@ -377,6 +383,11 @@ BufReader<File>
 BufWriter<File>
 Cursor<Vec<u8>>
 io::Take<File>
+io::Repeat
+&'static io::Repeat
+io::Chain<File, io::Empty>
+io::Chain<io::Empty, BufReader<File>>
+io::Chain<File, i32>
 Stdin
 Stdout
 Stderr
@@ -390,6 +401,7 @@ ParseIntError
 ParseFloatError
 ParseBoolError
 ParseCharError
+DecodeUtf16Error
 CharTryFromError
 TryFromCharError
 TryFromIntError

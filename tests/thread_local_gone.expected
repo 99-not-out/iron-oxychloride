@@ -1,0 +1,32 @@
+the thread is over
+watch is dropped, 2 left
+  berths Ok(3)
+  tide Ok(-2)
+  itself Err(AccessError)
+  const 8
+const is dropped, 8 left
+  berths Ok(3)
+  tide Ok(-2)
+  itself Err(AccessError)
+  const already destroyed | AccessError
+late is dropped, 1 left
+  berths Err(AccessError)
+  tide Ok(-2)
+  itself Err(AccessError)
+  const already destroyed | AccessError
+  with true
+  set true
+  take true
+Ok(2)
+main is over
+watch is dropped, 3 left
+  berths Err(AccessError)
+  tide Ok(1)
+  itself Err(AccessError)
+  const 8
+const is dropped, 8 left
+  berths Err(AccessError)
+  tide Ok(1)
+  itself Err(AccessError)
+  const already destroyed | AccessError
+exit: 0

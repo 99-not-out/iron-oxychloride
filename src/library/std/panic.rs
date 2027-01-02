@@ -3,7 +3,11 @@
 use crate::any::Any;
 use crate::boxed::Box;
 use crate::fmt::{Debug, Display};
+use crate::future::Future;
 use crate::hash::Hash;
+use crate::ops::{Deref, DerefMut};
+use crate::pin::Pin;
+use crate::task::{Context, Poll};
 
 // (the closure is the call's own, to drop)
 #[std]
@@ -11,11 +15,28 @@ use crate::hash::Hash;
 #[lisp = "catch-unwind"]
 pub fn catch_unwind<F: FnOnce() -> R, R>(f: F) -> Result<R, Box<dyn Any + Send>>;
 
-// (In Rust a struct, with what it vouches for inside it. Here that passes
-// through as it is, and nothing is asked of a closure that a panic may leave
+// What its maker vouches for. (It is called as what is in it is, where that is a
+// closure: COERCE-TO. And nothing is asked of a closure that a panic may leave
 // half done: docs/known-gaps.md.)
-#[drops]
-pub fn AssertUnwindSafe<F>(vouched_for: F) -> F;
+#[derive(Debug, Default)]
+pub struct AssertUnwindSafe<T>(pub T);
+
+impl<T> Deref for AssertUnwindSafe<T> {
+    type Target = T;
+    fn deref(&self) -> &T { &self.0 }
+}
+impl<T> DerefMut for AssertUnwindSafe<T> {
+    fn deref_mut(&mut self) -> &mut T { &mut self.0 }
+}
+impl<T: UnwindSafe> From<T> for AssertUnwindSafe<T> {
+    fn from(vouched_for: T) -> Self { AssertUnwindSafe(vouched_for) }
+}
+impl<F: Future> Future for AssertUnwindSafe<F> {
+    type Output = F::Output;
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<F::Output> {
+        unsafe { self.map_unchecked_mut(|vouched_for| &mut vouched_for.0) }.poll(cx)
+    }
+}
 
 // A panic that carries a value, and one that goes on with what was caught.
 #[std]

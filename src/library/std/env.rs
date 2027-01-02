@@ -53,7 +53,12 @@ pub mod consts {
     pub const OS: &str;
     pub const ARCH: &str;
     pub const FAMILY: &str;
-    unsupported! { const DLL_EXTENSION, DLL_PREFIX, DLL_SUFFIX, EXE_EXTENSION, EXE_SUFFIX; }
+    // (the file of a program, and of a library that is loaded as it runs)
+    pub const EXE_SUFFIX: &str;
+    pub const EXE_EXTENSION: &str;
+    pub const DLL_PREFIX: &str;
+    pub const DLL_SUFFIX: &str;
+    pub const DLL_EXTENSION: &str;
 }
 
 // The paths that a variable such as PATH has in it.

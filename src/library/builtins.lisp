@@ -483,6 +483,7 @@ of FLOAT-POWI set out one after another, which is what the Lisp compiler makes b
 (defemit "char::MIN" () () (code-char 0))
 (defemit "char::MAX_LEN_UTF8" () () 4)
 (defemit "char::MAX_LEN_UTF16" () () 2)
+(defemit "std::char::DecodeUtf16Error::unpaired_surrogate" () (half) half)
 (defemit ("char::REPLACEMENT_CHARACTER" "std::char::REPLACEMENT_CHARACTER") () () (code-char #xFFFD))
 
 ;; one char can become several: 'ß'.to_uppercase() is "SS"
@@ -1670,6 +1671,31 @@ and WHAT are what LIBRARY-OPERATOR says of the two. B is of the type RIGHT."
   (operators ("Add::add" :add) ("Sub::sub" :sub) ("Mul::mul" :mul) ("Div::div" :div)
              ("Rem::rem" :rem) ("BitAnd::bitand" :bit-and) ("BitOr::bitor" :bit-or)
              ("BitXor::bitxor" :bit-xor) ("Shl::shl" :shl) ("Shr::shr" :shr)))
+;;; `n.add_assign(2)` does what `n += 2` does, to what the `&mut` leads to.
+
+(defun operator-in-place-form (op type right place b)
+  "`*PLACE OP= B`, for PLACE, a form of a `&mut` to a value of the type TYPE, and
+B, a form of a value of the type RIGHT."
+  (let ((to (gensym "TO")))
+    (multiple-value-bind (b right) (deref-all b right)
+      (cond ((eq (prune type) :string) `(push-str ,place ,b))
+            ((wrapper-inner type) (wrapped-in-place-form op type place right b))
+            (t `(let ((,to ,place))
+                  (setf (loc-value ,to) ,(operator-form op type right `(loc-value ,to) b))
+                  nil))))))
+
+(macrolet ((operators (&rest operators)
+             `(progn
+                ,@(loop for (path op) in operators
+                        collect `(defemit ,(format nil "std::ops::~A" path)
+                                     ((left "Self") (right "Rhs"))
+                                     (place b)
+                                   (operator-in-place-form ,op left right place b))))))
+  (operators ("AddAssign::add_assign" :add) ("SubAssign::sub_assign" :sub)
+             ("MulAssign::mul_assign" :mul) ("DivAssign::div_assign" :div)
+             ("RemAssign::rem_assign" :rem) ("BitAndAssign::bitand_assign" :bit-and)
+             ("BitOrAssign::bitor_assign" :bit-or) ("BitXorAssign::bitxor_assign" :bit-xor)
+             ("ShlAssign::shl_assign" :shl) ("ShrAssign::shr_assign" :shr)))
 (defemit "std::ops::Neg::neg" ((type "Self")) (x)
   (multiple-value-bind (x type) (deref-all x type)
     (if (wrapper-inner type) (wrapped-form :neg type x) (negate-form type x))))

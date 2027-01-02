@@ -37,6 +37,11 @@ pub const Error: Error;
 // what `format_args!` gives: here it is the text by then
 #[lisp = "fmt-arguments"]
 pub struct Arguments<'a>;
+impl<'a> Arguments<'a> {
+    // (where there was nothing to work out, the text that it is)
+    #[lisp = "arguments-as-text"]
+    pub fn as_str(&self) -> Option<&'static str>;
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Alignment { Left, Right, Center }
 

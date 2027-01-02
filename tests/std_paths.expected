@@ -226,12 +226,16 @@ yes	use std::array::repeat
 yes	use core::array::repeat
 no	use alloc::array::repeat
 yes	type 0 0 std::array::TryFromSliceError
+yes	use std::ascii::AsciiExt
+no	use core::ascii::AsciiExt
+no	use alloc::ascii::AsciiExt
 yes	use std::ascii::EscapeDefault
 yes	use core::ascii::EscapeDefault
 no	use alloc::ascii::EscapeDefault
 yes	use std::ascii::escape_default
 yes	use core::ascii::escape_default
 no	use alloc::ascii::escape_default
+yes	trait 0 std::ascii::AsciiExt
 yes	use std::borrow::Borrow
 yes	use core::borrow::Borrow
 yes	use alloc::borrow::Borrow
@@ -349,6 +353,7 @@ yes	use std::char::from_u32_unchecked
 yes	use core::char::from_u32_unchecked
 no	use alloc::char::from_u32_unchecked
 yes	type 0 0 std::char::CharTryFromError
+yes	type 0 0 std::char::DecodeUtf16Error
 yes	type 0 0 std::char::ParseCharError
 yes	type 0 0 std::char::TryFromCharError
 yes	use std::clone::Clone
@@ -1556,6 +1561,7 @@ yes	trait 0 std::io::BufRead
 yes	type 0 1 std::io::BufReader
 yes	type 0 1 std::io::BufWriter
 yes	type 0 1 std::io::Bytes
+yes	type 0 2 std::io::Chain
 yes	type 0 1 std::io::Cursor
 yes	type 0 0 std::io::Empty
 yes	type 0 0 std::io::Error
@@ -1699,6 +1705,7 @@ yes	type 0 1 std::io::Lines
 yes	type 0 0 std::io::PipeReader
 yes	type 0 0 std::io::PipeWriter
 yes	trait 0 std::io::Read
+yes	type 0 0 std::io::Repeat
 yes	trait 0 std::io::Seek
 yes	use std::io::SeekFrom::Start
 unstable	use core::io::SeekFrom::Start
@@ -2163,6 +2170,22 @@ yes	use std::num::FpCategory::Normal
 yes	use core::num::FpCategory::Normal
 no	use alloc::num::FpCategory::Normal
 yes	type 0 0 std::num::FpCategory
+yes	use std::num::IntErrorKind::Empty
+yes	use core::num::IntErrorKind::Empty
+no	use alloc::num::IntErrorKind::Empty
+yes	use std::num::IntErrorKind::InvalidDigit
+yes	use core::num::IntErrorKind::InvalidDigit
+no	use alloc::num::IntErrorKind::InvalidDigit
+yes	use std::num::IntErrorKind::PosOverflow
+yes	use core::num::IntErrorKind::PosOverflow
+no	use alloc::num::IntErrorKind::PosOverflow
+yes	use std::num::IntErrorKind::NegOverflow
+yes	use core::num::IntErrorKind::NegOverflow
+no	use alloc::num::IntErrorKind::NegOverflow
+yes	use std::num::IntErrorKind::Zero
+yes	use core::num::IntErrorKind::Zero
+no	use alloc::num::IntErrorKind::Zero
+yes	type 0 0 std::num::IntErrorKind
 yes	type 0 1 std::num::NonZero
 yes	type 0 0 std::num::ParseFloatError
 yes	type 0 0 std::num::ParseIntError
@@ -2532,6 +2555,7 @@ no	use alloc::panic::set_hook
 yes	use std::panic::take_hook
 no	use core::panic::take_hook
 no	use alloc::panic::take_hook
+yes	type 0 1 std::panic::AssertUnwindSafe
 yes	type 1 0 std::panic::Location
 yes	type 1 0 std::panic::PanicHookInfo
 yes	trait 0 std::panic::RefUnwindSafe
@@ -4063,6 +4087,7 @@ no	use alloc::thread::spawn
 yes	use std::thread::yield_now
 no	use core::thread::yield_now
 no	use alloc::thread::yield_now
+yes	type 0 0 std::thread::AccessError
 yes	type 0 0 std::thread::Builder
 yes	type 0 1 std::thread::JoinHandle
 yes	type 0 1 std::thread::LocalKey
@@ -4169,6 +4194,7 @@ no	use AsFd
 yes	use AsMut
 no	use AsRawFd
 yes	use AsRef
+no	use AsciiExt
 no	use AssertUnwindSafe
 yes	use AsyncFn
 yes	use AsyncFnMut
@@ -4386,6 +4412,7 @@ no	use IntoRawFd
 no	use IntoStringError
 no	use IntoValues
 no	use InvalidData
+no	use InvalidDigit
 no	use InvalidFilename
 no	use InvalidInput
 no	use IoSlice
@@ -4446,6 +4473,7 @@ no	use NAN
 no	use NEG_INFINITY
 no	use Nan
 no	use Neg
+no	use NegOverflow
 no	use NetworkDown
 no	use NetworkUnreachable
 no	use NonNull
@@ -4526,6 +4554,7 @@ no	use Pointer
 no	use PoisonError
 no	use Poll
 no	use PollFn
+no	use PosOverflow
 no	use Prefix
 no	use PrefixComponent
 no	use Product

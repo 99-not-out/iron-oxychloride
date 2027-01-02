@@ -24,8 +24,19 @@ implement!(Display, Debug, Clone, PartialEq, Eq for ParseIntError, ParseFloatErr
 implement!(Display, Debug, Clone, Copy, PartialEq, Eq for TryFromIntError);
 implement!(Error for ParseIntError, ParseFloatError, TryFromIntError);
 
-unsupported! {
-    type IntErrorKind;
+// Why a number was not read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum IntErrorKind {
+    Empty,
+    InvalidDigit,
+    PosOverflow,
+    NegOverflow,
+    Zero,
+}
+impl ParseIntError {
+    #[lisp = "parse-failure-reason"]
+    pub fn kind(&self) -> &IntErrorKind;
 }
 
 // A number whose operators never find that it does not fit: what is too much
@@ -237,6 +248,13 @@ macro_rules! integer {
                 (self.wrapping_pow(exponent), self.checked_pow(exponent).is_none())
             }
 
+            // (what these must not be given is looked for as it is in `self + other`)
+            pub unsafe fn unchecked_add(self, other: $int) -> $int { self + other }
+            pub unsafe fn unchecked_sub(self, other: $int) -> $int { self - other }
+            pub unsafe fn unchecked_mul(self, other: $int) -> $int { self * other }
+            pub unsafe fn unchecked_shl(self, places: u32) -> $int { self << places }
+            pub unsafe fn unchecked_shr(self, places: u32) -> $int { self >> places }
+
             // Shifts, by as many places as the number has, or more.
             pub fn checked_shl(self, places: u32) -> Option<$int> {
                 if places < $int::BITS { Some(self << places) } else { None }
@@ -340,6 +358,7 @@ macro_rules! signed {
             pub fn unsigned_abs(self) -> $unsigned;
             pub fn overflowing_abs(self) -> ($int, bool) { (self.wrapping_abs(), self.checked_abs().is_none()) }
             pub fn strict_abs(self) -> $int { fits(self.checked_abs(), "negate") }
+            pub unsafe fn unchecked_neg(self) -> $int { -self }
             // (only the least of the type has nothing to be without its sign)
             pub fn saturating_abs(self) -> $int { self.checked_abs().unwrap_or($int::MAX) }
             pub fn saturating_neg(self) -> $int { self.checked_neg().unwrap_or($int::MAX) }

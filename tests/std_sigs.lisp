@@ -823,11 +823,6 @@ each by what it is called, with the reason: docs/known-gaps.md has them.")
 (differing "the closure has no type parameter of its own: a `LazyLock<T>` may have any"
            "<LazyCell<T>>::new" "<LazyLock<T>>::new")
 
-;; In Rust a struct with what it vouches for inside it, which is called as
-;; the closure inside is. Here what it is given passes through as it is.
-(differing "`AssertUnwindSafe(f)` is `f` itself, and not a struct with `f` in it"
-           "std::panic::AssertUnwindSafe")
-
 ;;; ------------------------------------------------------------------
 ;;; The check
 

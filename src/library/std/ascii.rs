@@ -15,3 +15,20 @@ pub fn escape_default(byte: u8) -> EscapeDefault {
 }
 
 iterators! { EscapeDefault<> of u8; }
+
+// The trait that was asked for these before the types had them, which are what is
+// called where it is in use.
+#[std]
+pub trait AsciiExt {
+    type Owned;
+    #[unsupported] fn is_ascii(&self) -> bool;
+    #[unsupported] fn to_ascii_uppercase(&self) -> Self::Owned;
+    #[unsupported] fn to_ascii_lowercase(&self) -> Self::Owned;
+    #[unsupported] fn eq_ignore_ascii_case(&self, other: &Self) -> bool;
+    #[unsupported] fn make_ascii_uppercase(&mut self);
+    #[unsupported] fn make_ascii_lowercase(&mut self);
+}
+impl AsciiExt for u8 { type Owned = u8; }
+impl AsciiExt for char { type Owned = char; }
+impl AsciiExt for [u8] { type Owned = Vec<u8>; }
+impl AsciiExt for str { type Owned = String; }

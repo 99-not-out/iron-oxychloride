@@ -312,6 +312,11 @@ and not an enum of the program's with a `write_str`?"
   (declare (ignorable stream))
   nil)
 
+(defun arguments-as-text (arguments)
+  "Arguments::as_str: what `format_args!` was given, if that was text and no
+more, which is there as the literal that it is in the program."
+  (if (simple-string-p arguments) (some arguments) :none))
+
 (defun fmt-write (target control &rest args)
   "write!(target, ...): TARGET is a Formatter, a String, or what else
 implements fmt::Write. => Ok(()), or the Err that it gave"
@@ -761,6 +766,19 @@ that the impl goes on to is set in as far as its first."
       (lambda (kind stream indent)
         (declare (ignore kind indent))
         (write-string "ParseBoolError" stream)))
+
+(setf (get :access-error 'debug-writer)
+      (lambda (e stream indent)
+        (declare (ignore e indent))
+        (write-string "AccessError" stream)))
+
+(setf (get :decode-utf16-error 'debug-writer)
+      (lambda (half stream indent)
+        (write-items stream indent "DecodeUtf16Error" "}"
+                     (list (cons "code" (lambda (stream indent)
+                                          (declare (ignore indent))
+                                          (format stream "~D" half))))
+                     :braces t)))
 
 (setf (get :parse-char-error 'debug-writer)
       (lambda (kind stream indent)

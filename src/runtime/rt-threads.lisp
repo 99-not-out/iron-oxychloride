@@ -303,11 +303,15 @@ panicking thread is, and then the thread is what it was before."
 ;;; first time the thread asks. A thread that is Rust's own, which is one
 ;;; that Rust code started, and the one that `main` runs in, lists what was
 ;;; made for it. It drops all of that as it ends, last made first, before
-;;; anyone who waits for it goes on. A Lisp thread that calls Rust code keeps
-;;; what was made for it for as long as it lives, and nothing drops that.
+;;; anyone who waits for it goes on. What is dropped then may ask for another
+;;; of them. One that had something to drop, in Rust, is gone once that was
+;;; done, and asking for it is a panic, or the Err of `try_with`. One that had
+;;; nothing to drop is there to the end. A Lisp thread that calls Rust code
+;;; keeps what was made for it for as long as it lives, and nothing drops that.
 
-(defstruct (local-key (:constructor make-local-key (init &optional how)) (:copier nil))
+(defstruct (local-key (:constructor make-local-key (init &optional mortal how)) (:copier nil))
   (init nil :type function :read-only t) ; makes a thread's value
+  (mortal nil :read-only t)              ; is one gone when its thread has dropped it?
   (how nil :read-only t)                 ; how one is dropped (see DROP-AS), if it has to be
   (held (make-hash-table :test 'eq :weakness :key :synchronized t) :read-only t)) ; thread -> value
 
@@ -323,36 +327,61 @@ any other thread.")
     (push (cons key value) (car *thread-locals*)))
   value)
 
-(defun local-key-value (key)
-  "This thread's own value of KEY: it is made, if this is the first time."
+(defun local-key-value-or-gone (key)
+  "This thread's own value of KEY: it is made, if this is the first time. It is
+%GONE if the thread is ending and has dropped it."
   (multiple-value-bind (value found) (gethash sb-thread:*current-thread* (local-key-held key))
     (if found
         value
         (local-key-install key (funcall (local-key-init key))))))
+
+(defun local-key-gone ()
+  "A thread that is ending asked for what it has dropped."
+  (panic "cannot access a Thread Local Storage value during or after destruction: AccessError"))
+
+(defun local-key-value (key)
+  "This thread's own value of KEY, made if this is the first time."
+  (let ((value (local-key-value-or-gone key)))
+    (if (eq value '%gone) (local-key-gone) value)))
+
+(defun local-key-try (function key)
+  "LocalKey::try_with: what FUNCTION makes of this thread's own value of KEY."
+  (let ((value (local-key-value-or-gone key)))
+    (if (eq value '%gone)
+        (err :access-error)
+        (ok (funcall (the function function) value)))))
 
 (defun local-key-set (key value &optional how)
   "LocalKey::set, where KEY is to a Cell or to a RefCell: this thread's own
 holds VALUE from here on, and what it held is dropped as HOW says. A thread
 that had none yet gets one with VALUE in it: nothing else is made first."
   (multiple-value-bind (cell found) (gethash sb-thread:*current-thread* (local-key-held key))
-    (if found
-        (let ((old (ref-cell-replace cell value)))
-          (when how (drop-as old how)))
-        (local-key-install key (make-ref-cell value))))
+    (cond ((not found) (local-key-install key (make-ref-cell value)))
+          ((eq cell '%gone)
+           (when how (drop-as value how))
+           (local-key-gone))
+          (t (let ((old (ref-cell-replace cell value)))
+               (when how (drop-as old how))))))
   nil)
 
 (defun drop-thread-locals ()
   "This thread is ending: what `thread_local!` made for it is dropped, last
 made first, and it has none from here on. (What is dropped may ask for one
-again, which is then made anew and dropped in its turn.)"
+that was not made yet, which is then dropped in its turn.)"
   (let ((made *thread-locals*)
-        (thread sb-thread:*current-thread*))
+        (thread sb-thread:*current-thread*)
+        (keys '()))
     (when made
-      (loop while (car made)
-            do (destructuring-bind (key . value) (pop (car made))
-                 (remhash thread (local-key-held key))
-                 (when (local-key-how key)
-                   (drop-as value (local-key-how key)))))))
+      (unwind-protect
+           (loop while (car made)
+                 do (destructuring-bind (key . value) (pop (car made))
+                      (push key keys)
+                      (when (local-key-mortal key)
+                        (setf (gethash thread (local-key-held key)) '%gone))
+                      (when (local-key-how key)
+                        (drop-as value (local-key-how key)))))
+        ;; (a Lisp thread may run Rust's `main` a second time)
+        (dolist (key keys) (remhash thread (local-key-held key))))))
   nil)
 
 (setf (get 'local-key 'debug-writer)

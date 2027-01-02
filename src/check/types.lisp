@@ -177,12 +177,14 @@ to a function there is called, and that is all.)"
   (and (eq (type-head ty) :fn) (fifth ty)))
 
 (defun called-in (ty wanted)
-  "What is called where a TY is, a closure or a Box of one or a reference to
-one, if it may be called as WANTED is. NIL if it may not, or is none of these."
+  "What is called where a TY is, a closure or a Box of one, a reference to one
+or an AssertUnwindSafe of one, if it may be called as WANTED is. NIL if it may
+not, or is none of these."
   (let ((ty (prune ty)))
     (case (type-head ty)
       (:fn (and (not (unsafe-fn-type-p ty)) (called-as-p ty wanted) ty))
       (:box (called-in (second ty) wanted))
+      (:adt (and (eq (fourth wanted) :once) (vouched-for ty) (called-in (vouched-for ty) wanted)))
       (:ref (if (second ty)
                 (and (not (eq (fourth wanted) :shared)) (called-in (third ty) wanted))
                 (called-in (third ty) (list :fn (second wanted) (third wanted) :shared)))))))
@@ -336,6 +338,7 @@ a const parameter stands for? It is a Lisp integer, a Lisp character, or
     (:try-reserve-error . "TryReserveError")
     (:from-utf16-error . "FromUtf16Error")
     (:parse-bool-error . "ParseBoolError") (:parse-char-error . "ParseCharError")
+    (:decode-utf16-error . "DecodeUtf16Error") (:access-error . "AccessError")
     (:char-try-from-error . "CharTryFromError") (:try-from-char-error . "TryFromCharError")
     (:borrow-error . "BorrowError") (:borrow-mut-error . "BorrowMutError")
     (:duration . "Duration") (:float-secs-error . "TryFromFloatSecsError") (:instant . "Instant") (:default-hasher . "DefaultHasher")
@@ -353,7 +356,7 @@ a const parameter stands for? It is a Lisp integer, a Lisp character, or
     (:once . "Once")
     (:command . "Command") (:stdio . "Stdio") (:exit-status . "ExitStatus")
     (:child-stdin . "ChildStdin") (:child-stdout . "ChildStdout") (:child-stderr . "ChildStderr")
-    (:exit-code . "ExitCode") (:empty . "Empty") (:sink . "Sink")
+    (:exit-code . "ExitCode") (:empty . "Empty") (:sink . "Sink") (:repeat . "io::Repeat")
     (:io-slice . "IoSlice") (:io-slice-mut . "IoSliceMut")
     (:fmt-arguments . "Arguments")
     (:debug-struct . "DebugStruct") (:debug-tuple . "DebugTuple") (:debug-list . "DebugList")
@@ -369,7 +372,7 @@ builtins-io.lisp for what can be done with each.")
 
 (defparameter *copy-opaque-types*
   '(:file-type :borrowed-fd :utf8-error :try-from-int-error :try-from-slice-error
-    :char-try-from-error :try-from-char-error
+    :char-try-from-error :try-from-char-error :access-error
     :from-bytes-with-nul-error :from-bytes-until-nul-error
     :duration :instant :system-time :thread-id :type-id :location
     :wait-timeout-result :recv-error :exit-status :exit-code :empty :sink :io-slice :fmt-arguments
@@ -488,7 +491,8 @@ what it says: the library has another type of the same name somewhere.")
     ("Range" . "std::ops::Range") ("RangeInclusive" . "std::ops::RangeInclusive")
     ("RangeFrom" . "std::ops::RangeFrom") ("RangeToInclusive" . "std::ops::RangeToInclusive")
     (try-lock-error . "std::sync::TryLockError") (cursor . "std::io::Cursor")
-    (take . "std::io::Take")
+    (take . "std::io::Take") (:repeat . "std::io::Repeat") ("Chain" . "std::io::Chain")
+    ("Ready" . "std::future::Ready")
     ("entry" . "std::collections::btree_map::Entry")
     ("hash_map::entry" . "std::collections::hash_map::Entry")
     (peek-mut . "std::collections::binary_heap::PeekMut") (:empty . "std::io::Empty")

@@ -1069,6 +1069,17 @@ ErrorKind::Interrupted. The standard library does that wherever it calls a
         (t (when (byte-reader-p reader) (setf (byte-reader-bare reader) nil))
            reader)))
 
+;;; What `io::repeat(byte)` gives: to OWN-IO a reader of the program's own, whose
+;;; `read` fills what it is given.
+
+(defstruct (repeating (:constructor make-repeating (byte)) (:copier nil))
+  byte)
+
+(setf (get 'repeating 'rust-impls)
+      (list :io-read (lambda (repeating buffer)
+                       (fill buffer (repeating-byte repeating))
+                       (ok (length buffer)))))
+
 ;;; What `reader.take(limit)` gives: so many bytes of READER, and then its end.
 
 (defstruct (limited (:constructor make-limited (inner limit &optional (length limit)))
@@ -2352,7 +2363,8 @@ thing, which macOS does, and /tmp."
 ;;; ------------------------------------------------------------------
 ;;; {:?} for the rest
 
-(loop for (type . text) in '((:empty . "Empty") (:sink . "Sink") (:stdin . "Stdin { .. }") (:stdout . "Stdout { .. }")
+(loop for (type . text) in '((:empty . "Empty") (:sink . "Sink") (:repeat . "Repeat { .. }")
+                             (:stdin . "Stdin { .. }") (:stdout . "Stdout { .. }")
                              (:stderr . "Stderr { .. }") (:stdin-lock . "StdinLock { .. }")
                              (:stdout-lock . "StdoutLock { .. }")
                              (:stderr-lock . "StderrLock { .. }"))

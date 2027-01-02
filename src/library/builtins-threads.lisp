@@ -17,7 +17,6 @@
 (defemit "std::thread::Builder::stack_size" () (builder size) `(progn ,size ,builder))
 ;; who vouches for a closure is the closure still: nothing here says that a
 ;; closure is not safe to unwind past
-(defemit "std::panic::AssertUnwindSafe" () (f) f)
 
 ;;; What a `thread_local!` declares is a `LocalKey<T>`: `with`, and what a
 ;;; Cell or a RefCell that it is the key to can be asked without that.
@@ -25,6 +24,7 @@
 (defun of-this-thread (key) `(local-key-value ,key))
 
 (defemit "std::thread::LocalKey::with" () (key f) `(funcall ,f ,(of-this-thread key)))
+(defemit "std::thread::LocalKey::try_with" () (key f) `(local-key-try ,f ,key))
 (defemit "std::thread::LocalKey::with_borrow" () (key f)
   `(call-borrowing ,f ,(of-this-thread key)))
 (defemit "std::thread::LocalKey::with_borrow_mut" ((held "T")) (key f)
@@ -141,6 +141,10 @@ what the type holds."
 (defflag "fetch_or" (or old given))
 (defflag "fetch_xor" (not (eq (not old) (not given))))
 (defflag "fetch_nand" (not (and old given)))
+(defemit "std::sync::atomic::ATOMIC_BOOL_INIT" () () '(make-atomic nil))
+(defemit ("std::sync::atomic::ATOMIC_ISIZE_INIT" "std::sync::atomic::ATOMIC_USIZE_INIT") () ()
+  '(make-atomic 0))
+(defemit "std::sync::ONCE_INIT" () () '(make-once))
 (defemit "std::sync::atomic::AtomicBool::fetch_not" () (atomic order)
   `(atomic-change (old ,atomic ,order) (not old)))
 

@@ -1022,7 +1022,8 @@ keyword is a keyword all the same."
   name                                  ; "wheel"
   (home (reverse *module-names*))       ; the names of the module that it is defined in
   crate                                 ; the CRATE that it is written in: what `$crate` is in it
-  rules                                 ; its RULEs, in order; :INVALID if it was defined wrongly
+  rules                                 ; its RULEs, in order; :INVALID if it was defined wrongly;
+                                        ; :BY-CONDITION of `cfg_select!`, which has none
   tok                                   ; the token of its name, where it is defined
   export                                ; #[macro_export] stands on it: T, or :WRITTEN if a macro wrote it
   prompt                                ; it was defined at the prompt, among the prompt's variables
@@ -1235,7 +1236,7 @@ where it hands them on."
   (rust-error at "which macro `~{~A::~}~A!` is cannot be told here, where a `use` has given a module ~
                   another name: call it by the path of the module itself" from name))
 
-(defun find-macro (name &optional from at)
+(defun macro-in-scope (name &optional from at)
   "The macro_rules! macro that NAME names where the parser is, if one does.
 With FROM, where the name is said to be from (see MACRO-CALL-AHEAD): the
 one that `crate::NAME` names, or that another path does; and none, if it is
@@ -1261,6 +1262,18 @@ all the same, as rustc calls it."
                                                    current crate cannot be referred to by absolute paths")))))
              ;; (or one that is an item of the crate itself by a `use`)
              (or macro (macro-by-path '("crate") name)))))))
+
+(defun find-macro (name &optional from at)
+  "The macro that NAME names where the parser is, if it is one whose call is read
+as what the macro writes: see MACRO-IN-SCOPE. `cfg_select!` is such a one, where
+no macro of the program's has the name."
+  (let ((macro (macro-in-scope name from at)))
+    (if (if macro
+            (equal (rmacro-library macro) "cfg_select")
+            (and (string= name "cfg_select")
+                 (or (null from) (and (stringp from) (library-macro-p name from)))))
+        (make-rmacro name :by-condition nil)
+        macro)))
 
 (defun call-site (tok)
   "The token that says where TOK is, to a program that asks while it runs:
@@ -2676,6 +2689,33 @@ TOKS: its name, NAME-TOK, or what comes first of the path to it."
     (when (and (>= i 1) (tok-is (svref toks (1- i)) :punct "::")) (decf i))
     (if (>= i 0) (svref toks i) name-tok)))
 
+(defun arm-that-holds (name-tok toks open end)
+  "The tokens that `cfg_select!`, called at NAME-TOK, writes: those of the first
+of its arms, in TOKS between the bracket at OPEN and the one before END, whose
+condition holds, without the braces if it is in any. (Those after it are not
+looked at, as rustc would.)"
+  (let ((arms (concatenate 'vector (subseq toks (1+ open) (1- end))
+                           (list (end-token :arguments (svref toks (- end 2)) name-tok)))))
+    (with-expansion (arms)
+      (loop
+        (when (at-eof)
+          (matching-error name-tok
+                          "none of the predicates in this `cfg_select` evaluated to true"))
+        (let ((holds (if (equal (tok-val (cur)) "_")
+                         (next)
+                         (cfg-holds-p (parse-cfg-condition)))))
+          (expect-punct "=>")
+          (let* ((start *pos*)
+                 (braces (at-punct "{"))
+                 (after (skim-fragment (if braces "tt" "expr") arms start)))
+            (when holds
+              (let ((arm (if braces (subseq arms (1+ start) (1- after)) (subseq arms start after))))
+                (return (concatenate 'vector arm
+                                     (list (end-token :expansion (svref arms (1- after))
+                                                      name-tok))))))
+            (setf *pos* after)
+            (accept-punct ",")))))))
+
 (defun expand-call (macro name-tok toks open end)
   "The tokens that MACRO writes for the call whose name is the token
 NAME-TOK, and which it is given what stands in TOKS between the bracket at
@@ -2683,6 +2723,8 @@ OPEN and the one before END. NIL for a macro that was defined wrongly, of
 which enough has been said."
   (when (eq (rmacro-rules macro) :invalid)
     (return-from expand-call nil))
+  (when (eq (rmacro-rules macro) :by-condition)
+    (return-from expand-call (arm-that-holds name-tok toks open end)))
   (when (rmacro-function macro)
     (return-from expand-call
       (proc-macro-written macro (call-start toks open name-tok) (svref toks (1- end))

@@ -1147,6 +1147,12 @@ an Err. LOSSY is `from_utf16_lossy`, a String that has U+FFFD for each of those.
                (incf i)))
     (if lossy out (ok out))))
 
+(setf (get :decode-utf16-error 'display-text)
+      (lambda (half) (format nil "unpaired surrogate found: ~(~x~)" half)))
+
+(setf (get :access-error 'display-text)
+      (lambda (e) (declare (ignore e)) "already destroyed"))
+
 (setf (get :from-utf16-error 'display-text)
       (lambda (kind) (declare (ignore kind)) "invalid utf-16: lone surrogate found"))
 
@@ -1312,6 +1318,15 @@ as it is."
         (if (string= kind "Empty")
             "cannot parse float from empty string"
             "invalid float literal"))))
+
+(defun parse-failure-reason (e)
+  "ParseIntError::kind: the IntErrorKind that E, of one of those, is of."
+  (let ((kind (parse-failure-kind e)))
+    (cond ((string= kind "Empty") :empty)
+          ((string= kind "InvalidDigit") :invalid-digit)
+          ((string= kind "PosOverflow") :pos-overflow)
+          ((string= kind "Zero") :zero)
+          (t :neg-overflow))))
 
 ;;; TryFromIntError: what `u8::try_from(300)` fails with. Here it is the
 ;;; keyword that says which way the number does not fit.

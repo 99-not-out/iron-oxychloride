@@ -487,6 +487,11 @@ NODE's info under :COERCE, for GEN to carry out."
                 (unify (peel a) x))
            ;; (what is kept there is the reference, and not what the closure owns)
            (setf (info node :coerce) (list :lent-fn)))
+          ;; AssertUnwindSafe<F> is callable where F is, as an FnOnce
+          ((and (vouched-for a) (eq (type-head x) :fn) (not (fn-pointer-type-p x))
+                (member (fourth x) '(nil :once)))
+           (coerce-to node (vouched-for a) x)
+           (setf (info node :coerce) (list :vouched-for a (info node :coerce))))
           ;; Box<dyn Fn()> is callable where an `F: Fn()` is wanted, and is
           ;; what it holds. (It is no `fn()`.)
           ((and (boxed-fn a) (eq (type-head x) :fn) (not (fn-pointer-type-p x))
@@ -1362,13 +1367,14 @@ and APPLIED are RESOLVE-PATH-TYPE's. NIL if the library has none of the name."
                    (arity 1)
                    (list :iter (iterator-item (arg 0) name syn)))
                   ("Enumerate" (arity 1) (list :iter (list :tuple :usize (iterator-item (arg 0) name syn))))
-                  ("Chain"
-                   (arity 2)
-                   (let ((item (iterator-item (arg 0) name syn)))
-                     (unless (unify item (iterator-item (arg 1) name syn))
-                       (rust-error syn "the two iterators of `Chain<~A, ~A>` yield different things"
-                                   (type-string (arg 0)) (type-string (arg 1))))
-                     (list :iter item)))
+                  ("Chain"              ; (`io::Chain` is a struct)
+                   (unless (equal head "io")
+                     (arity 2)
+                     (let ((item (iterator-item (arg 0) name syn)))
+                       (unless (unify item (iterator-item (arg 1) name syn))
+                         (rust-error syn "the two iterators of `Chain<~A, ~A>` yield different things"
+                                     (type-string (arg 0)) (type-string (arg 1))))
+                       (list :iter item))))
                   ;; what the closure gives: the item, or that in an Option
                   (("Map" "FilterMap" "MapWhile")
                    (arity 2)

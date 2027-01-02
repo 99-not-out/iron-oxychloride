@@ -28,9 +28,8 @@ pub trait Read {
     fn by_ref(&mut self) -> &mut Self where Self: Sized;
     #[provided]
     fn take(self, limit: u64) -> Take<Self> where Self: Sized;
-    // (known by its name)
-    #[provided] #[unsupported]
-    fn chain<R: Read>(self, next: R) where Self: Sized;
+    #[provided]
+    fn chain<R: Read>(self, next: R) -> Chain<Self, R> where Self: Sized;
 }
 pub trait BufRead: Read {
     #[lisp = "io-fill-buf"]
@@ -325,6 +324,49 @@ implement!(Write for Sink, &Sink, Empty, &Empty);
 pub fn empty() -> Empty;
 pub fn sink() -> Sink;
 
+// (one byte, again and again)
+#[lisp = "repeat"]
+pub struct Repeat;
+#[lisp = "make-repeating"]
+pub fn repeat(byte: u8) -> Repeat;
+implement!(Debug, Read for Repeat);
+
+// One reader after another, which is read from once the first is at its end.
+#[derive(Debug)]
+pub struct Chain<T, U> {
+    first: T,
+    second: U,
+    done_first: bool,
+}
+impl<T, U> Chain<T, U> {
+    pub fn into_inner(self) -> (T, U) { (self.first, self.second) }
+    pub fn get_ref(&self) -> (&T, &U) { (&self.first, &self.second) }
+    pub fn get_mut(&mut self) -> (&mut T, &mut U) { (&mut self.first, &mut self.second) }
+}
+impl<T: Read, U: Read> Read for Chain<T, U> {
+    fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
+        if !self.done_first {
+            let count = self.first.read(buf)?;
+            if count > 0 || buf.is_empty() {
+                return Ok(count);
+            }
+            self.done_first = true;
+        }
+        self.second.read(buf)
+    }
+}
+impl<T: BufRead, U: BufRead> BufRead for Chain<T, U> {
+    fn fill_buf(&mut self) -> Result<&[u8]> {
+        if !self.done_first {
+            self.done_first = self.first.fill_buf()?.is_empty();
+        }
+        if self.done_first { self.second.fill_buf() } else { self.first.fill_buf() }
+    }
+    fn consume(&mut self, amount: usize) {
+        if self.done_first { self.second.consume(amount) } else { self.first.consume(amount) }
+    }
+}
+
 implement!(Read for Stdin, StdinLock, &Stdin, &[u8]);
 impl<R: Read> Read for BufReader<R> {}
 impl<T: AsRef<[u8]>> Read for Cursor<T> {}
@@ -389,7 +431,4 @@ implement!(Debug for PipeReader, PipeWriter);
 implement!(Read for PipeReader, &PipeReader);
 implement!(Write for PipeWriter, &PipeWriter);
 
-unsupported! {
-    type Chain, IntoInnerError, LineWriter, Repeat, WriterPanicked;
-    fn repeat;
-}
+unsupported! { type IntoInnerError, LineWriter, WriterPanicked; }

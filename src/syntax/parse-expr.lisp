@@ -784,7 +784,7 @@ expression is read?"
   (and (or (member name *checked-macros* :test #'string=)
            (member name '("concat" "cfg" "try" "vec" "matches" "stringify" "line" "column" "file"
                           "module_path" "compile_error" "env" "option_env" "addr_of" "addr_of_mut"
-                          "pin" "ready" "include" "include_str" "include_bytes")
+                          "pin" "ready" "include" "include_str" "include_bytes" "cfg_select")
                    :test #'string=))
        t))
 

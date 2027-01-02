@@ -13,6 +13,8 @@ yes	std::any::type_name_of_val	any	yes	fn Q<'e1, T>() where T: 'e1 { let _: fn(&
 yes	std::array::from_fn	array	yes	fn Q<T, const N: usize, F>() where F: FnMut(usize) -> T { let _: fn(F) -> [T; N] = std::array::from_fn::<T, N, F>; }
 E0277	std::array::from_fn without F: FnMut(usize) -> T	array	no	fn Q<T, const N: usize, F>() { let _: fn(F) -> [T; N] = std::array::from_fn::<T, N, F>; }
 yes	std::array::from_ref	array	yes	fn Q<'e1, T>() where T: 'e1 { let _: fn(&'e1 T) -> &'e1 [T; 1] = std::array::from_ref; }
+yes	std::array::repeat	array	yes	fn Q<T, const N: usize>() where T: Clone { let _: fn(T) -> [T; N] = std::array::repeat::<T, N>; }
+E0277	std::array::repeat without T: Clone	array	no	fn Q<T, const N: usize>() { let _: fn(T) -> [T; N] = std::array::repeat::<T, N>; }
 yes	<[T; N]>::as_slice	array	yes	fn Q<'s, T, const N: usize>() where T: 's { let _: fn(&'s [T; N]) -> &'s [T] = <[T; N]>::as_slice; }
 yes	<[T; N]>::as_mut_slice	array	yes	fn Q<'s, T, const N: usize>() where T: 's { let _: fn(&'s mut [T; N]) -> &'s mut [T] = <[T; N]>::as_mut_slice; }
 yes	<[T; N]>::each_ref	array	yes	fn Q<'s, T, const N: usize>() where T: 's { let _: fn(&'s [T; N]) -> [&'s T; N] = <[T; N]>::each_ref; }
@@ -102,6 +104,8 @@ yes	<char>::MAX	char	yes	fn Q() { const HELD: char = <char>::MAX; const _: () = 
 yes	<char>::MAX_LEN_UTF8	char	yes	fn Q() { const HELD: usize = <char>::MAX_LEN_UTF8; const _: () = assert!(HELD == 4); }
 yes	<char>::MAX_LEN_UTF16	char	yes	fn Q() { const HELD: usize = <char>::MAX_LEN_UTF16; const _: () = assert!(HELD == 2); }
 yes	<char>::REPLACEMENT_CHARACTER	char	yes	fn Q() { const HELD: char = <char>::REPLACEMENT_CHARACTER; const _: () = assert!(HELD as u32 == 65533); }
+yes	<char>::decode_utf16	char	yes	fn Q<I>() where I: IntoIterator<Item = u16> { let _: fn(I) -> DecodeUtf16<I::IntoIter> = <char>::decode_utf16; }
+E0220	<char>::decode_utf16 without I: IntoIterator<Item = u16>	char	no	fn Q<I>() { let _: fn(I) -> DecodeUtf16<I::IntoIter> = <char>::decode_utf16; }
 yes	<char>::from_u32	char	yes	fn Q() { let _: fn(u32) -> Option<char> = <char>::from_u32; }
 yes	<char>::from_u32_unchecked	char	yes	fn Q() { let _: unsafe fn(u32) -> char = <char>::from_u32_unchecked; }
 yes	<char>::from_digit	char	yes	fn Q() { let _: fn(u32, u32) -> Option<char> = <char>::from_digit; }
@@ -139,6 +143,9 @@ yes	<char>::encode_utf16	char	yes	fn Q<'e1>() { let _: fn(char, &'e1 mut [u16]) 
 yes	<char>::escape_default	char	yes	fn Q(a0: char) -> impl Iterator<Item = char> { let _: fn(char) -> _ = <char>::escape_default; <char>::escape_default(a0) }
 yes	<char>::escape_debug	char	yes	fn Q(a0: char) -> impl Iterator<Item = char> { let _: fn(char) -> _ = <char>::escape_debug; <char>::escape_debug(a0) }
 yes	<char>::escape_unicode	char	yes	fn Q(a0: char) -> impl Iterator<Item = char> { let _: fn(char) -> _ = <char>::escape_unicode; <char>::escape_unicode(a0) }
+yes	std::char::decode_utf16	char	yes	fn Q<I>() where I: IntoIterator<Item = u16> { let _: fn(I) -> DecodeUtf16<I::IntoIter> = std::char::decode_utf16; }
+E0220	std::char::decode_utf16 without I: IntoIterator<Item = u16>	char	no	fn Q<I>() { let _: fn(I) -> DecodeUtf16<I::IntoIter> = std::char::decode_utf16; }
+yes	<DecodeUtf16Error>::unpaired_surrogate	char	yes	fn Q<'s>() { let _: fn(&'s DecodeUtf16Error) -> u16 = <DecodeUtf16Error>::unpaired_surrogate; }
 yes	<Own>::clone	clone	yes	fn Q<'s, Own>() where Own: Clone, Own: 's { let _: fn(&'s Own) -> Own = <Own>::clone; }
 yes	<Own>::clone_from	clone	yes	fn Q<'e1, 's, Own>() where Own: Clone, Own: 'e1, Own: 's { let _: fn(&'s mut Own, &'e1 Own) = <Own>::clone_from; }
 yes	<Own>::eq	cmp	yes	fn Q<'e1, 's, Own, Rhs>() where Own: PartialEq<Rhs>, Own: 'e1, Own: 's, Rhs: 'e1, Rhs: 's { let _: fn(&'s Own, &'e1 Rhs) -> bool = <Own>::eq; }
@@ -170,6 +177,12 @@ yes	std::cmp::max_by	cmp	yes	fn Q<T, F>() where F: FnOnce(&T, &T) -> Ordering { 
 E0277	std::cmp::max_by without F: FnOnce(&T, &T) -> Ordering	cmp	no	fn Q<T, F>() { let _: fn(T, T, F) -> T = std::cmp::max_by; }
 yes	std::cmp::min_by	cmp	yes	fn Q<T, F>() where F: FnOnce(&T, &T) -> Ordering { let _: fn(T, T, F) -> T = std::cmp::min_by; }
 E0277	std::cmp::min_by without F: FnOnce(&T, &T) -> Ordering	cmp	no	fn Q<T, F>() { let _: fn(T, T, F) -> T = std::cmp::min_by; }
+yes	std::cmp::max_by_key	cmp	yes	fn Q<T, F, K>() where F: FnMut(&T) -> K, K: Ord { let _: fn(T, T, F) -> T = std::cmp::max_by_key::<T, F, K>; }
+E0277	std::cmp::max_by_key without F: FnMut(&T) -> K	cmp	no	fn Q<T, F, K>() where K: Ord { let _: fn(T, T, F) -> T = std::cmp::max_by_key::<T, F, K>; }
+E0277	std::cmp::max_by_key without K: Ord	cmp	no	fn Q<T, F, K>() where F: FnMut(&T) -> K { let _: fn(T, T, F) -> T = std::cmp::max_by_key::<T, F, K>; }
+yes	std::cmp::min_by_key	cmp	yes	fn Q<T, F, K>() where F: FnMut(&T) -> K, K: Ord { let _: fn(T, T, F) -> T = std::cmp::min_by_key::<T, F, K>; }
+E0277	std::cmp::min_by_key without F: FnMut(&T) -> K	cmp	no	fn Q<T, F, K>() where K: Ord { let _: fn(T, T, F) -> T = std::cmp::min_by_key::<T, F, K>; }
+E0277	std::cmp::min_by_key without K: Ord	cmp	no	fn Q<T, F, K>() where F: FnMut(&T) -> K { let _: fn(T, T, F) -> T = std::cmp::min_by_key::<T, F, K>; }
 yes	<BinaryHeap<T>>::push	collections::binary_heap	yes	fn Q<'s, T>() where T: Ord, T: 's { let _: fn(&'s mut BinaryHeap<T>, T) = <BinaryHeap<T>>::push; }
 E0599	<BinaryHeap<T>>::push without T: Ord	collections::binary_heap	no	fn Q<'s, T>() where T: 's { let _: fn(&'s mut BinaryHeap<T>, T) = <BinaryHeap<T>>::push; }
 yes	<BinaryHeap<T>>::pop	collections::binary_heap	yes	fn Q<'s, T>() where T: Ord, T: 's { let _: fn(&'s mut BinaryHeap<T>) -> Option<T> = <BinaryHeap<T>>::pop; }
@@ -709,6 +722,11 @@ E0277	std::env::set_current_dir without P: AsRef<Path>	env	no	fn Q<P>() { let _:
 yes	std::env::consts::OS	env::consts	yes	fn Q() { const HELD: &'static str = std::env::consts::OS; }
 yes	std::env::consts::ARCH	env::consts	yes	fn Q() { const HELD: &'static str = std::env::consts::ARCH; }
 yes	std::env::consts::FAMILY	env::consts	yes	fn Q() { const HELD: &'static str = std::env::consts::FAMILY; }
+yes	std::env::consts::EXE_SUFFIX	env::consts	yes	fn Q() { const HELD: &'static str = std::env::consts::EXE_SUFFIX; }
+yes	std::env::consts::EXE_EXTENSION	env::consts	yes	fn Q() { const HELD: &'static str = std::env::consts::EXE_EXTENSION; }
+yes	std::env::consts::DLL_PREFIX	env::consts	yes	fn Q() { const HELD: &'static str = std::env::consts::DLL_PREFIX; }
+yes	std::env::consts::DLL_SUFFIX	env::consts	yes	fn Q() { const HELD: &'static str = std::env::consts::DLL_SUFFIX; }
+yes	std::env::consts::DLL_EXTENSION	env::consts	yes	fn Q() { const HELD: &'static str = std::env::consts::DLL_EXTENSION; }
 yes	std::env::split_paths	env	yes	fn Q<'e1, T>() where T: AsRef<OsStr>, T: 'e1 { let _: fn(&'e1 T) -> SplitPaths<'e1> = std::env::split_paths; }
 E0277	std::env::split_paths without T: AsRef<OsStr>	env	no	fn Q<'e1, T>() where T: 'e1 { let _: fn(&'e1 T) -> SplitPaths<'e1> = std::env::split_paths; }
 yes	std::env::join_paths	env	yes	fn Q<I, T>() where I: IntoIterator<Item = T>, T: AsRef<OsStr> { let _: fn(I) -> Result<OsString, JoinPathsError> = std::env::join_paths::<I, T>; }
@@ -853,6 +871,7 @@ yes	<Own>::write_str	fmt	yes	fn Q<'e1, 's, Own>() where Own: Write, Own: 'e1, Ow
 yes	<Own>::write_char	fmt	yes	fn Q<'s, Own>() where Own: Write, Own: 's { let _: fn(&'s mut Own, char) -> Result = <Own>::write_char; }
 yes	<Own>::write_fmt	fmt	yes	fn Q<'e1, 's, Own>() where Own: Write, Own: 'e1, Own: 's { let _: fn(&'s mut Own, Arguments<'e1>) -> Result = <Own>::write_fmt; }
 yes	std::fmt::Error	fmt	yes	fn Q() { const HELD: Error = std::fmt::Error; }
+yes	<Arguments<'a>>::as_str	fmt	yes	fn Q<'a, 's>() where 'a: 's { let _: fn(&'s Arguments<'a>) -> Option<&'static str> = <Arguments<'a>>::as_str; }
 yes	<Formatter<'a>>::write_str	fmt	yes	fn Q<'a, 'e1, 's>() where 'a: 's { let _: fn(&'s mut Formatter<'a>, &'e1 str) -> Result = <Formatter<'a>>::write_str; }
 yes	<Formatter<'a>>::pad	fmt	yes	fn Q<'a, 'e1, 's>() where 'a: 's { let _: fn(&'s mut Formatter<'a>, &'e1 str) -> Result = <Formatter<'a>>::pad; }
 yes	<Formatter<'a>>::alternate	fmt	yes	fn Q<'a, 's>() where 'a: 's { let _: fn(&'s Formatter<'a>) -> bool = <Formatter<'a>>::alternate; }
@@ -1010,6 +1029,8 @@ yes	std::hint::black_box	hint	yes	fn Q<T>() { let _: fn(T) -> T = std::hint::bla
 yes	std::hint::spin_loop	hint	yes	fn Q() { let _: fn() = std::hint::spin_loop; }
 yes	std::hint::unreachable_unchecked	hint	yes	fn Q() { let _: unsafe fn() -> ! = std::hint::unreachable_unchecked; }
 yes	std::hint::assert_unchecked	hint	yes	fn Q() { let _: unsafe fn(bool) = std::hint::assert_unchecked; }
+yes	std::hint::cold_path	hint	yes	fn Q() { let _: fn() = std::hint::cold_path; }
+yes	std::hint::select_unpredictable	hint	yes	fn Q<T>() { let _: fn(bool, T, T) -> T = std::hint::select_unpredictable; }
 yes	<Own>::read	io	yes	fn Q<'e1, 's, Own>() where Own: Read, Own: 'e1, Own: 's { let _: fn(&'s mut Own, &'e1 mut [u8]) -> Result<usize> = <Own>::read; }
 yes	<Own>::read_exact	io	yes	fn Q<'e1, 's, Own>() where Own: Read, Own: 'e1, Own: 's { let _: fn(&'s mut Own, &'e1 mut [u8]) -> Result<()> = <Own>::read_exact; }
 yes	<Own>::read_to_end	io	yes	fn Q<'e1, 's, Own>() where Own: Read, Own: 'e1, Own: 's { let _: fn(&'s mut Own, &'e1 mut Vec<u8>) -> Result<usize> = <Own>::read_to_end; }
@@ -1018,6 +1039,8 @@ yes	<Own>::read_vectored	io	yes	fn Q<'e1, 'e2, 's, Own>() where Own: Read, 'e2: 
 yes	<Own>::bytes	io	yes	fn Q<Own>(a0: Own) -> impl Iterator<Item = Result<u8>> where Own: Read, Own: Sized { let _: fn(Own) -> _ = <Own>::bytes; <Own>::bytes(a0) }
 yes	<Own>::by_ref	io	yes	fn Q<'s, Own>() where Own: Read, Own: Sized, Own: 's { let _: fn(&'s mut Own) -> &'s mut Own = <Own>::by_ref; }
 yes	<Own>::take	io	yes	fn Q<Own>() where Own: Read, Own: Sized { let _: fn(Own, u64) -> Take<Own> = <Own>::take; }
+yes	<Own>::chain	io	yes	fn Q<Own, R>() where Own: Read, R: Read, Own: Sized { let _: fn(Own, R) -> Chain<Own, R> = <Own>::chain; }
+E0277	<Own>::chain without R: Read	io	no	fn Q<Own, R>() where Own: Read, Own: Sized { let _: fn(Own, R) -> Chain<Own, R> = <Own>::chain; }
 yes	<Own>::fill_buf	io	yes	fn Q<'s, Own>() where Own: BufRead, Own: 's { let _: fn(&'s mut Own) -> Result<&'s [u8]> = <Own>::fill_buf; }
 yes	<Own>::consume	io	yes	fn Q<'s, Own>() where Own: BufRead, Own: 's { let _: fn(&'s mut Own, usize) = <Own>::consume; }
 yes	<Own>::read_line	io	yes	fn Q<'e1, 's, Own>() where Own: BufRead, Own: 'e1, Own: 's { let _: fn(&'s mut Own, &'e1 mut String) -> Result<usize> = <Own>::read_line; }
@@ -1089,6 +1112,10 @@ yes	<Take<T>>::get_ref	io	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s Take<T>)
 yes	<Take<T>>::get_mut	io	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s mut Take<T>) -> &'s mut T = <Take<T>>::get_mut; }
 yes	std::io::empty	io	yes	fn Q() { let _: fn() -> Empty = std::io::empty; }
 yes	std::io::sink	io	yes	fn Q() { let _: fn() -> Sink = std::io::sink; }
+yes	std::io::repeat	io	yes	fn Q() { let _: fn(u8) -> Repeat = std::io::repeat; }
+yes	<Chain<T, U>>::into_inner	io	yes	fn Q<T, U>() { let _: fn(Chain<T, U>) -> (T, U) = <Chain<T, U>>::into_inner; }
+yes	<Chain<T, U>>::get_ref	io	yes	fn Q<'s, T, U>() where T: 's, U: 's { let _: fn(&'s Chain<T, U>) -> (&'s T, &'s U) = <Chain<T, U>>::get_ref; }
+yes	<Chain<T, U>>::get_mut	io	yes	fn Q<'s, T, U>() where T: 's, U: 's { let _: fn(&'s mut Chain<T, U>) -> (&'s mut T, &'s mut U) = <Chain<T, U>>::get_mut; }
 yes	std::io::stdin	io	yes	fn Q() { let _: fn() -> Stdin = std::io::stdin; }
 yes	std::io::stdout	io	yes	fn Q() { let _: fn() -> Stdout = std::io::stdout; }
 yes	std::io::stderr	io	yes	fn Q() { let _: fn() -> Stderr = std::io::stderr; }
@@ -1310,6 +1337,7 @@ yes	<MaybeUninit<T>>::assume_init_drop	mem	yes	fn Q<'s, T>() where T: 's { let _
 yes	std::mem::zeroed	mem	yes	fn Q<T>() { let _: unsafe fn() -> T = std::mem::zeroed::<T>; }
 E0308	std::mem::transmute	mem	yes	fn Q<Src, Dst>() { let _: unsafe fn(Src) -> Dst = std::mem::transmute::<Src, Dst>; }
 yes	std::mem::transmute_copy	mem	yes	fn Q<'e1, Src, Dst>() where Src: 'e1, Dst: 'e1 { let _: unsafe fn(&'e1 Src) -> Dst = std::mem::transmute_copy::<Src, Dst>; }
+yes	<ParseIntError>::kind	num	yes	fn Q<'s>() { let _: fn(&'s ParseIntError) -> &'s IntErrorKind = <ParseIntError>::kind; }
 yes	<i8>::MIN	num	yes	fn Q() { const HELD: i8 = <i8>::MIN; const _: () = assert!(HELD == -128); }
 yes	<i8>::MAX	num	yes	fn Q() { const HELD: i8 = <i8>::MAX; const _: () = assert!(HELD == 127); }
 yes	<i8>::BITS	num	yes	fn Q() { const HELD: u32 = <i8>::BITS; const _: () = assert!(HELD == 8); }
@@ -1374,6 +1402,11 @@ yes	<i8>::checked_rem_euclid	num	yes	fn Q() { let _: fn(i8, i8) -> Option<i8> = 
 yes	<i8>::saturating_div	num	yes	fn Q() { let _: fn(i8, i8) -> i8 = <i8>::saturating_div; }
 yes	<i8>::overflowing_neg	num	yes	fn Q() { let _: fn(i8) -> (i8, bool) = <i8>::overflowing_neg; }
 yes	<i8>::overflowing_pow	num	yes	fn Q() { let _: fn(i8, u32) -> (i8, bool) = <i8>::overflowing_pow; }
+yes	<i8>::unchecked_add	num	yes	fn Q() { let _: unsafe fn(i8, i8) -> i8 = <i8>::unchecked_add; }
+yes	<i8>::unchecked_sub	num	yes	fn Q() { let _: unsafe fn(i8, i8) -> i8 = <i8>::unchecked_sub; }
+yes	<i8>::unchecked_mul	num	yes	fn Q() { let _: unsafe fn(i8, i8) -> i8 = <i8>::unchecked_mul; }
+yes	<i8>::unchecked_shl	num	yes	fn Q() { let _: unsafe fn(i8, u32) -> i8 = <i8>::unchecked_shl; }
+yes	<i8>::unchecked_shr	num	yes	fn Q() { let _: unsafe fn(i8, u32) -> i8 = <i8>::unchecked_shr; }
 yes	<i8>::checked_shl	num	yes	fn Q() { let _: fn(i8, u32) -> Option<i8> = <i8>::checked_shl; }
 yes	<i8>::checked_shr	num	yes	fn Q() { let _: fn(i8, u32) -> Option<i8> = <i8>::checked_shr; }
 yes	<i8>::overflowing_shl	num	yes	fn Q() { let _: fn(i8, u32) -> (i8, bool) = <i8>::overflowing_shl; }
@@ -1467,6 +1500,11 @@ yes	<i16>::checked_rem_euclid	num	yes	fn Q() { let _: fn(i16, i16) -> Option<i16
 yes	<i16>::saturating_div	num	yes	fn Q() { let _: fn(i16, i16) -> i16 = <i16>::saturating_div; }
 yes	<i16>::overflowing_neg	num	yes	fn Q() { let _: fn(i16) -> (i16, bool) = <i16>::overflowing_neg; }
 yes	<i16>::overflowing_pow	num	yes	fn Q() { let _: fn(i16, u32) -> (i16, bool) = <i16>::overflowing_pow; }
+yes	<i16>::unchecked_add	num	yes	fn Q() { let _: unsafe fn(i16, i16) -> i16 = <i16>::unchecked_add; }
+yes	<i16>::unchecked_sub	num	yes	fn Q() { let _: unsafe fn(i16, i16) -> i16 = <i16>::unchecked_sub; }
+yes	<i16>::unchecked_mul	num	yes	fn Q() { let _: unsafe fn(i16, i16) -> i16 = <i16>::unchecked_mul; }
+yes	<i16>::unchecked_shl	num	yes	fn Q() { let _: unsafe fn(i16, u32) -> i16 = <i16>::unchecked_shl; }
+yes	<i16>::unchecked_shr	num	yes	fn Q() { let _: unsafe fn(i16, u32) -> i16 = <i16>::unchecked_shr; }
 yes	<i16>::checked_shl	num	yes	fn Q() { let _: fn(i16, u32) -> Option<i16> = <i16>::checked_shl; }
 yes	<i16>::checked_shr	num	yes	fn Q() { let _: fn(i16, u32) -> Option<i16> = <i16>::checked_shr; }
 yes	<i16>::overflowing_shl	num	yes	fn Q() { let _: fn(i16, u32) -> (i16, bool) = <i16>::overflowing_shl; }
@@ -1560,6 +1598,11 @@ yes	<i32>::checked_rem_euclid	num	yes	fn Q() { let _: fn(i32, i32) -> Option<i32
 yes	<i32>::saturating_div	num	yes	fn Q() { let _: fn(i32, i32) -> i32 = <i32>::saturating_div; }
 yes	<i32>::overflowing_neg	num	yes	fn Q() { let _: fn(i32) -> (i32, bool) = <i32>::overflowing_neg; }
 yes	<i32>::overflowing_pow	num	yes	fn Q() { let _: fn(i32, u32) -> (i32, bool) = <i32>::overflowing_pow; }
+yes	<i32>::unchecked_add	num	yes	fn Q() { let _: unsafe fn(i32, i32) -> i32 = <i32>::unchecked_add; }
+yes	<i32>::unchecked_sub	num	yes	fn Q() { let _: unsafe fn(i32, i32) -> i32 = <i32>::unchecked_sub; }
+yes	<i32>::unchecked_mul	num	yes	fn Q() { let _: unsafe fn(i32, i32) -> i32 = <i32>::unchecked_mul; }
+yes	<i32>::unchecked_shl	num	yes	fn Q() { let _: unsafe fn(i32, u32) -> i32 = <i32>::unchecked_shl; }
+yes	<i32>::unchecked_shr	num	yes	fn Q() { let _: unsafe fn(i32, u32) -> i32 = <i32>::unchecked_shr; }
 yes	<i32>::checked_shl	num	yes	fn Q() { let _: fn(i32, u32) -> Option<i32> = <i32>::checked_shl; }
 yes	<i32>::checked_shr	num	yes	fn Q() { let _: fn(i32, u32) -> Option<i32> = <i32>::checked_shr; }
 yes	<i32>::overflowing_shl	num	yes	fn Q() { let _: fn(i32, u32) -> (i32, bool) = <i32>::overflowing_shl; }
@@ -1653,6 +1696,11 @@ yes	<i64>::checked_rem_euclid	num	yes	fn Q() { let _: fn(i64, i64) -> Option<i64
 yes	<i64>::saturating_div	num	yes	fn Q() { let _: fn(i64, i64) -> i64 = <i64>::saturating_div; }
 yes	<i64>::overflowing_neg	num	yes	fn Q() { let _: fn(i64) -> (i64, bool) = <i64>::overflowing_neg; }
 yes	<i64>::overflowing_pow	num	yes	fn Q() { let _: fn(i64, u32) -> (i64, bool) = <i64>::overflowing_pow; }
+yes	<i64>::unchecked_add	num	yes	fn Q() { let _: unsafe fn(i64, i64) -> i64 = <i64>::unchecked_add; }
+yes	<i64>::unchecked_sub	num	yes	fn Q() { let _: unsafe fn(i64, i64) -> i64 = <i64>::unchecked_sub; }
+yes	<i64>::unchecked_mul	num	yes	fn Q() { let _: unsafe fn(i64, i64) -> i64 = <i64>::unchecked_mul; }
+yes	<i64>::unchecked_shl	num	yes	fn Q() { let _: unsafe fn(i64, u32) -> i64 = <i64>::unchecked_shl; }
+yes	<i64>::unchecked_shr	num	yes	fn Q() { let _: unsafe fn(i64, u32) -> i64 = <i64>::unchecked_shr; }
 yes	<i64>::checked_shl	num	yes	fn Q() { let _: fn(i64, u32) -> Option<i64> = <i64>::checked_shl; }
 yes	<i64>::checked_shr	num	yes	fn Q() { let _: fn(i64, u32) -> Option<i64> = <i64>::checked_shr; }
 yes	<i64>::overflowing_shl	num	yes	fn Q() { let _: fn(i64, u32) -> (i64, bool) = <i64>::overflowing_shl; }
@@ -1746,6 +1794,11 @@ yes	<i128>::checked_rem_euclid	num	yes	fn Q() { let _: fn(i128, i128) -> Option<
 yes	<i128>::saturating_div	num	yes	fn Q() { let _: fn(i128, i128) -> i128 = <i128>::saturating_div; }
 yes	<i128>::overflowing_neg	num	yes	fn Q() { let _: fn(i128) -> (i128, bool) = <i128>::overflowing_neg; }
 yes	<i128>::overflowing_pow	num	yes	fn Q() { let _: fn(i128, u32) -> (i128, bool) = <i128>::overflowing_pow; }
+yes	<i128>::unchecked_add	num	yes	fn Q() { let _: unsafe fn(i128, i128) -> i128 = <i128>::unchecked_add; }
+yes	<i128>::unchecked_sub	num	yes	fn Q() { let _: unsafe fn(i128, i128) -> i128 = <i128>::unchecked_sub; }
+yes	<i128>::unchecked_mul	num	yes	fn Q() { let _: unsafe fn(i128, i128) -> i128 = <i128>::unchecked_mul; }
+yes	<i128>::unchecked_shl	num	yes	fn Q() { let _: unsafe fn(i128, u32) -> i128 = <i128>::unchecked_shl; }
+yes	<i128>::unchecked_shr	num	yes	fn Q() { let _: unsafe fn(i128, u32) -> i128 = <i128>::unchecked_shr; }
 yes	<i128>::checked_shl	num	yes	fn Q() { let _: fn(i128, u32) -> Option<i128> = <i128>::checked_shl; }
 yes	<i128>::checked_shr	num	yes	fn Q() { let _: fn(i128, u32) -> Option<i128> = <i128>::checked_shr; }
 yes	<i128>::overflowing_shl	num	yes	fn Q() { let _: fn(i128, u32) -> (i128, bool) = <i128>::overflowing_shl; }
@@ -1839,6 +1892,11 @@ yes	<isize>::checked_rem_euclid	num	yes	fn Q() { let _: fn(isize, isize) -> Opti
 yes	<isize>::saturating_div	num	yes	fn Q() { let _: fn(isize, isize) -> isize = <isize>::saturating_div; }
 yes	<isize>::overflowing_neg	num	yes	fn Q() { let _: fn(isize) -> (isize, bool) = <isize>::overflowing_neg; }
 yes	<isize>::overflowing_pow	num	yes	fn Q() { let _: fn(isize, u32) -> (isize, bool) = <isize>::overflowing_pow; }
+yes	<isize>::unchecked_add	num	yes	fn Q() { let _: unsafe fn(isize, isize) -> isize = <isize>::unchecked_add; }
+yes	<isize>::unchecked_sub	num	yes	fn Q() { let _: unsafe fn(isize, isize) -> isize = <isize>::unchecked_sub; }
+yes	<isize>::unchecked_mul	num	yes	fn Q() { let _: unsafe fn(isize, isize) -> isize = <isize>::unchecked_mul; }
+yes	<isize>::unchecked_shl	num	yes	fn Q() { let _: unsafe fn(isize, u32) -> isize = <isize>::unchecked_shl; }
+yes	<isize>::unchecked_shr	num	yes	fn Q() { let _: unsafe fn(isize, u32) -> isize = <isize>::unchecked_shr; }
 yes	<isize>::checked_shl	num	yes	fn Q() { let _: fn(isize, u32) -> Option<isize> = <isize>::checked_shl; }
 yes	<isize>::checked_shr	num	yes	fn Q() { let _: fn(isize, u32) -> Option<isize> = <isize>::checked_shr; }
 yes	<isize>::overflowing_shl	num	yes	fn Q() { let _: fn(isize, u32) -> (isize, bool) = <isize>::overflowing_shl; }
@@ -1932,6 +1990,11 @@ yes	<u8>::checked_rem_euclid	num	yes	fn Q() { let _: fn(u8, u8) -> Option<u8> = 
 yes	<u8>::saturating_div	num	yes	fn Q() { let _: fn(u8, u8) -> u8 = <u8>::saturating_div; }
 yes	<u8>::overflowing_neg	num	yes	fn Q() { let _: fn(u8) -> (u8, bool) = <u8>::overflowing_neg; }
 yes	<u8>::overflowing_pow	num	yes	fn Q() { let _: fn(u8, u32) -> (u8, bool) = <u8>::overflowing_pow; }
+yes	<u8>::unchecked_add	num	yes	fn Q() { let _: unsafe fn(u8, u8) -> u8 = <u8>::unchecked_add; }
+yes	<u8>::unchecked_sub	num	yes	fn Q() { let _: unsafe fn(u8, u8) -> u8 = <u8>::unchecked_sub; }
+yes	<u8>::unchecked_mul	num	yes	fn Q() { let _: unsafe fn(u8, u8) -> u8 = <u8>::unchecked_mul; }
+yes	<u8>::unchecked_shl	num	yes	fn Q() { let _: unsafe fn(u8, u32) -> u8 = <u8>::unchecked_shl; }
+yes	<u8>::unchecked_shr	num	yes	fn Q() { let _: unsafe fn(u8, u32) -> u8 = <u8>::unchecked_shr; }
 yes	<u8>::checked_shl	num	yes	fn Q() { let _: fn(u8, u32) -> Option<u8> = <u8>::checked_shl; }
 yes	<u8>::checked_shr	num	yes	fn Q() { let _: fn(u8, u32) -> Option<u8> = <u8>::checked_shr; }
 yes	<u8>::overflowing_shl	num	yes	fn Q() { let _: fn(u8, u32) -> (u8, bool) = <u8>::overflowing_shl; }
@@ -2025,6 +2088,11 @@ yes	<u16>::checked_rem_euclid	num	yes	fn Q() { let _: fn(u16, u16) -> Option<u16
 yes	<u16>::saturating_div	num	yes	fn Q() { let _: fn(u16, u16) -> u16 = <u16>::saturating_div; }
 yes	<u16>::overflowing_neg	num	yes	fn Q() { let _: fn(u16) -> (u16, bool) = <u16>::overflowing_neg; }
 yes	<u16>::overflowing_pow	num	yes	fn Q() { let _: fn(u16, u32) -> (u16, bool) = <u16>::overflowing_pow; }
+yes	<u16>::unchecked_add	num	yes	fn Q() { let _: unsafe fn(u16, u16) -> u16 = <u16>::unchecked_add; }
+yes	<u16>::unchecked_sub	num	yes	fn Q() { let _: unsafe fn(u16, u16) -> u16 = <u16>::unchecked_sub; }
+yes	<u16>::unchecked_mul	num	yes	fn Q() { let _: unsafe fn(u16, u16) -> u16 = <u16>::unchecked_mul; }
+yes	<u16>::unchecked_shl	num	yes	fn Q() { let _: unsafe fn(u16, u32) -> u16 = <u16>::unchecked_shl; }
+yes	<u16>::unchecked_shr	num	yes	fn Q() { let _: unsafe fn(u16, u32) -> u16 = <u16>::unchecked_shr; }
 yes	<u16>::checked_shl	num	yes	fn Q() { let _: fn(u16, u32) -> Option<u16> = <u16>::checked_shl; }
 yes	<u16>::checked_shr	num	yes	fn Q() { let _: fn(u16, u32) -> Option<u16> = <u16>::checked_shr; }
 yes	<u16>::overflowing_shl	num	yes	fn Q() { let _: fn(u16, u32) -> (u16, bool) = <u16>::overflowing_shl; }
@@ -2118,6 +2186,11 @@ yes	<u32>::checked_rem_euclid	num	yes	fn Q() { let _: fn(u32, u32) -> Option<u32
 yes	<u32>::saturating_div	num	yes	fn Q() { let _: fn(u32, u32) -> u32 = <u32>::saturating_div; }
 yes	<u32>::overflowing_neg	num	yes	fn Q() { let _: fn(u32) -> (u32, bool) = <u32>::overflowing_neg; }
 yes	<u32>::overflowing_pow	num	yes	fn Q() { let _: fn(u32, u32) -> (u32, bool) = <u32>::overflowing_pow; }
+yes	<u32>::unchecked_add	num	yes	fn Q() { let _: unsafe fn(u32, u32) -> u32 = <u32>::unchecked_add; }
+yes	<u32>::unchecked_sub	num	yes	fn Q() { let _: unsafe fn(u32, u32) -> u32 = <u32>::unchecked_sub; }
+yes	<u32>::unchecked_mul	num	yes	fn Q() { let _: unsafe fn(u32, u32) -> u32 = <u32>::unchecked_mul; }
+yes	<u32>::unchecked_shl	num	yes	fn Q() { let _: unsafe fn(u32, u32) -> u32 = <u32>::unchecked_shl; }
+yes	<u32>::unchecked_shr	num	yes	fn Q() { let _: unsafe fn(u32, u32) -> u32 = <u32>::unchecked_shr; }
 yes	<u32>::checked_shl	num	yes	fn Q() { let _: fn(u32, u32) -> Option<u32> = <u32>::checked_shl; }
 yes	<u32>::checked_shr	num	yes	fn Q() { let _: fn(u32, u32) -> Option<u32> = <u32>::checked_shr; }
 yes	<u32>::overflowing_shl	num	yes	fn Q() { let _: fn(u32, u32) -> (u32, bool) = <u32>::overflowing_shl; }
@@ -2211,6 +2284,11 @@ yes	<u64>::checked_rem_euclid	num	yes	fn Q() { let _: fn(u64, u64) -> Option<u64
 yes	<u64>::saturating_div	num	yes	fn Q() { let _: fn(u64, u64) -> u64 = <u64>::saturating_div; }
 yes	<u64>::overflowing_neg	num	yes	fn Q() { let _: fn(u64) -> (u64, bool) = <u64>::overflowing_neg; }
 yes	<u64>::overflowing_pow	num	yes	fn Q() { let _: fn(u64, u32) -> (u64, bool) = <u64>::overflowing_pow; }
+yes	<u64>::unchecked_add	num	yes	fn Q() { let _: unsafe fn(u64, u64) -> u64 = <u64>::unchecked_add; }
+yes	<u64>::unchecked_sub	num	yes	fn Q() { let _: unsafe fn(u64, u64) -> u64 = <u64>::unchecked_sub; }
+yes	<u64>::unchecked_mul	num	yes	fn Q() { let _: unsafe fn(u64, u64) -> u64 = <u64>::unchecked_mul; }
+yes	<u64>::unchecked_shl	num	yes	fn Q() { let _: unsafe fn(u64, u32) -> u64 = <u64>::unchecked_shl; }
+yes	<u64>::unchecked_shr	num	yes	fn Q() { let _: unsafe fn(u64, u32) -> u64 = <u64>::unchecked_shr; }
 yes	<u64>::checked_shl	num	yes	fn Q() { let _: fn(u64, u32) -> Option<u64> = <u64>::checked_shl; }
 yes	<u64>::checked_shr	num	yes	fn Q() { let _: fn(u64, u32) -> Option<u64> = <u64>::checked_shr; }
 yes	<u64>::overflowing_shl	num	yes	fn Q() { let _: fn(u64, u32) -> (u64, bool) = <u64>::overflowing_shl; }
@@ -2304,6 +2382,11 @@ yes	<u128>::checked_rem_euclid	num	yes	fn Q() { let _: fn(u128, u128) -> Option<
 yes	<u128>::saturating_div	num	yes	fn Q() { let _: fn(u128, u128) -> u128 = <u128>::saturating_div; }
 yes	<u128>::overflowing_neg	num	yes	fn Q() { let _: fn(u128) -> (u128, bool) = <u128>::overflowing_neg; }
 yes	<u128>::overflowing_pow	num	yes	fn Q() { let _: fn(u128, u32) -> (u128, bool) = <u128>::overflowing_pow; }
+yes	<u128>::unchecked_add	num	yes	fn Q() { let _: unsafe fn(u128, u128) -> u128 = <u128>::unchecked_add; }
+yes	<u128>::unchecked_sub	num	yes	fn Q() { let _: unsafe fn(u128, u128) -> u128 = <u128>::unchecked_sub; }
+yes	<u128>::unchecked_mul	num	yes	fn Q() { let _: unsafe fn(u128, u128) -> u128 = <u128>::unchecked_mul; }
+yes	<u128>::unchecked_shl	num	yes	fn Q() { let _: unsafe fn(u128, u32) -> u128 = <u128>::unchecked_shl; }
+yes	<u128>::unchecked_shr	num	yes	fn Q() { let _: unsafe fn(u128, u32) -> u128 = <u128>::unchecked_shr; }
 yes	<u128>::checked_shl	num	yes	fn Q() { let _: fn(u128, u32) -> Option<u128> = <u128>::checked_shl; }
 yes	<u128>::checked_shr	num	yes	fn Q() { let _: fn(u128, u32) -> Option<u128> = <u128>::checked_shr; }
 yes	<u128>::overflowing_shl	num	yes	fn Q() { let _: fn(u128, u32) -> (u128, bool) = <u128>::overflowing_shl; }
@@ -2397,6 +2480,11 @@ yes	<usize>::checked_rem_euclid	num	yes	fn Q() { let _: fn(usize, usize) -> Opti
 yes	<usize>::saturating_div	num	yes	fn Q() { let _: fn(usize, usize) -> usize = <usize>::saturating_div; }
 yes	<usize>::overflowing_neg	num	yes	fn Q() { let _: fn(usize) -> (usize, bool) = <usize>::overflowing_neg; }
 yes	<usize>::overflowing_pow	num	yes	fn Q() { let _: fn(usize, u32) -> (usize, bool) = <usize>::overflowing_pow; }
+yes	<usize>::unchecked_add	num	yes	fn Q() { let _: unsafe fn(usize, usize) -> usize = <usize>::unchecked_add; }
+yes	<usize>::unchecked_sub	num	yes	fn Q() { let _: unsafe fn(usize, usize) -> usize = <usize>::unchecked_sub; }
+yes	<usize>::unchecked_mul	num	yes	fn Q() { let _: unsafe fn(usize, usize) -> usize = <usize>::unchecked_mul; }
+yes	<usize>::unchecked_shl	num	yes	fn Q() { let _: unsafe fn(usize, u32) -> usize = <usize>::unchecked_shl; }
+yes	<usize>::unchecked_shr	num	yes	fn Q() { let _: unsafe fn(usize, u32) -> usize = <usize>::unchecked_shr; }
 yes	<usize>::checked_shl	num	yes	fn Q() { let _: fn(usize, u32) -> Option<usize> = <usize>::checked_shl; }
 yes	<usize>::checked_shr	num	yes	fn Q() { let _: fn(usize, u32) -> Option<usize> = <usize>::checked_shr; }
 yes	<usize>::overflowing_shl	num	yes	fn Q() { let _: fn(usize, u32) -> (usize, bool) = <usize>::overflowing_shl; }
@@ -2435,6 +2523,7 @@ yes	<i8>::checked_abs	num	yes	fn Q() { let _: fn(i8) -> Option<i8> = <i8>::check
 yes	<i8>::unsigned_abs	num	yes	fn Q() { let _: fn(i8) -> u8 = <i8>::unsigned_abs; }
 yes	<i8>::overflowing_abs	num	yes	fn Q() { let _: fn(i8) -> (i8, bool) = <i8>::overflowing_abs; }
 yes	<i8>::strict_abs	num	yes	fn Q() { let _: fn(i8) -> i8 = <i8>::strict_abs; }
+yes	<i8>::unchecked_neg	num	yes	fn Q() { let _: unsafe fn(i8) -> i8 = <i8>::unchecked_neg; }
 yes	<i8>::saturating_abs	num	yes	fn Q() { let _: fn(i8) -> i8 = <i8>::saturating_abs; }
 yes	<i8>::saturating_neg	num	yes	fn Q() { let _: fn(i8) -> i8 = <i8>::saturating_neg; }
 yes	<i8>::checked_isqrt	num	yes	fn Q() { let _: fn(i8) -> Option<i8> = <i8>::checked_isqrt; }
@@ -2458,6 +2547,7 @@ yes	<i16>::checked_abs	num	yes	fn Q() { let _: fn(i16) -> Option<i16> = <i16>::c
 yes	<i16>::unsigned_abs	num	yes	fn Q() { let _: fn(i16) -> u16 = <i16>::unsigned_abs; }
 yes	<i16>::overflowing_abs	num	yes	fn Q() { let _: fn(i16) -> (i16, bool) = <i16>::overflowing_abs; }
 yes	<i16>::strict_abs	num	yes	fn Q() { let _: fn(i16) -> i16 = <i16>::strict_abs; }
+yes	<i16>::unchecked_neg	num	yes	fn Q() { let _: unsafe fn(i16) -> i16 = <i16>::unchecked_neg; }
 yes	<i16>::saturating_abs	num	yes	fn Q() { let _: fn(i16) -> i16 = <i16>::saturating_abs; }
 yes	<i16>::saturating_neg	num	yes	fn Q() { let _: fn(i16) -> i16 = <i16>::saturating_neg; }
 yes	<i16>::checked_isqrt	num	yes	fn Q() { let _: fn(i16) -> Option<i16> = <i16>::checked_isqrt; }
@@ -2481,6 +2571,7 @@ yes	<i32>::checked_abs	num	yes	fn Q() { let _: fn(i32) -> Option<i32> = <i32>::c
 yes	<i32>::unsigned_abs	num	yes	fn Q() { let _: fn(i32) -> u32 = <i32>::unsigned_abs; }
 yes	<i32>::overflowing_abs	num	yes	fn Q() { let _: fn(i32) -> (i32, bool) = <i32>::overflowing_abs; }
 yes	<i32>::strict_abs	num	yes	fn Q() { let _: fn(i32) -> i32 = <i32>::strict_abs; }
+yes	<i32>::unchecked_neg	num	yes	fn Q() { let _: unsafe fn(i32) -> i32 = <i32>::unchecked_neg; }
 yes	<i32>::saturating_abs	num	yes	fn Q() { let _: fn(i32) -> i32 = <i32>::saturating_abs; }
 yes	<i32>::saturating_neg	num	yes	fn Q() { let _: fn(i32) -> i32 = <i32>::saturating_neg; }
 yes	<i32>::checked_isqrt	num	yes	fn Q() { let _: fn(i32) -> Option<i32> = <i32>::checked_isqrt; }
@@ -2504,6 +2595,7 @@ yes	<i64>::checked_abs	num	yes	fn Q() { let _: fn(i64) -> Option<i64> = <i64>::c
 yes	<i64>::unsigned_abs	num	yes	fn Q() { let _: fn(i64) -> u64 = <i64>::unsigned_abs; }
 yes	<i64>::overflowing_abs	num	yes	fn Q() { let _: fn(i64) -> (i64, bool) = <i64>::overflowing_abs; }
 yes	<i64>::strict_abs	num	yes	fn Q() { let _: fn(i64) -> i64 = <i64>::strict_abs; }
+yes	<i64>::unchecked_neg	num	yes	fn Q() { let _: unsafe fn(i64) -> i64 = <i64>::unchecked_neg; }
 yes	<i64>::saturating_abs	num	yes	fn Q() { let _: fn(i64) -> i64 = <i64>::saturating_abs; }
 yes	<i64>::saturating_neg	num	yes	fn Q() { let _: fn(i64) -> i64 = <i64>::saturating_neg; }
 yes	<i64>::checked_isqrt	num	yes	fn Q() { let _: fn(i64) -> Option<i64> = <i64>::checked_isqrt; }
@@ -2527,6 +2619,7 @@ yes	<i128>::checked_abs	num	yes	fn Q() { let _: fn(i128) -> Option<i128> = <i128
 yes	<i128>::unsigned_abs	num	yes	fn Q() { let _: fn(i128) -> u128 = <i128>::unsigned_abs; }
 yes	<i128>::overflowing_abs	num	yes	fn Q() { let _: fn(i128) -> (i128, bool) = <i128>::overflowing_abs; }
 yes	<i128>::strict_abs	num	yes	fn Q() { let _: fn(i128) -> i128 = <i128>::strict_abs; }
+yes	<i128>::unchecked_neg	num	yes	fn Q() { let _: unsafe fn(i128) -> i128 = <i128>::unchecked_neg; }
 yes	<i128>::saturating_abs	num	yes	fn Q() { let _: fn(i128) -> i128 = <i128>::saturating_abs; }
 yes	<i128>::saturating_neg	num	yes	fn Q() { let _: fn(i128) -> i128 = <i128>::saturating_neg; }
 yes	<i128>::checked_isqrt	num	yes	fn Q() { let _: fn(i128) -> Option<i128> = <i128>::checked_isqrt; }
@@ -2550,6 +2643,7 @@ yes	<isize>::checked_abs	num	yes	fn Q() { let _: fn(isize) -> Option<isize> = <i
 yes	<isize>::unsigned_abs	num	yes	fn Q() { let _: fn(isize) -> usize = <isize>::unsigned_abs; }
 yes	<isize>::overflowing_abs	num	yes	fn Q() { let _: fn(isize) -> (isize, bool) = <isize>::overflowing_abs; }
 yes	<isize>::strict_abs	num	yes	fn Q() { let _: fn(isize) -> isize = <isize>::strict_abs; }
+yes	<isize>::unchecked_neg	num	yes	fn Q() { let _: unsafe fn(isize) -> isize = <isize>::unchecked_neg; }
 yes	<isize>::saturating_abs	num	yes	fn Q() { let _: fn(isize) -> isize = <isize>::saturating_abs; }
 yes	<isize>::saturating_neg	num	yes	fn Q() { let _: fn(isize) -> isize = <isize>::saturating_neg; }
 yes	<isize>::checked_isqrt	num	yes	fn Q() { let _: fn(isize) -> Option<isize> = <isize>::checked_isqrt; }
@@ -3079,6 +3173,16 @@ yes	<Own>::shl	ops	yes	fn Q<Own, Rhs>() where Own: Shl<Rhs> { let _: fn(Own, Rhs
 yes	<Own>::shr	ops	yes	fn Q<Own, Rhs>() where Own: Shr<Rhs> { let _: fn(Own, Rhs) -> <Own>::Output = <Own>::shr; }
 yes	<Own>::neg	ops	yes	fn Q<Own>() where Own: Neg { let _: fn(Own) -> <Own>::Output = <Own>::neg; }
 yes	<Own>::not	ops	yes	fn Q<Own>() where Own: Not { let _: fn(Own) -> <Own>::Output = <Own>::not; }
+yes	<Own>::add_assign	ops	yes	fn Q<'s, Own, Rhs>() where Own: AddAssign<Rhs>, Own: 's, Rhs: 's { let _: fn(&'s mut Own, Rhs) = <Own>::add_assign; }
+yes	<Own>::sub_assign	ops	yes	fn Q<'s, Own, Rhs>() where Own: SubAssign<Rhs>, Own: 's, Rhs: 's { let _: fn(&'s mut Own, Rhs) = <Own>::sub_assign; }
+yes	<Own>::mul_assign	ops	yes	fn Q<'s, Own, Rhs>() where Own: MulAssign<Rhs>, Own: 's, Rhs: 's { let _: fn(&'s mut Own, Rhs) = <Own>::mul_assign; }
+yes	<Own>::div_assign	ops	yes	fn Q<'s, Own, Rhs>() where Own: DivAssign<Rhs>, Own: 's, Rhs: 's { let _: fn(&'s mut Own, Rhs) = <Own>::div_assign; }
+yes	<Own>::rem_assign	ops	yes	fn Q<'s, Own, Rhs>() where Own: RemAssign<Rhs>, Own: 's, Rhs: 's { let _: fn(&'s mut Own, Rhs) = <Own>::rem_assign; }
+yes	<Own>::bitand_assign	ops	yes	fn Q<'s, Own, Rhs>() where Own: BitAndAssign<Rhs>, Own: 's, Rhs: 's { let _: fn(&'s mut Own, Rhs) = <Own>::bitand_assign; }
+yes	<Own>::bitor_assign	ops	yes	fn Q<'s, Own, Rhs>() where Own: BitOrAssign<Rhs>, Own: 's, Rhs: 's { let _: fn(&'s mut Own, Rhs) = <Own>::bitor_assign; }
+yes	<Own>::bitxor_assign	ops	yes	fn Q<'s, Own, Rhs>() where Own: BitXorAssign<Rhs>, Own: 's, Rhs: 's { let _: fn(&'s mut Own, Rhs) = <Own>::bitxor_assign; }
+yes	<Own>::shl_assign	ops	yes	fn Q<'s, Own, Rhs>() where Own: ShlAssign<Rhs>, Own: 's, Rhs: 's { let _: fn(&'s mut Own, Rhs) = <Own>::shl_assign; }
+yes	<Own>::shr_assign	ops	yes	fn Q<'s, Own, Rhs>() where Own: ShrAssign<Rhs>, Own: 's, Rhs: 's { let _: fn(&'s mut Own, Rhs) = <Own>::shr_assign; }
 yes	<Own>::deref	ops	yes	fn Q<'s, Own>() where Own: Deref, Own: 's { let _: fn(&'s Own) -> &'s <Own>::Target = <Own>::deref; }
 yes	<Own>::deref_mut	ops	yes	fn Q<'s, Own>() where Own: DerefMut, Own: 's { let _: fn(&'s mut Own) -> &'s mut <Own>::Target = <Own>::deref_mut; }
 yes	<Range<T>>::contains	ops	yes	fn Q<'e1, 's, T, U>() where U: PartialOrd<T>, T: PartialOrd<U>, T: 'e1, T: 's, U: 'e1, U: 's { let _: fn(&'s Range<T>, &'e1 U) -> bool = <Range<T>>::contains; }
@@ -3316,7 +3420,6 @@ E0277	std::os::unix::fs::symlink without Q: AsRef<Path>	os::unix::fs	no	fn Q<P, 
 yes	std::panic::catch_unwind	panic	yes	fn Q<F, R>() where F: FnOnce() -> R, F: UnwindSafe { let _: fn(F) -> Result<R, Box<dyn Any + Send>> = std::panic::catch_unwind::<F, R>; }
 E0277	std::panic::catch_unwind as it is declared	panic	no	fn Q<F, R>() where F: FnOnce() -> R { let _: fn(F) -> Result<R, Box<dyn Any + Send>> = std::panic::catch_unwind::<F, R>; }
 E0277	std::panic::catch_unwind without F: FnOnce() -> R	panic	no	fn Q<F, R>() where F: UnwindSafe { let _: fn(F) -> Result<R, Box<dyn Any + Send>> = std::panic::catch_unwind::<F, R>; }
-E0308	std::panic::AssertUnwindSafe	panic	yes	fn Q<F>() { let _: fn(F) -> F = std::panic::AssertUnwindSafe; }
 yes	std::panic::panic_any	panic	yes	fn Q<M>() where M: Any, M: Send { let _: fn(M) -> ! = std::panic::panic_any; }
 E0310	std::panic::panic_any without M: Any	panic	no	fn Q<M>() where M: Send { let _: fn(M) -> ! = std::panic::panic_any; }
 E0277	std::panic::panic_any without M: Send	panic	no	fn Q<M>() where M: Any { let _: fn(M) -> ! = std::panic::panic_any; }
@@ -3525,6 +3628,8 @@ yes	<NonNull<T>>::as_ref	ptr	yes	fn Q<'a, 's, T>() where T: 'a, T: 's { let _: u
 yes	<NonNull<T>>::as_mut	ptr	yes	fn Q<'a, 's, T>() where T: 'a, T: 's { let _: unsafe fn(&'s mut NonNull<T>) -> &'a mut T = <NonNull<T>>::as_mut; }
 yes	<NonNull<T>>::cast	ptr	yes	fn Q<T, U>() { let _: fn(NonNull<T>) -> NonNull<U> = <NonNull<T>>::cast::<U>; }
 yes	<NonNull<T>>::drop_in_place	ptr	yes	fn Q<T>() { let _: unsafe fn(NonNull<T>) = <NonNull<T>>::drop_in_place; }
+yes	<NonNull<[T]>>::len	ptr	yes	fn Q<T>() { let _: fn(NonNull<[T]>) -> usize = <NonNull<[T]>>::len; }
+yes	<NonNull<[T]>>::is_empty	ptr	yes	fn Q<T>() { let _: fn(NonNull<[T]>) -> bool = <NonNull<[T]>>::is_empty; }
 yes	<NonNull<T>>::dangling	ptr	yes	fn Q<T>() { let _: fn() -> NonNull<T> = <NonNull<T>>::dangling; }
 yes	<NonNull<T>>::add	ptr	yes	fn Q<T>() { let _: unsafe fn(NonNull<T>, usize) -> NonNull<T> = <NonNull<T>>::add; }
 yes	<NonNull<T>>::sub	ptr	yes	fn Q<T>() { let _: unsafe fn(NonNull<T>, usize) -> NonNull<T> = <NonNull<T>>::sub; }
@@ -3802,6 +3907,8 @@ E0277	<[T]>::binary_search_by_key without B: Ord	slice	no	fn Q<'a, 'e1, T, B, F>
 E0277	<[T]>::binary_search_by_key without F: FnMut(&'a T) -> B	slice	no	fn Q<'a, 'e1, T, B, F>() where B: Ord, T: 'a, T: 'e1, B: 'a, B: 'e1, F: 'a, F: 'e1 { let _: fn(&'a [T], &'e1 B, F) -> Result<usize, usize> = <[T]>::binary_search_by_key; }
 yes	<[T]>::split_at_checked	slice	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s [T], usize) -> Option<(&'s [T], &'s [T])> = <[T]>::split_at_checked; }
 yes	<[T]>::split_at_mut_checked	slice	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s mut [T], usize) -> Option<(&'s mut [T], &'s mut [T])> = <[T]>::split_at_mut_checked; }
+yes	<[T]>::split_at_unchecked	slice	yes	fn Q<'s, T>() where T: 's { let _: unsafe fn(&'s [T], usize) -> (&'s [T], &'s [T]) = <[T]>::split_at_unchecked; }
+yes	<[T]>::split_at_mut_unchecked	slice	yes	fn Q<'s, T>() where T: 's { let _: unsafe fn(&'s mut [T], usize) -> (&'s mut [T], &'s mut [T]) = <[T]>::split_at_mut_unchecked; }
 yes	<[T]>::fill_with	slice	yes	fn Q<'s, T, F>() where F: FnMut() -> T, T: 's, F: 's { let _: fn(&'s mut [T], F) = <[T]>::fill_with; }
 E0277	<[T]>::fill_with without F: FnMut() -> T	slice	no	fn Q<'s, T, F>() where T: 's, F: 's { let _: fn(&'s mut [T], F) = <[T]>::fill_with; }
 yes	<[T]>::swap_with_slice	slice	yes	fn Q<'e1, 's, T>() where T: 'e1, T: 's { let _: fn(&'s mut [T], &'e1 mut [T]) = <[T]>::swap_with_slice; }
@@ -3835,6 +3942,8 @@ yes	<[u8]>::trim_ascii_end	slice	yes	fn Q<'s>() { let _: fn(&'s [u8]) -> &'s [u8
 yes	<[u8]>::trim_ascii	slice	yes	fn Q<'s>() { let _: fn(&'s [u8]) -> &'s [u8] = <[u8]>::trim_ascii; }
 yes	<Own>::from_str	str	yes	fn Q<'e1, Own>() where Own: FromStr, Own: 'e1 { let _: fn(&'e1 str) -> Result<Own, <Own>::Err> = <Own>::from_str; }
 yes	<Chars<'a>>::as_str	str	yes	fn Q<'a, 's>() where 'a: 's { let _: fn(&'s Chars<'a>) -> &'a str = <Chars<'a>>::as_str; }
+yes	<CharIndices<'a>>::as_str	str	yes	fn Q<'a, 's>() where 'a: 's { let _: fn(&'s CharIndices<'a>) -> &'a str = <CharIndices<'a>>::as_str; }
+yes	<CharIndices<'a>>::offset	str	yes	fn Q<'a, 's>() where 'a: 's { let _: fn(&'s CharIndices<'a>) -> usize = <CharIndices<'a>>::offset; }
 yes	std::str::from_utf8	str	yes	fn Q<'e1>() { let _: fn(&'e1 [u8]) -> Result<&'e1 str, Utf8Error> = std::str::from_utf8; }
 yes	std::str::from_utf8_unchecked	str	yes	fn Q<'e1>() { let _: unsafe fn(&'e1 [u8]) -> &'e1 str = std::str::from_utf8_unchecked; }
 yes	<Utf8Error>::valid_up_to	str	yes	fn Q<'s>() { let _: fn(&'s Utf8Error) -> usize = <Utf8Error>::valid_up_to; }
@@ -4187,6 +4296,9 @@ yes	<AtomicPtr<T>>::fetch_update	sync::atomic	yes	fn Q<'s, T, F>() where F: FnMu
 E0277	<AtomicPtr<T>>::fetch_update without F: FnMut(*mut T) -> Option<*mut T>	sync::atomic	no	fn Q<'s, T, F>() where T: 's, F: 's { let _: fn(&'s AtomicPtr<T>, Ordering, Ordering, F) -> Result<*mut T, *mut T> = <AtomicPtr<T>>::fetch_update; }
 yes	<AtomicPtr<T>>::into_inner	sync::atomic	yes	fn Q<T>() { let _: fn(AtomicPtr<T>) -> *mut T = <AtomicPtr<T>>::into_inner; }
 yes	<AtomicPtr<T>>::get_mut	sync::atomic	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s mut AtomicPtr<T>) -> &'s mut *mut T = <AtomicPtr<T>>::get_mut; }
+yes	std::sync::atomic::ATOMIC_BOOL_INIT	sync::atomic	yes	fn Q() { const HELD: AtomicBool = std::sync::atomic::ATOMIC_BOOL_INIT; }
+yes	std::sync::atomic::ATOMIC_ISIZE_INIT	sync::atomic	yes	fn Q() { const HELD: AtomicIsize = std::sync::atomic::ATOMIC_ISIZE_INIT; }
+yes	std::sync::atomic::ATOMIC_USIZE_INIT	sync::atomic	yes	fn Q() { const HELD: AtomicUsize = std::sync::atomic::ATOMIC_USIZE_INIT; }
 yes	<Sender<T>>::send	sync::mpsc	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s Sender<T>, T) -> Result<(), SendError<T>> = <Sender<T>>::send; }
 yes	<SyncSender<T>>::send	sync::mpsc	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s SyncSender<T>, T) -> Result<(), SendError<T>> = <SyncSender<T>>::send; }
 yes	<SyncSender<T>>::try_send	sync::mpsc	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s SyncSender<T>, T) -> Result<(), TrySendError<T>> = <SyncSender<T>>::try_send; }
@@ -4267,6 +4379,7 @@ yes	<Once>::new	sync	yes	fn Q() { let _: fn() -> Once = <Once>::new; }
 yes	<Once>::call_once	sync	yes	fn Q<'s, F>() where F: FnOnce() -> (), F: 's { let _: fn(&'s Once, F) = <Once>::call_once; }
 E0277	<Once>::call_once without F: FnOnce() -> ()	sync	no	fn Q<'s, F>() where F: 's { let _: fn(&'s Once, F) = <Once>::call_once; }
 yes	<Once>::is_completed	sync	yes	fn Q<'s>() { let _: fn(&'s Once) -> bool = <Once>::is_completed; }
+yes	std::sync::ONCE_INIT	sync	yes	fn Q() { const HELD: Once = std::sync::ONCE_INIT; }
 yes	<Poll<T>>::map	task	yes	fn Q<T, U, F>() where F: FnOnce(T) -> U { let _: fn(Poll<T>, F) -> Poll<U> = <Poll<T>>::map::<U, F>; }
 E0277	<Poll<T>>::map without F: FnOnce(T) -> U	task	no	fn Q<T, U, F>() { let _: fn(Poll<T>, F) -> Poll<U> = <Poll<T>>::map::<U, F>; }
 yes	<Poll<T>>::is_ready	task	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s Poll<T>) -> bool = <Poll<T>>::is_ready; }
@@ -4285,6 +4398,8 @@ yes	<Context<'a>>::from_waker	task	yes	fn Q<'a>() { let _: fn(&'a Waker) -> Cont
 yes	<Context<'a>>::waker	task	yes	fn Q<'a, 's>() where 'a: 's { let _: fn(&'s Context<'a>) -> &'a Waker = <Context<'a>>::waker; }
 yes	<LocalKey<T>>::with	thread	yes	fn Q<T, F, R>() where F: FnOnce(&T) -> R, T: 'static, F: 'static, R: 'static { let _: fn(&'static LocalKey<T>, F) -> R = <LocalKey<T>>::with::<F, R>; }
 E0277	<LocalKey<T>>::with without F: FnOnce(&T) -> R	thread	no	fn Q<T, F, R>() where T: 'static, F: 'static, R: 'static { let _: fn(&'static LocalKey<T>, F) -> R = <LocalKey<T>>::with::<F, R>; }
+yes	<LocalKey<T>>::try_with	thread	yes	fn Q<T, F, R>() where F: FnOnce(&T) -> R, T: 'static, F: 'static, R: 'static { let _: fn(&'static LocalKey<T>, F) -> std::result::Result<R, AccessError> = <LocalKey<T>>::try_with::<F, R>; }
+E0277	<LocalKey<T>>::try_with without F: FnOnce(&T) -> R	thread	no	fn Q<T, F, R>() where T: 'static, F: 'static, R: 'static { let _: fn(&'static LocalKey<T>, F) -> std::result::Result<R, AccessError> = <LocalKey<T>>::try_with::<F, R>; }
 yes	<LocalKey<Cell<T>>>::set	thread	yes	fn Q<T>() where T: 'static { let _: fn(&'static LocalKey<Cell<T>>, T) = <LocalKey<Cell<T>>>::set; }
 yes	<LocalKey<Cell<T>>>::get	thread	yes	fn Q<T>() where T: Copy, T: 'static { let _: fn(&'static LocalKey<Cell<T>>) -> T = <LocalKey<Cell<T>>>::get; }
 E0277	<LocalKey<Cell<T>>>::get without T: Copy	thread	no	fn Q<T>() where T: 'static { let _: fn(&'static LocalKey<Cell<T>>) -> T = <LocalKey<Cell<T>>>::get; }
@@ -4332,6 +4447,8 @@ yes	std::thread::park	thread	yes	fn Q() { let _: fn() = std::thread::park; }
 yes	std::thread::park_timeout	thread	yes	fn Q() { let _: fn(Duration) = std::thread::park_timeout; }
 yes	std::thread::panicking	thread	yes	fn Q() { let _: fn() -> bool = std::thread::panicking; }
 yes	std::thread::available_parallelism	thread	yes	fn Q() { let _: fn() -> io::Result<NonZero<usize>> = std::thread::available_parallelism; }
+yes	std::thread::sleep_ms	thread	yes	fn Q() { let _: fn(u32) = std::thread::sleep_ms; }
+yes	std::thread::park_timeout_ms	thread	yes	fn Q() { let _: fn(u32) = std::thread::park_timeout_ms; }
 yes	<Duration>::new	time	yes	fn Q() { let _: fn(u64, u32) -> Duration = <Duration>::new; }
 yes	<Duration>::from_secs	time	yes	fn Q() { let _: fn(u64) -> Duration = <Duration>::from_secs; }
 yes	<Duration>::from_millis	time	yes	fn Q() { let _: fn(u64) -> Duration = <Duration>::from_millis; }

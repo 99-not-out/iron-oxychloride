@@ -54,11 +54,11 @@ programs, which is the most honest list of all.
   that is in scope has one of that name: `v.write_all(b"ahoy")` of a
   `Vec<u8>`. So `v.split(10)` of one is the `split` of `BufRead`, where rustc
   wants the closure of a slice's. `catch_unwind` takes any closure, whether or
-  not it is `UnwindSafe`, and any type is taken for a `T: UnwindSafe`:
-  `AssertUnwindSafe(f)` is `f`. (What a panic was raised with comes back as
-  the `Box<dyn Any + Send>` that it is in Rust. One thing in it differs: rustc
-  writes a literal that is an argument into the text, so `panic!("berth {}",
-  7)` is raised with a `&'static str` there, and with a `String` here.) And a
+  not it is `UnwindSafe`, and any type is taken for a `T: UnwindSafe`. (What a
+  panic was raised with comes back as the `Box<dyn Any + Send>` that it is in
+  Rust. One thing in it differs: rustc writes a literal that is an argument
+  into the text, so `panic!("berth {}", 7)` is raised with a `&'static str`
+  there, and with a `String` here.) And a
   function can have the name of something that a `use` brings in beside it:
   the name is then the function's. A crate that is `#![no_std]` can name `std`
   all the same. Two impls of one trait that both fit a type (E0119) are both
@@ -478,29 +478,30 @@ programs, which is the most honest list of all.
   Rust, in [`src/library/std.rs`](../src/library/std.rs) and a file for each
   of its modules under `src/library/std/`: that is the list. Of the 1,535
   stable functions that Rust's library has on the types and in the modules
-  that programs use most, 1,375 are there, nearly 90 in a hundred; and of the
-  160 that are not, 61 are unsafe or about raw pointers. What is most missed of
-  the rest: the `kind()` of a `ParseIntError`, `char::decode_utf16`,
-  `OsStr::display`, and `as_chunks_mut` and `as_rchunks_mut`, since an array
-  that is in a row is a value there and not a part of another row:
-  `chunks_exact_mut(4)`, with a `try_into` of each to a `&mut [u8; 4]`, does
-  what they do. A missing method is a compile error
-  naming it. A `PhantomData<String>` is shown by `{:?}` as that, and by rustc
-  with the whole path of the type, `PhantomData<alloc::string::String>`. A
-  `dyn Any + Send` is written `dyn Any` in a message, and a panic hook is not
-  told where the panic was: `PanicHookInfo::location` is not there.
-  (`Location::caller` is. In a function that is `#[track_caller]` and is called
-  through a `fn` pointer or an object, it gives the last place that was told,
-  where rustc gives the function's own.) And
-  `any::type_name` is rustc's word for word, but for what is one type here and
-  several there: any iterator is an `impl Iterator<Item = u8>`, a closure and
-  a function are a `fn(u8) -> u8`, `+ Send` is left out, and an item that is
-  declared inside a method of a trait's impl has another path.
+  that programs use most, 1,394 are there, more than 90 in a hundred; and of
+  the 141 that are not, 43 are unsafe or about raw pointers. What is most
+  missed of the rest: `OsStr::display`; `slice::from_mut` and
+  `array::from_mut`, which make a row of a variable that is no row; and
+  `as_chunks_mut` and `as_rchunks_mut`, since an array that is in a row is a
+  value there and not a part of another row: `chunks_exact_mut(4)`, with a
+  `try_into` of each to a `&mut [u8; 4]`, does what they do. A missing method
+  is a compile error naming it. A `PhantomData<String>` is shown by `{:?}` as
+  that, and by rustc with the whole path of the type,
+  `PhantomData<alloc::string::String>`. A `dyn Any + Send` is written `dyn
+  Any` in a message, and a panic hook is not told where the panic was:
+  `PanicHookInfo::location` is not there. (`Location::caller` is. In a
+  function that is `#[track_caller]` and is called through a `fn` pointer or
+  an object, it gives the last place that was told, where rustc gives the
+  function's own.) And `any::type_name` is rustc's word for word, but for what
+  is one type here and several there: any iterator is an `impl Iterator<Item =
+  u8>`, a closure and a function are a `fn(u8) -> u8`, `+ Send` is left out,
+  and an item that is declared inside a method of a trait's impl has another
+  path.
 - **Every name of Rust's library is known, and some are only known by
   name.** A `use` of what Rust has nothing of is rustc's E0432, and so is any
   path that leads nowhere. Of what Rust has and clrust has not, some hundreds
   of names, the `use` is let through and what goes on to need it is refused,
-  in clrust's own words: ``the standard library's `std::num::IntErrorKind` is not
+  in clrust's own words: ``the standard library's `std::io::LineWriter` is not
   supported``. Of a few names the two do not say the same. [A check of the
   suite](contributing.md#the-test-suite) lists them. Five of the kinds of an
   `io::ErrorKind` that rustc keeps for its nightly build, such as
@@ -603,18 +604,18 @@ programs, which is the most honest list of all.
 
 ## Files, streams and the environment
 
-- **Files and streams stop short of** `LineWriter`, `Read::chain`, what sets a
-  file's permissions and times, and of `std::os` what is beyond [the numbers of
-  what is open and the facts of a
+- **Files and streams stop short of** `LineWriter`, what sets a file's
+  permissions and times, and of `std::os` what is beyond [the numbers of what
+  is open and the facts of a
   file](reference/files-and-streams.md#what-the-system-knows-of-a-file). A
   `TcpStream` and a `TcpListener` are not made from a number nor given up for
   one (`from_raw_fd`, `into_raw_fd`), nor is a `Stdio` made from one: a `File`
   is, and a `Stdio` from that. The time at which a file was made and the parts
   of a second of its times are there on macOS and on Linux, and nowhere else.
   The `ino()` of a `DirEntry` is asked for when it is wanted, and is 0 if the
-  file is gone by then. Two readers of one pipe, the second a `try_clone()` of the first, can
-  each have read ahead what the other was to have; two of one file on a disk
-  cannot. A `BufReader` of a `&[u8]` does not give it back
+  file is gone by then. Two readers of one pipe, the second a `try_clone()` of
+  the first, can each have read ahead what the other was to have; two of one
+  file on a disk cannot. A `BufReader` of a `&[u8]` does not give it back
   (`get_ref`, `get_mut`, `into_inner`), and a `Take` of one has no `get_mut`.
   In Rust a `VecDeque<u8>` is a reader and a writer, and here it is neither. A
   `File` cannot be put in another's place through a reference: `*file =
@@ -662,12 +663,12 @@ programs, which is the most honest list of all.
   rustc. Two systems have different ones, and two processors with one system may
   as well.
 - **On x86-64** clrust has been run on Linux, in a container that an ARM64
-  machine emulates, and not on a processor of that kind. All but four of the 931
+  machine emulates, and not on a processor of that kind. All but four of the 948
   checks of its suite passed. Those four are about a program that cannot be
   started and a division by nought that Lisp is told of, and there rustc's
   programs and SBCL by itself do the same.
-- **With the SBCL of Debian 13, which is 2.5.2**, clrust builds, and 920 of the
-  931 checks passed. The floats next to nought are printed with too many digits
+- **With the SBCL of Debian 13, which is 2.5.2**, clrust builds, and 937 of the
+  948 checks passed. The floats next to nought are printed with too many digits
   there (`4.9406564584124654e-324`, and not `5e-324`) and the smallest is read as
   0, a comparison with a NaN can be true, Lisp is not told of a division by
   nought, one of the test programs does not compile, and every thread has as much

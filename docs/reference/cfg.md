@@ -60,6 +60,40 @@ machine, as long as the condition on it does not hold here. A field, a
 variant or a match arm that is left out is parsed before it is dropped, so it
 has to be Rust that clrust knows: a field of type `*mut u8` is still an error.
 
+## One of several: `cfg_select!`
+
+`cfg_select!` asks the same list, and writes the first of its arms whose
+condition holds. It can stand wherever a macro can: for items, for the members
+of an impl, for statements, for an expression, a type or a pattern.
+
+```rust
+cfg_select! {
+    feature = "metric" => {
+        fn draught(feet: f64) -> f64 { feet * 0.3048 }
+    }
+    _ => {
+        fn draught(feet: f64) -> f64 { feet }
+    }
+}
+
+fn marked(feet: f64) -> String {
+    format!("{:.1} {}", draught(feet), cfg_select! { feature = "metric" => "m", _ => "ft" })
+}
+```
+
+```lisp
+(rust:load "paint.rs")
+(marked 12d0)                          ; => "12.0 ft"
+
+(let ((rust:*cfg* (cons '("feature" . "metric") rust:*cfg*)))
+  (rust:load "paint.rs"))
+(marked 12d0)                          ; => "3.7 m"
+```
+
+Where no arm holds, that is an error, as it is for rustc. What stands in an arm
+that is not taken is skipped, and never said to be wrong; rustc reads it, and
+says so if it is not Rust.
+
 ---
 
 [The other reference pages](README.md) · [Known gaps](../known-gaps.md) · [All the documentation](../README.md)

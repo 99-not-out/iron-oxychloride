@@ -1,0 +1,6 @@
+[97, 55357, 56994, 233] Ok("a🚢é")
+'a' 0xd83d 'b' 0xdea2 0xd83d '🚢' 0xdbff 
+a�b��🚢�
+unpaired surrogate found: d83d DecodeUtf16Error { code: 55357 } true
+unpaired surrogate found: d83d
+exit: 0

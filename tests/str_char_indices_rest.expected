@@ -1,0 +1,8 @@
+("été", "à quai") ("quai", "")
+0 "añb€"
+Some((0, 'a')) 1 "ñb€"
+Some((4, '€')) 1 "ñb"
+Some((3, 'b')) 4 ""
+None 4 ""
+z xyz
+exit: 0

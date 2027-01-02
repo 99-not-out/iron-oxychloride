@@ -133,4 +133,9 @@ pub fn min_by<T, F: FnOnce(&T, &T) -> Ordering>(first: T, second: T, compare: F)
     }
 }
 
-unsupported! { fn max_by_key, min_by_key; }
+pub fn max_by_key<T, F: FnMut(&T) -> K, K: Ord>(a: T, b: T, mut key: F) -> T {
+    if key(&b) < key(&a) { a } else { b }
+}
+pub fn min_by_key<T, F: FnMut(&T) -> K, K: Ord>(a: T, b: T, mut key: F) -> T {
+    if key(&b) < key(&a) { b } else { a }
+}

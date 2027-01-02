@@ -2,7 +2,8 @@
 
 use crate::any::Any;
 use crate::cell::{Cell, RefCell};
-use crate::fmt::Debug;
+use crate::error::Error;
+use crate::fmt::{Debug, Display};
 use crate::hash::Hash;
 use crate::io;
 use crate::num::NonZero;
@@ -28,7 +29,16 @@ impl<T: 'static> LocalKey<T> {
     pub fn with<F, R>(&'static self, f: F) -> R
     where
         F: FnOnce(&T) -> R;
+    // (what a thread has of its own is there for as long as anything of the
+    // thread's runs, so this is never an Err)
+    pub fn try_with<F, R>(&'static self, f: F) -> crate::result::Result<R, AccessError>
+    where
+        F: FnOnce(&T) -> R;
 }
+#[lisp = "access-error"]
+pub struct AccessError;
+implement!(Display, Debug, Clone, Copy, PartialEq, Eq, Error for AccessError);
+
 // What a Cell or a RefCell is asked can be asked of the key to a thread's own.
 impl<T: 'static> LocalKey<Cell<T>> {
     pub fn set(&'static self, value: T);
@@ -131,4 +141,6 @@ pub fn panicking() -> bool;
 #[lisp = "thread-parallelism"]
 pub fn available_parallelism() -> io::Result<NonZero<usize>>;
 
-unsupported! { type AccessError; fn park_timeout_ms, sleep_ms; }
+// (the names of old, with a number of milliseconds)
+pub fn sleep_ms(time: u32) { sleep(Duration::from_millis(time as u64)) }
+pub fn park_timeout_ms(time: u32) { park_timeout(Duration::from_millis(time as u64)) }

@@ -1,0 +1,13 @@
+nothing there (cannot parse integer from empty string)
+"fathoms" is no number (invalid digit found in string)
+300 is too much (number too large to fit in target type)
+-300 is too little (number too small to fit in target type)
+"-" is no number (invalid digit found in string)
+"+" is no number (invalid digit found in string)
+7
+" 7" is no number (invalid digit found in string)
+Ok(12) Ok(255) Err(ParseIntError { kind: InvalidDigit })
+Zero ParseIntError { kind: Zero }
+InvalidDigit true false
+Err(Empty)
+exit: 0

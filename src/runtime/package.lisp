@@ -155,7 +155,7 @@
    #:iter-successors #:iter-sum #:iter-take #:iter-take-while #:iter-unzip #:iter-zip
    #:lisp-value #:list-iter #:match-failed #:missing-field #:moved-out #:ordering #:ordering-of
    #:ordering-reverse #:ordering-test #:partial-ordering #:range-from-iter #:number-after #:range-iter
-   #:rust-compare #:rust-equal #:rust-less #:rust-object #:str-char-indices #:string-extend
+   #:rust-compare #:rust-equal #:rust-less #:rust-object #:str-char-indices #:iter-offset #:arguments-as-text #:decode-utf16 #:parse-failure-reason #:string-extend
    #:swap-values #:iter-size-hint #:iter-try-fold #:iter-try-for-each #:endless #:user-iter #:object-iter #:vec-extend #:vec-iter #:vec-iter-mut
    #:iter-items-left #:iter-text-left #:str-chars
    ;; --- what `==` is for a type that says so itself, and the like (docs/adr/0022): the
@@ -243,7 +243,7 @@
    #:hash-set-intersection #:hash-set-remove #:hash-set-replace #:hash-set-retain
    #:hash-set-subset-p #:hash-set-symmetric-difference #:hash-set-take #:hash-set-union
    #:iter-collect-map #:iter-collect-set #:make-map-entry #:map-entry #:map-entry-key
-   #:current-exe #:env-var-os #:env-vars #:make-nothing-to-read #:process-abort #:set-current-dir
+   #:current-exe #:env-var-os #:env-vars #:make-nothing-to-read #:make-repeating #:process-abort #:set-current-dir
    #:table-capacity #:table-extract-if #:table-get-disjoint
    #:slice-array-windows #:slice-as-chunks #:slice-first-chunk #:slice-last-chunk #:slice-whole
    #:rows-flattened #:vec-extract-if #:vec-splice #:rc-new-cyclic #:heap-peek-mut #:peek-mut
@@ -281,7 +281,7 @@
    #:slice-pointer-row #:slice-seen-as #:text-start #:value-pointer #:write-non-null-debug
    ;; --- rt-threads.lisp: std::thread, channels and thread-locals
    #:call-with-thread-scope #:catch-unwind #:current-thread #:join-handle #:join-handle-thread
-   #:local-key #:local-key-set #:make-local-key #:make-thread-builder #:rust-thread-id
+   #:local-key #:local-key-set #:local-key-try #:make-local-key #:make-thread-builder #:rust-thread-id
    #:rust-thread-name #:scope-spawn #:thread-builder-named #:thread-builder-spawn
    #:thread-finished-p #:thread-join #:thread-panicking #:thread-park #:thread-spawn
    #:thread-parallelism #:thread-unpark #:thread-yield

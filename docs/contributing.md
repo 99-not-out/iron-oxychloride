@@ -249,7 +249,7 @@ at all of the compiler's, and the runtime loads with no compiler there.
 ## The test suite
 
 ```sh
-tests/run.sh             # 931 checks
+tests/run.sh             # 948 checks
 tests/run.sh NAME        # one Rust program, by its name
 tests/run.sh --rustc     # first write the expected output again, with rustc
 tests/run.sh --rustc NAME
@@ -414,7 +414,7 @@ for each part of the runtime, and each has to do what it does when it is run fro
 its source. [There is no compiler in an executable](compiler-guide.md#executables),
 so what the runtime still asks of it is missed there and nowhere else. Four more
 programs, which are in the script, look for the compiler, and the two that name
-it have to find it. `tests/executables.sh all` builds all 643 programs, which takes four
+it have to find it. `tests/executables.sh all` builds all 659 programs, which takes four
 minutes. `conformance/test_run.py` checks the first of
 [the three scorers](conformance.md): how it tells that a program prints in no
 one order, and how it compares what such a program printed.

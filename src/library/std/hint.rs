@@ -14,4 +14,7 @@ pub unsafe fn assert_unchecked(holds: bool) {
     }
 }
 
-unsupported! { fn cold_path, select_unpredictable; }
+pub fn cold_path() {}
+pub fn select_unpredictable<T>(holds: bool, one: T, other: T) -> T {
+    if holds { one } else { other }
+}

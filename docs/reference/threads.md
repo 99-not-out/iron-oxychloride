@@ -66,12 +66,14 @@ and a thread that panics.
   others wait for it; a closure that panicked leaves the `LazyLock` poisoned
   for whoever looks next. `{:?}` shows one without looking: `LazyLock(<uninit>)`.
 - **`thread_local!`**: each thread has its own of what it declares, made the
-  first time the thread asks. There is `with`; for a `Cell`, `get`, `set`,
-  `take` and `replace`; and for a `RefCell`, `set`, `take`, `replace`,
-  `with_borrow` and `with_borrow_mut`. A thread drops its own as it ends,
-  last made first, before whoever joins it goes on. The thread that runs
-  `main` drops them when `main` is over, and at `process::exit`, as rustc's
-  program does on macOS, where this was measured.
+  first time the thread asks. There is `with` and `try_with`; for a `Cell`,
+  `get`, `set`, `take` and `replace`; and for a `RefCell`, `set`, `take`,
+  `replace`, `with_borrow` and `with_borrow_mut`. A thread drops its own as it
+  ends, last made first, before whoever joins it goes on. A `Drop` that asks
+  for another of them then finds it, unless that one had something to drop and
+  was dropped already: `try_with` gives an `Err(AccessError)`, and `with`
+  panics. The thread that runs `main` drops them when `main` is over, and at
+  `process::exit`, as rustc's program does on macOS, where this was measured.
 - **A panic ends the thread it is in, and no other.** It is reported where
   the program's errors go, as rustc's program reports it; whoever joins the
   thread gets an `Err`; and a `Mutex` or an `RwLock` that the thread had
@@ -236,8 +238,7 @@ rustc compiles must never be refused, so these are left out:
   outlive the thread whose value it points at.
 
 And these are not there: `available_parallelism`, `Builder::spawn_scoped`,
-`Condvar::wait_timeout_while`, `LocalKey::try_with`
-and `Once::call_once_force`. A closure
+`Condvar::wait_timeout_while` and `Once::call_once_force`. A closure
 in a `Box`, a `Box<dyn FnOnce() -> u32 + Send>`, is given to `spawn` by a call
 of it, and not by its name, `jobs.into_iter().map(thread::spawn)`.
 Where a

@@ -231,6 +231,9 @@ told how, after ARGUMENTS, where there is something to do."
 (defemit "std::io::BufRead::split" ((type "Self")) (reader end)
   (taken-reader-form 'io-split reader type end))
 (defemit ("std::io::Read::by_ref" "std::io::Write::by_ref") () (it) it)
+(defemit "std::io::Read::chain" ((type "Self") (after "R")) (reader next)
+  (let ((chain (library-type-at '("std" "io" "Chain"))))
+    `(,(adt-ctor (adt-of (list :adt (adt-sym chain) type after))) ,reader ,next nil)))
 (defemit "std::io::Read::take" ((type "Self")) (reader limit)
   `(make-limited ,(reader-form reader type) ,limit))
 

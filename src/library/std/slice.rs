@@ -316,6 +316,11 @@ impl<T> [T] {
     pub fn split_at_mut_checked(&mut self, at: usize) -> Option<(&mut [T], &mut [T])> {
         if at <= self.len() { Some(self.split_at_mut(at)) } else { None }
     }
+    // (what must not be is looked for all the same)
+    pub unsafe fn split_at_unchecked(&self, at: usize) -> (&[T], &[T]) { self.split_at(at) }
+    pub unsafe fn split_at_mut_unchecked(&mut self, at: usize) -> (&mut [T], &mut [T]) {
+        self.split_at_mut(at)
+    }
 
     pub fn fill_with<F: FnMut() -> T>(&mut self, mut make: F) {
         for at in 0..self.len() {

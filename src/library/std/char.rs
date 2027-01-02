@@ -32,6 +32,9 @@ impl char {
     // (what stands for what could not be read)
     pub const REPLACEMENT_CHARACTER: char;
 
+    #[lisp = "decode-utf16"]
+    pub fn decode_utf16<I: IntoIterator<Item = u16>>(units: I) -> DecodeUtf16<I::IntoIter>;
+
     // a char from its number, and from a digit in a base
     pub fn from_u32(number: u32) -> Option<char>;
     pub unsafe fn from_u32_unchecked(number: u32) -> char { from_u32(number).unwrap() }
@@ -98,8 +101,16 @@ iterators! {
     ToLowercase<> of char;
     ToUppercase<> of char;
 }
-unsupported! {
-    type DecodeUtf16, DecodeUtf16Error;
-    fn decode_utf16;
-    const UNICODE_VERSION;
+
+// UTF-16 read a char at a time: what stands alone of two halves is an Err.
+#[lisp = "decode-utf16"]
+pub fn decode_utf16<I: IntoIterator<Item = u16>>(units: I) -> DecodeUtf16<I::IntoIter>;
+#[lisp = "decode-utf16-error"]
+pub struct DecodeUtf16Error;
+impl DecodeUtf16Error {
+    pub fn unpaired_surrogate(&self) -> u16;
 }
+implement!(Display, Debug, Clone, PartialEq, Eq, Error for DecodeUtf16Error);
+iterators! { DecodeUtf16<I> of Result<char, DecodeUtf16Error>; }
+
+unsupported! { const UNICODE_VERSION; }

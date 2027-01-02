@@ -236,9 +236,11 @@ take as many.)"
 
 (defun library-constant-of (type name)
   "The constant NAME that the library declares for the type TYPE alone, of
-those that its name makes, `NonZero<u8>::MAX` => (values type value)."
-  (let ((entry (and (consp type)
-                    (gethash (list (resolve type) name) *library-constants*))))
+those that its name makes, `NonZero<u8>::MAX`; or for a type that is asked for
+it by another name of it, `Self::ZERO` of a Duration. => (values type value)"
+  (let ((entry (if (consp type)
+                   (gethash (list (resolve type) name) *library-constants*)
+                   (and type (gethash (function-path type name) *library-constants*)))))
     (when entry (values (car entry) (cdr entry)))))
 
 (defun library-function (segs)

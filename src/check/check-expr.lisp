@@ -293,15 +293,19 @@ constants are found by."
   "SEGS, the path of a constant, as it would be written for the built-in type
 that its owner stands for, where that is `Self`, an alias or a type that an
 impl gives its trait: `Word::MAX` is `u64::MAX` after `type Word = u64`, and so
-is `Self::Value::MAX` where `type Value = u64`."
+is `Self::Value::MAX` where `type Value = u64`. An alias of the library's is
+one as well: `c_int::MAX`."
   (let* ((n (length segs))
          (owner-name (and (> n 1) (nth (- n 2) segs))))
-    (if (and owner-name
-             (or (and (string= owner-name "Self") *self-type*)
-                 (alias-at owner-name)
-                 (associated-type-named owner-name)))
-        (builtin-path segs (type-named owner-name))
-        segs)))
+    (cond ((null owner-name) segs)
+          ((or (and (string= owner-name "Self") *self-type*)
+               (alias-at owner-name)
+               (associated-type-named owner-name))
+           (builtin-path segs (type-named owner-name)))
+          ((and (library-path-p segs) (library-alias (butlast segs)))
+           (let ((of (library-alias-type (butlast segs) nil (constantly nil))))
+             (if (keywordp of) (list (builtin-type-name of) (car (last segs))) segs)))
+          (t segs))))
 
 (defun owner-arguments (segs syns)
   "What SYNS stand for, which SEGS, a folded path, gives the type or the trait
@@ -1317,7 +1321,8 @@ any other type."
   (let ((ty (prune ty))
         (trait (std-trait (if mut "DerefMut" "Deref"))))
     (when (and (case (type-head ty)
-                 (:adt (not (library-symbol-p (second ty))))
+                 ;; (one of the library's has one of its own if that is written in Rust)
+                 (:adt (or (not (library-symbol-p (second ty))) (written-impls-for trait ty)))
                  (:dyn t))
                (may-implement-p ty trait))
       (let ((sig (values (trait-method (first *call-site*) ty (if mut "deref_mut" "deref") nil

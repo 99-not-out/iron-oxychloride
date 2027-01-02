@@ -139,7 +139,9 @@ impl From<u32> for AtomicU32 {}
 impl From<u64> for AtomicU64 {}
 impl From<usize> for AtomicUsize {}
 
-unsupported! {
-    fn compiler_fence, fence, spin_loop_hint;
-    const ATOMIC_BOOL_INIT, ATOMIC_ISIZE_INIT, ATOMIC_USIZE_INIT;
-}
+// (how one of a static was begun before `new` could be called there)
+pub const ATOMIC_BOOL_INIT: AtomicBool;
+pub const ATOMIC_ISIZE_INIT: AtomicIsize;
+pub const ATOMIC_USIZE_INIT: AtomicUsize;
+
+unsupported! { fn compiler_fence, fence, spin_loop_hint; }

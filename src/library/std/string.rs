@@ -140,4 +140,4 @@ impl AddAssign<&str> for String {}
 iterators! {
     Drain<'a> of char;
 }
-unsupported! { type ParseError; }
+pub type ParseError = Infallible;

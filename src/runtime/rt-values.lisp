@@ -527,26 +527,32 @@ then as many are left of it as of what it adapts."
 
 (defun forward-only (next) (make-iter next))
 
-(defun str-char-indices (s)
-  "char_indices(): each character with its byte offset, from either end."
-  (let ((i 0) (j (length s)) (offset 0) (end nil))
-    ;; END: the offset after the last character that is left, once one was
-    ;; asked for from the back
-    (make-iter (lambda ()
-                 (if (< i j)
-                     (let ((c (char s i)))
-                       (prog1 (vector offset c)
-                         (incf offset (char-width c))
-                         (incf i)))
-                     '%done))
-               (lambda ()
-                 (unless end
-                   (setf end (+ offset (loop for k from i below j sum (char-width (char s k))))))
-                 (if (< i j)
-                     (let ((c (char s (decf j))))
-                       (decf end (char-width c))
-                       (vector end c))
-                     '%done)))))
+(defun str-char-indices (s &optional (i 0) (j (length s)) (offset 0) end)
+  "char_indices(): each character with its byte offset, from either end. It
+knows how far it has come, and what is left of the text (see ITER-TEXT-LEFT and
+ITER-OFFSET). Of the text S, from the character I, at the byte OFFSET, to J; END
+is the offset after the last character that is left, once one was asked for from
+the back."
+  (let ((it (make-iter (lambda ()
+                         (if (< i j)
+                             (let ((c (char s i)))
+                               (prog1 (vector offset c)
+                                 (incf offset (char-width c))
+                                 (incf i)))
+                             '%done))
+                       (lambda ()
+                         (unless end
+                           (setf end (+ offset (loop for k from i below j
+                                                     sum (char-width (char s k))))))
+                         (if (< i j)
+                             (let ((c (char s (decf j))))
+                               (decf end (char-width c))
+                               (vector end c))
+                             '%done)))))
+    (setf (iter-rest it) (lambda () (values (subseq s i j) offset))
+          ;; (a clone knows as much)
+          (iter-fork it) (lambda () (str-char-indices s i j offset end)))
+    it))
 
 ;;; What follows keeps both ends where what it is given has them. Some of it
 ;;; can only start at the back when it knows how many items there are: those
@@ -738,6 +744,31 @@ taken from IT."
   (cond ((not (iter-p it)) it)
         ((iter-rest it) (funcall (the function (iter-rest it))))
         (t (iter-collect-string (clone-iter it :share)))))
+
+(defun decode-utf16 (units)
+  "char::decode_utf16: a Result<char, DecodeUtf16Error> for each char of UNITS,
+an iterator. The error is the half of a pair that stands alone, a number."
+  (let ((next (iter-next (as-iter units))) (kept nil))
+    (declare (type function next))
+    (make-iter
+     (lambda ()
+       (let ((unit (if kept (shiftf kept nil) (funcall next))))
+         (cond ((eq unit '%done) unit)
+               ((not (<= #xD800 unit #xDFFF)) (ok (code-char unit)))
+               ((>= unit #xDC00) (err unit))
+               (t (let ((low (funcall next)))
+                    (cond ((eq low '%done) (err unit))
+                          ((<= #xDC00 low #xDFFF)
+                           (ok (code-char (+ #x10000 (ash (- unit #xD800) 10) (- low #xDC00)))))
+                          (t (setf kept low)
+                             (err unit)))))))))))
+
+(defun iter-offset (it)
+  "CharIndices::offset: the byte that the next char of IT begins at, or that the
+last one ended at."
+  (if (and (iter-p it) (iter-rest it))
+      (nth-value 1 (funcall (the function (iter-rest it))))
+      (panic "`offset` of an iterator that `char_indices` did not make is not supported")))
 
 (defun string-extend (s items)
   "String::extend: the chars that ITEMS gives are put at the end of S, and

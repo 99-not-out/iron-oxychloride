@@ -2525,6 +2525,12 @@ or a `Saturating<T>`; and which of the two: `wrapping` or `saturating`."
             when (and adt (eq (second ty) (adt-sym adt)))
               return (values (prune (third ty)) (string-downcase name))))))
 
+(defun vouched-for (ty)
+  "What is in TY, an `AssertUnwindSafe<T>`. NIL of any other type."
+  (let ((ty (prune ty)) (adt (gethash "AssertUnwindSafe" *builtin-types*)))
+    (and adt (eq (type-head ty) :adt) (eq (second ty) (adt-sym adt))
+         (prune (third ty)))))
+
 (defun named-conversion (from to)
   "How a value of the type FROM becomes one of the type TO, where the impl of
 the library's that says so names the function that does it (TIMPL-FUNCTION)."

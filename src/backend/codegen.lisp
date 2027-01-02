@@ -120,6 +120,11 @@ is only lent, and so is what it holds."
                    (t (io-object-form form (second coerce)))))
         ;; (a `&mut` to a closure is a locative: the closure is what is in it)
         (:lent-fn (lent-fn-form (values (deref-all form ty)) (peel ty)))
+        ;; (what is in an `AssertUnwindSafe`, as it is asked for)
+        (:vouched-for
+         (destructuring-bind (of how) (rest coerce)
+           (converted-form `(,(field-accessor (first (adt-fields (adt-of of)))) ,form)
+                           how (vouched-for of))))
         (:upcast form)
         ;; (a struct, as one that does not know what it holds: HELD-AS-OBJECT)
         (:held (held-form form (rest coerce) (ref-type-p (prune ty))))

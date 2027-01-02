@@ -163,6 +163,11 @@ impl<T: ?Sized> NonNull<T> {
     pub fn cast<U>(self) -> NonNull<U> { NonNull { pointer: self.pointer.cast() } }
     pub unsafe fn drop_in_place(self) { unsafe { self.as_ptr().drop_in_place() } }
 }
+impl<T> NonNull<[T]> {
+    pub fn len(self) -> usize { self.pointer.len() }
+    pub fn is_empty(self) -> bool { self.pointer.is_empty() }
+}
+
 impl<T> NonNull<T> {
     pub fn dangling() -> Self { NonNull { pointer: dangling() } }
     pub unsafe fn add(self, count: usize) -> Self {

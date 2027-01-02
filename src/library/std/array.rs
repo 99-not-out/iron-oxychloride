@@ -18,7 +18,11 @@ pub fn from_ref<T>(one: &T) -> &[T; 1];
 // how many are left in it is no part of that
 pub type IntoIter<T, const N: usize> = crate::vec::IntoIter<T>;
 
-unsupported! { fn from_mut, repeat; }
+pub fn repeat<T: Clone, const N: usize>(one: T) -> [T; N] {
+    from_fn(|_| one.clone())
+}
+
+unsupported! { fn from_mut; }
 
 impl<T, const N: usize> [T; N] {
     pub fn as_slice(&self) -> &[T];

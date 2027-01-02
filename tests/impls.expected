@@ -8,7 +8,7 @@ use
 	use std::collections::hash_map::{Entry, OccupiedEntry, VacantEntry};
 	use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, LinkedList};
 	use std::collections::{TryReserveError, VecDeque};
-	use std::char::{CharTryFromError, ParseCharError, TryFromCharError};
+	use std::char::{CharTryFromError, DecodeUtf16Error, ParseCharError, TryFromCharError};
 	use std::convert::{TryFrom, TryInto};
 	use std::env::{JoinPathsError, VarError};
 	use std::error::Error;
@@ -29,13 +29,13 @@ use
 	use std::marker::{PhantomData, PhantomPinned};
 	use std::net::{AddrParseError, IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, SocketAddrV4};
 	use std::net::{SocketAddrV6, TcpListener, TcpStream, ToSocketAddrs};
-	use std::num::{NonZero, ParseFloatError, ParseIntError, Saturating, TryFromIntError, Wrapping};
+	use std::num::{IntErrorKind, NonZero, ParseFloatError, ParseIntError, Saturating, TryFromIntError, Wrapping};
 	use std::ops::{Add, AddAssign, BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign};
 	use std::ops::{Deref, DerefMut};
 	use std::ops::{Div, DivAssign, Index, IndexMut, Mul, MulAssign, Neg, Not, Range, RangeInclusive};
 	use std::ops::{Bound, RangeBounds, RangeFrom, RangeFull, RangeTo, RangeToInclusive};
 	use std::ops::{Rem, RemAssign, Shl, ShlAssign, Shr, ShrAssign, Sub, SubAssign};
-	use std::panic::PanicHookInfo;
+	use std::panic::{AssertUnwindSafe, PanicHookInfo};
 	use std::pin::Pin;
 	use std::task::{Context, Poll, Waker};
 	use std::panic::Location;
@@ -51,7 +51,7 @@ use
 	use std::sync::mpsc::{TryRecvError, TrySendError};
 	use std::sync::{Arc, Barrier, BarrierWaitResult, Condvar, LazyLock, Mutex, MutexGuard, Once, OnceLock};
 	use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError, WaitTimeoutResult};
-	use std::thread::{JoinHandle, LocalKey, Scope, ScopedJoinHandle, Thread, ThreadId};
+	use std::thread::{AccessError, JoinHandle, LocalKey, Scope, ScopedJoinHandle, Thread, ThreadId};
 	use std::collections::binary_heap::PeekMut;
 	use std::mem::Discriminant;
 	use std::time::{Duration, Instant, SystemTime, SystemTimeError, TryFromFloatSecsError};
@@ -256,6 +256,12 @@ types
 	Saturating<u8>
 	Saturating<i32>
 	&Saturating<i32>
+	IntErrorKind
+	AccessError
+	AssertUnwindSafe<i32>
+	AssertUnwindSafe<String>
+	&AssertUnwindSafe<i32>
+	AssertUnwindSafe<Ready<i32>>
 	PhantomData<i32>
 	PhantomPinned
 	PhantomData<File>
@@ -343,6 +349,11 @@ types
 	BufWriter<File>
 	Cursor<Vec<u8>>
 	io::Take<File>
+	io::Repeat
+	&'static io::Repeat
+	io::Chain<File, io::Empty>
+	io::Chain<io::Empty, BufReader<File>>
+	io::Chain<File, i32>
 	Stdin
 	Stdout
 	Stderr
@@ -356,6 +367,7 @@ types
 	ParseFloatError
 	ParseBoolError
 	ParseCharError
+	DecodeUtf16Error
 	CharTryFromError
 	TryFromCharError
 	TryFromIntError
@@ -474,6 +486,7 @@ Display
 	Saturating<u8>
 	Saturating<i32>
 	&Saturating<i32>
+	AccessError
 	SystemTimeError
 	TryFromFloatSecsError
 	Ipv4Addr
@@ -501,6 +514,7 @@ Display
 	ParseFloatError
 	ParseBoolError
 	ParseCharError
+	DecodeUtf16Error
 	CharTryFromError
 	TryFromCharError
 	TryFromIntError
@@ -718,6 +732,7 @@ fmt::Pointer
 	&NonZero<i32>
 	&Wrapping<u8>
 	&Saturating<i32>
+	&AssertUnwindSafe<i32>
 	&'static SocketAddr
 	&'static [SocketAddr]
 	&'static TcpStream
@@ -736,6 +751,7 @@ fmt::Pointer
 	Box<OsStr>
 	Rc<Path>
 	Arc<OsStr>
+	&'static io::Repeat
 	fn() -> u8
 	fn(i32) -> i32
 	fn(i32, i32) -> bool
@@ -934,6 +950,12 @@ Debug
 	Saturating<u8>
 	Saturating<i32>
 	&Saturating<i32>
+	IntErrorKind
+	AccessError
+	AssertUnwindSafe<i32>
+	AssertUnwindSafe<String>
+	&AssertUnwindSafe<i32>
+	AssertUnwindSafe<Ready<i32>>
 	PhantomData<i32>
 	PhantomPinned
 	PhantomData<File>
@@ -1015,6 +1037,11 @@ Debug
 	BufWriter<File>
 	Cursor<Vec<u8>>
 	io::Take<File>
+	io::Repeat
+	&'static io::Repeat
+	io::Chain<File, io::Empty>
+	io::Chain<io::Empty, BufReader<File>>
+	io::Chain<File, i32>
 	Stdin
 	Stdout
 	Stderr
@@ -1028,6 +1055,7 @@ Debug
 	ParseFloatError
 	ParseBoolError
 	ParseCharError
+	DecodeUtf16Error
 	CharTryFromError
 	TryFromCharError
 	TryFromIntError
@@ -1222,6 +1250,9 @@ Clone
 	Saturating<u8>
 	Saturating<i32>
 	&Saturating<i32>
+	IntErrorKind
+	AccessError
+	&AssertUnwindSafe<i32>
 	PhantomData<i32>
 	PhantomPinned
 	PhantomData<File>
@@ -1285,12 +1316,14 @@ Clone
 	Metadata
 	FileType
 	Cursor<Vec<u8>>
+	&'static io::Repeat
 	io::ErrorKind
 	fmt::Error
 	ParseIntError
 	ParseFloatError
 	ParseBoolError
 	ParseCharError
+	DecodeUtf16Error
 	CharTryFromError
 	TryFromCharError
 	TryFromIntError
@@ -1404,6 +1437,9 @@ Copy
 	Saturating<u8>
 	Saturating<i32>
 	&Saturating<i32>
+	IntErrorKind
+	AccessError
+	&AssertUnwindSafe<i32>
 	PhantomData<i32>
 	PhantomPinned
 	PhantomData<File>
@@ -1441,6 +1477,7 @@ Copy
 	PrefixComponent<'static>
 	BorrowedFd<'static>
 	FileType
+	&'static io::Repeat
 	io::ErrorKind
 	fmt::Error
 	CharTryFromError
@@ -1583,6 +1620,8 @@ Default
 	Wrapping<f64>
 	Saturating<u8>
 	Saturating<i32>
+	AssertUnwindSafe<i32>
+	AssertUnwindSafe<String>
 	PhantomData<i32>
 	PhantomPinned
 	PhantomData<File>
@@ -1756,6 +1795,8 @@ PartialEq
 	Saturating<u8>
 	Saturating<i32>
 	&Saturating<i32>
+	IntErrorKind
+	AccessError
 	PhantomData<i32>
 	PhantomPinned
 	PhantomData<File>
@@ -1821,6 +1862,7 @@ PartialEq
 	ParseFloatError
 	ParseBoolError
 	ParseCharError
+	DecodeUtf16Error
 	CharTryFromError
 	TryFromCharError
 	TryFromIntError
@@ -1967,6 +2009,8 @@ Eq
 	Saturating<u8>
 	Saturating<i32>
 	&Saturating<i32>
+	IntErrorKind
+	AccessError
 	PhantomData<i32>
 	PhantomPinned
 	PhantomData<File>
@@ -2032,6 +2076,7 @@ Eq
 	ParseFloatError
 	ParseBoolError
 	ParseCharError
+	DecodeUtf16Error
 	CharTryFromError
 	TryFromCharError
 	TryFromIntError
@@ -2474,6 +2519,7 @@ Hash
 	Saturating<u8>
 	Saturating<i32>
 	&Saturating<i32>
+	IntErrorKind
 	PhantomData<i32>
 	PhantomPinned
 	PhantomData<File>
@@ -2558,6 +2604,7 @@ Error
 	RecvError
 	TryRecvError
 	RecvTimeoutError
+	AccessError
 	SystemTimeError
 	TryFromFloatSecsError
 	AddrParseError
@@ -2573,6 +2620,7 @@ Error
 	ParseFloatError
 	ParseBoolError
 	ParseCharError
+	DecodeUtf16Error
 	CharTryFromError
 	TryFromCharError
 	TryFromIntError
@@ -2594,6 +2642,9 @@ Read
 	BufReader<File>
 	Cursor<Vec<u8>>
 	io::Take<File>
+	io::Repeat
+	io::Chain<File, io::Empty>
+	io::Chain<io::Empty, BufReader<File>>
 	Stdin
 	StdinLock<'static>
 	std::io::Empty
@@ -2604,6 +2655,7 @@ BufRead
 	VecDeque<u8>
 	BufReader<File>
 	Cursor<Vec<u8>>
+	io::Chain<io::Empty, BufReader<File>>
 	StdinLock<'static>
 	std::io::Empty
 IsTerminal
@@ -3784,6 +3836,7 @@ Future
 	Pending<u8>
 	&mut Ready<u8>
 	Box<dyn Future<Output = u8> + Unpin>
+	AssertUnwindSafe<Ready<i32>>
 Future<Output = u8>
 	Pin<Box<dyn Future<Output = u8>>>
 	Ready<u8>
@@ -3796,6 +3849,7 @@ IntoFuture
 	Pending<u8>
 	&mut Ready<u8>
 	Box<dyn Future<Output = u8> + Unpin>
+	AssertUnwindSafe<Ready<i32>>
 IntoFuture<Output = u8>
 	Pin<Box<dyn Future<Output = u8>>>
 	Ready<u8>
@@ -3839,6 +3893,7 @@ From<i32>
 	OnceLock<i32>
 	LazyLock<i32>
 	AtomicI32
+	AssertUnwindSafe<i32>
 From<u32>
 	i64
 	i128
@@ -3903,6 +3958,7 @@ From<String>
 	Rc<str>
 	Arc<str>
 	Cell<String>
+	AssertUnwindSafe<String>
 	PathBuf
 	OsString
 	Cow<'static, str>
@@ -4004,6 +4060,7 @@ Into<Box<dyn Error>>
 	RecvError
 	TryRecvError
 	RecvTimeoutError
+	AccessError
 	SystemTimeError
 	TryFromFloatSecsError
 	AddrParseError
@@ -4019,6 +4076,7 @@ Into<Box<dyn Error>>
 	ParseFloatError
 	ParseBoolError
 	ParseCharError
+	DecodeUtf16Error
 	CharTryFromError
 	TryFromCharError
 	TryFromIntError
@@ -4813,6 +4871,9 @@ ToOwned
 	Saturating<u8>
 	Saturating<i32>
 	&Saturating<i32>
+	IntErrorKind
+	AccessError
+	&AssertUnwindSafe<i32>
 	PhantomData<i32>
 	PhantomPinned
 	PhantomData<File>
@@ -4879,12 +4940,14 @@ ToOwned
 	Metadata
 	FileType
 	Cursor<Vec<u8>>
+	&'static io::Repeat
 	io::ErrorKind
 	fmt::Error
 	ParseIntError
 	ParseFloatError
 	ParseBoolError
 	ParseCharError
+	DecodeUtf16Error
 	CharTryFromError
 	TryFromCharError
 	TryFromIntError
@@ -4993,6 +5056,7 @@ ToString
 	Saturating<u8>
 	Saturating<i32>
 	&Saturating<i32>
+	AccessError
 	SystemTimeError
 	TryFromFloatSecsError
 	Ipv4Addr
@@ -5020,6 +5084,7 @@ ToString
 	ParseFloatError
 	ParseBoolError
 	ParseCharError
+	DecodeUtf16Error
 	CharTryFromError
 	TryFromCharError
 	TryFromIntError
@@ -5170,6 +5235,10 @@ Deref
 	&NonZero<i32>
 	&Wrapping<u8>
 	&Saturating<i32>
+	AssertUnwindSafe<i32>
+	AssertUnwindSafe<String>
+	&AssertUnwindSafe<i32>
+	AssertUnwindSafe<Ready<i32>>
 	&'static SocketAddr
 	&'static [SocketAddr]
 	&'static TcpStream
@@ -5192,6 +5261,7 @@ Deref
 	Box<OsStr>
 	Rc<Path>
 	Arc<OsStr>
+	&'static io::Repeat
 	Cow<'static, str>
 	Cow<'static, [u8]>
 	Cow<'static, [f64]>
@@ -5233,6 +5303,7 @@ Deref<Target = i32>
 	RwLockReadGuard<'static, i32>
 	RwLockWriteGuard<'static, i32>
 	LazyLock<i32>
+	AssertUnwindSafe<i32>
 	PeekMut<'static, i32>
 	&'static mut i32
 	Cow<'static, i32>
@@ -5285,6 +5356,9 @@ DerefMut
 	MutexGuard<'static, i32>
 	RwLockWriteGuard<'static, i32>
 	LazyLock<i32>
+	AssertUnwindSafe<i32>
+	AssertUnwindSafe<String>
+	AssertUnwindSafe<Ready<i32>>
 	PeekMut<'static, i32>
 	PathBuf
 	&'static mut fmt::Formatter<'static>
@@ -5497,6 +5571,12 @@ Any
 	Saturating<u8>
 	Saturating<i32>
 	&Saturating<i32>
+	IntErrorKind
+	AccessError
+	AssertUnwindSafe<i32>
+	AssertUnwindSafe<String>
+	&AssertUnwindSafe<i32>
+	AssertUnwindSafe<Ready<i32>>
 	PhantomData<i32>
 	PhantomPinned
 	PhantomData<File>
@@ -5584,6 +5664,11 @@ Any
 	BufWriter<File>
 	Cursor<Vec<u8>>
 	io::Take<File>
+	io::Repeat
+	&'static io::Repeat
+	io::Chain<File, io::Empty>
+	io::Chain<io::Empty, BufReader<File>>
+	io::Chain<File, i32>
 	Stdin
 	Stdout
 	Stderr
@@ -5597,6 +5682,7 @@ Any
 	ParseFloatError
 	ParseBoolError
 	ParseCharError
+	DecodeUtf16Error
 	CharTryFromError
 	TryFromCharError
 	TryFromIntError
@@ -6028,6 +6114,12 @@ said
 	Never	Saturating<u8>	E0277	the trait bound `Saturating<u8>: Never` is not satisfied
 	Never	Saturating<i32>	E0277	the trait bound `Saturating<i32>: Never` is not satisfied
 	Never	&Saturating<i32>	E0277	the trait bound `&Saturating<i32>: Never` is not satisfied
+	Never	IntErrorKind	E0277	the trait bound `IntErrorKind: Never` is not satisfied
+	Never	AccessError	E0277	the trait bound `AccessError: Never` is not satisfied
+	Never	AssertUnwindSafe<i32>	E0277	the trait bound `AssertUnwindSafe<i32>: Never` is not satisfied
+	Never	AssertUnwindSafe<String>	E0277	the trait bound `AssertUnwindSafe<String>: Never` is not satisfied
+	Never	&AssertUnwindSafe<i32>	E0277	the trait bound `&AssertUnwindSafe<i32>: Never` is not satisfied
+	Never	AssertUnwindSafe<Ready<i32>>	E0277	the trait bound `AssertUnwindSafe<std::future::Ready<i32>>: Never` is not satisfied
 	Never	PhantomData<i32>	E0277	the trait bound `PhantomData<i32>: Never` is not satisfied
 	Never	PhantomPinned	E0277	the trait bound `PhantomPinned: Never` is not satisfied
 	Never	PhantomData<File>	E0277	the trait bound `PhantomData<File>: Never` is not satisfied
@@ -6115,6 +6207,11 @@ said
 	Never	BufWriter<File>	E0277	the trait bound `BufWriter<File>: Never` is not satisfied
 	Never	Cursor<Vec<u8>>	E0277	the trait bound `std::io::Cursor<Vec<u8>>: Never` is not satisfied
 	Never	io::Take<File>	E0277	the trait bound `std::io::Take<File>: Never` is not satisfied
+	Never	io::Repeat	E0277	the trait bound `std::io::Repeat: Never` is not satisfied
+	Never	&'static io::Repeat	E0277	the trait bound `&'static std::io::Repeat: Never` is not satisfied
+	Never	io::Chain<File, io::Empty>	E0277	the trait bound `std::io::Chain<File, std::io::Empty>: Never` is not satisfied
+	Never	io::Chain<io::Empty, BufReader<File>>	E0277	the trait bound `std::io::Chain<std::io::Empty, BufReader<File>>: Never` is not satisfied
+	Never	io::Chain<File, i32>	E0277	the trait bound `std::io::Chain<File, i32>: Never` is not satisfied
 	Never	Stdin	E0277	the trait bound `Stdin: Never` is not satisfied
 	Never	Stdout	E0277	the trait bound `Stdout: Never` is not satisfied
 	Never	Stderr	E0277	the trait bound `Stderr: Never` is not satisfied
@@ -6128,6 +6225,7 @@ said
 	Never	ParseFloatError	E0277	the trait bound `ParseFloatError: Never` is not satisfied
 	Never	ParseBoolError	E0277	the trait bound `ParseBoolError: Never` is not satisfied
 	Never	ParseCharError	E0277	the trait bound `ParseCharError: Never` is not satisfied
+	Never	DecodeUtf16Error	E0277	the trait bound `DecodeUtf16Error: Never` is not satisfied
 	Never	CharTryFromError	E0277	the trait bound `CharTryFromError: Never` is not satisfied
 	Never	TryFromCharError	E0277	the trait bound `TryFromCharError: Never` is not satisfied
 	Never	TryFromIntError	E0277	the trait bound `TryFromIntError: Never` is not satisfied

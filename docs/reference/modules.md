@@ -215,12 +215,12 @@ own words, since Rust has nothing against it:
 
 ```rust
 use core::collections::HashMap;
+use std::io::LineWriter;
 use std::io::Readers;
-use std::num::IntErrorKind;
 
 fn main() {
-    let why: IntErrorKind = IntErrorKind::Empty;
-    println!("{why:?}");
+    let mut log = LineWriter::new(Vec::new());
+    log.get_mut().push(b'!');
 }
 ```
 
@@ -232,22 +232,16 @@ error[E0432]: unresolved import `core::collections`
    |           ^
 
 error[E0432]: unresolved import `std::io::Readers`
-  --> crates.rs:2:5
+  --> crates.rs:3:5
    |
- 2 | use std::io::Readers;
+ 3 | use std::io::Readers;
    |     ^
 
-error: the standard library's `std::num::IntErrorKind` is not supported
-  --> crates.rs:6:14
+error: the standard library's `std::io::LineWriter` is not supported
+  --> crates.rs:6:19
    |
- 6 |     let why: IntErrorKind = IntErrorKind::Empty;
-   |              ^
-
-error: the standard library's `std::num::IntErrorKind` is not supported
-  --> crates.rs:6:29
-   |
- 6 |     let why: IntErrorKind = IntErrorKind::Empty;
-   |                             ^
+ 6 |     let mut log = LineWriter::new(Vec::new());
+   |                   ^
 ```
 
 A crate that is not there is said to be that, as rustc says it:

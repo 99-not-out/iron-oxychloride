@@ -70,52 +70,52 @@ pub trait Not { type Output; fn not(self) -> Self::Output; }
     message = "cannot add-assign `{Rhs}` to `{Self}`",
     label = "no implementation for `{Self} += {Rhs}`"
 )]
-pub trait AddAssign<Rhs = Self> { #[unsupported] fn add_assign(&mut self, rhs: Rhs); }
+pub trait AddAssign<Rhs = Self> { fn add_assign(&mut self, rhs: Rhs); }
 #[diagnostic::on_unimplemented(
     message = "cannot subtract-assign `{Rhs}` from `{Self}`",
     label = "no implementation for `{Self} -= {Rhs}`"
 )]
-pub trait SubAssign<Rhs = Self> { #[unsupported] fn sub_assign(&mut self, rhs: Rhs); }
+pub trait SubAssign<Rhs = Self> { fn sub_assign(&mut self, rhs: Rhs); }
 #[diagnostic::on_unimplemented(
     message = "cannot multiply-assign `{Self}` by `{Rhs}`",
     label = "no implementation for `{Self} *= {Rhs}`"
 )]
-pub trait MulAssign<Rhs = Self> { #[unsupported] fn mul_assign(&mut self, rhs: Rhs); }
+pub trait MulAssign<Rhs = Self> { fn mul_assign(&mut self, rhs: Rhs); }
 #[diagnostic::on_unimplemented(
     message = "cannot divide-assign `{Self}` by `{Rhs}`",
     label = "no implementation for `{Self} /= {Rhs}`"
 )]
-pub trait DivAssign<Rhs = Self> { #[unsupported] fn div_assign(&mut self, rhs: Rhs); }
+pub trait DivAssign<Rhs = Self> { fn div_assign(&mut self, rhs: Rhs); }
 #[diagnostic::on_unimplemented(
     message = "cannot calculate and assign the remainder of `{Self}` divided by `{Rhs}`",
     label = "no implementation for `{Self} %= {Rhs}`"
 )]
-pub trait RemAssign<Rhs = Self> { #[unsupported] fn rem_assign(&mut self, rhs: Rhs); }
+pub trait RemAssign<Rhs = Self> { fn rem_assign(&mut self, rhs: Rhs); }
 #[diagnostic::on_unimplemented(
     message = "no implementation for `{Self} &= {Rhs}`",
     label = "no implementation for `{Self} &= {Rhs}`"
 )]
-pub trait BitAndAssign<Rhs = Self> { #[unsupported] fn bitand_assign(&mut self, rhs: Rhs); }
+pub trait BitAndAssign<Rhs = Self> { fn bitand_assign(&mut self, rhs: Rhs); }
 #[diagnostic::on_unimplemented(
     message = "no implementation for `{Self} |= {Rhs}`",
     label = "no implementation for `{Self} |= {Rhs}`"
 )]
-pub trait BitOrAssign<Rhs = Self> { #[unsupported] fn bitor_assign(&mut self, rhs: Rhs); }
+pub trait BitOrAssign<Rhs = Self> { fn bitor_assign(&mut self, rhs: Rhs); }
 #[diagnostic::on_unimplemented(
     message = "no implementation for `{Self} ^= {Rhs}`",
     label = "no implementation for `{Self} ^= {Rhs}`"
 )]
-pub trait BitXorAssign<Rhs = Self> { #[unsupported] fn bitxor_assign(&mut self, rhs: Rhs); }
+pub trait BitXorAssign<Rhs = Self> { fn bitxor_assign(&mut self, rhs: Rhs); }
 #[diagnostic::on_unimplemented(
     message = "no implementation for `{Self} <<= {Rhs}`",
     label = "no implementation for `{Self} <<= {Rhs}`"
 )]
-pub trait ShlAssign<Rhs = Self> { #[unsupported] fn shl_assign(&mut self, rhs: Rhs); }
+pub trait ShlAssign<Rhs = Self> { fn shl_assign(&mut self, rhs: Rhs); }
 #[diagnostic::on_unimplemented(
     message = "no implementation for `{Self} >>= {Rhs}`",
     label = "no implementation for `{Self} >>= {Rhs}`"
 )]
-pub trait ShrAssign<Rhs = Self> { #[unsupported] fn shr_assign(&mut self, rhs: Rhs); }
+pub trait ShrAssign<Rhs = Self> { fn shr_assign(&mut self, rhs: Rhs); }
 
 #[diagnostic::on_unimplemented(
     message = "the type `{Self}` cannot be indexed by `{Idx}`",

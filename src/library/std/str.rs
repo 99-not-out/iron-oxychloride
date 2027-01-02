@@ -23,6 +23,13 @@ impl<'a> Chars<'a> {
     pub fn as_str(&self) -> &'a str;
 }
 
+impl<'a> CharIndices<'a> {
+    #[lisp = "iter-text-left"]
+    pub fn as_str(&self) -> &'a str;
+    #[lisp = "iter-offset"]
+    pub fn offset(&self) -> usize;
+}
+
 implement!(Display, Debug, Clone, Copy, PartialEq, Eq for Utf8Error);
 implement!(Display, Debug, Clone, PartialEq, Eq for ParseBoolError);
 implement!(Error for Utf8Error, ParseBoolError);

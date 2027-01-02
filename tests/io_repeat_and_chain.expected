@@ -1,0 +1,11 @@
+~~~~~
+3 [7, 7, 7]
+[102, 111, 114] e and aft
+one
+two
+three
+0 Empty
+xy----
+ab
+Chain { first: Repeat { .. }, second: Empty, done_first: false }
+exit: 0
