@@ -90,7 +90,7 @@ What follows from this:
 - **It is closed when its owner is done with it**, as [a `File`
   is](files-and-streams.md), whichever language made it.
 - **A time limit that runs out is `WouldBlock`**, and a `connect_timeout` that
-  does is `TimedOut`, as under rustc on macOS.
+  does is `TimedOut`, as under rustc on macOS and on Linux.
 - **A thread that waits for the network holds up no other**, and the garbage
   collector does not wait for it.
 

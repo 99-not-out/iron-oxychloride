@@ -16,6 +16,9 @@
 #    file what it reads from standard input. A program whose first line is
 #    `// edition:2015` is compiled as that edition of Rust. Each program runs
 #    in an empty directory of its own, so the files it makes are its alone.
+#    The .expected files are from macOS. Where rustc's program prints something
+#    else on another system, as the number of an error, what it prints there is
+#    in NAME.linux.expected, and --rustc writes that file when it is run there.
 # 2. Every tests/refuse/*.rs is a program that Rust will not compile. Its .expected
 #    file has a line for each error rustc reports: the error's code, the line and
 #    column of the program it points at, and what it says. clrust has to refuse
@@ -149,6 +152,20 @@ limited() {
   fi
 }
 
+# expected_of NAME: the file that says what the program NAME prints on this system
+system="$(uname -s | tr '[:upper:]' '[:lower:]')"
+expected_of() {
+  if [ -f "$here/tests/$1.$system.expected" ]; then echo "$here/tests/$1.$system.expected"
+  else echo "$here/tests/$1.expected"; fi
+}
+
+# expects NAME FILE: FILE is what rustc's program NAME prints on this system
+expects() {
+  if [ "$system" = darwin ] || [ ! -f "$here/tests/$1.expected" ]; then cp "$2" "$here/tests/$1.expected"
+  elif cmp -s "$2" "$here/tests/$1.expected"; then rm -f "$here/tests/$1.$system.expected"
+  else cp "$2" "$here/tests/$1.$system.expected"; fi
+}
+
 # every line of Rust's panic message must appear in ours
 same_panic() {
   while IFS= read -r line; do
@@ -164,7 +181,7 @@ verdicts() {
          sub(/^error(\[E[0-9]+\])?: /, ""); said = $0; open = 1; next
        }
        /^ *--> / && open { n = split($NF, part, ":"); print code, part[n - 1] ":" part[n], said; open = 0 }' "$1" |
-    sort -t: -k1.7,1n -k2,2n -k1,1
+    LC_ALL=C sort -t: -k1.7,1n -k2,2n -k1,1
 }
 
 # what a test runner printed, as it is compared: without how long it took, without
@@ -323,7 +340,7 @@ for src in $sources; do
         echo "FAIL $name (rustc's program was not over after $seconds seconds)"; fail=$((fail + 1))
         continue
       fi
-      cp "$tmp/$name.out" "$here/tests/$name.expected"
+      expects "$name" "$tmp/$name.out"
       rm -f "$here/tests/$name.panic"
       if grep -q "panicked at" "$tmp/$name.stderr"; then
         grep -v -e "^thread '" -e "^note: run with" -e "^$" "$tmp/$name.stderr" > "$here/tests/$name.panic"
@@ -340,9 +357,9 @@ for src in $sources; do
   echo "exit: $?" >> "$tmp/$name.got"
   if [ -f "$tmp/$name.late" ]; then
     echo "FAIL $name (not over after $seconds seconds)"
-    diff -u "$here/tests/$name.expected" "$tmp/$name.got" | head -40; head -12 "$tmp/$name.err"
+    diff -u "$(expected_of "$name")" "$tmp/$name.got" | head -40; head -12 "$tmp/$name.err"
     fail=$((fail + 1))
-  elif ! diff -u "$here/tests/$name.expected" "$tmp/$name.got" > "$tmp/$name.diff"; then
+  elif ! diff -u "$(expected_of "$name")" "$tmp/$name.got" > "$tmp/$name.diff"; then
     echo "FAIL $name"; head -40 "$tmp/$name.diff"; head -12 "$tmp/$name.err"; fail=$((fail + 1))
   elif [ -f "$here/tests/$name.panic" ] && ! same_panic "$here/tests/$name.panic" "$tmp/$name.err"; then
     echo "FAIL $name (panic message)"
@@ -506,10 +523,14 @@ if [ -z "$only" ]; then
     fi
   done
 
-  # (how long its tests took is no part of the transcript; the file that it names
-  # is named from the top of the project)
+  # (how long its tests took is no part of the transcript. No more is the name that SBCL
+  # gives the thread on Linux when it speaks of a stack, nor when it says that it guards
+  # the stack again, which is at once or later. The file that is named is named from the
+  # top of the project)
   (cd "$here" && limited "$tmp/repl.late" "$seconds" "$here/bin/clrust" repl) < "$here/tests/repl.in" 2>&1 |
-    sed -e 's/finished in [0-9.]*s$/finished in no time/' > "$tmp/repl.got"
+    sed -e 's/finished in [0-9.]*s$/finished in no time/' \
+        -e 's/^\(.*INFO: Control stack guard page [a-z]*\) "[^"]*"$/\1/' |
+    perl -pe 's/INFO: Control stack guard page reprotected\n//' > "$tmp/repl.got"
   if [ -f "$tmp/repl.late" ]; then
     echo "FAIL repl (not over after $seconds seconds)"; tail -5 "$tmp/repl.got"; fail=$((fail + 1))
   elif diff -u "$here/tests/repl.expected" "$tmp/repl.got" > "$tmp/repl.diff"; then

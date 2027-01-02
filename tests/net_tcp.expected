@@ -8,10 +8,10 @@ closed
 ["Tern", "Gannet", "Skua"]
 6
 4 [97, 98, 99, 100]
+0
 1 [97, 98, 99, 100]
 4 [98, 99, 100, 101]
 1 [102, 99, 100, 101]
-0
 Err(UnexpectedEof)
 0
 0 []
@@ -22,7 +22,7 @@ Err(WouldBlock)
 None
 Err(Error { kind: InvalidInput, message: "cannot set a 0 duration timeout" })
 Err(Error { kind: InvalidInput, message: "cannot set a 0 duration timeout" })
-Some(1µs)
+true
 true false 42
 true
 WouldBlock true

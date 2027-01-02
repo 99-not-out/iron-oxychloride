@@ -361,10 +361,14 @@ standard input. What cannot be started is an IO-FAILURE."
       (let* ((process
                (handler-case
                    ;; (SEARCH is for the system to find the program as it does for
-                   ;; Rust: one with a `/` in it is where that says)
+                   ;; Rust: one with a `/` in it is where that says. On Linux a file that
+                   ;; is no program is then given to `sh`, if this is done by fork(2),
+                   ;; which Rust does not do there)
                    (apply #'sb-ext:run-program
                           (command-program command) (reverse (command-args command))
-                          :search t
+                          :search (or #-linux t
+                                      posix-spawn
+                                      (not (find #\/ (command-program command))))
                           :environment (command-environment command)
                           :input (given (or (command-stdin command) default-in))
                           :output (given (or (command-stdout command) default) *standard-output*)

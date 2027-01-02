@@ -238,7 +238,8 @@ what the scripts of its dependencies have to tell (`DEP_NAME_KEY`). What is in
 `[build-dependencies]` is compiled for it. Of the lines that it prints these are
 obeyed: `rustc-cfg`, `rustc-env`, `metadata`, `warning` and `error`. What it
 leaves is under `target/clrust/` of the package that is compiled, or in
-`$CARGO_TARGET_DIR`.
+`$CARGO_TARGET_DIR`. Two clrusts that compile one package at the same time take
+turns from the first script on, as two cargos do: the second says that it waits.
 
 Many scripts are there to ask which rustc this is, and what it can compile.
 `RUSTC` is then `bin/clrust-rustc`, which answers that it is rustc 1.100.1, the

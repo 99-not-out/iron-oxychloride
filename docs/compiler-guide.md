@@ -488,8 +488,11 @@ said it was, and SBCL compiles that to machine code.
   all the same. In a macro, `$p:pat` cannot be followed by `|`, which the
   2018 edition allows.
 - **A panic says less**: its message, without the place.
-- **Checked on one kind of machine.** Everything here was built and tested
-  with SBCL 2.6.11 and rustc 1.100.1 on macOS/ARM64.
+- **Checked on two systems.** Everything here was built and tested with SBCL
+  2.6.11 and rustc 1.100.1 on macOS/ARM64. The test suite passes on
+  Linux/ARM64 as well (Debian 13). On x86-64 it was only run
+  [under emulation](known-gaps.md#on-linux-and-with-an-older-sbcl), and never on
+  such a machine.
 
 [Known gaps](known-gaps.md) is the long list. What you get in return is
 [what clrust adds to Rust](beyond-rust.md).

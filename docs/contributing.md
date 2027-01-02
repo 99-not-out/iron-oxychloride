@@ -270,9 +270,10 @@ their own, in the directories beside it.) A `tests/NAME.args` holds the
 arguments a program is run with, one to a line, and a `tests/NAME.stdin` what
 it reads from standard input. Each
 program runs in an empty directory of its own, so the files it makes are its
-alone. The expected output was recorded on macOS: where it shows the system's
-error numbers, another system's differ, and `float_curves` and
-`num_float_edges` have the last digits that this machine's `libm` gives.
+alone. The expected output was recorded on macOS. Where rustc's program prints
+something else on Linux, as the number of an error or the last digit of a sine,
+that is in `tests/NAME.linux.expected`, which `tests/run.sh --rustc NAME` writes
+when it is run there. (The digits are those of Debian 13's C library.)
 The programs that start threads are
 written so that what they print does not depend on which thread gets there
 first. (To write the expected output of `sys_stack_overflow` and

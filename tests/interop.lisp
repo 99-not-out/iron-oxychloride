@@ -7475,6 +7475,15 @@ fn twice(tag: [u8; 3]) -> [u8; 3] { tag.map(|n| n * 2) }
        (let ((was (clear (rust:some-value (tag (vector 1 2 3 4))))))
          (twice was))
        #(2 4 6))
+;;; to_int_unchecked of what does not fit: rustc's answer is the processor's, but to 128 bits
+;;; no processor has an instruction. (What is undefined is for no program of the tests.)
+(defpackage :clrust-interop-unchecked (:use :cl) (:import-from :clrust-interop-test #:check))
+(in-package :clrust-interop-unchecked)
+(check "a float that no integer of 128 bits holds stops at the ends, whatever the processor"
+       (flet ((cut (x signed) (clrust.runtime::float-to-int-unchecked x 128 signed)))
+         (vector (cut -1.5d0 nil) (cut 1d39 nil) (cut -1d39 t) (cut 1d39 t)
+                 (cut (rust:eval "f64::NAN") t)))
+       (vector 0 (1- (ash 1 128)) (- (ash 1 127)) (1- (ash 1 127)) 0))
 (in-package :clrust-interop-test)
 
 (format t "~:[FAIL~;ok  ~] interop (~D checks~@[, ~D failed~])~%"

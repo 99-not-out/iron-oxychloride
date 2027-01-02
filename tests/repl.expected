@@ -652,12 +652,10 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; fin
 rust> ; fn plumb(n: u64) -> u64  =>  #'RUST-USER::PLUMB
 rust> INFO: Control stack guard page unprotected
 Control stack guard page temporarily disabled: proceed with caution
-INFO: Control stack guard page reprotected
 thread 'main' has overflowed its stack
 rust> 3 : u64
 rust> INFO: Control stack guard page unprotected
 Control stack guard page temporarily disabled: proceed with caution
-INFO: Control stack guard page reprotected
 
 thread '<unknown>' has overflowed its stack
 true : bool

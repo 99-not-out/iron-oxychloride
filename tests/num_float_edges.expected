@@ -41,57 +41,57 @@ log10 of tens: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22
 log2 of twos: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63
 digits: [1, 2, 2, 3, 3, 4, 4, 6, 7, 16]
 0 min: 0 either 0 -1 0 -7.5 0 0 0 -inf 0
-0 max: 0 either 1 0 0.1 0 1e200 1e-200 inf 0 0
+0 max: 0 either 1 0 0.3 0 1e200 1e-200 inf 0 0
 -0 min: either -0 -0 -1 -0 -7.5 -0 -0 -0 -inf -0
--0 max: either -0 1 -0 0.1 -0 1e200 1e-200 inf -0 -0
-1 min: 0 -0 1 -1 0.1 -7.5 1 1e-200 1 -inf 1
+-0 max: either -0 1 -0 0.3 -0 1e200 1e-200 inf -0 -0
+1 min: 0 -0 1 -1 0.3 -7.5 1 1e-200 1 -inf 1
 1 max: 1 1 1 1 1 1 1e200 1 inf 1 1
 -1 min: -1 -1 -1 -1 -1 -7.5 -1 -1 -1 -inf -1
--1 max: 0 -0 1 -1 0.1 -1 1e200 1e-200 inf -1 -1
-0.1 min: 0 -0 0.1 -1 0.1 -7.5 0.1 1e-200 0.1 -inf 0.1
-0.1 max: 0.1 0.1 1 0.1 0.1 0.1 1e200 0.1 inf 0.1 0.1
+-1 max: 0 -0 1 -1 0.3 -1 1e200 1e-200 inf -1 -1
+0.3 min: 0 -0 0.3 -1 0.3 -7.5 0.3 1e-200 0.3 -inf 0.3
+0.3 max: 0.3 0.3 1 0.3 0.3 0.3 1e200 0.3 inf 0.3 0.3
 -7.5 min: -7.5 -7.5 -7.5 -7.5 -7.5 -7.5 -7.5 -7.5 -7.5 -inf -7.5
--7.5 max: 0 -0 1 -1 0.1 -7.5 1e200 1e-200 inf -7.5 -7.5
-1e200 min: 0 -0 1 -1 0.1 -7.5 1e200 1e-200 1e200 -inf 1e200
+-7.5 max: 0 -0 1 -1 0.3 -7.5 1e200 1e-200 inf -7.5 -7.5
+1e200 min: 0 -0 1 -1 0.3 -7.5 1e200 1e-200 1e200 -inf 1e200
 1e200 max: 1e200 1e200 1e200 1e200 1e200 1e200 1e200 1e200 inf 1e200 1e200
 1e-200 min: 0 -0 1e-200 -1 1e-200 -7.5 1e-200 1e-200 1e-200 -inf 1e-200
-1e-200 max: 1e-200 1e-200 1 1e-200 0.1 1e-200 1e200 1e-200 inf 1e-200 1e-200
-inf min: 0 -0 1 -1 0.1 -7.5 1e200 1e-200 inf -inf inf
+1e-200 max: 1e-200 1e-200 1 1e-200 0.3 1e-200 1e200 1e-200 inf 1e-200 1e-200
+inf min: 0 -0 1 -1 0.3 -7.5 1e200 1e-200 inf -inf inf
 inf max: inf inf inf inf inf inf inf inf inf inf inf
 -inf min: -inf -inf -inf -inf -inf -inf -inf -inf -inf -inf -inf
--inf max: 0 -0 1 -1 0.1 -7.5 1e200 1e-200 inf -inf -inf
-NaN min: 0 -0 1 -1 0.1 -7.5 1e200 1e-200 inf -inf NaN
-NaN max: 0 -0 1 -1 0.1 -7.5 1e200 1e-200 inf -inf NaN
+-inf max: 0 -0 1 -1 0.3 -7.5 1e200 1e-200 inf -inf -inf
+NaN min: 0 -0 1 -1 0.3 -7.5 1e200 1e-200 inf -inf NaN
+NaN max: 0 -0 1 -1 0.3 -7.5 1e200 1e-200 inf -inf NaN
 0 copysign: 0 -0 0 -0 0 -0 0 0 0 -0 0
 -0 copysign: 0 -0 0 -0 0 -0 0 0 0 -0 0
 1 copysign: 1 -1 1 -1 1 -1 1 1 1 -1 1
 -1 copysign: 1 -1 1 -1 1 -1 1 1 1 -1 1
-0.1 copysign: 0.1 -0.1 0.1 -0.1 0.1 -0.1 0.1 0.1 0.1 -0.1 0.1
+0.3 copysign: 0.3 -0.3 0.3 -0.3 0.3 -0.3 0.3 0.3 0.3 -0.3 0.3
 -7.5 copysign: 7.5 -7.5 7.5 -7.5 7.5 -7.5 7.5 7.5 7.5 -7.5 7.5
 1e200 copysign: 1e200 -1e200 1e200 -1e200 1e200 -1e200 1e200 1e200 1e200 -1e200 1e200
 1e-200 copysign: 1e-200 -1e-200 1e-200 -1e-200 1e-200 -1e-200 1e-200 1e-200 1e-200 -1e-200 1e-200
 inf copysign: inf -inf inf -inf inf -inf inf inf inf -inf inf
 -inf copysign: inf -inf inf -inf inf -inf inf inf inf -inf inf
 NaN copysign: NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
-0 hypot: 0 0 1 1 0.1 7.5 1e200 1e-200 inf inf NaN
--0 hypot: 0 0 1 1 0.1 7.5 1e200 1e-200 inf inf NaN
-1 hypot: 1 1 1.4142135623730951 1.4142135623730951 1.004987562112089 7.566372975210778 1e200 1 inf inf NaN
--1 hypot: 1 1 1.4142135623730951 1.4142135623730951 1.004987562112089 7.566372975210778 1e200 1 inf inf NaN
-0.1 hypot: 0.1 0.1 1.004987562112089 1.004987562112089 0.14142135623730953 7.500666637039671 1e200 0.1 inf inf NaN
--7.5 hypot: 7.5 7.5 7.566372975210778 7.566372975210778 7.500666637039671 10.606601717798213 1e200 7.5 inf inf NaN
+0 hypot: 0 0 1 1 0.3 7.5 1e200 1e-200 inf inf NaN
+-0 hypot: 0 0 1 1 0.3 7.5 1e200 1e-200 inf inf NaN
+1 hypot: 1 1 1.4142135623730951 1.4142135623730951 1.044030650891055 7.566372975210778 1e200 1 inf inf NaN
+-1 hypot: 1 1 1.4142135623730951 1.4142135623730951 1.044030650891055 7.566372975210778 1e200 1 inf inf NaN
+0.3 hypot: 0.3 0.3 1.044030650891055 1.044030650891055 0.4242640687119285 7.505997601918082 1e200 0.3 inf inf NaN
+-7.5 hypot: 7.5 7.5 7.566372975210778 7.566372975210778 7.505997601918082 10.606601717798213 1e200 7.5 inf inf NaN
 1e200 hypot: 1e200 1e200 1e200 1e200 1e200 1e200 1.414213562373095e200 1e200 inf inf NaN
-1e-200 hypot: 1e-200 1e-200 1 1 0.1 7.5 1e200 1.414213562373095e-200 inf inf NaN
+1e-200 hypot: 1e-200 1e-200 1 1 0.3 7.5 1e200 1.414213562373095e-200 inf inf NaN
 inf hypot: inf inf inf inf inf inf inf inf inf inf inf
 -inf hypot: inf inf inf inf inf inf inf inf inf inf inf
 NaN hypot: NaN NaN NaN NaN NaN NaN NaN NaN inf inf NaN
 0 atan2: 0 3.141592653589793 0 3.141592653589793 0 3.141592653589793 0 0 0 3.141592653589793 NaN
 -0 atan2: -0 -3.141592653589793 -0 -3.141592653589793 -0 -3.141592653589793 -0 -0 -0 -3.141592653589793 NaN
-1 atan2: 1.5707963267948966 1.5707963267948966 0.7853981633974483 2.356194490192345 1.4711276743037345 3.0090411212931194 1e-200 1.5707963267948966 0 3.141592653589793 NaN
--1 atan2: -1.5707963267948966 -1.5707963267948966 -0.7853981633974483 -2.356194490192345 -1.4711276743037345 -3.0090411212931194 -1e-200 -1.5707963267948966 -0 -3.141592653589793 NaN
-0.1 atan2: 1.5707963267948966 1.5707963267948966 0.09966865249116204 3.0419240010986313 0.7853981633974483 3.1282601102956478 1.0000000000000001e-201 1.5707963267948966 0 3.141592653589793 NaN
--7.5 atan2: -1.5707963267948966 -1.5707963267948966 -1.4382447944982226 -1.7033478590915707 -1.557463783500751 -2.356194490192345 -7.500000000000001e-200 -1.5707963267948966 -0 -3.141592653589793 NaN
+1 atan2: 1.5707963267948966 1.5707963267948966 0.7853981633974483 2.356194490192345 1.2793395323170296 3.0090411212931194 1e-200 1.5707963267948966 0 3.141592653589793 NaN
+-1 atan2: -1.5707963267948966 -1.5707963267948966 -0.7853981633974483 -2.356194490192345 -1.2793395323170296 -3.0090411212931194 -1e-200 -1.5707963267948966 -0 -3.141592653589793 NaN
+0.3 atan2: 1.5707963267948966 1.5707963267948966 0.2914567944778671 2.8501358591119264 0.7853981633974483 3.1016139664665032 3e-201 1.5707963267948966 0 3.141592653589793 NaN
+-7.5 atan2: -1.5707963267948966 -1.5707963267948966 -1.4382447944982226 -1.7033478590915707 -1.5308176396716067 -2.356194490192345 -7.500000000000001e-200 -1.5707963267948966 -0 -3.141592653589793 NaN
 1e200 atan2: 1.5707963267948966 1.5707963267948966 1.5707963267948966 1.5707963267948966 1.5707963267948966 1.5707963267948966 0.7853981633974483 1.5707963267948966 0 3.141592653589793 NaN
-1e-200 atan2: 1.5707963267948966 1.5707963267948966 1e-200 3.141592653589793 1e-199 3.141592653589793 0 0.7853981633974483 0 3.141592653589793 NaN
+1e-200 atan2: 1.5707963267948966 1.5707963267948966 1e-200 3.141592653589793 3.3333333333333337e-200 3.141592653589793 0 0.7853981633974483 0 3.141592653589793 NaN
 inf atan2: 1.5707963267948966 1.5707963267948966 1.5707963267948966 1.5707963267948966 1.5707963267948966 1.5707963267948966 1.5707963267948966 1.5707963267948966 0.7853981633974483 2.356194490192345 NaN
 -inf atan2: -1.5707963267948966 -1.5707963267948966 -1.5707963267948966 -1.5707963267948966 -1.5707963267948966 -1.5707963267948966 -1.5707963267948966 -1.5707963267948966 -0.7853981633974483 -2.356194490192345 NaN
 NaN atan2: NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
@@ -99,10 +99,10 @@ NaN atan2: NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
 -0 powf: 1 1 -0 -inf 0 inf 0 0 0 inf NaN
 1 powf: 1 1 1 1 1 1 1 1 1 1 1
 -1 powf: 1 1 -1 -1 NaN NaN 1 NaN 1 1 NaN
-0.1 powf: 1 1 0.1 10 0.7943282347242815 31622776.60168378 0 1 0 inf NaN
+0.3 powf: 1 1 0.3 3.3333333333333335 0.696845301935949 8348.156645407198 0 1 0 inf NaN
 -7.5 powf: 1 1 -7.5 -0.13333333333333333 NaN NaN inf NaN inf 0 NaN
-1e200 powf: 1 1 1e200 1e-200 1.0000000000000026e20 0 inf 1 inf 0 NaN
-1e-200 powf: 1 1 1e-200 1e200 9.999999999999974e-21 inf 0 1 0 inf NaN
+1e200 powf: 1 1 1e200 1e-200 9.99999999999995e59 0 inf 1 inf 0 NaN
+1e-200 powf: 1 1 1e-200 1e200 1.0000000000000051e-60 inf 0 1 0 inf NaN
 inf powf: 1 1 inf 0 inf 0 inf inf inf 0 NaN
 -inf powf: 1 1 -inf -0 inf 0 inf inf inf 0 NaN
 NaN powf: 1 1 NaN NaN NaN NaN NaN NaN NaN NaN NaN
@@ -110,43 +110,43 @@ NaN powf: 1 1 NaN NaN NaN NaN NaN NaN NaN NaN NaN
 -0 log: NaN NaN -inf NaN inf NaN -inf inf NaN NaN NaN
 1 log: -0 -0 NaN NaN -0 NaN 0 -0 0 NaN NaN
 -1 log: NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
-0.1 log: 0 0 -inf NaN 1 NaN -0.004999999999999999 0.004999999999999999 -0 NaN NaN
+0.3 log: 0 0 -inf NaN 1 NaN -0.002614393726401688 0.002614393726401688 -0 NaN NaN
 -7.5 log: NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
-1e200 log: -0 -0 inf NaN -200.00000000000003 NaN 1 -1 0 NaN NaN
-1e-200 log: 0 0 -inf NaN 200.00000000000003 NaN -1 1 -0 NaN NaN
+1e200 log: -0 -0 inf NaN -382.49785787863965 NaN 1 -1 0 NaN NaN
+1e-200 log: 0 0 -inf NaN 382.49785787863965 NaN -1 1 -0 NaN NaN
 inf log: NaN NaN inf NaN -inf NaN inf -inf NaN NaN NaN
 -inf log: NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
 NaN log: NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
 0 rem_euclid: NaN NaN 0 0 0 0 0 0 0 0 NaN
 -0 rem_euclid: NaN NaN -0 -0 -0 -0 -0 -0 -0 -0 NaN
-1 rem_euclid: NaN NaN 0 0 0.09999999999999995 1 1 3.1727093822436833e-201 1 1 NaN
--1 rem_euclid: NaN NaN -0 -0 5.551115123125783e-17 6.5 1e200 6.827290617756316e-201 inf inf NaN
-0.1 rem_euclid: NaN NaN 0.1 0.1 0 0.1 0.1 7.598199964879239e-201 0.1 0.1 NaN
--7.5 rem_euclid: NaN NaN 0.5 0.5 4.163336342344337e-16 -0 1e200 6.2046796331723745e-201 inf inf NaN
-1e200 rem_euclid: NaN NaN 0 0 0.05269564073639624 0.5 0 4.18199169208316e-201 1e200 1e200 NaN
+1 rem_euclid: NaN NaN 0 0 0.10000000000000003 1 1 3.1727093822436833e-201 1 1 NaN
+-1 rem_euclid: NaN NaN -0 -0 0.19999999999999996 6.5 1e200 6.827290617756316e-201 inf inf NaN
+0.3 rem_euclid: NaN NaN 0.3 0.3 0 0.3 0.3 6.389954761363363e-201 0.3 0.3 NaN
+-7.5 rem_euclid: NaN NaN 0.5 0.5 0.2999999999999997 -0 1e200 6.2046796331723745e-201 inf inf NaN
+1e200 rem_euclid: NaN NaN 0 0 0.02815240326675722 0.5 0 4.18199169208316e-201 1e200 1e200 NaN
 1e-200 rem_euclid: NaN NaN 1e-200 1e-200 1e-200 1e-200 1e-200 0 1e-200 1e-200 NaN
 inf rem_euclid: NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
 -inf rem_euclid: NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
 NaN rem_euclid: NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
 0 div_euclid: NaN NaN 0 -0 0 -0 0 0 0 -0 NaN
 -0 div_euclid: NaN NaN -0 0 -0 0 -0 -0 -0 0 NaN
-1 div_euclid: inf -inf 1 -1 10 -0 0 1e200 0 -0 NaN
--1 div_euclid: -inf inf -1 1 -11 1 -1 -1e200 -1 1 NaN
-0.1 div_euclid: inf -inf 0 -0 1 -0 0 1e199 0 -0 NaN
--7.5 div_euclid: -inf inf -8 8 -76 1 -1 -7.5e200 -1 1 NaN
-1e200 div_euclid: inf -inf 1e200 -1e200 9.999999999999999e200 -1.3333333333333334e199 1 inf 0 -0 NaN
+1 div_euclid: inf -inf 1 -1 3 -0 0 1e200 0 -0 NaN
+-1 div_euclid: -inf inf -1 1 -4 1 -1 -1e200 -1 1 NaN
+0.3 div_euclid: inf -inf 0 -0 1 -0 0 3e199 0 -0 NaN
+-7.5 div_euclid: -inf inf -8 8 -26 1 -1 -7.5e200 -1 1 NaN
+1e200 div_euclid: inf -inf 1e200 -1e200 3.3333333333333335e200 -1.3333333333333334e199 1 inf 0 -0 NaN
 1e-200 div_euclid: inf -inf 0 -0 0 -0 0 1 0 -0 NaN
 inf div_euclid: inf -inf inf -inf inf -inf inf inf NaN NaN NaN
 -inf div_euclid: -inf inf -inf inf -inf inf -inf -inf NaN NaN NaN
 NaN div_euclid: NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
-0 midpoint: 0 0 0.5 -0.5 0.05 -3.75 5e199 5e-201 inf -inf NaN
--0 midpoint: 0 -0 0.5 -0.5 0.05 -3.75 5e199 5e-201 inf -inf NaN
-1 midpoint: 0.5 0.5 1 0 0.55 -3.25 5e199 0.5 inf -inf NaN
--1 midpoint: -0.5 -0.5 0 -1 -0.45 -4.25 5e199 -0.5 inf -inf NaN
-0.1 midpoint: 0.05 0.05 0.55 -0.45 0.1 -3.7 5e199 0.05 inf -inf NaN
--7.5 midpoint: -3.75 -3.75 -3.25 -4.25 -3.7 -7.5 5e199 -3.75 inf -inf NaN
+0 midpoint: 0 0 0.5 -0.5 0.15 -3.75 5e199 5e-201 inf -inf NaN
+-0 midpoint: 0 -0 0.5 -0.5 0.15 -3.75 5e199 5e-201 inf -inf NaN
+1 midpoint: 0.5 0.5 1 0 0.65 -3.25 5e199 0.5 inf -inf NaN
+-1 midpoint: -0.5 -0.5 0 -1 -0.35 -4.25 5e199 -0.5 inf -inf NaN
+0.3 midpoint: 0.15 0.15 0.65 -0.35 0.3 -3.6 5e199 0.15 inf -inf NaN
+-7.5 midpoint: -3.75 -3.75 -3.25 -4.25 -3.6 -7.5 5e199 -3.75 inf -inf NaN
 1e200 midpoint: 5e199 5e199 5e199 5e199 5e199 5e199 1e200 5e199 inf -inf NaN
-1e-200 midpoint: 5e-201 5e-201 0.5 -0.5 0.05 -3.75 5e199 1e-200 inf -inf NaN
+1e-200 midpoint: 5e-201 5e-201 0.5 -0.5 0.15 -3.75 5e199 1e-200 inf -inf NaN
 inf midpoint: inf inf inf inf inf inf inf inf inf NaN NaN
 -inf midpoint: -inf -inf -inf -inf -inf -inf -inf -inf NaN -inf NaN
 NaN midpoint: NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
@@ -154,7 +154,7 @@ NaN midpoint: NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
 -0 total_cmp: < = < > < > < < < > <
 1 total_cmp: > > = > > > < > < > <
 -1 total_cmp: < < < = < > < < < > <
-0.1 total_cmp: > > < > = > < > < > <
+0.3 total_cmp: > > < > = > < > < > <
 -7.5 total_cmp: < < < < < = < < < > <
 1e200 total_cmp: > > > > > > = > < > <
 1e-200 total_cmp: > > < > < > < = < > <
@@ -165,7 +165,7 @@ NaN total_cmp: > > > > > > > > > > =
 -0 powi: 1 -0 0 -0 -inf inf -0 0 0 inf 0 -0 inf
 1 powi: 1 1 1 1 1 1 1 1 1 1 1 1 1
 -1 powi: 1 -1 1 -1 -1 1 -1 1 1 1 1 -1 1
-0.1 powi: 1 0.1 0.010000000000000002 0.0010000000000000002 10 99.99999999999999 1.0000000000000007e-7 1.0000000000000011e-10 1.0000000000000108e-100 9.999999999999891e99 0 0 inf
+0.3 powi: 1 0.3 0.09 0.027 3.3333333333333335 11.11111111111111 0.00021869999999999998 5.904899999999999e-6 5.153775207320101e-53 1.9403252174826376e52 0 0 inf
 -7.5 powi: 1 -7.5 56.25 -421.875 -0.13333333333333333 0.017777777777777778 -1334838.8671875 563135147.0947266 3.207202185381505e87 3.117982410207941e-88 inf -inf 0
 1e200 powi: 1 1e200 inf inf 1e-200 0 inf inf inf 0 inf inf 0
 1e-200 powi: 1 1e-200 0 0 1e200 inf 0 0 0 inf 0 0 inf
@@ -174,22 +174,22 @@ inf powi: 1 inf inf inf 0 0 inf inf inf 0 inf inf 0
 NaN powi: 1 NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
 0 mul_add -1: -1 -1 -1 -1 -1 -1 -1 -1 NaN NaN NaN
 -0 mul_add -1: -1 -1 -1 -1 -1 -1 -1 -1 NaN NaN NaN
-1 mul_add -1: -1 -1 0 -2 -0.9 -8.5 1e200 -1 inf -inf NaN
--1 mul_add -1: -1 -1 -2 0 -1.1 6.5 -1e200 -1 -inf inf NaN
-0.1 mul_add -1: -1 -1 -0.9 -1.1 -0.99 -1.75 1e199 -1 inf -inf NaN
--7.5 mul_add -1: -1 -1 -8.5 6.5 -1.75 55.25 -7.499999999999999e200 -1 -inf inf NaN
-1e200 mul_add -1: -1 -1 1e200 -1e200 1e199 -7.499999999999999e200 inf -4.816661538840688e-17 inf -inf NaN
+1 mul_add -1: -1 -1 0 -2 -0.7 -8.5 1e200 -1 inf -inf NaN
+-1 mul_add -1: -1 -1 -2 0 -1.3 6.5 -1e200 -1 -inf inf NaN
+0.3 mul_add -1: -1 -1 -0.7 -1.3 -0.91 -3.25 2.9999999999999997e199 -1 inf -inf NaN
+-7.5 mul_add -1: -1 -1 -8.5 6.5 -3.25 55.25 -7.499999999999999e200 -1 -inf inf NaN
+1e200 mul_add -1: -1 -1 1e200 -1e200 2.9999999999999997e199 -7.499999999999999e200 inf -4.816661538840688e-17 inf -inf NaN
 1e-200 mul_add -1: -1 -1 -1 -1 -1 -1 -4.816661538840688e-17 -1 inf -inf NaN
 inf mul_add -1: NaN NaN inf -inf inf -inf inf inf inf -inf NaN
 -inf mul_add -1: NaN NaN -inf inf -inf inf -inf -inf -inf inf NaN
 NaN mul_add -1: NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
 0 mul_add 0.1: 0.1 0.1 0.1 0.1 0.1 0.1 0.1 0.1 NaN NaN NaN
 -0 mul_add 0.1: 0.1 0.1 0.1 0.1 0.1 0.1 0.1 0.1 NaN NaN NaN
-1 mul_add 0.1: 0.1 0.1 1.1 -0.9 0.2 -7.4 1e200 0.1 inf -inf NaN
--1 mul_add 0.1: 0.1 0.1 -0.9 1.1 0 7.6 -1e200 0.1 -inf inf NaN
-0.1 mul_add 0.1: 0.1 0.1 0.2 0 0.11 -0.65 1e199 0.1 inf -inf NaN
--7.5 mul_add 0.1: 0.1 0.1 -7.4 7.6 -0.65 56.35 -7.499999999999999e200 0.1 -inf inf NaN
-1e200 mul_add 0.1: 0.1 0.1 1e200 -1e200 1e199 -7.499999999999999e200 inf 1.0999999999999999 inf -inf NaN
+1 mul_add 0.1: 0.1 0.1 1.1 -0.9 0.4 -7.4 1e200 0.1 inf -inf NaN
+-1 mul_add 0.1: 0.1 0.1 -0.9 1.1 -0.19999999999999998 7.6 -1e200 0.1 -inf inf NaN
+0.3 mul_add 0.1: 0.1 0.1 0.4 -0.19999999999999998 0.19 -2.15 2.9999999999999997e199 0.1 inf -inf NaN
+-7.5 mul_add 0.1: 0.1 0.1 -7.4 7.6 -2.15 56.35 -7.499999999999999e200 0.1 -inf inf NaN
+1e200 mul_add 0.1: 0.1 0.1 1e200 -1e200 2.9999999999999997e199 -7.499999999999999e200 inf 1.0999999999999999 inf -inf NaN
 1e-200 mul_add 0.1: 0.1 0.1 0.1 0.1 0.1 0.1 1.0999999999999999 0.1 inf -inf NaN
 inf mul_add 0.1: NaN NaN inf -inf inf -inf inf inf inf -inf NaN
 -inf mul_add 0.1: NaN NaN -inf inf -inf inf -inf -inf -inf inf NaN
@@ -198,17 +198,17 @@ NaN mul_add 0.1: NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
 -0 mul_add inf: inf inf inf inf inf inf inf inf NaN NaN NaN
 1 mul_add inf: inf inf inf inf inf inf inf inf inf NaN NaN
 -1 mul_add inf: inf inf inf inf inf inf inf inf NaN inf NaN
-0.1 mul_add inf: inf inf inf inf inf inf inf inf inf NaN NaN
+0.3 mul_add inf: inf inf inf inf inf inf inf inf inf NaN NaN
 -7.5 mul_add inf: inf inf inf inf inf inf inf inf NaN inf NaN
 1e200 mul_add inf: inf inf inf inf inf inf inf inf inf NaN NaN
 1e-200 mul_add inf: inf inf inf inf inf inf inf inf inf NaN NaN
 inf mul_add inf: NaN NaN inf NaN inf NaN inf inf inf NaN NaN
 -inf mul_add inf: NaN NaN NaN inf NaN inf NaN NaN NaN inf NaN
 NaN mul_add inf: NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
-clamp 0 1: 0 -0 1 0 0.1 0 1 1e-200 1 0 NaN
+clamp 0 1: 0 -0 1 0 0.3 0 1 1e-200 1 0 NaN
 clamp -0 0: 0 -0 0 -0 0 -0 0 0 0 -0 NaN
 clamp -7.5 -7.5: -7.5 -7.5 -7.5 -7.5 -7.5 -7.5 -7.5 -7.5 -7.5 -7.5 NaN
-clamp -inf inf: 0 -0 1 -1 0.1 -7.5 1e200 1e-200 inf -inf NaN
+clamp -inf inf: 0 -0 1 -1 0.3 -7.5 1e200 1e-200 inf -inf NaN
 clamp 1e200 1.7976931348623157e308: 1e200 1e200 1e200 1e200 1e200 1e200 1e200 1e200 1.7976931348623157e308 1e200 NaN
 the least of three: 1.25
 f32
@@ -424,4 +424,5 @@ clamp -inf inf: 0 -0 1 -1 0.1 -7.5 1e30 1e-30 inf -inf NaN
 clamp 1e30 3.4028235e38: 1e30 1e30 1e30 1e30 1e30 1e30 1e30 1e30 3.4028235e38 1e30 NaN
 the most of three: 9
 refused: [true, true, true, false, true, true, true, false]
+cube roots: 98c760b1e4a06042 9512121d6fea09f5
 exit: 0

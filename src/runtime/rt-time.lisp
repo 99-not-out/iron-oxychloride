@@ -154,9 +154,13 @@ goes to the left unless the spec says otherwise."
 
 (deftype instant () `(integer ,+instant-min+ ,+instant-max+))
 
+;; (the SBCL that Debian 13 has gives it no name)
+(defconstant +clock-monotonic+ #+linux 1 #-linux sb-unix:clock-monotonic
+  "The number that the system knows that clock by.")
+
 (defun instant-now ()
   "Instant::now: what the system's clock that only goes forwards says."
-  (multiple-value-bind (secs nanos) (sb-unix:clock-gettime sb-unix:clock-monotonic)
+  (multiple-value-bind (secs nanos) (sb-unix:clock-gettime +clock-monotonic+)
     (+ (* secs +nanos-per-sec+) nanos)))
 
 (defun instant-since (later earlier)

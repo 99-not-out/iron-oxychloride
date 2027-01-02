@@ -253,9 +253,9 @@ false
 ahoy
 ```
 
-What SBCL's own `stat` leaves out is asked of the system, on macOS: on another
-system a file's times are in whole seconds, and `created()` is an `Err`. A
-[`TcpStream`](network.md) tells its number and is not made of one.
+What SBCL's own `stat` leaves out is asked of the system, on macOS and on Linux:
+on another one a file's times are in whole seconds, and `created()` is an `Err`.
+A [`TcpStream`](network.md) tells its number and is not made of one.
 
 ## What an error was made of
 

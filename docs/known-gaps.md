@@ -588,9 +588,8 @@ programs, which is the most honest list of all.
   answer for every character; a character that is new to one of two other
   versions may be shown differently.
 - `f.to_int_unchecked()` on a number that does not fit is undefined in Rust.
-  Here it gives what rustc's code gives on the same kind of machine. On ARM64
-  the conformance run compares that with rustc. For x86-64 it is written from
-  the definition of the instruction, and has not been run.
+  Here it gives what rustc's code gives on the same kind of machine, ARM64 or
+  x86-64, when that is not optimized: with `-O` rustc has other answers.
 
 ## Files, streams and the environment
 
@@ -601,9 +600,9 @@ programs, which is the most honest list of all.
   `TcpStream` and a `TcpListener` are not made from a number nor given up for
   one (`from_raw_fd`, `into_raw_fd`), nor is a `Stdio` made from one: a `File`
   is, and a `Stdio` from that. The time at which a file was made and the parts
-  of a second of its times are there on macOS and nowhere else. The `ino()` of
-  a `DirEntry` is asked for when it is wanted, and is 0 if the file is gone by
-  then. Two readers of one pipe, the second a `try_clone()` of the first, can
+  of a second of its times are there on macOS and on Linux, and nowhere else.
+  The `ino()` of a `DirEntry` is asked for when it is wanted, and is 0 if the
+  file is gone by then. Two readers of one pipe, the second a `try_clone()` of the first, can
   each have read ahead what the other was to have; two of one file on a disk
   cannot. A `BufReader` of a `&[u8]` does not give it back
   (`get_ref`, `get_mut`, `into_inner`), and a `Take` of one has no `get_mut`.
@@ -639,8 +638,30 @@ programs, which is the most honest list of all.
   order by their characters, and not by their bytes. And `env::current_exe()` of
   a program that is run and was not built is SBCL.
 - What the system's error numbers mean as `io::ErrorKind`s is checked against
-  rustc on macOS, number by number. SBCL knows the numbers of the system that
-  it runs on, but clrust has not been run on Linux.
+  rustc on macOS and on Linux, number by number.
+
+## On Linux, and with an older SBCL
+
+- **A read into no bytes at all waits for nobody.** `stream.read(&mut [])` of a
+  `TcpStream` gives 0 at once, as rustc's does on macOS. On Linux rustc's waits
+  there until something has come.
+- **A file that is no program**, because it does not begin with `#!`, is an
+  error on Linux, as under rustc: `Exec format error`. Only where a `Command` has
+  both a directory to start in and a name without a `/` is it given to `sh`.
+- **The last digit of a sine** and the like is the C library's, here as under
+  rustc. Two systems have different ones, and two processors with one system may
+  as well.
+- **On x86-64** clrust has been run on Linux, in a container that an ARM64
+  machine emulates, and not on a processor of that kind. All but four of the 899
+  checks of its suite passed. Those four are about a program that cannot be
+  started and a division by nought that Lisp is told of, and there rustc's
+  programs and SBCL by itself do the same.
+- **With the SBCL of Debian 13, which is 2.5.2**, clrust builds, and 888 of the
+  899 checks passed. The floats next to nought are printed with too many digits
+  there (`4.9406564584124654e-324`, and not `5e-324`) and the smallest is read as
+  0, a comparison with a NaN can be true, Lisp is not told of a division by
+  nought, one of the test programs does not compile, and every thread has as much
+  stack as the main one.
 
 ## Errors and messages
 

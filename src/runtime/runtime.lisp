@@ -463,7 +463,7 @@ wrong way round are a panic."
   (define float-asinh "asinh") (define float-acosh "acosh")
   (define float-exponential "exp") (define float-exp2 "exp2") (define float-expm1 "expm1")
   (define float-ln "log") (define float-log2 "log2") (define float-log10 "log10")
-  (define float-log1p "log1p") (define float-cbrt "cbrt")
+  (define float-log1p "log1p") (define float-near-cbrt "cbrt")
   ;; to the nearest whole number, and a half goes away from nought
   (define float-round "round")
   (define float-atan2 "atan2" (y x))
@@ -474,6 +474,44 @@ wrong way round are a panic."
   (define float-rem "fmod" (x y))
   ;; x * y + z, rounded once
   (define float-mul-add "fma" (x y z)))
+
+;;; A program that rustc makes has the system's cube root on macOS, and on Linux one of
+;;; Rust's own. That one is rounded as a sum is: of all floats it is the nearest to what it
+;;; should be. The C library's is off by the last digit there for every other f64, and near
+;;; enough to start from. For an f32 the two are the same.
+
+#+linux
+(declaim (ftype (function (double-float) (values double-float &optional)) rounded-cbrt))
+#+linux
+(defun rounded-cbrt (x)
+  "The cube root of X, an f64 that is neither nought nor beyond all numbers."
+  ;; (far from 1 the squares and cubes below would leave the range of a float)
+  (let ((scale (cond ((< (abs x) 1d-200) (scale-float 1d0 200))
+                     ((> (abs x) 1d200) (scale-float 1d0 -200))
+                     (t 1d0))))
+    (declare (type double-float scale))
+    (let* ((x (* x scale scale scale))
+           (y (float-near-cbrt x))
+           ;; y * y is SQUARE and what was rounded off it, and so for CUBE: what Y
+           ;; cubed is short of X is then known to twice the digits of a float
+           (square (* y y))
+           (off-square (float-mul-add y y (- square)))
+           (cube (* square y))
+           (off-cube (float-mul-add square y (- cube)))
+           (short (- (- x cube) off-cube (* off-square y))))
+      (declare (type double-float x y square off-square cube off-cube short))
+      (/ (+ y (/ short (* 3d0 square))) scale))))
+
+(declaim (inline float-cbrt))
+(defun float-cbrt (x)
+  "f.cbrt()"
+  #-linux (float-near-cbrt x)
+  #+linux
+  (etypecase x
+    (double-float (if (or (zerop x) (sb-ext:float-nan-p x) (sb-ext:float-infinity-p x))
+                      x
+                      (rounded-cbrt x)))
+    (single-float (float-near-cbrt x))))
 
 (declaim (inline float-atanh))
 (defun float-atanh (x)
@@ -599,7 +637,8 @@ the answer of its float-to-integer instruction, cut down to BITS."
   (let ((whole (and (not (sb-ext:float-nan-p x)) (not (sb-ext:float-infinity-p x))
                     (truncate x))))
     (cond ((and whole (= whole (wrap-int whole bits signed))) whole)
-          ((member :x86-64 *features*)
+          ;; (for 128 bits there is no instruction, and what is called there stops at the ends)
+          ((and (< bits 128) (member :x86-64 *features*))
            ;; cvttss2si: to a signed 32 or 64 bits, and the lowest of those
            ;; for anything that does not fit
            (let ((wide (if (or (<= bits 16) (and signed (= bits 32))) 32 (max 64 bits))))

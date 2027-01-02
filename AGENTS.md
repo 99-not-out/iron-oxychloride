@@ -69,7 +69,9 @@ Read the decision that covers a part before redesigning it.
    in `tests/refuse/` if it is something rustc refuses, or a `check` in
    `tests/interop.lisp` if rustc knows nothing of it.
 2. `tests/run.sh --rustc NAME` writes the expected output from rustc. Never
-   write or edit a `.expected` file by hand.
+   write or edit a `.expected` file by hand. It is from macOS; where rustc's
+   program prints something else on Linux, the same command writes
+   `NAME.linux.expected` there.
 3. `tests/run.sh NAME` has to fail, for the reason you expect.
 4. Change `src/` until it passes.
 5. Run `tests/run.sh` in full, and check the image log for warnings.

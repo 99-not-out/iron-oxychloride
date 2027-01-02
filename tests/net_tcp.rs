@@ -64,11 +64,12 @@ fn pieces() -> io::Result<()> {
     far.flush()?;
     let mut row = [0; 4];
     println!("{} {:?}", near.peek(&mut row)?, row);
+    // (while there is something: where there is nothing, Linux waits for it)
+    println!("{}", near.read(&mut [])?);
     println!("{} {:?}", near.read(&mut row[..1])?, row);
     let mut other = near.try_clone()?;
     println!("{} {:?}", other.read(&mut row)?, row);
     println!("{} {:?}", (&near).read(&mut row)?, row);
-    println!("{}", near.read(&mut [])?);
     far.write_all(&[7; 3])?;
     drop(far);
     println!("{:?}", near.read_exact(&mut row).map_err(|e| e.kind()));
@@ -94,7 +95,8 @@ fn limits() -> io::Result<()> {
     println!("{:?}", near.set_write_timeout(Some(Duration::ZERO)));
     // less than the system can count is as little as it can
     near.set_read_timeout(Some(Duration::from_nanos(1)))?;
-    println!("{:?}", near.read_timeout()?);
+    let least = near.read_timeout()?.unwrap();
+    println!("{}", !least.is_zero() && least < Duration::from_millis(20));
 
     near.set_nodelay(true)?;
     far.set_ttl(42)?;

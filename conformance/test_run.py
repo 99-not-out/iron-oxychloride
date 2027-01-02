@@ -10,7 +10,9 @@ Nothing here runs rustc or clrust, or needs the book.
 import base64
 import importlib.util
 import os
+import shutil
 import tempfile
+import threading
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -203,6 +205,19 @@ class Agreed(unittest.TestCase):
         self.assertTrue(result["counts"])
         self.assertEqual(sorted(result["panic"]), ["no moon", "no tide"])
         self.assertFalse(scorer.agreed([ran(b"", 101, one + two), ran(b"", 101, two + one)], False)["counts"])
+
+
+class Run(unittest.TestCase):
+    """A program that was written a moment ago is started, whoever has it open."""
+
+    def test_a_program_that_is_still_open_for_writing(self):
+        with tempfile.TemporaryDirectory() as place:
+            program = os.path.join(place, "program")
+            shutil.copy(shutil.which("true"), program)
+            # (as a process has it that another thread started while it was being written)
+            written = open(program, "ab")
+            threading.Timer(0.2, written.close).start()
+            self.assertEqual(0, scorer.run([program], place, 20).code)
 
 
 class Expected(unittest.TestCase):

@@ -513,6 +513,27 @@ finds them, and their finalizers close them."
       (make-fs-meta (device 0) (sb-sys:sap-ref-64 sap 8) (u16 4) (u16 6) (u32 16) (u32 20) (device 24)
                     (s64 96) (moment 32) (moment 48) (moment 64) (s32 112) (s64 104) (moment 80)))))
 
+;; (`stat` is laid out another way for each processor there; `statx` is not, and it is the
+;; one that knows when a file was made)
+#+linux
+(progn
+  (defconstant +statx-size+ 256)
+  (defun read-statx (sap)
+    "The Metadata in a `struct statx` of Linux's that is at SAP."
+    (flet ((u16 (at) (sb-sys:sap-ref-16 sap at))
+           (u32 (at) (sb-sys:sap-ref-32 sap at))
+           (u64 (at) (sb-sys:sap-ref-64 sap at))
+           ;; (the two halves of its number, put together as the C library has them)
+           (device (at) (let ((major (sb-sys:sap-ref-32 sap at)) (minor (sb-sys:sap-ref-32 sap (+ at 4))))
+                          (logior (ash (ldb (byte 20 12) major) 44) (ash (ldb (byte 12 0) major) 8)
+                                  (ash (ldb (byte 24 8) minor) 20) (ldb (byte 8 0) minor))))
+           (moment (at) (+ (* 1000000000 (sb-sys:signed-sap-ref-64 sap at))
+                           (sb-sys:sap-ref-32 sap (+ at 8)))))
+      (make-fs-meta (device 136) (u64 32) (u16 28) (u32 16) (u32 20) (u32 24) (device 128)
+                    (u64 40) (moment 64) (moment 112) (moment 96) (u32 4) (u64 48)
+                    ;; (which of the facts there are)
+                    (and (logtest #x800 (u32 0)) (moment 80))))))
+
 (defun stat-meta (how subject)
   "The Metadata that the system has of SUBJECT. HOW is :STAT, or :LSTAT where a
 link is not followed, of a path; or :FSTAT, of a descriptor."
@@ -531,7 +552,25 @@ link is not followed, of a path; or :FSTAT, of a descriptor."
                           (:fstat (ask "fstat" sb-alien:int))))
             (os-fail (sb-alien:get-errno))))
         (read-stat sap))))
-  #-(and darwin 64-bit)
+  #+linux
+  (let ((buffer (make-array +statx-size+ :element-type '(unsigned-byte 8))))
+    (sb-sys:with-pinned-objects (buffer)
+      (let ((sap (sb-sys:vector-sap buffer)))
+        (flet ((ask (directory path flags)
+                 (sb-alien:alien-funcall
+                  (sb-alien:extern-alien "statx" (function sb-alien:int sb-alien:int sb-alien:c-string
+                                                           sb-alien:int sb-alien:unsigned-int
+                                                           sb-sys:system-area-pointer))
+                  directory path flags #xfff sap)))
+          ;; (-100 is for a path from the current directory. The flags are not to follow a
+          ;; link, and to take the descriptor itself where the path is empty)
+          (when (minusp (ecase how
+                          (:stat (ask -100 subject 0))
+                          (:lstat (ask -100 subject #x100))
+                          (:fstat (ask subject "" #x1000))))
+            (os-fail (sb-alien:get-errno))))
+        (read-statx sap))))
+  #-(or (and darwin 64-bit) linux)
   (multiple-value-bind (ok dev ino mode nlink uid gid rdev size atime mtime ctime blksize blocks)
       (funcall (ecase how
                  (:stat #'sb-unix:unix-stat)
@@ -550,7 +589,8 @@ io::Result."
     (if time
         (ok time)
         (err (io-error-custom :unsupported
-                              "creation time is not available on this platform currently")))))
+                              #+linux "creation time is not available for the filesystem"
+                              #-linux "creation time is not available on this platform currently")))))
 
 (defun seconds-of (time) (values (floor time 1000000000)))
 (defun nanos-of (time) (nth-value 1 (floor time 1000000000)))

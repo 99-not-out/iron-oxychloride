@@ -31,8 +31,9 @@ rustc's own error, at rustc's line and column. It is not rustc, and
 
 ## Quick start
 
-You need SBCL (built and tested with 2.6.11 on macOS/ARM64). Nothing else is
-required for the compiler: there are no Lisp library dependencies.
+You need SBCL (built and tested with 2.6.11, on macOS/ARM64 and on Linux).
+Nothing else is required for the compiler: there are no Lisp library
+dependencies.
 
 ```sh
 bin/clrust                                        # the rust> prompt

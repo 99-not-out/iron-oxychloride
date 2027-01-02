@@ -6,8 +6,8 @@ E0277 30:22 can't compare `Pebble` with `Pebble`
 E0277 30:22 can't compare `Slate` with `Slate`
 E0277 32:58 the trait bound `Slate: Eq` is not satisfied
 E0277 32:58 the trait bound `Slate: Hash` is not satisfied
-E0277 34:61 the trait bound `f32: Ord` is not satisfied
 E0277 34:61 the trait bound `Slate: Ord` is not satisfied
+E0277 34:61 the trait bound `f32: Ord` is not satisfied
 E0277 36:29 the trait bound `Pebble: Ord` is not satisfied
 E0277 36:29 the trait bound `Slate: Ord` is not satisfied
 E0277 37:36 the trait bound `Slate: Ord` is not satisfied

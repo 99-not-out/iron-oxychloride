@@ -218,6 +218,48 @@ directory for what it wrote, and BEGAN the second that it was started in."
     told))
 
 ;;; ------------------------------------------------------------------
+;;; One clrust at a time
+;;;
+;;; What a build script writes lies in `target/clrust`, for the package that is
+;;; compiled to take in. Another clrust that compiles the same package would
+;;; run the script again meanwhile, and write there. So the first to run one has
+;;; the directory to itself, until it has compiled what needs it: it has locked the
+;;; file `lock` there, and the others wait. (A lock goes with the process that has
+;;; it, however that ends.)
+
+(defvar *target-held* nil
+  "While a package is compiled, a list of one: what HOLD-TARGET has opened, or T where
+the clrust that started this one holds it, or NIL as long as nobody had to.")
+
+(defun call-with-target (thunk)
+  (if *target-held*
+      (funcall thunk)
+      (let ((*target-held* (list nil)))
+        (unwind-protect (funcall thunk)
+          (when (integerp (first *target-held*))
+            (sb-posix:close (first *target-held*)))))))
+
+(defmacro with-target (() &body body)
+  "Do BODY, which compiles a package or a part of one. If HOLD-TARGET was called in it,
+others may go on afterwards."
+  `(call-with-target (lambda () ,@body)))
+
+(defun hold-target (pkg)
+  "Wait until no other clrust runs the build scripts that are for the package which is
+compiled, PKG or one that needs it, or compiles what they wrote; and have none begin until
+WITH-TARGET is over."
+  (unless (first *target-held*)
+    (let ((file (file-in (target-directory pkg) "clrust/lock")))
+      (ensure-directories-exist file)
+      (let ((fd (sb-posix:open file (logior sb-posix:o-creat sb-posix:o-rdwr) #o644)))
+        (setf (first *target-held*) fd)
+        (handler-case (sb-posix:lockf fd sb-posix:f-tlock 0)
+          (sb-posix:syscall-error ()
+            (format *error-output* "clrust: waiting for another clrust, which compiles this package~%")
+            (finish-output *error-output*)
+            (sb-posix:lockf fd sb-posix:f-lock 0)))))))
+
+;;; ------------------------------------------------------------------
 ;;; Running one
 
 (defun script-process (pkg directory out)
@@ -247,6 +289,7 @@ it. => the process, which is over."
   "Run the build script of PKG, which needs what it needs itself compiled, and do
 as it says. => a TOLD."
   (refuse-c pkg)
+  (hold-target pkg)
   (let* ((directory (script-directory pkg))
          (out (file-in directory "out/")))
     (ensure-directories-exist (directory-of out))
@@ -289,6 +332,7 @@ be the script from then on. => its exit code."
           (read *standard-input*)))
     (let* ((*overflow-checks* (not release))
            (*lisp-callers* nil)
+           (*target-held* (list t))     ; (who started this has it, and waits)
            (pkg (resolve-package directory :root root :features features
                                            :no-default-features t :kinds '(:build)))
            (file (pkg-script-file pkg))

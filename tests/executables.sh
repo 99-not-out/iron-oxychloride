@@ -19,6 +19,12 @@ some="demo crew boxes_of_objects type_names anything_at_all text ordered_maps ha
   files commands net_tcp raw_pointers rc_dyn threads thread_locals channels durations
   async_await panics_told_by_a_hook exit_drops sys_stack_overflow"
 
+# what NAME prints on this system (as in tests/run.sh)
+expected_of() {
+  there="$here/tests/$1.$(uname -s | tr '[:upper:]' '[:lower:]').expected"
+  if [ -f "$there" ]; then echo "$there"; else echo "$here/tests/$1.expected"; fi
+}
+
 # every line of Rust's panic message must appear in ours (as in tests/run.sh)
 same_panic() {
   while IFS= read -r line; do grep -qxF -- "$line" "$2" || return 1; done < "$1"
@@ -45,7 +51,7 @@ one() {
   if "$here/bin/clrust" build "$src" -o "$tmp/$name" > "$tmp/log" 2>&1 < /dev/null; then
     (cd "$tmp/in" && "$tmp/$name" "$@") < "$input" > "$tmp/got" 2> "$tmp/err"
     echo "exit: $?" >> "$tmp/got"
-    if ! diff -u "$here/tests/$name.expected" "$tmp/got" > "$tmp/diff"; then
+    if ! diff -u "$(expected_of "$name")" "$tmp/got" > "$tmp/diff"; then
       echo "FAIL executables: $name"; head -20 "$tmp/diff"; head -6 "$tmp/err"
     elif [ -f "$here/tests/$name.panic" ] && ! same_panic "$here/tests/$name.panic" "$tmp/err"; then
       echo "FAIL executables: $name (panic message)"; head -6 "$tmp/err"

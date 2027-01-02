@@ -128,6 +128,11 @@ which does not return. RETURNS says what MAIN gives: see RUN-MAIN."
 be a twentieth of the heap, and the heap has room for much more than most
 programs ever use: what is used again soon is found in the processor's cache.")
 
+(defparameter *stacks-of-two-sizes* (and (ignore-errors (sb-ext:assert-version->= 2 6 11) t) t)
+  "Does this SBCL remember how much stack each thread has? 2.6.11 does. 2.5.2 takes it
+that all of them have what the next is to have, and gives back memory that is not a
+thread's when that was changed in between: there every thread has what the main one has.")
+
 (defun new-thread-stack-bytes ()
   "How much stack SBCL gives the next thread that it starts."
   (sb-alien:extern-alien "thread_control_stack_size" sb-alien:unsigned-int))
@@ -156,7 +161,7 @@ is to have *MAIN-STACK-BYTES* of stack, and every other thread of it
   ;; will not start at all if it is asked for as much as there is. There the
   ;; sizes are left as they were.)
   #-(and darwin x86-64)
-  (progn
+  (when *stacks-of-two-sizes*
     (setf (new-thread-stack-bytes) *main-stack-bytes*)
     ;; (what SBCL calls when the image starts, before it starts a thread of
     ;; its own: the one that runs finalizers)

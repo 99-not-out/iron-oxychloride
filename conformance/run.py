@@ -42,6 +42,7 @@ import base64
 import concurrent.futures
 import datetime
 import difflib
+import errno
 import hashlib
 import json
 import os
@@ -52,6 +53,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -85,10 +87,23 @@ class Ran:
         self.code, self.stdout, self.stderr, self.timed_out = code, stdout, stderr, timed_out
 
 
+def started(argv, cwd):
+    """The process that runs argv. Linux does not start a program that somebody has open for
+    writing; and what another thread starts, while this one writes a program, has that open
+    until it is a program itself. So then it is tried again."""
+    for wait in (0.01, 0.05, 0.2, 1, 2, None):
+        try:
+            return subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, start_new_session=True)
+        except OSError as error:
+            if error.errno != errno.ETXTBSY or wait is None:
+                raise
+            time.sleep(wait)
+
+
 def run(argv, cwd, seconds):
     """Run argv with no input; kill it, and anything it started, when time is up."""
-    proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, start_new_session=True)
+    proc = started(argv, cwd)
     try:
         out, err = proc.communicate(timeout=seconds)
         return Ran(proc.returncode, out, err)

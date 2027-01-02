@@ -226,7 +226,7 @@ fn doubles() {
         -0.0,
         1.0,
         -1.0,
-        0.1,
+        0.3,
         -7.5,
         1e200,
         1e-200,
@@ -364,10 +364,30 @@ fn fenced() {
     println!("refused: {:?}", tried);
 }
 
+// The last digit of a cube root is not the same on every system: what 4,000 of
+// them come to says whether it is this one's.
+fn cube_roots() {
+    let (mut seed, mut wide, mut narrow) = (0x2545_F491_4F6C_DD1Du64, 0u64, 0u64);
+    for turn in 0..4000 {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let x = match turn % 3 {
+            0 => (seed >> 40) as f64 / 64.0,
+            1 => -((seed >> 12) as f64) * 1e-300,
+            _ => f64::from_bits(seed >> 12),
+        };
+        wide = wide.wrapping_mul(31).wrapping_add(x.cbrt().to_bits());
+        narrow = narrow.wrapping_mul(31).wrapping_add((x as f32).cbrt().to_bits() as u64);
+    }
+    println!("cube roots: {wide:x} {narrow:x}");
+}
+
 fn main() {
     println!("f64");
     doubles();
     println!("f32");
     singles();
     fenced();
+    cube_roots();
 }

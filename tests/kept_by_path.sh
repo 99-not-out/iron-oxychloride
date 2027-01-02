@@ -44,15 +44,19 @@ same() {
   fi
 }
 compiled() { if [ -f "$BOLLARD_LOG" ]; then wc -l < "$BOLLARD_LOG" | tr -d ' '; else echo 0; fi; }
+by_path() { grep -l -i ':by-path t' target/clrust/kept/*/asked 2> /dev/null | wc -l | tr -d ' '; }
 # how many images there are of crates by path, when nobody is making one any more (a run
-# that starts before one is there does without it)
+# that starts before one is there does without it). The oldest of three goes a moment
+# after the newest has its name.
 images() {
   sleep 0.2
   tries=0
   while ls -d target/clrust/kept/*.* > /dev/null 2>&1 && [ "$tries" -lt 300 ]; do
     sleep 0.1; tries=$((tries + 1))
   done
-  grep -l -i ':by-path t' target/clrust/kept/*/asked 2> /dev/null | wc -l | tr -d ' '
+  tries=0
+  while [ "$(by_path)" -gt 2 ] && [ "$tries" -lt 50 ]; do sleep 0.1; tries=$((tries + 1)); done
+  by_path
 }
 # what `bollard` has to say, and clrust's exit status; what else is said is in $tmp/err
 run() {

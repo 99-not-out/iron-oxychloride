@@ -1,0 +1,44 @@
+127.0.0.1 true
+Tern is berthed
+Gannet is berthed
+closed
+closed
+Skua is berthed
+closed
+["Tern", "Gannet", "Skua"]
+6
+4 [97, 98, 99, 100]
+0
+1 [97, 98, 99, 100]
+4 [98, 99, 100, 101]
+1 [102, 99, 100, 101]
+Err(UnexpectedEof)
+0
+0 []
+None None
+Some(30ms) Some(2.5s)
+Err(WouldBlock)
+4 [108, 97, 116, 101]
+None
+Err(Error { kind: InvalidInput, message: "cannot set a 0 duration timeout" })
+Err(Error { kind: InvalidInput, message: "cannot set a 0 duration timeout" })
+true
+true false 42
+true
+WouldBlock true
+Err(Os { code: 111, kind: ConnectionRefused, message: "Connection refused" })
+Err(Os { code: 111, kind: ConnectionRefused, message: "Connection refused" })
+Err(Error { kind: InvalidInput, message: "cannot set a 0 duration timeout" })
+Err(Error { kind: InvalidInput, message: "could not resolve to any addresses" })
+Err(Error { kind: InvalidInput, message: "invalid socket address" })
+Err(Error { kind: InvalidInput, message: "invalid port value" })
+Err(Os { code: 98, kind: AddrInUse, message: "Address already in use" })
+true
+true
+Err(WouldBlock)
+true
+10 "Kittiwake\n"
+(21, "lent, and still there")
+100000 200000 true
+true
+exit: 0
