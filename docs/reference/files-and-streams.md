@@ -25,8 +25,9 @@ fn open_log(path: &Path) -> io::Result<File> {
 ```
 
 Nothing in between wraps anything. A `File` is the SBCL stream on its
-descriptor, `io::stdout()` is `*standard-output*`, and where Rust takes
-something to read from or write to, any Lisp stream will do:
+descriptor, `io::stdout()` goes to whatever `*standard-output*` is when it is
+written to, and where Rust takes something to read from or write to, any Lisp
+stream will do:
 
 ```lisp
 (with-input-from-string (in (format nil "brig~%yawl~%"))
@@ -157,6 +158,104 @@ fn main() -> io::Result<()> {
 Some("b")
 2
 ```
+
+## The lock of a standard stream
+
+`io::stdout().lock()` keeps every other thread from writing until what it gave
+is dropped, whatever holds that: a variable, a struct, a `BufWriter`, a
+`Box<dyn Write>`. It is the lock under which `println!` writes a line, so what
+is written in pieces under it comes out in one.
+
+```rust
+use std::io::{self, Write};
+use std::thread;
+
+fn main() {
+    thread::scope(|all| {
+        for _ in 0..3 {
+            all.spawn(|| {
+                let mut out = io::stdout().lock();
+                out.write_all(b"heave").unwrap();
+                thread::yield_now();
+                out.write_all(b" ho\n").unwrap();
+            });
+        }
+    });
+}
+```
+
+```
+heave ho
+heave ho
+heave ho
+```
+
+A thread may lock what it has locked already. So it may standard input, where
+Rust's own lock would have it wait for itself for ever. A program that is over
+ends, though another thread should still have the lock.
+
+## What the system knows of a file
+
+A path comes apart into its `components()`. A file's `metadata()` has its
+times, and under `std::os::unix::fs::MetadataExt` its number, its mode and its
+links. What is open has a number too, which `std::os::fd` is about: a `File`
+can be made of one and given up for one, and an `OwnedFd` is a `File` at run
+time. `io::pipe()` makes a pipe, of which each end is a `File` as well: it can
+be given to [another program](processes.md), or kept.
+
+```rust
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Component, Path};
+
+fn main() -> io::Result<()> {
+    for part in Path::new("/decks/../hold/./crate.txt").components() {
+        match part {
+            Component::Normal(name) => print!("{} ", name.to_string_lossy()),
+            other => print!("{other:?} "),
+        }
+    }
+    println!();
+
+    let mut log = File::create("ship.log")?;
+    log.write_all(b"08:00 cast off\n")?;
+    let about = fs::metadata("ship.log")?;
+    println!("{} bytes, {} name, mode {:o}", about.len(), about.nlink(), about.mode() & 0o777);
+    println!("{}", about.modified()? >= about.created()?);
+
+    // both are at the one place in the file
+    let mut again = log.try_clone()?;
+    again.write_all(b"08:10 under way\n")?;
+    log.write_all(b"08:20 all well\n")?;
+    print!("{}", fs::read_to_string("ship.log")?);
+
+    let (mut reader, mut writer) = io::pipe()?;
+    writer.write_all(b"ahoy")?;
+    println!("{}", reader.as_raw_fd() == writer.as_raw_fd());
+    drop(writer); // which is the end, to who reads
+    let mut heard = String::new();
+    reader.read_to_string(&mut heard)?;
+    println!("{heard}");
+    Ok(())
+}
+```
+
+```
+RootDir decks ParentDir hold crate.txt 
+15 bytes, 1 name, mode 644
+true
+08:00 cast off
+08:10 under way
+08:20 all well
+false
+ahoy
+```
+
+What SBCL's own `stat` leaves out is asked of the system, on macOS: on another
+system a file's times are in whole seconds, and `created()` is an `Err`. A
+[`TcpStream`](network.md) tells its number and is not made of one.
 
 ## What an error was made of
 

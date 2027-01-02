@@ -10,7 +10,7 @@ use
 	use std::collections::{TryReserveError, VecDeque};
 	use std::char::{CharTryFromError, ParseCharError, TryFromCharError};
 	use std::convert::{TryFrom, TryInto};
-	use std::env::VarError;
+	use std::env::{JoinPathsError, VarError};
 	use std::error::Error;
 	use std::ffi::{CStr, CString, FromBytesUntilNulError, FromBytesWithNulError, IntoStringError, NulError, OsStr, OsString};
 	use std::fmt::{self, Binary, Debug, Display, LowerExp, LowerHex, Octal, UpperExp, UpperHex};
@@ -19,7 +19,10 @@ use
 	use std::future::{Future, IntoFuture, Pending, Ready};
 	use std::hash::{BuildHasher, BuildHasherDefault, Hash, Hasher, RandomState};
 	use std::io::{self, BufRead, BufReader, BufWriter, Cursor, Read, Seek, Write};
-	use std::io::{Stderr, StderrLock, Stdin, StdinLock, Stdout, StdoutLock};
+	use std::io::{IsTerminal, PipeReader, PipeWriter, Stderr, StderrLock, Stdin, StdinLock, Stdout, StdoutLock};
+	use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd};
+	use std::os::unix::fs::{DirEntryExt, FileTypeExt, MetadataExt};
+	use std::path::{Component, PrefixComponent};
 	use std::iter::{Product, Sum};
 	use std::mem::{ManuallyDrop, MaybeUninit};
 	use std::ptr::NonNull;
@@ -324,6 +327,13 @@ types
 	FromBytesWithNulError
 	FromBytesUntilNulError
 	IntoStringError
+	JoinPathsError
+	Component<'static>
+	PrefixComponent<'static>
+	OwnedFd
+	PipeReader
+	PipeWriter
+	BorrowedFd<'static>
 	File
 	OpenOptions
 	Metadata
@@ -483,6 +493,7 @@ Display
 	FromBytesWithNulError
 	FromBytesUntilNulError
 	IntoStringError
+	JoinPathsError
 	io::Error
 	io::ErrorKind
 	fmt::Error
@@ -988,6 +999,13 @@ Debug
 	FromBytesWithNulError
 	FromBytesUntilNulError
 	IntoStringError
+	JoinPathsError
+	Component<'static>
+	PrefixComponent<'static>
+	OwnedFd
+	PipeReader
+	PipeWriter
+	BorrowedFd<'static>
 	File
 	OpenOptions
 	Metadata
@@ -1260,6 +1278,9 @@ Clone
 	FromBytesWithNulError
 	FromBytesUntilNulError
 	IntoStringError
+	Component<'static>
+	PrefixComponent<'static>
+	BorrowedFd<'static>
 	OpenOptions
 	Metadata
 	FileType
@@ -1416,6 +1437,9 @@ Copy
 	&CStr
 	FromBytesWithNulError
 	FromBytesUntilNulError
+	Component<'static>
+	PrefixComponent<'static>
+	BorrowedFd<'static>
 	FileType
 	io::ErrorKind
 	fmt::Error
@@ -1787,6 +1811,8 @@ PartialEq
 	FromBytesWithNulError
 	FromBytesUntilNulError
 	IntoStringError
+	Component<'static>
+	PrefixComponent<'static>
 	FileType
 	Cursor<Vec<u8>>
 	io::ErrorKind
@@ -1996,6 +2022,8 @@ Eq
 	FromBytesWithNulError
 	FromBytesUntilNulError
 	IntoStringError
+	Component<'static>
+	PrefixComponent<'static>
 	FileType
 	Cursor<Vec<u8>>
 	io::ErrorKind
@@ -2182,6 +2210,8 @@ PartialOrd
 	Box<OsStr>
 	Rc<Path>
 	Arc<OsStr>
+	Component<'static>
+	PrefixComponent<'static>
 	io::ErrorKind
 	fmt::Error
 	Location<'static>
@@ -2331,6 +2361,8 @@ Ord
 	Box<OsStr>
 	Rc<Path>
 	Arc<OsStr>
+	Component<'static>
+	PrefixComponent<'static>
 	io::ErrorKind
 	fmt::Error
 	Location<'static>
@@ -2485,6 +2517,8 @@ Hash
 	Box<OsStr>
 	Rc<Path>
 	Arc<OsStr>
+	Component<'static>
+	PrefixComponent<'static>
 	FileType
 	io::ErrorKind
 	fmt::Error
@@ -2532,6 +2566,7 @@ Error
 	FromBytesWithNulError
 	FromBytesUntilNulError
 	IntoStringError
+	JoinPathsError
 	io::Error
 	fmt::Error
 	ParseIntError
@@ -2554,6 +2589,7 @@ Read
 	VecDeque<u8>
 	TcpStream
 	&'static TcpStream
+	PipeReader
 	File
 	BufReader<File>
 	Cursor<Vec<u8>>
@@ -2570,6 +2606,83 @@ BufRead
 	Cursor<Vec<u8>>
 	StdinLock<'static>
 	std::io::Empty
+IsTerminal
+	OwnedFd
+	BorrowedFd<'static>
+	File
+	Stdin
+	Stdout
+	Stderr
+	StdinLock<'static>
+	StdoutLock<'static>
+	StderrLock<'static>
+AsFd
+	TcpStream
+	TcpListener
+	&'static TcpStream
+	Arc<TcpStream>
+	OwnedFd
+	PipeReader
+	PipeWriter
+	BorrowedFd<'static>
+	File
+	Stdin
+	Stdout
+	Stderr
+	StdinLock<'static>
+	StdoutLock<'static>
+	StderrLock<'static>
+	ChildStdin
+	ChildStdout
+	ChildStderr
+AsRawFd
+	i32
+	Box<i32>
+	Rc<i32>
+	Arc<i32>
+	TcpStream
+	TcpListener
+	Arc<TcpStream>
+	OwnedFd
+	PipeReader
+	PipeWriter
+	BorrowedFd<'static>
+	File
+	Stdin
+	Stdout
+	Stderr
+	StdinLock<'static>
+	StdoutLock<'static>
+	StderrLock<'static>
+	ChildStdin
+	ChildStdout
+	ChildStderr
+FromRawFd
+	i32
+	TcpStream
+	TcpListener
+	OwnedFd
+	PipeReader
+	PipeWriter
+	File
+	Stdio
+IntoRawFd
+	i32
+	TcpStream
+	TcpListener
+	OwnedFd
+	PipeReader
+	PipeWriter
+	File
+	ChildStdin
+	ChildStdout
+	ChildStderr
+MetadataExt
+	Metadata
+FileTypeExt
+	FileType
+DirEntryExt
+	DirEntry
 Write
 	&mut Vec<u8>
 	&mut [u8]
@@ -2577,6 +2690,7 @@ Write
 	VecDeque<u8>
 	TcpStream
 	&'static TcpStream
+	PipeWriter
 	File
 	BufWriter<File>
 	Cursor<Vec<u8>>
@@ -3898,6 +4012,7 @@ Into<Box<dyn Error>>
 	FromBytesWithNulError
 	FromBytesUntilNulError
 	IntoStringError
+	JoinPathsError
 	io::Error
 	fmt::Error
 	ParseIntError
@@ -4316,6 +4431,7 @@ From<io::ErrorKind>
 	io::Error
 	io::ErrorKind
 From<File>
+	OwnedFd
 	File
 	Stdio
 From<Ipv4Addr>
@@ -4348,12 +4464,15 @@ From<([u8; 4], u16)>
 	SocketAddr
 	([u8; 4], u16)
 From<ChildStdin>
+	OwnedFd
 	Stdio
 	ChildStdin
 From<ChildStdout>
+	OwnedFd
 	Stdio
 	ChildStdout
 From<ChildStderr>
+	OwnedFd
 	Stdio
 	ChildStderr
 ToSocketAddrs
@@ -4499,6 +4618,7 @@ AsRef<Path>
 	OsString
 	Box<Path>
 	Rc<Path>
+	Component<'static>
 	Cow<'static, Path>
 	Cow<'static, OsStr>
 AsRef<OsStr>
@@ -4517,6 +4637,7 @@ AsRef<OsStr>
 	OsString
 	Box<OsStr>
 	Arc<OsStr>
+	Component<'static>
 	Cow<'static, OsStr>
 AsRef<Vec<u8>>
 	&mut Vec<u8>
@@ -4751,6 +4872,9 @@ ToOwned
 	FromBytesWithNulError
 	FromBytesUntilNulError
 	IntoStringError
+	Component<'static>
+	PrefixComponent<'static>
+	BorrowedFd<'static>
 	OpenOptions
 	Metadata
 	FileType
@@ -4888,6 +5012,7 @@ ToString
 	FromBytesWithNulError
 	FromBytesUntilNulError
 	IntoStringError
+	JoinPathsError
 	io::Error
 	io::ErrorKind
 	fmt::Error
@@ -5443,6 +5568,13 @@ Any
 	FromBytesWithNulError
 	FromBytesUntilNulError
 	IntoStringError
+	JoinPathsError
+	Component<'static>
+	PrefixComponent<'static>
+	OwnedFd
+	PipeReader
+	PipeWriter
+	BorrowedFd<'static>
 	File
 	OpenOptions
 	Metadata
@@ -5967,6 +6099,13 @@ said
 	Never	FromBytesWithNulError	E0277	the trait bound `FromBytesWithNulError: Never` is not satisfied
 	Never	FromBytesUntilNulError	E0277	the trait bound `FromBytesUntilNulError: Never` is not satisfied
 	Never	IntoStringError	E0277	the trait bound `IntoStringError: Never` is not satisfied
+	Never	JoinPathsError	E0277	the trait bound `JoinPathsError: Never` is not satisfied
+	Never	Component<'static>	E0277	the trait bound `Component<'static>: Never` is not satisfied
+	Never	PrefixComponent<'static>	E0277	the trait bound `PrefixComponent<'static>: Never` is not satisfied
+	Never	OwnedFd	E0277	the trait bound `OwnedFd: Never` is not satisfied
+	Never	PipeReader	E0277	the trait bound `PipeReader: Never` is not satisfied
+	Never	PipeWriter	E0277	the trait bound `PipeWriter: Never` is not satisfied
+	Never	BorrowedFd<'static>	E0277	the trait bound `BorrowedFd<'static>: Never` is not satisfied
 	Never	File	E0277	the trait bound `File: Never` is not satisfied
 	Never	OpenOptions	E0277	the trait bound `OpenOptions: Never` is not satisfied
 	Never	Metadata	E0277	the trait bound `Metadata: Never` is not satisfied
@@ -6064,6 +6203,14 @@ said
 	Error	Flint	E0277	the trait bound `Flint: std::error::Error` is not satisfied
 	Read	Flint	E0277	the trait bound `Flint: std::io::Read` is not satisfied
 	BufRead	Flint	E0277	the trait bound `Flint: BufRead` is not satisfied
+	IsTerminal	Flint	E0277	the trait bound `Flint: IsTerminal` is not satisfied
+	AsFd	Flint	E0277	the trait bound `Flint: AsFd` is not satisfied
+	AsRawFd	Flint	E0277	the trait bound `Flint: AsRawFd` is not satisfied
+	FromRawFd	Flint	E0277	the trait bound `Flint: FromRawFd` is not satisfied
+	IntoRawFd	Flint	E0277	the trait bound `Flint: IntoRawFd` is not satisfied
+	MetadataExt	Flint	E0277	the trait bound `Flint: std::os::unix::fs::MetadataExt` is not satisfied
+	FileTypeExt	Flint	E0277	the trait bound `Flint: FileTypeExt` is not satisfied
+	DirEntryExt	Flint	E0277	the trait bound `Flint: DirEntryExt` is not satisfied
 	Write	Flint	E0277	the trait bound `Flint: std::io::Write` is not satisfied
 	Seek	Flint	E0277	the trait bound `Flint: Seek` is not satisfied
 	Add	Flint	E0277	cannot add `Flint` to `Flint`

@@ -1304,6 +1304,8 @@ and APPLIED are RESOLVE-PATH-TYPE's. NIL if the library has none of the name."
                   ("IntoIter" (arity 1) (list :iter (arg 0)))
                   ("Iter" (arity 1) (list :iter (list :ref nil (arg 0))))
                   ("Chars" (arity 0) (list :iter :char))
+                  ("Components" (arity 0)
+                   (list :iter (list :adt (adt-sym (gethash "Component" *builtin-types*)))))
                   (("ChunksExact" "RChunksExact") (arity 1)
                    (list :iter (list :ref nil (list :slice (arg 0)))))
                   (("ChunksExactMut" "RChunksExactMut") (arity 1)
@@ -1492,13 +1494,16 @@ for, and NAME-value is what every one of them holds."
                  (error "the runtime has no `~A`" wanted)))))
     (loop for variant in variants
           for vname = (getf variant :name)
-          collect (list* :sym (called "~A-~A" name vname)
-                         :ctor (called "MAKE-~A-~A" name vname)
-                         :fields (loop for (fname type) in (getf variant :fields)
-                                       collect (list fname type (called "~A-VALUE" name)))
-                         (loop for (key value) on variant by #'cddr
-                               unless (member key '(:sym :ctor :fields))
-                                 append (list key value))))))
+          collect (if (getf variant :fields)
+                      (list* :sym (called "~A-~A" name vname)
+                             :ctor (called "MAKE-~A-~A" name vname)
+                             :fields (loop for (fname type) in (getf variant :fields)
+                                           collect (list fname type (called "~A-VALUE" name)))
+                             (loop for (key value) on variant by #'cddr
+                                   unless (member key '(:sym :ctor :fields))
+                                     append (list key value)))
+                      ;; (one that has none is a keyword, as in any enum)
+                      variant))))
 
 (defun adt-description (item &optional instance-of)
   "Phase 2: the full plain-data description of a struct or enum. For a
@@ -1946,14 +1951,23 @@ happens where the function is called, so the function itself is handed a T."
               (= (length (third bound)) 1)
               (first (third bound))))))
 
+(defun becomes-what-is-said-p (bound)
+  "Does BOUND, as it is written, say what iterator a thing becomes:
+`IntoIterator<IntoIter = I>`? That is an I then, and not just any iterator."
+  (find-if (lambda (given)
+             (and (eq (car given) :t-binding) (string= (second given) "IntoIter")))
+           (third bound)))
+
 (defun iterable-parameter-p (item syn)
   "Is SYN, the type of a parameter of the fn ITEM, anything that can be
 looped over: `impl IntoIterator<Item = T>`, or a type parameter of ITEM that
 is bounded by IntoIterator? The function itself is then handed an iterator,
-which is made where it is called."
+which is made where it is called. (Not where the bound says what it becomes:
+see BECOMES-WHAT-IS-SAID-P.)"
   (flet ((into-iterator-p (bound)
            (and (eq (car bound) :t-path)
-                (equal (library-trait-name (second bound)) "IntoIterator"))))
+                (equal (library-trait-name (second bound)) "IntoIterator")
+                (not (becomes-what-is-said-p bound)))))
     (case (car syn)
       (:t-dyn (and (third syn) (cl:some #'into-iterator-p (second syn))))
       (:t-path

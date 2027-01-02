@@ -378,7 +378,9 @@ METHOD of IMPL: the key to register it under."
                  ((and (string= method "fmt") (car (rassoc-if #'is *traits-of-braces*))))
                  ((and (is "fmt::Write") (string= method "write_str")) :write-str)
                  ((and (is "fmt::Write") (string= method "write_char")) :write-char)
-                 ((and (is "Error") (string= method "source")) :source)
+                 ((is "Error") (cdr (assoc method '(("source" . :source) ("description" . :description)
+                                                    ("cause" . :cause))
+                                          :test #'string=)))
                  ((and (is "Drop") (string= method "drop")) :drop) ; DROP-VALUE calls it
                  ;; what a hasher is fed by: rt-hash.lisp
                  ((is "Hasher")

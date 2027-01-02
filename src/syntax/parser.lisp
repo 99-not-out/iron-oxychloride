@@ -75,7 +75,9 @@ called as `crate::name!`, and by their names in the crate's own module.")
 module, which a path leads to. Each is (name macro module): the name that it
 has there; the RMACRO, or the macro's own name where that is all that has been
 read (see NOTE-EXPORTED-MACROS); and the names of the module, the outermost
-first. See MACRO-ITEM.")
+first. See MACRO-ITEM. In the place of the macro there may be a path, which
+leads into another crate: a `use` gave it the name, and a macro may be called
+by that (see LED-TO-BY-USE).")
 
 (defvar *crate-names* '()
   "The names that an `extern crate` gave to crates that have another, as (name

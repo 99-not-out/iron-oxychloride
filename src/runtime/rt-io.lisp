@@ -484,24 +484,93 @@ finds them, and their finalizers close them."
 ;;; fs::Metadata and fs::FileType. A FileType is the bits of the mode that
 ;;; say what kind of thing a file is, which makes it Copy.
 
-(defstruct (fs-meta (:constructor make-fs-meta (mode size)) (:copier nil))
-  mode size)
+(defstruct (fs-meta (:constructor make-fs-meta (dev ino mode nlink uid gid rdev size
+                                                accessed modified changed blksize blocks created))
+                    (:copier nil))
+  dev ino mode nlink uid gid rdev size
+  accessed modified changed             ; each a SystemTime: see rt-time.lisp
+  blksize blocks
+  created)                              ; a SystemTime, or NIL where the system does not say
 
-(defun stat-meta (function subject)
-  "The Metadata that FUNCTION, one of sb-unix's stats, reports of SUBJECT."
-  (multiple-value-bind (ok dev ino mode nlink uid gid rdev size) (funcall function subject)
-    (declare (ignore ino nlink uid gid rdev))
+;;; SBCL's `stat` gives the times in whole seconds, and Rust's are to the
+;;; nanosecond: what was written just now would be older than a clock that was
+;;; read before it. So where the layout of the system's own record is known, the
+;;; system is asked; anywhere else it is SBCL.
+
+#+(and darwin 64-bit)
+(progn
+  (defconstant +stat-size+ 144)
+  (defun read-stat (sap)
+    "The Metadata in a `struct stat` of macOS's that is at SAP."
+    (flet ((u16 (at) (sb-sys:sap-ref-16 sap at))
+           (u32 (at) (sb-sys:sap-ref-32 sap at))
+           (s32 (at) (sb-sys:signed-sap-ref-32 sap at))
+           ;; (signed here, as that of /dev is, and a u64 to Rust)
+           (device (at) (ldb (byte 64 0) (sb-sys:signed-sap-ref-32 sap at)))
+           (s64 (at) (sb-sys:signed-sap-ref-64 sap at))
+           (moment (at) (+ (* 1000000000 (sb-sys:signed-sap-ref-64 sap at))
+                           (sb-sys:signed-sap-ref-64 sap (+ at 8)))))
+      (make-fs-meta (device 0) (sb-sys:sap-ref-64 sap 8) (u16 4) (u16 6) (u32 16) (u32 20) (device 24)
+                    (s64 96) (moment 32) (moment 48) (moment 64) (s32 112) (s64 104) (moment 80)))))
+
+(defun stat-meta (how subject)
+  "The Metadata that the system has of SUBJECT. HOW is :STAT, or :LSTAT where a
+link is not followed, of a path; or :FSTAT, of a descriptor."
+  #+(and darwin 64-bit)
+  (let ((buffer (make-array +stat-size+ :element-type '(unsigned-byte 8))))
+    (sb-sys:with-pinned-objects (buffer)
+      (let ((sap (sb-sys:vector-sap buffer)))
+        (macrolet ((ask (name type)
+                     `(sb-alien:alien-funcall
+                       (sb-alien:extern-alien ,name (function sb-alien:int ,type
+                                                              sb-sys:system-area-pointer))
+                       subject sap)))
+          (when (minusp (ecase how
+                          (:stat (ask "stat" sb-alien:c-string))
+                          (:lstat (ask "lstat" sb-alien:c-string))
+                          (:fstat (ask "fstat" sb-alien:int))))
+            (os-fail (sb-alien:get-errno))))
+        (read-stat sap))))
+  #-(and darwin 64-bit)
+  (multiple-value-bind (ok dev ino mode nlink uid gid rdev size atime mtime ctime blksize blocks)
+      (funcall (ecase how
+                 (:stat #'sb-unix:unix-stat)
+                 (:lstat #'sb-unix:unix-lstat)
+                 (:fstat #'sb-unix:unix-fstat))
+               subject)
     (unless ok (os-fail dev))           ; the second value is then the error number
-    (make-fs-meta mode size)))
+    (flet ((moment (seconds) (* 1000000000 seconds)))
+      (make-fs-meta dev ino mode nlink uid gid rdev size
+                    (moment atime) (moment mtime) (moment ctime) blksize blocks nil))))
+
+(defun fs-meta-when (meta which)
+  "Metadata::modified and the like: the time that WHICH reads of META, as an
+io::Result."
+  (let ((time (funcall (the function which) meta)))
+    (if time
+        (ok time)
+        (err (io-error-custom :unsupported
+                              "creation time is not available on this platform currently")))))
+
+(defun seconds-of (time) (values (floor time 1000000000)))
+(defun nanos-of (time) (nth-value 1 (floor time 1000000000)))
 
 (defun path-meta (path &optional follow)
   "Metadata for PATH; of what a symbolic link leads to, with FOLLOW."
-  (stat-meta (if follow #'sb-unix:unix-stat #'sb-unix:unix-lstat) (native-path path)))
+  (stat-meta (if follow :stat :lstat) (native-path path)))
 
 (defun fs-meta-file-type (meta) (logand (fs-meta-mode meta) sb-unix:s-ifmt))
 (defun file-type-file-p (type) (= type sb-unix:s-ifreg))
 (defun file-type-dir-p (type) (= type sb-unix:s-ifdir))
 (defun file-type-symlink-p (type) (= type sb-unix:s-iflnk))
+
+(defun file-type-of-p (type kind)
+  "Is TYPE the FileType of a KIND, which Rust has for Unix alone?"
+  (= type (ecase kind
+            (:fifo sb-posix:s-ififo)
+            (:socket sb-posix:s-ifsock)
+            (:char-device sb-posix:s-ifchr)
+            (:block-device sb-posix:s-ifblk))))
 
 (defun path-type-p (path test &optional (follow t))
   "Path::is_file and the like: false when nothing can be found out."
@@ -538,22 +607,30 @@ finds them, and their finalizers close them."
 (defstruct (file-info (:constructor make-file-info (path access regular)) (:copier nil))
   path                                  ; as it was opened
   access                                ; 0, 1 or 2: read, write, or both
-  regular)                              ; true of a file on disk: not of a pipe, nor a terminal
+  regular                               ; true of a file on disk: not of a pipe, nor a terminal
+  shared)                               ; true if another File has what it is open on too
+
+(sb-ext:defglobal *files-shared* nil
+  "Has any File been made a second one of, by TRY-CLONE or by its descriptor?")
 
 (defvar *files* (make-hash-table :test 'eq :weakness :key :synchronized t)
   "What is known of each File that Rust opened: stream -> FILE-INFO.")
 
 (defun open-file (path flags)
   "A File on PATH, opened as FLAGS say."
-  (let* ((text (native-path path))
-         (fd (open-fd text flags))
-         (stream (sb-sys:make-fd-stream fd :input t :output t :element-type :default
-                                           :buffering :none :external-format :utf-8
-                                           :auto-close t :name (format nil "file ~A" text))))
+  (let ((text (native-path path)))
+    (file-on-fd (open-fd text flags) text (logand flags 3))))
+
+(defun file-on-fd (fd path access)
+  "A File that owns the descriptor FD. PATH is the text of what it was opened
+by, or NIL if that was not here."
+  (let ((stream (sb-sys:make-fd-stream fd :input t :output t :element-type :default
+                                          :buffering :none :external-format :utf-8
+                                          :auto-close t :name (format nil "file ~A" (or path fd)))))
     (setf (gethash stream *files*)
-          (make-file-info text (logand flags 3)
+          (make-file-info path access
                           (file-type-file-p
-                           (fs-meta-file-type (stat-meta #'sb-unix:unix-fstat fd)))))
+                           (fs-meta-file-type (stat-meta :fstat fd)))))
     stream))
 
 (defun opened-file-p (stream)
@@ -584,7 +661,7 @@ is told of the end. A File that was shut already is left alone."
       (io-fail (io-error-custom :unsupported
                                 (format nil "~S is a Lisp stream with no file descriptor" file)))))
 
-(defun file-metadata (file) (io-result (stat-meta #'sb-unix:unix-fstat (file-fd file))))
+(defun file-metadata (file) (io-result (stat-meta :fstat (file-fd file))))
 
 (defun file-set-len (file size)
   (io-result (posix-call (sb-posix:ftruncate (file-fd file) size))
@@ -606,13 +683,16 @@ is told of the end. A File that was shut already is left alone."
                 (let ((access (file-info-access info))
                       (path (file-info-path info)))
                   (write-items stream indent "File" "}"
-                               (list (item "fd" (format nil "~D" (sb-sys:fd-stream-fd file)))
-                                     (cons "path" (lambda (stream indent)
-                                                    (declare (ignore indent))
-                                                    (write-quoted (or (sb-unix:unix-realpath path) path)
-                                                                  stream)))
-                                     (item "read" (if (= access 1) "false" "true"))
-                                     (item "write" (if (= access 0) "false" "true")))
+                               (append
+                                (list (item "fd" (format nil "~D" (sb-sys:fd-stream-fd file))))
+                                (and path
+                                     (list (cons "path"
+                                                 (lambda (stream indent)
+                                                   (declare (ignore indent))
+                                                   (write-quoted (or (sb-unix:unix-realpath path) path)
+                                                                 stream)))))
+                                (list (item "read" (if (= access 1) "false" "true"))
+                                      (item "write" (if (= access 0) "false" "true"))))
                                :braces t))
                 (format stream "File { stream: ~S }" (princ-to-string file)))))))
 
@@ -767,11 +847,120 @@ so what the locative refers to is afterwards the bytes not yet read. A reader
 that was lent is read as the one it stands for is."
   (cond ((loc-p reader) (slice-reading reader function))
         ((lent-p reader) (funcall function (lent-object reader)))
+        ;; (each call of Stdin's locks it)
+        ((eq reader **stdin**)
+         (sb-thread:with-recursive-lock ((standard-lock-mutex **stdin-lock**))
+           (funcall function reader)))
+        ((and *files-shared* (streamp reader)
+              (let ((info (gethash reader *files*))) (and info (file-info-shared info))))
+         (unwind-protect (funcall function reader)
+           (give-back-read-ahead reader)))
         (t (funcall function reader))))
+
+(defun give-back-read-ahead (stream)
+  "Lisp reads ahead of what a File was asked for. Where somebody else reads on
+from the same place in the file, as Rust's `try_clone` has it, that place has
+to be where the File that Rust sees is."
+  (let ((place (file-position stream)))
+    (when place (file-position stream place))))
 
 (defmacro with-reader ((reader) &body body)
   "Run BODY with READER, a variable, bound to what its value is read through."
   `(call-with-reader ,reader (lambda (,reader) ,@body)))
+
+;;; ------------------------------------------------------------------
+;;; What is open, by its number
+
+;;; A descriptor is the number that the system has for what is open. Whoever
+;;; owns one in Rust, an OwnedFd, is a File here; what a BorrowedFd is of is
+;;; what it was borrowed from.
+
+(defun raw-fd (object)
+  "AsRawFd::as_raw_fd: the number of what OBJECT reads from or writes to."
+  (loop
+    (typecase object
+      (lent (setf object (lent-object object)))
+      (integer (return object))
+      (sb-bsd-sockets:socket (return (sb-bsd-sockets:socket-file-descriptor object)))
+      (t (cond ((or (eq object **stdin**) (eq object *standard-input*)) (return 0))
+               ((or (eq object **stdout**) (eq object *standard-output*)) (return 1))
+               ((or (eq object **stderr**) (eq object *error-output*)) (return 2))
+               ((standard-guard-p object)
+                (setf object (symbol-value (synonym-stream-symbol object))))
+               (t (return (file-fd object))))))))
+
+(defun file-from-fd (fd)
+  "FromRawFd::from_raw_fd: a File that owns the descriptor FD from now on."
+  (let ((flags (handler-case (sb-posix:fcntl fd sb-posix:f-getfl)
+                 (sb-posix:syscall-error () sb-unix:o_rdwr))))
+    (file-on-fd fd nil (logand flags 3))))
+
+(defun file-into-fd (file)
+  "IntoRawFd::into_raw_fd: the descriptor of FILE, which is nobody's to shut
+from now on but that of whoever asked."
+  (let ((fd (raw-fd file)))
+    (when (streamp file)
+      (if (gethash file *files*)        ; (or it is an end of a child's pipe)
+          (give-back-read-ahead file))
+      (remhash file *files*)
+      (sb-ext:cancel-finalization file))
+    fd))
+
+(defun file-from-pipe (pipe)
+  "From<ChildStdin> for OwnedFd: a File on the descriptor of PIPE, an end of a
+pipe to another program."
+  (file-from-fd (file-into-fd pipe)))
+
+(defun fd-duplicate (object)
+  "try_clone: a File with a descriptor of its own, of what OBJECT is open on."
+  (io-result
+    (let* ((object (if (lent-p object) (lent-object object) object))
+           (info (and (streamp object) (gethash object *files*)))
+           (fd (unix-call (sb-unix:unix-dup (raw-fd object))))
+           (copy (if info
+                     (file-on-fd fd (file-info-path info) (file-info-access info))
+                     (file-from-fd fd))))
+      (when (and info (file-info-regular info))
+        (give-back-read-ahead object)
+        (setf *files-shared* t
+              (file-info-shared info) t
+              (file-info-shared (gethash copy *files*)) t))
+      copy)))
+
+(defun open-pipe ()
+  "std::io::pipe: the two ends of a pipe, each of them a File."
+  (io-result
+    (multiple-value-bind (from to) (sb-unix:unix-pipe)
+      (unless from (os-fail to))
+      (vector (file-on-fd from nil sb-unix:o_rdonly) (file-on-fd to nil sb-unix:o_wronly)))))
+
+(defun terminal-p (object)
+  "IsTerminal::is_terminal"
+  (let ((fd (ignore-errors (raw-fd object))))
+    (and fd (plusp (sb-unix:unix-isatty fd)))))
+
+(defun fd-writer (name)
+  "How an OwnedFd or a BorrowedFd prints."
+  (lambda (object stream indent)
+    (write-items stream indent name "}"
+                 (list (cons "fd" (lambda (stream indent)
+                                    (declare (ignore indent))
+                                    (format stream "~D" (raw-fd object)))))
+                 :braces t)))
+
+(setf (get :owned-fd 'debug-writer) (fd-writer "OwnedFd")
+      (get :borrowed-fd 'debug-writer) (fd-writer "BorrowedFd"))
+
+(loop for (type . name) in '((:pipe-reader . "PipeReader") (:pipe-writer . "PipeWriter"))
+      do (let ((opening (format nil "~A(" name)))
+           (setf (get type 'debug-writer)
+                 (lambda (object stream indent)
+                   (flet ((descriptor (stream indent)
+                            (write-debug object :owned-fd stream indent)))
+                     (write-items stream indent opening ")"
+                                  (list (cons nil (lambda (stream indent)
+                                                    (write-items stream indent "FileDesc(" ")"
+                                                                 (list (cons nil #'descriptor))))))))))))
 
 ;;; A struct or an enum of the program's own with an `impl Read`, a `BufRead`, a
 ;;; `Write` or a `Seek` is read from and written to by calling what it
@@ -855,10 +1044,10 @@ ErrorKind::Interrupted. The standard library does that wherever it calls a
 (defun lend (object)
   "OBJECT, a reader or a writer, as a trait object that has only borrowed
 it. A struct of the program's own, a BufReader or a Take of one, a File that
-Rust opened, a socket and the end of a pipe to another program have something
-done to them when they are dropped: anything else is lent as it is."
+Rust opened, a socket, the end of a pipe to another program and the lock of a
+standard stream have something done to them when they are dropped: anything else is lent as it is."
   (if (or (typep object 'rust-object) (buffered-p object) (limited-p object)
-          (typep object 'sb-bsd-sockets:socket)
+          (typep object 'sb-bsd-sockets:socket) (standard-guard-p object)
           (and (typep object 'sb-sys:fd-stream)
                (or (opened-file-p object) (child-pipe-p object))))
       (make-lent object)
@@ -1808,7 +1997,7 @@ spare room of a Vec<u8>, and of anything else here nothing."
   "fs::copy: the contents of FROM, and its permissions. => Ok(how many bytes)"
   (io-result
     (with-fd (in from sb-unix:o_rdonly)
-      (let ((meta (stat-meta #'sb-unix:unix-fstat in)))
+      (let ((meta (stat-meta :fstat in)))
         (unless (file-type-file-p (fs-meta-file-type meta))
           (io-fail (library-error :invalid-input
                                   "the source path is neither a regular file nor a symlink to a regular file")))
@@ -1879,6 +2068,12 @@ error for them to be there already."
 (defun dir-entry-path (entry)
   (fs-path-join (dir-entry-dir entry) (dir-entry-name entry)))
 
+(defun dir-entry-ino (entry)
+  "DirEntryExt::ino. Rust has it from the directory: where the entry is gone by
+now, it is of what was there."
+  (handler-case (fs-meta-ino (path-meta (dir-entry-path entry)))
+    (io-failure () 0)))
+
 (defun fs-read-dir (path)
   "fs::read_dir: an iterator over what is in the directory, each entry as an
 io::Result<DirEntry>."
@@ -1948,6 +2143,53 @@ and was not made into an executable, that is SBCL."
 (defun current-dir ()
   "std::env::current_dir"
   (io-result (make-fs-path (sb-unix:posix-getcwd))))
+
+(defun fs-path-absolute (path)
+  "std::path::absolute: PATH from the root, and nothing looked up but where the
+program is. What stands for nothing in it goes, `.` and the second `/` of two,
+and a `..` stays, since what is before it may be a link. POSIX leaves it to the
+system what two at the start mean, and no more than two; and a `/` at the end
+says that it is a directory."
+  (io-result
+    (let* ((text (os-text path)) (n (length text)))
+      (when (zerop n)
+        (io-fail (library-error :invalid-input "cannot make an empty path absolute")))
+      (let* ((from-root (char= (char text 0) #\/))
+             (slashes (or (position #\/ text :test #'char/=) n))
+             (names (loop for (kind start end) in (fs-path-parts text)
+                          unless (member kind '(:root :cur)) collect (subseq text start end)))
+             (whole (cond ((not from-root) (sb-unix:posix-getcwd))
+                          ((= slashes 2) "//")
+                          (t "/"))))
+        (dolist (name names) (setf whole (joined-text whole name)))
+        (when (and names (char= (char text (1- n)) #\/))
+          (setf whole (concatenate 'string whole "/")))
+        (make-fs-path (coerce whole 'simple-string))))))
+
+(defun split-paths (text)
+  "env::split_paths: each of the paths in TEXT that has a `:` between them."
+  (let ((text (os-text text)) (start 0))
+    (list-iter (loop for end = (position #\: text :start start)
+                     collect (make-fs-path (subseq text start end))
+                     while end
+                     do (setf start (1+ end))))))
+
+(defun join-paths (paths)
+  "env::join_paths: the text that SPLIT-PATHS takes PATHS from. An Err if there
+is a `:` in one of them."
+  (let ((texts '()))
+    (do-iter (path paths) (push (os-text path) texts))
+    (if (cl:some (lambda (text) (find #\: text)) texts)
+        (err :join-paths-error)
+        (ok (to-string (format nil "~{~A~^:~}" (nreverse texts)))))))
+
+(defun home-dir ()
+  "std::env::home_dir: what HOME says, or else what the system has of whoever
+runs this."
+  (let ((home (or (sb-ext:posix-getenv "HOME")
+                  (ignore-errors
+                   (sb-posix:passwd-dir (sb-posix:getpwuid (sb-posix:getuid)))))))
+    (if home (some (make-fs-path home)) :none)))
 
 (defun set-current-dir (path)
   "std::env::set_current_dir. (Lisp has a directory of its own that a file is

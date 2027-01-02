@@ -220,6 +220,24 @@ of the list is laid out as a vector the first time that is asked for."
                  (if (< i j) (svref v (decf j)) '%done))
                (lambda () (if v (- j i) (length list))))))
 
+(defun pieces-iter (count piece)
+  "COUNT items, which can be taken from either end, each made when it is asked
+for: PIECE is a function, of which one it is. A row has as many windows as it
+has places, and whoever wants one of them is not to wait for all."
+  (declare (type fixnum count) (type function piece))
+  (let ((i 0) (j (max 0 count)))
+    (declare (type fixnum i j))
+    (make-iter (lambda () (if (< i j) (prog1 (funcall piece i) (incf i)) '%done))
+               (lambda () (if (< i j) (funcall piece (decf j)) '%done))
+               (lambda () (- j i)))))
+
+(defun vec-windows (v size)
+  "windows(): each run of SIZE things in V that are next to one another, as a view of it."
+  (declare (type fixnum size))
+  (when (zerop size) (panic "window size must be non-zero"))
+  (pieces-iter (- (length v) size -1)
+               (lambda (at) (declare (type fixnum at)) (slice v at (+ at size)))))
+
 (defun vec-chunks (v size &optional exact from-end)
   "chunks(): V, SIZE at a time, each a view of it; what is left over comes last, and is
 shorter. With EXACT, chunks_exact(): what is left over is left out. With FROM-END,
@@ -227,12 +245,13 @@ rchunks() and rchunks_exact(): they are taken from the end, and what is left ove
   (when (zerop size) (panic "chunk size must be non-zero"))
   (let* ((n (length v))
          (over (if exact (rem n size) 0))
-         (chunks (both-ends
+         (chunks (pieces-iter
+                  (ceiling (- n over) size)
                   (if from-end
-                      (loop for end from n above over by size
-                            collect (slice v (max 0 (- end size)) end))
-                      (loop for start from 0 below (- n over) by size
-                            collect (slice v start (min n (+ start size))))))))
+                      (lambda (at)
+                        (let ((end (- n (* at size)))) (slice v (max 0 (- end size)) end)))
+                      (lambda (at)
+                        (let ((start (* at size))) (slice v start (min n (+ start size)))))))))
     (when exact
       (setf (iter-rest chunks)
             (lambda () (if from-end (slice v 0 over) (slice v (- n over) n)))))
@@ -727,6 +746,14 @@ the text of what it gives that is text."
 (defun iter-collect-string (it)
   (let ((s (new-string)))
     (string-extend s it)
+    s))
+
+(defun iter-shown (it)
+  "The {} of the iterator IT, which has chars, or the bytes of ASCII, to give:
+the text that they are. It is left as it was."
+  (let ((s (new-string)))
+    (do-iter (x (clone-iter it :share))
+      (vector-push-extend (if (characterp x) x (code-char x)) s))
     s))
 
 (defun iter-fold-while (it fold some)

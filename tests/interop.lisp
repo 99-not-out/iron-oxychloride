@@ -4408,8 +4408,8 @@ fn main() {~%~{    ~A~%~}}~%" lines))
        (compile-error (with-grid "let s = String::from(\"x\");" "println!(\"{}\", s.loud());"))
        "error: no method named `loud` found for type `String`")
 (check "no trait of the library's that is no operator's is implemented for a reference here"
-       (compile-error (with-grid "impl Default for &Grid { fn default() -> Self { panic!() } }"))
-       "error: implementing `Default` for `&Grid` is not supported")
+       (compile-error (with-grid "impl std::fmt::Display for &Grid { fn fmt(&self, _: &mut std::fmt::Formatter) -> std::fmt::Result { Ok(()) } }"))
+       "error: implementing `Display` for `&Grid` is not supported")
 (defun with-rack (&rest lines)
   "A program with a Rack that is shifted to the left by a `usize`, by value
 and no other way, and a `main` that is LINES."
@@ -7303,6 +7303,23 @@ pub fn finished<F: Future>(future: F) -> F::Output {
        (documentation 'cleared 'function)
        "fn cleared(ship: &str) -> impl Future<Output = Result<String, Refusal>>")
 (in-package :clrust-interop-test)
+
+;;; What a long row is gone through by is made as it is asked for: to look for
+;;; the first window of it that will do is not to make them all.
+(rust:rust "
+fn first_rise(row: &[u32]) -> Option<usize> { row.windows(2).position(|pair| pair[0] < pair[1]) }
+fn last_chunk(row: &[u32]) -> Option<&[u32]> { row.chunks(3).next_back() }
+fn first_whole(row: &[u32]) -> Option<&[u32]> { row.rchunks_exact(4).next() }
+fn ends(row: &[u32]) -> (usize, usize, usize) {
+    let mut runs = row.windows(3);
+    (runs.len(), runs.next().unwrap().len(), { runs.next_back(); runs.nth(1).map_or(0, |run| run[0] as usize) })
+}
+")
+(let ((row (coerce (loop for i below 100000 collect (if (= i 7) 9 (if (< i 7) 0 i))) 'simple-vector)))
+  (check "the first window of a long row that will do is found without the others"
+         (makes-little (rust:value (first-rise row))) '(6 :little))
+  (check "and the last piece of it, and the first from its end"
+         (makes-little (progn (last-chunk row) (first-whole row) (ends row))) '(#(99998 3 0) :little)))
 
 (format t "~:[FAIL~;ok  ~] interop (~D checks~@[, ~D failed~])~%"
         (zerop *failures*) *checks* (and (plusp *failures*) *failures*))

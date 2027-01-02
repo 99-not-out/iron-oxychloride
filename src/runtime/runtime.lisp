@@ -1819,12 +1819,6 @@ ORDERING-BY)."
                          ((minusp c) (err (1+ base)))
                          (t (err base))))))))))
 
-(defun vec-windows (v size)
-  "windows(): each run of SIZE things in V that are next to one another, as a view of it."
-  (when (zerop size) (panic "window size must be non-zero"))
-  (both-ends (loop for start from 0 to (- (length v) size)
-                   collect (slice v start (+ start size)))))
-
 (defun row-array (v start n)
   "The N elements of V from START on, as an array."
   (declare (type vector v) (type fixnum start n))
@@ -1860,7 +1854,7 @@ left over). FROM-END, as_rchunks: what is left over is at the front, and first."
 
 (defun slice-array-windows (v n)
   "array_windows::<N>()"
-  (both-ends (loop for start from 0 to (- (length v) n) collect (row-array v start n))))
+  (pieces-iter (- (length v) n -1) (lambda (start) (row-array v start n))))
 
 (defun rows-flattened (rows)
   "as_flattened: the elements of each of ROWS, one after the other."

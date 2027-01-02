@@ -309,8 +309,11 @@ fn main() {
 
 A macro that is exported is there for [another crate](crates.md) as well. With
 `#[macro_export(local_inner_macros)]` the macros that it calls are looked for
-in its own crate, without a `$crate::` before each. One of the library's can be given another name by its path, `use std::vec as
-row;`.
+in its own crate, without a `$crate::` before each. Where a `use` has given a
+crate another name, or has led to one through another, `use hull::rig;`, its
+macros are called by that, `rig::knots!(3)`. That is not so of `std` itself:
+after `use std::{self as base}` there is no `base::writeln!`. One of the
+library's can be given another name by its path, `use std::vec as row;`.
 
 A doc comment is an attribute to a macro, as it is in Rust: `/// One.` matches
 `#[doc = $note:literal]`. And `stringify!` and `concat!` are text wherever

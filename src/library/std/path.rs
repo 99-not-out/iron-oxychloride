@@ -24,6 +24,34 @@ pub struct Display<'a>;
 #[lisp = "strip-prefix-error"]
 pub struct StripPrefixError;
 
+// A piece of a path. (`Prefix` is one of Windows's, which no path has here.)
+#[records = "component"]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Component<'a> {
+    Prefix(PrefixComponent<'a>),
+    RootDir,
+    CurDir,
+    ParentDir,
+    Normal(&'a OsStr),
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PrefixComponent<'a>(&'a OsStr);
+// (what `components` gives: an iterator, as every iterator is here)
+#[lisp = "iter"]
+pub struct Components<'a>;
+
+impl<'a> Component<'a> {
+    #[lisp = "component-text"]
+    pub fn as_os_str(self) -> &'a OsStr;
+}
+impl<'a> PrefixComponent<'a> {
+    pub fn as_os_str(&self) -> &'a OsStr { self.0 }
+}
+impl<'a> Components<'a> {
+    #[lisp = "components-left"]
+    pub fn as_path(&self) -> &'a Path;
+}
+
 impl Path {
     #[lisp = "as-fs-path"]
     pub fn new<S: ?Sized + AsRef<OsStr>>(text: &S) -> &Path;
@@ -45,6 +73,8 @@ impl Path {
     pub fn file_stem(&self) -> Option<&OsStr>;
     #[lisp = "fs-path-extension"]
     pub fn extension(&self) -> Option<&OsStr>;
+    #[lisp = "fs-path-component-iter"]
+    pub fn components(&self) -> Components<'_>;
     #[lisp = "fs-path-iter"]
     pub fn iter(&self) -> impl Iterator<Item = &OsStr>;
     #[lisp = "fs-path-ancestors"]
@@ -145,7 +175,7 @@ macro_rules! as_a_path {
         impl AsRef<Path> for $text {}
     )+};
 }
-as_a_path!(str, String, OsStr, OsString, Path, PathBuf);
+as_a_path!(str, String, OsStr, OsString, Path, PathBuf, Component<'_>);
 
 // paths, with each other and with the text of the system: equal, and in order
 either_way!(PartialEq, PartialOrd; PathBuf, Path);
@@ -165,8 +195,11 @@ either_way!(PartialEq; PathBuf, String);
 either_way!(PartialEq; Path, str);
 either_way!(PartialEq; Path, String);
 
-unsupported! {
-    type Ancestors, Component, Components, Iter, Prefix, PrefixComponent;
-    fn absolute, is_separator;
-    const MAIN_SEPARATOR, MAIN_SEPARATOR_STR;
-}
+#[lisp = "path-separator-p"]
+pub fn is_separator(c: char) -> bool;
+#[lisp = "fs-path-absolute"]
+pub fn absolute<P: AsRef<Path>>(path: P) -> io::Result<PathBuf>;
+pub const MAIN_SEPARATOR: char;
+pub const MAIN_SEPARATOR_STR: &str;
+
+unsupported! { type Ancestors, Iter, Prefix; }

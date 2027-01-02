@@ -1,0 +1,10 @@
+description() is deprecated; use Display
+reading: no such thing / description() is deprecated; use Display / Some("no such thing") / Some("no such thing")
+a loop from a / a loop was found / None / None
+description() is deprecated; use Display true
+plain / description() is deprecated; use Display / None / None
+older / description() is deprecated; use Display / Some("plain") / None
+invalid digit found in string / description() is deprecated; use Display / None / None
+description() is deprecated; use Display
+description() is deprecated; use Display plain
+exit: 0

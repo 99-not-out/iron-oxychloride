@@ -33,8 +33,8 @@ ExitCode, or a Result of one."
 
 (defun flush-quietly ()
   "Flush the standard streams. Whoever was reading may have gone away."
-  (ignore-errors (finish-output *standard-output*))
-  (ignore-errors (finish-output *error-output*)))
+  (ignore-errors (finish-output-at-the-end *standard-output*))
+  (ignore-errors (finish-output-at-the-end *error-output*)))
 
 (defun words-of-trouble (condition)
   "How CONDITION is said, an error that is no panic of Rust's and that nothing
@@ -63,7 +63,7 @@ error that is no panic: see WORDS-OF-TROUBLE."
                                             ;; and if what is dropped panics in its turn,
                                             ;; rustc's program gives up, and so does this.
                                             ;; (by the hook, if it has set one)
-                                            (ignore-errors (finish-output *standard-output*))
+                                            (ignore-errors (finish-output-at-the-end *standard-output*))
                                             (report-thread-panic p)
                                             (when on-the-way-out (panic-in-cleanup))
                                             (setf on-the-way-out t
@@ -74,7 +74,7 @@ error that is no panic: see WORDS-OF-TROUBLE."
                                         (storage-condition #'end-on-exhaustion))
                            (let ((code (funcall thunk)))
                              ;; output still buffered may have nowhere to go
-                             (finish-output *standard-output*)
+                             (finish-output-at-the-end *standard-output*)
                              code)))
            (sb-sys:interactive-interrupt () 130)
            (sb-int:broken-pipe ()
@@ -86,7 +86,7 @@ error that is no panic: see WORDS-OF-TROUBLE."
                     101)))
            (error (e)
              (multiple-value-bind (words code) (funcall trouble e)
-               (ignore-errors (finish-output *standard-output*))
+               (ignore-errors (finish-output-at-the-end *standard-output*))
                (ignore-errors (format *error-output* "~&~?~%" words (list e)))
                code)))
       (setf **program-owns-process** owned))))

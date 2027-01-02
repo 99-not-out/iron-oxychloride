@@ -74,6 +74,12 @@ impl OsStr {
     #[lisp = "to-string"]
     pub fn to_os_string(&self) -> OsString;
     pub fn eq_ignore_ascii_case<S: AsRef<OsStr>>(&self, other: S) -> bool;
+    // (Rust keeps to itself what they are where the text is no Unicode: on
+    // Unix, the bytes that the system has)
+    #[lisp = "os-bytes"]
+    pub fn as_encoded_bytes(&self) -> &[u8];
+    #[lisp = "os-from-bytes"]
+    pub unsafe fn from_encoded_bytes_unchecked(bytes: &[u8]) -> &OsStr;
 }
 impl OsString {
     #[lisp = "new-string"]
@@ -84,6 +90,9 @@ impl OsString {
     pub fn push<S: AsRef<OsStr>>(&mut self, more: S);
     pub fn clear(&mut self);
     pub fn into_boxed_os_str(self) -> Box<OsStr> { Box::from(self) }
+    pub fn into_encoded_bytes(self) -> Vec<u8> { self.as_encoded_bytes().to_vec() }
+    #[lisp = "os-from-bytes"]
+    pub unsafe fn from_encoded_bytes_unchecked(bytes: Vec<u8>) -> OsString;
 }
 // (Rust has this one in the impl of OsStr, with a `self: Box<Self>`)
 impl Box<OsStr> {

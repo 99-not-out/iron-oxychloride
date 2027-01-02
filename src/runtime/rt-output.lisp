@@ -15,16 +15,74 @@
 ;;;; unlocks a Mutex, sends on a channel, sleeps. See YIELD-OUTPUT.
 ;;;;
 ;;;; A program with one thread never sees any of this.
+;;;;
+;;;; `io::stdout()` is whatever *STANDARD-OUTPUT* is when it is written to, so
+;;;; that one taken before the second thread was started goes the same way as
+;;;; one taken after. `io::stdout().lock()` is that too, and a lock is held
+;;;; for it until it is dropped: the lock that a line is written under.
 
 (in-package :clrust.runtime)
 
+(defstruct (standard-lock (:constructor make-standard-lock (symbol)) (:copier nil))
+  "The lock of one of the three standard streams, the one that SYMBOL has.
+GUARD is what Rust's `lock()` gives for it, and COUNT how many of those the
+thread that has the lock holds."
+  (symbol nil :type symbol :read-only t)
+  (guard (make-synonym-stream symbol) :type synonym-stream :read-only t)
+  (mutex (sb-thread:make-mutex :name "standard stream") :type sb-thread:mutex :read-only t)
+  (count 0 :type fixnum))
+
+(declaim (type synonym-stream **stdin** **stdout** **stderr**)
+         (type standard-lock **stdin-lock** **stdout-lock** **stderr-lock**))
+(sb-ext:define-load-time-global **stdin** (make-synonym-stream '*standard-input*)
+  "What `io::stdin()` is.")
+(sb-ext:define-load-time-global **stdout** (make-synonym-stream '*standard-output*)
+  "What `io::stdout()` is.")
+(sb-ext:define-load-time-global **stderr** (make-synonym-stream '*error-output*)
+  "What `io::stderr()` is.")
+(sb-ext:define-load-time-global **stdin-lock** (make-standard-lock '*standard-input*))
+(sb-ext:define-load-time-global **stdout-lock** (make-standard-lock '*standard-output*))
+(sb-ext:define-load-time-global **stderr-lock** (make-standard-lock '*error-output*))
+
+(defun standard-stream-lock (stream)
+  "`lock()` of STREAM, one of the three: waits until no other thread has it.
+=> the StdoutLock, or the like, which STANDARD-STREAM-UNLOCK is called with
+when it is dropped. A thread may lock what it has locked already."
+  (let* ((lock (cond ((eq stream **stdout**) **stdout-lock**)
+                     ((eq stream **stderr**) **stderr-lock**)
+                     (t **stdin-lock**)))
+         (mutex (standard-lock-mutex lock)))
+    (unless (sb-thread:holding-mutex-p mutex)
+      (sb-thread:grab-mutex mutex)
+      ;; (whoever had it last may have gone without letting go of it)
+      (setf (standard-lock-count lock) 0))
+    (incf (standard-lock-count lock))
+    (standard-lock-guard lock)))
+
+(defun standard-guard-p (stream)
+  "Is STREAM what `lock()` gave for a standard stream? => its lock"
+  (cond ((eq stream (standard-lock-guard **stdout-lock**)) **stdout-lock**)
+        ((eq stream (standard-lock-guard **stderr-lock**)) **stderr-lock**)
+        ((eq stream (standard-lock-guard **stdin-lock**)) **stdin-lock**)))
+
+(defun standard-stream-unlock (guard)
+  "GUARD is dropped. What its thread has written of a line that is not
+finished goes first. Nothing is done about a stream that is no such guard."
+  (let ((lock (standard-guard-p guard)))
+    (when (and lock (sb-thread:holding-mutex-p (standard-lock-mutex lock)))
+      (when (zerop (decf (standard-lock-count lock)))
+        (unwind-protect (yield-output)
+          (sb-thread:release-mutex (standard-lock-mutex lock))))))
+  nil)
+
 (defclass shared-output (sb-gray:fundamental-character-output-stream)
   ((target :initarg :target :reader shared-output-target)
-   (lock :initform (sb-thread:make-mutex :name "shared output") :reader shared-output-lock)
+   (lock :initarg :lock :reader shared-output-lock)
    (unfinished :initform (make-hash-table :test 'eq :weakness :key :synchronized t)
                :reader shared-output-unfinished))
   (:documentation "A stream that several threads write to, a line at a time:
-TARGET is where the lines go, and UNFINISHED has, for each thread, what it
+TARGET is where the lines go, LOCK is the mutex of Rust's own lock of the
+stream (STANDARD-LOCK), and UNFINISHED has, for each thread, what it
 has written since its last whole line."))
 
 (defun unfinished-line (stream &optional make)
@@ -104,13 +162,13 @@ call THEN on what STREAM is for."
 (defun share-output ()
   "This thread is about to start another. From here on, what the two of them
 print goes through one door: see the top of this file."
-  (flet ((shared (stream)
+  (flet ((shared (stream lock)
            (if (typep stream 'shared-output)
                stream
-               (make-instance 'shared-output :target stream))))
+               (make-instance 'shared-output :target stream :lock (standard-lock-mutex lock)))))
     (let ((one (eq *standard-output* *error-output*))
-          (out (shared *standard-output*)))
-      (setf *error-output* (if one out (shared *error-output*))
+          (out (shared *standard-output* **stdout-lock**)))
+      (setf *error-output* (if one out (shared *error-output* **stderr-lock**))
             *standard-output* out)))
   nil)
 
@@ -127,3 +185,15 @@ the other thread prints next."
     (settle *standard-output*)
     (settle *error-output*))
   nil)
+
+(defun finish-output-at-the-end (stream)
+  "FINISH-OUTPUT of STREAM, a standard stream of a program that is over. It
+is not kept waiting by a thread that has locked the stream, and that may be
+waiting for something itself: rustc's program ends all the same."
+  (cond ((not (typep stream 'shared-output)) (finish-output stream))
+        ((sb-thread:with-recursive-lock ((shared-output-lock stream) :timeout 0.1)
+           (finish-output stream)
+           t))
+        (t (let ((line (unfinished-line stream)) (target (shared-output-target stream)))
+             (when line (write-string line target))
+             (finish-output target)))))

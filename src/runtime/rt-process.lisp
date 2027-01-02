@@ -133,11 +133,14 @@ once, as what is written to a File is in the file."
   command)
 
 (defun command-set-env (command name value)
-  "Command::env; and env_remove, with no VALUE."
-  (let ((name (own-text name)))
+  "Command::env; and env_remove, with no VALUE: after an `env_clear` there is
+nothing that has to be taken out."
+  (let* ((name (own-text name))
+         (others (remove name (command-env command) :key #'car :test #'string=)))
     (setf (command-env command)
-          (acons name (and value (own-text value))
-                 (remove name (command-env command) :key #'car :test #'string=))))
+          (if (or value (not (command-clear command)))
+              (acons name (and value (own-text value)) others)
+              others)))
   command)
 
 (defun command-envs-from (command pairs)
@@ -149,6 +152,26 @@ once, as what is written to a File is in the file."
   (setf (command-env command) '()
         (command-clear command) t)
   command)
+
+(defun command-variables (command)
+  "What COMMAND was told of variables, ((name . value) ...), by their names."
+  (sort (copy-list (command-env command)) #'string< :key #'car))
+
+(defun command-args-told (command)
+  "Command::get_args"
+  (vec-iter (coerce (reverse (command-args command)) 'simple-vector)))
+
+(defun command-envs-told (command)
+  "Command::get_envs: each name, and Some of its value or, of one that is
+taken out, None."
+  (vec-iter (map 'simple-vector
+                 (lambda (variable)
+                   (vector (car variable) (if (cdr variable) (some (cdr variable)) :none)))
+                 (command-variables command))))
+
+(defun command-dir-told (command)
+  "Command::get_current_dir"
+  (if (command-dir command) (some (as-fs-path (command-dir command))) :none))
 
 (defun command-environment (command)
   "What the program is to find around it: `NAME=value` for each variable."
@@ -175,7 +198,7 @@ given for the program to have was its own: that is shut."
       (lambda (command stream indent)
         (declare (ignore indent))
         ;; as a line for a shell, more or less: rustc's library does the same
-        (let ((env (sort (copy-list (command-env command)) #'string< :key #'car)))
+        (let ((env (command-variables command)))
           (when (command-dir command)
             (format stream "cd ~A && " (debug-string (command-dir command) :str)))
           (cond ((command-clear command) (write-string "env -i " stream))
@@ -353,7 +376,7 @@ holds is dropped; what `thread_local!` made for this thread is. What was
 printed of a line that never was finished is not lost."
   (drop-thread-locals)
   (yield-output)
-  (ignore-errors (finish-output *standard-output*))
+  (ignore-errors (finish-output-at-the-end *standard-output*))
   (sb-ext:exit :code code :abort t))
 
 (defun process-abort ()

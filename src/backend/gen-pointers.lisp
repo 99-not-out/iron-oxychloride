@@ -323,11 +323,7 @@ other names, or is as many bytes of numbers. FORM, where the two are one here."
 
 (defun behind-length-p (ty)
   "Is TY text or a slice, or a struct that ends in one?"
-  (let ((ty (prune ty)))
-    (or (unsized-type-p ty)
-        (let ((adt (and (eq (type-head ty) :adt) (adt-of ty))))
-          (and adt (eq (adt-kind adt) :struct) (adt-fields adt)
-               (behind-length-p (field-type (car (last (adt-fields adt))))))))))
+  (and (unsized-end ty) t))
 
 (defun pointer-address-form (form of)
   `(pointer-address ,form ,(pointee-size of)))

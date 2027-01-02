@@ -19,12 +19,35 @@
       (print-unreadable-object (path stream) (format stream "Path ~S" (fs-path-text path)))
       (write-string (fs-path-text path) stream)))
 
+;;; A Component is an enum of Rust's, and its variants are these whatever makes
+;;; one (`#[records]`, in src/library/std/path.rs). Those without a field are
+;;; keywords; and the prefix is one of Windows's, which no path has here.
+
+(defstruct (component-record (:conc-name component-) (:constructor nil) (:copier nil))
+  value)
+(defstruct (component-normal (:include component-record) (:constructor make-component-normal (value))
+                             (:conc-name component-) (:copier nil)))
+(defstruct (component-prefix (:include component-record) (:constructor make-component-prefix (value))
+                             (:conc-name component-) (:copier nil)))
+(dolist (record '(component-normal component-prefix))
+  (setf (get record 'runtime-record) t))
+
+(defun component-text (component)
+  "Component::as_os_str: COMPONENT as it is written in a path."
+  (case component
+    (:root-dir "/")
+    (:cur-dir ".")
+    (:parent-dir "..")
+    (t (component-value component))))
+
 (defun os-text (x)
   "The text of X: a Path or a PathBuf, or what Rust would take for one, which
-is a str, a String, an OsStr or an OsString. Lisp may hand over a pathname."
+is a str, a String, an OsStr, an OsString or a Component. Lisp may hand over a
+pathname."
   (etypecase x
     (fs-path (fs-path-text x))
     (string x)
+    ((or keyword component-record) (component-text x))
     (pathname (namestring x))))
 
 ;;; Text of the system's need not be Unicode: it is bytes, and mostly those of
@@ -173,6 +196,40 @@ before `.`, that before `..`, and that before any name."
 
 (defun fs-path-ordering (a b)
   (ordering-of (compare-components (fs-path-components a) (fs-path-components b))))
+
+(defun components-between (text parts i j)
+  "The iterator of the components of the path TEXT, of whose PARTS those from
+I up to J are left. What is left of TEXT is from where the first of them
+starts to where the last one ends: see ITER-TEXT-LEFT."
+  (declare (type simple-vector parts) (type fixnum i j))
+  (flet ((component (at)
+           (destructuring-bind (kind start end) (svref parts at)
+             (ecase kind
+               (:root :root-dir)
+               (:cur :cur-dir)
+               (:parent :parent-dir)
+               (:normal (make-component-normal (subseq text start end)))))))
+    (let ((it (make-iter (lambda () (if (< i j) (prog1 (component i) (incf i)) '%done))
+                         (lambda () (if (< i j) (component (decf j)) '%done)))))
+      (setf (iter-rest it) (lambda ()
+                             (if (< i j)
+                                 (subseq text (second (svref parts i)) (third (svref parts (1- j))))
+                                 ""))
+            (iter-fork it) (lambda () (components-between text parts i j)))
+      it)))
+
+(defun path-separator-p (c)
+  "std::path::is_separator"
+  (char= c #\/))
+
+(defun fs-path-component-iter (path)
+  "Path::components"
+  (let* ((text (os-text path)) (parts (coerce (fs-path-parts text) 'simple-vector)))
+    (components-between text parts 0 (length parts))))
+
+(defun components-left (it)
+  "Components::as_path: what is left of the path that IT gives the components of."
+  (as-fs-path (iter-text-left it)))
 
 ;;; RUST-EQUAL, RUST-COMPARE and CLONE-VALUE ask a struct for its own way first
 (setf (get 'fs-path 'rust-impls)
@@ -466,5 +523,15 @@ as the byte that it is."
       (lambda (value stream indent)
         (declare (ignore value indent))
         (write-string "StripPrefixError(())" stream)))
+(setf (get :join-paths-error 'debug-writer)
+      (lambda (value stream indent)
+        (declare (ignore value))
+        (write-items stream indent "JoinPathsError" "}"
+                     (list (cons "inner" (lambda (stream indent)
+                                           (declare (ignore indent))
+                                           (write-string "JoinPathsError" stream))))
+                     :braces t))
+      (get :join-paths-error 'display-text)
+      (lambda (value) (declare (ignore value)) "path segment contains separator `:`"))
 (setf (get :strip-prefix-error 'display-text)
       (lambda (value) (declare (ignore value)) "prefix not found"))

@@ -7,6 +7,7 @@ use crate::fs::File;
 use crate::hash::Hash;
 use crate::mem;
 use crate::ops::{Deref, DerefMut};
+use crate::os::fd::{BorrowedFd, OwnedFd};
 use crate::result;
 use crate::sync::Arc;
 
@@ -245,12 +246,15 @@ impl Stdin {
     pub fn read_line(&self, line: &mut String) -> Result<usize>;
     #[lisp = "io-lines"]
     pub fn lines(self) -> Lines<StdinLock<'static>>;
+    #[lisp = "standard-stream-lock"]
     pub fn lock(&self) -> StdinLock<'static>;
 }
 impl Stdout {
+    #[lisp = "standard-stream-lock"]
     pub fn lock(&self) -> StdoutLock<'static>;
 }
 impl Stderr {
+    #[lisp = "standard-stream-lock"]
     pub fn lock(&self) -> StderrLock<'static>;
 }
 
@@ -358,8 +362,34 @@ pub mod prelude {
     pub use super::{BufRead, Read, Seek, Write};
 }
 
+// Whether what is read from, or written to, is someone at a terminal.
+pub trait IsTerminal {
+    #[lisp = "terminal-p"]
+    fn is_terminal(&self) -> bool;
+}
+implement!(IsTerminal for File, Stdin, StdinLock<'_>, Stdout, StdoutLock<'_>, Stderr, StderrLock<'_>,
+           BorrowedFd<'_>, OwnedFd);
+
+// A pipe of the program's own: each of its ends is a File.
+#[lisp = "pipe-reader"]
+pub struct PipeReader;
+#[lisp = "pipe-writer"]
+pub struct PipeWriter;
+#[lisp = "open-pipe"]
+pub fn pipe() -> Result<(PipeReader, PipeWriter)>;
+impl PipeReader {
+    #[lisp = "fd-duplicate"]
+    pub fn try_clone(&self) -> Result<PipeReader>;
+}
+impl PipeWriter {
+    #[lisp = "fd-duplicate"]
+    pub fn try_clone(&self) -> Result<PipeWriter>;
+}
+implement!(Debug for PipeReader, PipeWriter);
+implement!(Read for PipeReader, &PipeReader);
+implement!(Write for PipeWriter, &PipeWriter);
+
 unsupported! {
-    trait IsTerminal;
-    type Chain, IntoInnerError, LineWriter, PipeReader, PipeWriter, Repeat, WriterPanicked;
-    fn pipe, repeat;
+    type Chain, IntoInnerError, LineWriter, Repeat, WriterPanicked;
+    fn repeat;
 }

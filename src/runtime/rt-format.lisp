@@ -211,11 +211,27 @@ REGISTRY-KEY names."
           (when (variant-sym v) (put (variant-sym v))))))
     type-sym))
 
-(defun error-source (object)
-  "Error::source for a `dyn Error`: what its type's own impl says, else None."
+(defparameter *described* "description() is deprecated; use Display"
+  "What Rust's library says for an error that does not describe itself.")
+
+(defun error-says (object what otherwise)
+  "WHAT, a method of Error's, of a `dyn Error`: what its type's own impl says,
+or else what the function OTHERWISE gives."
   (let* ((type (dyn-type object))
-         (impl (and (consp type) (eq (car type) :adt) (type-impl type :source))))
-    (if impl (funcall impl (dyn-value object)) :none)))
+         (impl (and (consp type) (eq (car type) :adt) (type-impl type what))))
+    (if impl (funcall impl (dyn-value object)) (funcall otherwise))))
+
+(defun error-source (object)
+  "Error::source for a `dyn Error`"
+  (error-says object :source (lambda () :none)))
+
+(defun error-cause (object)
+  "Error::cause, which was there before `source` was, and is that if not said"
+  (error-says object :cause (lambda () (error-source object))))
+
+(defun error-description (object)
+  "Error::description, which was there before an error was to be printed"
+  (error-says object :description (lambda () *described*)))
 
 ;;; ------------------------------------------------------------------
 ;;; fmt::Formatter: where an `impl Display` writes, and how it was asked to
@@ -846,6 +862,7 @@ impl have one. SPEC is what the braces asked for, as in {:>8}: a plist."
            (if spec
                (apply #'format-int value (spec-less spec :precision :alternate :radix :upper))
                (format nil "~D" value)))
+          ((eq (car type) :iter) (laid-out (iter-shown value)))
           ((member (car type) '(:ref :box))
            (display-string value (if (eq (car type) :ref) (third type) (second type)) spec))
           ((and (eq (car type) :dyn) (not (type-impl type :display)))

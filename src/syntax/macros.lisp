@@ -1122,7 +1122,7 @@ nearest; and the second value is true if another comes as near."
                     500)
                    (t (or (mismatch home wanted :test #'equal) 0)))))
       (dolist (item *macro-items* (values best unsure))
-        (when (string= (first item) name)
+        (when (and (string= (first item) name) (atom (second item)))
           (let ((its (score (third item))))
             (cond ((> its score) (setf best item score its unsure nil))
                   ((and (= its score) (not (equal (third item) (third best)))) (setf unsure t)))))))))
@@ -1162,10 +1162,18 @@ item where another is as likely (see MACRO-ITEM)."
                            thereis (named (macros-given-by other)))))
           (multiple-value-bind (item unsure)
               (and (not (library-root-p (first path))) (macro-item path name))
-            (let ((macro (and item (macro-of-item item kind))))
-              (if macro
-                  (values macro unsure)
-                  (and (equal path '("crate")) (named *macro-exports*)))))))))
+            (let ((macro (and item (macro-of-item item kind))) (led (led-to-by-use path)))
+              (cond (macro (values macro unsure))
+                    (led (macro-by-path led name kind))
+                    ((equal path '("crate")) (named *macro-exports*)))))))))
+
+(defun led-to-by-use (path)
+  "Where PATH starts with a name that a `use` in this module has given to
+another crate, or to something in one, the path that leads there: of
+`cordage::coil!`, after a `use hull::cordage;`. NIL where none has."
+  (loop for (name leads home) in *macro-items*
+        when (and (consp leads) (equal name (first path)) (equal home (reverse *module-names*)))
+          return (append leads (rest path))))
 
 (defun macros-brought (segs)
   "The macros that SEGS, the path of a `use`, names: one of each kind may have
@@ -1193,6 +1201,11 @@ where it hands them on."
                     ;; `use _weigh as weigh;`: one that is called by its name here
                     (let ((macro (find-macro name)))
                       (and macro (list macro)))))
+             (when (and (not glob) (crate-asked-for (first segs)))
+               ;; (see LED-TO-BY-USE; `use hull::cordage::{self};` is of `cordage`)
+               (let ((leads (if (equal (last segs) '("self")) (butlast segs) segs)))
+                 (push (list (or alias (car (last leads))) leads (reverse *module-names*))
+                       *macro-items*)))
              (if glob
                  (let ((crate (crate-asked-for (first segs))))
                    (when crate

@@ -70,6 +70,44 @@ an enum, whose functions TYPE-FUNCTION has."
              (made (and impl (gethash method (timpl-methods impl)))))
         (and (fsig-p made) (fsig-sym made))))))
 
+(defun impls-for-references (trait)
+  "The impls of TRAIT that the program wrote for a reference, or that compare
+with one: of `impl PartialEq<Value> for &str` and of `impl PartialEq<&str> for
+Value`. There hardly ever are any."
+  (remove-if-not (lambda (impl)
+                   (and (not (built-in-impl-p impl))
+                        (or (ref-type-p (timpl-self-type impl))
+                            (and (timpl-args impl) (ref-type-p (timpl-first-arg impl))))))
+                 (trait-impls trait)))
+
+(defun reference-has-impl-p (ty key)
+  "Did the program say for KEY what a reference such as TY is compared as?"
+  (let ((name (first (find key *derived-functions* :key #'second))))
+    (and name
+         (cl:some (lambda (impl)
+                    (or (could-unify (timpl-self-type impl) ty)
+                        (and (timpl-args impl) (could-unify (timpl-first-arg impl) ty))))
+                  (impls-for-references (std-trait name))))))
+
+(defun reference-function (ta key tb)
+  "The function that the program wrote for KEY between a TA and a TB, where
+one of the two is a reference: the `eq` of its `impl PartialEq<Value> for
+&str`. What two references refer to is looked at next, as it is for an `==`
+\\(NOTE-COMPARISON). NIL where there is none, as there hardly ever is."
+  (destructuring-bind (name key method) (find key *derived-functions* :key #'second)
+    (declare (ignore key))
+    (let ((trait (std-trait name)))
+      (labels ((look (l r)
+                 (let* ((l (prune l)) (r (prune r))
+                        (impl (and (or (ref-type-p l) (ref-type-p r))
+                                   (own-impl trait l r)))
+                        (made (and impl (member impl (impls-for-references trait))
+                                   (gethash method (timpl-methods impl)))))
+                   (cond ((or (locative-ref-p l) (locative-ref-p r)) nil)
+                         ((fsig-p made) (fsig-sym made))
+                         ((and (ref-type-p l) (ref-type-p r)) (look (third l) (third r)))))))
+        (and (impls-for-references trait) (look ta tb))))))
+
 (defun own-function-p (ty key)
   "Has the struct, enum or trait object TY a function of its own for KEY,
 whatever is on the other side? It has, too, where the program wrote one for a type of the
@@ -88,7 +126,7 @@ library's with TY on the other side (FOREIGN-FUNCTION)."
 (defun plain-type-p (ty key)
   "Is a value of the type TY all the library's, as far as KEY goes: is there
 no struct and no enum in it that has a function of its own for KEY
-\(TYPE-FUNCTION)? Then what the runtime does going by the value is what the
+\(TYPE-FUNCTION), and no reference that has one (REFERENCE-FUNCTION)? Then what the runtime does going by the value is what the
 type means, and that is what is called for it.
 
 An order, which is the KEY :cmp or :partial-cmp, asks more. No enum is plain
@@ -107,7 +145,8 @@ since one that is no number has no order, wherever it is held."
                            (and order adt (eq (adt-kind adt) :enum))))))
           (:dyn (not (own-function-p ty key)))
           ((:fn :iter :param :proj) t)
-          (t (every (lambda (part) (plain-type-p part key)) (type-parts ty)))))))
+          (t (and (not (and (ref-type-p ty) (reference-has-impl-p ty key)))
+                  (every (lambda (part) (plain-type-p part key)) (type-parts ty))))))))
 
 (defun unit-only-p (adt)
   "Is ADT an enum whose every variant is without fields, and so a keyword?"
@@ -223,9 +262,13 @@ other: text of two kinds, or rows of two kinds."
 (defun held-equal-form (a ta b tb)
   "EQUAL-FORM, for two values as something holds them: of the types TA and
 TB as they are written, references, boxes and Rcs and all."
-  (multiple-value-bind (a ta) (deref-all a ta)
-    (multiple-value-bind (b tb) (deref-all b tb)
-      (equal-form a ta b tb))))
+  (let ((own (reference-function ta :eq tb)))
+    (if own
+        (progn (setf *calls-functions* t)
+               `(,own ,a ,b))
+        (multiple-value-bind (a ta) (deref-all a ta)
+          (multiple-value-bind (b tb) (deref-all b tb)
+            (equal-form a ta b tb))))))
 
 (defun function-of (variables body)
   "A form for the function of VARIABLES that the form BODY is the whole of:
@@ -338,9 +381,13 @@ off)."
 (defun held-order-form (mode a ta b tb)
   "ORDER-FORM, for two values as something holds them: of the types TA and TB
 as they are written, references, boxes and Rcs and all."
-  (multiple-value-bind (a ta) (deref-all a ta)
-    (multiple-value-bind (b tb) (deref-all b tb)
-      (order-form mode a ta b tb))))
+  (let ((own (and (eq mode :partial-cmp) (reference-function ta mode tb))))
+    (if own
+        (progn (setf *calls-functions* t)
+               `(known-ordering (,own ,a ,b)))
+        (multiple-value-bind (a ta) (deref-all a ta)
+          (multiple-value-bind (b tb) (deref-all b tb)
+            (order-form mode a ta b tb))))))
 
 (defun held-order-fn (mode ta tb)
   "A form for the function that puts two values in order under MODE, the one

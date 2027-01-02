@@ -138,7 +138,11 @@ of these: rustc writes that `'static` of its own accord.)"
     ("Into<Box<dyn Error>>" "Box<dyn Error + Send + Sync>"
      "Send and Sync are read and not kept, so the two types are one")
     ("DerefMut" "Pin<Box<dyn Future<Output = u8>>>"
-     "nothing here says that a type is not `Unpin`, so any may be written to through its `Pin`"))
+     "nothing here says that a type is not `Unpin`, so any may be written to through its `Pin`")
+    ("FromRawFd" "TcpStream" "a connection is a socket of SBCL's, which is not made of a number here")
+    ("FromRawFd" "TcpListener" "the same") ("IntoRawFd" "TcpStream" "nor given up for one")
+    ("IntoRawFd" "TcpListener" "the same")
+    ("FromRawFd" "Stdio" "a `File` is made of the number, and a `Stdio` of that"))
   "The pairs of which the compiler does not answer as rustc does, and why:
 each (bound type reason). docs/known-gaps.md says the same. One that is
 answered alike after all fails the check, so that the list holds nothing that
@@ -153,6 +157,7 @@ is no longer so.")
     ("Never" "Pending<u8>" "the same") ("Never" "&mut Ready<u8>" "the same")
     ("Never" "dyn Any" "nor is the `'static` that a `dyn` type has where nothing else is said")
     ("Never" "&dyn Any" "the same")
+    ("MetadataExt" "Flint" "rustc writes the path of a name that other systems' modules have as well")
     ("Into<Box<dyn Error>>" "Flint"
      "a `dyn` type that a declaration names has a `'static` there, which rustc says and which is not kept"))
   "The pairs of which the compiler does not say what rustc says, and why:

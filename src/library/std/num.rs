@@ -472,6 +472,7 @@ impl u8 {
     pub fn eq_ignore_ascii_case(&self, other: &u8) -> bool {
         self.to_ascii_lowercase() == other.to_ascii_lowercase()
     }
+    pub fn escape_ascii(self) -> crate::ascii::EscapeDefault { crate::ascii::escape_default(self) }
 }
 
 // Which integers a float may be cut to with nothing asked. (Rust's own trait

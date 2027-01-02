@@ -136,7 +136,7 @@ error[E0277]: the trait bound `{float}: Ord` is not satisfied
 
 [A check of the suite](../contributing.md#the-test-suite) asks the compiler
 about every pair of a type and a bound of the library's that rustc was asked
-about, more than 114,000 of them, and the two have to agree, but for the few
+about, some 120,000 of them, and the two have to agree, but for the few
 that the check lists, each with its reason. [Known gaps](../known-gaps.md#generics-and-traits) says
 what is outside the table: closures, much of what is asked of an iterator,
 `Sized`, and `Send` and `Sync`.
@@ -410,8 +410,8 @@ however an owner sees what is in it. What is there is seen as the trait object
 that it would be in a `Box`: a struct is one as it stands, and a number or a
 `char` is put in an object that knows its type.
 
-Of the library's own traits, the operators, the comparisons and `IntoIterator`
-can be implemented for a `&T` of the program's. And a trait with no functions
+Of the library's own traits, the operators, the comparisons, `Default` and
+`IntoIterator` can be implemented for a `&T` of the program's. And a trait with no functions
 in it, which only says something of a type, can be implemented for the type of
 one of the library's iterators:
 

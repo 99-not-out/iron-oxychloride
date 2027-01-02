@@ -671,19 +671,20 @@ here (the item then says which template it comes from)."
       ;; a value -- prints it, compares it -- it does by what the value is, and
       ;; would never come here.) And `impl IntoIterator for &Grid`, which is how
       ;; a `for` loop goes through a `&Grid`; and `impl PartialEq<Word> for
-      ;; &Name`, of two types, which is what `&name == word` asks for. And what
-      ;; is made of another thing may be a reference: `impl From<Found<'t>> for
-      ;; &'t str`.
-      (when (and (eq (type-head self-type) :ref) (not template) (not library)
+      ;; &Name`, of two types, which is what `&name == word` asks for, and
+      ;; `impl PartialEq<Word> for &str`. And what is made of another thing, or
+      ;; of nothing, may be a reference: `impl From<Found<'t>> for &'t str`,
+      ;; `impl Default for &Name`. (The library's own are what they say, `impl<T:
+      ;; AsFd> AsFd for &T`.)
+      (when (and (eq (type-head self-type) :ref) (not template) (not (eq *crate* *std-crate*))
                  (trait-std trait) (not (operator-of-trait trait))
-                 (not (member trait (list (std-trait "From") (std-trait "TryFrom"))))
+                 (not (member trait (mapcar #'std-trait '("From" "TryFrom" "Default"))))
                  (not (and (eq trait (std-trait "IntoIterator"))
                            (eq (type-head (prune (third self-type))) :adt)))
                  (not (and (member trait (list (std-trait "PartialEq") (std-trait "PartialOrd")))
-                           (not (second self-type))
-                           (eq (type-head (prune (third self-type))) :adt)
                            (let ((with (written-trait-arguments trait trait-syn self-type)))
-                             (and with (not (could-unify (peel (first with)) (peel self-type))))))))
+                             (and with (not (could-unify (behind-references (first with))
+                                                       (behind-references self-type))))))))
         (rust-error item "implementing `~A` for `~A` is not supported"
                     (trait-name trait) (type-string self-type)))
       (when (eq trait (std-trait "Drop"))
@@ -1792,14 +1793,14 @@ which may have one more, of 16 or fewer."
   "Is an iterator over ITEMs taken to implement TRAIT? What made it is not in
 its type here, which says only what it yields: so it is taken to be Clone and
 Debug, as most of the library's are, and it is an Iterator and can be gone
-through. One of chars can be printed as well, as what `char::to_uppercase`
-gives can. Nothing else."
+through. One of chars or of bytes can be printed as well (TEXT-ITER-TYPE-P).
+Nothing else."
   (and (trait-std trait)
        (or (member (trait-name trait)
                    '("Clone" "Debug" "Iterator" "IntoIterator" "DoubleEndedIterator"
                      "ExactSizeIterator" "FusedIterator")
                    :test #'string=)
-           (and (string= (trait-name trait) "Display") (eq (prune item) :char)))
+           (and (string= (trait-name trait) "Display") (text-iter-type-p (list :iter item))))
        t))
 
 (defun written-impls-for (trait ty)
@@ -1843,6 +1844,17 @@ type beside."
                        (not (eq (impl-verdict impl ty nil nil nil) :no))))
                 (trait-impls trait))
        t))
+
+(defun unless-the-librarys (candidates ty name wanted)
+  "CANDIDATES, the functions NAME that impls of the program's give the type TY;
+or NIL where the library has an impl for a TY as well, and WANTED, the type
+that is wanted of the call, is given by none of them: `Box::default()` for a
+`Box<[u8]>`, beside an `impl Default for Box<Raw>`."
+  (unless (and candidates wanted
+               (library-gives-p ty (timpl-trait (car (first candidates))) name)
+               (notany (lambda (candidate) (could-unify (fsig-ret (cdr candidate)) wanted))
+                       candidates))
+    candidates))
 
 (defun impl-with-p (impl args)
   "Is IMPL one of its trait with the type arguments ARGS, as far as ARGS
@@ -2203,14 +2215,21 @@ whether a `use` has brought the trait in or not."
         ;; PartialOrd<Feet> for u32` for: the library's own impl has the
         ;; method too, for another u32, and the arguments say which it is.
         ;; Where they are not what the program's takes, it is the
-        ;; library's, which LOOKUP-METHOD comes to last
+        ;; library's, which LOOKUP-METHOD comes to last. So it is where a
+        ;; bound said another than the program's, or another is wanted:
+        ;; `"a/b".as_ref()` for a `&Path`, beside an `impl AsRef<Text> for str`
         ((and (eq (car node) :method-call)
               (not (adt-of ty))
               (library-gives-p ty (first traits) name))
-         (let ((chosen (choose-candidate node (fifth node) candidates
-                                         (format nil "`~A`" name) :params #'fsig-params
-                                         :expected expected :optional t)))
-           (when chosen
+         (let ((chosen (and (find-if (lambda (candidate) (impl-with-p (car candidate) args))
+                                     candidates)
+                            (choose-candidate node (fifth node) candidates
+                                              (format nil "`~A`" name) :params #'fsig-params
+                                              :expected expected :optional t))))
+           (when (and chosen
+                      (or (null expected)
+                          (fifth node)
+                          (could-unify (fsig-ret (cdr chosen)) expected)))
              (unify (timpl-self-type (car chosen)) ty)
              (values (cdr chosen) (car chosen)))))
         ((null (cdr candidates))
@@ -3878,6 +3897,18 @@ type has several of the trait. TARGS: those that it gives the function."
                                    (candidates-with
                                     (trait-function-candidates self name trait) given))))
                         (cond ((null candidates) nil)
+                              ;; `PartialEq::eq(bytes, other)` where the program
+                              ;; has an `impl PartialEq<Text> for [u8]`: the
+                              ;; library has its own, and what is given says which
+                              ((and library (not (adt-of self)) (library-gives-p self trait name))
+                               (let ((chosen
+                                       (and (find-if (lambda (candidate)
+                                                       (impl-with-p (car candidate) given))
+                                                     candidates)
+                                            (choose-candidate node (rest args) candidates what
+                                                              :params #'fsig-params :expected x
+                                                              :optional t))))
+                                 (and chosen (taken chosen self))))
                               ((cdr candidates)
                                ;; several types have it, and what it is called
                                ;; on has no type yet, the `x` of `|x| Tally::tally(&x)`:

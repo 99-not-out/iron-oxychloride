@@ -388,6 +388,12 @@ to `impl Add<Rc<Grid>> for Grid`, and not as what it points at."
         (t (return))))
     (receiver-operand node (if (ref-type-p (prune takes)) :ref :value) is)))
 
+(defun compared-operand (node takes)
+  "NODE, one of the two that a method of the program's compares, where the
+method takes a TAKES, `&Cow<str>`: what the references and the boxes of NODE
+lead to, as far as that and no further."
+  (values (deref-all (gen node) (ty-of node) nil nil nil nil (third (prune takes)))))
+
 (defun operator-operands (method &rest nodes)
   "NODES, the operands of an operator that METHOD answers for, as the parts
 of a call for OPERANDS-FORM."
@@ -401,7 +407,9 @@ of a call for OPERANDS-FORM."
        (operands-form (operator-operands method lhs rhs)
                       (lambda (forms) (apply #'call-form method forms))))
       (comparison                       ; your `impl PartialEq`, `impl PartialOrd`
-       (let ((call (call-form comparison (operand lhs) (operand rhs))))
+       (let ((call (destructuring-bind (left right) (fsig-all-params comparison)
+                     (call-form comparison (compared-operand lhs left)
+                                (compared-operand rhs right)))))
          (if (info node :cmp-as-it-is)
              call                       ; (the `ne` or the `lt` that it wrote again)
              (ecase op

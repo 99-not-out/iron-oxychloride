@@ -19,6 +19,8 @@ of any): what a PathBuf and an OsString are made From.")
 (defemit ("std::path::Path::display" "std::path::PathBuf::as_path") () (path) path)
 (defemit "std::path::Path::is_relative" () (path) `(not (fs-path-absolute-p ,path)))
 (defemit "std::path::Path::is_file" () (path) `(path-type-p ,path #'file-type-file-p))
+(defemit "std::path::MAIN_SEPARATOR" () () #\/)
+(defemit "std::path::MAIN_SEPARATOR_STR" () () "/")
 (defemit "std::path::Path::is_dir" () (path) `(path-type-p ,path #'file-type-dir-p))
 (defemit "std::path::Path::is_symlink" () (path) `(path-type-p ,path #'file-type-symlink-p nil))
 (defemit "std::path::PathBuf::new" () () '(make-fs-path ""))
@@ -236,14 +238,12 @@ told how, after ARGUMENTS, where there is something to do."
 ;;; src/library/std/io.rs and fs.rs. Here is what a call of one becomes,
 ;;; where that is not a call of one of the runtime's.
 
-(defemit "std::io::stdin" () () '*standard-input*)
-(defemit "std::io::stdout" () () '*standard-output*)
+(defemit "std::io::stdin" () () '**stdin**)
+(defemit "std::io::stdout" () () '**stdout**)
 ;; (this is what it is at run time)
 (defemit "std::io::empty" () () '(make-nothing-to-read))
 (defemit "std::io::sink" () () :sink)
-(defemit "std::io::stderr" () () '*error-output*)
-(defemit ("std::io::Stdin::lock" "std::io::Stdout::lock" "std::io::Stderr::lock") () (stream)
-  stream)
+(defemit "std::io::stderr" () () '**stderr**)
 
 (defemit "std::io::copy" ((from "R") (to "W")) (reader writer)
   (flet ((behind (form type)
@@ -345,6 +345,33 @@ whether that is wanted, and the options are given back."
 (defemit "std::fs::Metadata::is_file" () (m) `(file-type-file-p (fs-meta-file-type ,m)))
 (defemit "std::fs::Metadata::is_dir" () (m) `(file-type-dir-p (fs-meta-file-type ,m)))
 (defemit "std::fs::Metadata::is_symlink" () (m) `(file-type-symlink-p (fs-meta-file-type ,m)))
+(defemit "std::fs::Metadata::modified" () (m) `(fs-meta-when ,m #'fs-meta-modified))
+(defemit "std::fs::Metadata::accessed" () (m) `(fs-meta-when ,m #'fs-meta-accessed))
+(defemit "std::fs::Metadata::created" () (m) `(fs-meta-when ,m #'fs-meta-created))
+
+(defmacro defunixfact (trait name form)
+  "What a call becomes of NAME, a method of TRAIT, one of the traits by which
+Rust has more of a file on Unix: FORM, of IT, which is what it is called on."
+  `(defemit ,(format nil "std::os::unix::fs::~A::~A" trait name) () (it) ,form))
+
+(defunixfact "MetadataExt" "atime" `(seconds-of (fs-meta-accessed ,it)))
+(defunixfact "MetadataExt" "atime_nsec" `(nanos-of (fs-meta-accessed ,it)))
+(defunixfact "MetadataExt" "mtime" `(seconds-of (fs-meta-modified ,it)))
+(defunixfact "MetadataExt" "mtime_nsec" `(nanos-of (fs-meta-modified ,it)))
+(defunixfact "MetadataExt" "ctime" `(seconds-of (fs-meta-changed ,it)))
+(defunixfact "MetadataExt" "ctime_nsec" `(nanos-of (fs-meta-changed ,it)))
+(defunixfact "FileTypeExt" "is_fifo" `(file-type-of-p ,it :fifo))
+(defunixfact "FileTypeExt" "is_socket" `(file-type-of-p ,it :socket))
+(defunixfact "FileTypeExt" "is_char_device" `(file-type-of-p ,it :char-device))
+(defunixfact "FileTypeExt" "is_block_device" `(file-type-of-p ,it :block-device))
+(defunixfact "DirEntryExt" "ino" `(dir-entry-ino ,it))
+
+;;; (what is lent of something open is that, and of a number the number)
+(defemit ("std::os::fd::AsFd::as_fd" "std::os::fd::BorrowedFd::borrow_raw") () (it) it)
+;;; (a RawFd is a number, and made from one it is that)
+(defemit "std::os::fd::FromRawFd::from_raw_fd" ((self "Self")) (fd)
+  (if (eq self :i32) fd `(file-from-fd ,fd)))
+
 (defemit "std::fs::DirEntry::file_name" () (entry) `(to-string (dir-entry-name ,entry)))
 (defemit "std::fs::DirEntry::metadata" () (entry) `(fs-symlink-metadata (dir-entry-path ,entry)))
 (defemit "std::fs::DirEntry::file_type" () (entry) `(fs-file-type (dir-entry-path ,entry)))

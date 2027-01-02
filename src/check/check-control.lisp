@@ -334,8 +334,10 @@ whatever else is cast, which is of the type it is of."
                     ((and (ptr-type-p s) (ptr-type-p dst)
                           (or (unify (third s) (third dst))
                               (not (unsized-type-p (third dst)))
-                              (and (unsized-type-p (third s))
-                                   (eq (text-or-slice-p (third s)) (text-or-slice-p (third dst))))))
+                              ;; (or to what goes with a length where a length goes
+                              ;; with it, `*mut Name as *mut str` of a `Name(str)`)
+                              (let ((tail (unsized-end (third s))))
+                                (and tail (eq (text-or-slice-p tail) (text-or-slice-p (third dst)))))))
                      :pointer)
                     ;; `&row as *const T`, of an array of T: to the first of them
                     ((and (ref-type-p s) (ptr-type-p dst) (eq (type-head (prune (third s))) :array)
@@ -2479,7 +2481,7 @@ its items."
                                      ;; (of a type that is not known, because something
                                      ;; else is wrong, nothing is said)
                                      (when (and (eq (implements whole (std-trait "Display")) :no)
-                                                (not (char-iter-type-p ty)))
+                                                (not (text-iter-type-p ty)))
                                        ;; (rustc's E0277, with what it notes of a format string)
                                        (say-unmet
                                         place whole (std-trait "Display") nil

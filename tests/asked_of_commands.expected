@@ -1,0 +1,14 @@
+helm [] None
+helm [--steady, north, by north west] Some("/tmp/bridge")
+true
+3 (3, Some(3))
+Some("--steady") then 2 more
+true
+0
+"FOG" is None
+"LAMP" is Some("lit")
+"WATCH" is Some("second")
+3
+None
+[("SAIL", Some("set"))]
+exit: 0

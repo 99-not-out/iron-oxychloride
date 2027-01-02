@@ -23,7 +23,7 @@ bin/clrust expand FILE.rs         # print the Lisp it compiles to
 bin/clrust eval 'RUST'            # one expression or some statements
 bin/clrust test DIR               # a package of cargo's, given as a file is; run, build and expand too
 
-tests/run.sh                      # the whole suite: 868 checks, some two minutes
+tests/run.sh                      # the whole suite: 886 checks, some two minutes
 tests/run.sh NAME                 # one Rust program of the suite, or the packages of tests/crates/NAME
 tests/run.sh --rustc NAME         # write NAME's expected output again, from rustc
 sbcl --noinform --non-interactive --load tests/interop.lisp    # the Lisp-side checks alone
@@ -176,7 +176,7 @@ Read the decision that covers a part before redesigning it.
   of `From` or `FromStr` may name the function of the runtime that does what it
   says, `#[lisp = "ipv4-from-octets"] impl From<[u8; 4]> for Ipv4Addr {}`. It
   is one that Rust's library has, written out in our own words from what rustc
-  answers: the suite asks the compiler over 114,000 pairs of a type and a bound
+  answers: the suite asks the compiler over 120,000 pairs of a type and a bound
   (`tests/impls.lisp`) and compares with rustc's answers in
   `tests/impls.expected`, which `python3 tests/impls.py` writes. A pair that
   has to differ is listed in the check with the reason, and in

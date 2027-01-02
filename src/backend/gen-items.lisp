@@ -82,7 +82,7 @@ SHOWN-ITERATOR."
         ((eq ty :char)
          (if (or layout (getf spec :precision)) (text `(string ,form)) (values "~A" form)))
         ((member ty '(:str :string)) (text form))
-        ((char-iter-type-p ty) (text `(iter-collect-string ,form)))
+        ((text-iter-type-p ty) (text `(iter-shown ,form)))
         ((user-display-p ty)
          ;; an `impl Display` of yours is handed the spec, and makes of it what
          ;; it will: write! ignores {:>8}, Formatter::pad honours it
@@ -323,11 +323,18 @@ it is lent by: see PLACED-FORM."
              (setf message (second message)))
            `(assert-failed ,message ,@(when (stringp message) '(:text))))))
     (("assert_eq" "assert_ne" "debug_assert_eq" "debug_assert_ne")
-     (let ((equal-p (member name '("assert_eq" "debug_assert_eq") :test #'string=))
-           (left (gensym "LEFT")) (right (gensym "RIGHT")))
-       (multiple-value-bind (left-form left-type) (deref-all (gen (first args)) (ty-of (first args)))
-         (multiple-value-bind (right-form right-type) (deref-all (gen (second args)) (ty-of (second args)))
-           (let ((same (compare-values :eq left right left-type right-type)))
+     (let* ((equal-p (member name '("assert_eq" "debug_assert_eq") :test #'string=))
+            (left (gensym "LEFT")) (right (gensym "RIGHT"))
+            ;; (an impl for a reference takes the two as they are)
+            (left-is (ty-of (first args))) (right-is (ty-of (second args)))
+            (own (reference-function left-is :eq right-is)))
+       (multiple-value-bind (left-form left-type)
+           (deref-all (gen (first args)) left-is nil nil nil nil (and own left-is))
+         (multiple-value-bind (right-form right-type)
+             (deref-all (gen (second args)) right-is nil nil nil nil (and own right-is))
+           (let ((same (if own
+                           (progn (setf *calls-functions* t) `(,own ,left ,right))
+                           (compare-values :eq left right left-type right-type))))
              `(let ((,left ,left-form) (,right ,right-form))
                 (,(if equal-p 'unless 'when) ,same
                  (assert-eq-failed ,(if equal-p "==" "!=")

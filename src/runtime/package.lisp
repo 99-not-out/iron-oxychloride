@@ -143,7 +143,7 @@
    #:as-iter #:lent-one-iter #:assert-eq-failed #:assert-failed #:assign-into #:unfilled #:both-ends #:char-range-iter
    #:clone-value #:copy-value #:do-iter #:enum-compare #:float-total-cmp #:forward-only #:iter
    #:iter-all #:iter-any #:iter-chain #:iter-cloned #:iter-cmp #:iter-collect #:iter-collect-ok
-   #:iter-collect-some #:iter-collect-string #:iter-count #:iter-cycle #:iter-enumerate
+   #:iter-collect-some #:iter-collect-string #:iter-shown #:iter-count #:iter-cycle #:iter-enumerate
    #:iter-equal #:iter-exact-len #:iter-filter #:iter-filter-map #:iter-find #:iter-find-map
    #:iter-flatten #:iter-fold #:iter-fold-while #:iter-for-each #:iter-from-fn #:iter-inspect
    #:iter-last #:iter-map #:iter-map-while #:iter-max #:iter-max-by #:iter-max-by-key #:iter-min
@@ -165,7 +165,7 @@
    #:result-compare #:seq-compare #:sorted-maps-compare
    ;; --- rt-format.lisp: {} and {:?}, and trait objects
    #:debug-float #:display-float #:dyn-box #:dyn-box-value #:dyn-impl #:dyn-receiver
-   #:dyn-beside #:dyn-again #:error-source #:fmt-pad
+   #:dyn-beside #:dyn-again #:error-source #:error-cause #:error-description #:*described* #:fmt-pad
    #:debug-begin #:debug-entries #:debug-entry #:debug-field #:debug-finish #:debug-key
    #:debug-map-entries #:debug-map-entry #:debug-value #:fmt-as #:fmt-failed #:fmt-pad-integral
    #:fmt-tried #:fmt-write #:fmt-write-arguments #:fmt-write-char #:fmt-write-str #:format-float #:format-int #:format-text #:formatter-spec
@@ -175,7 +175,9 @@
    #:called-from #:calling-from #:location-column #:location-file #:location-line
    #:option-of #:forget-method #:register-adt #:register-dyn-impl #:register-impl #:register-object-impl
    ;; --- rt-path.lisp: std::path and std::ffi
-   #:as-fs-path #:fs-path-absolute-p #:fs-path-ancestors #:fs-path-ends-with #:fs-path-extend
+   #:as-fs-path #:component-normal #:component-prefix #:component-text #:component-value
+   #:components-left #:fs-path-component-iter #:make-component-normal #:make-component-prefix
+   #:path-separator-p #:fs-path-absolute-p #:fs-path-ancestors #:fs-path-ends-with #:fs-path-extend
    #:fs-path-extension #:fs-path-file-name #:fs-path-file-stem #:fs-path-from #:fs-path-iter
    #:fs-path-join #:fs-path-parent #:fs-path-pop #:fs-path-push #:fs-path-set-extension
    #:fs-path-set-file-name #:fs-path-starts-with #:fs-path-strip-prefix #:fs-path-text
@@ -184,6 +186,11 @@
    #:c-text-error-bytes #:c-text-error-position #:os-bytes #:os-from-bytes #:os-into-string #:os-len #:os-push #:os-string-extend #:os-text
    #:os-to-str #:os-to-string-lossy #:own-text
    ;; --- rt-io.lisp: std::io and std::fs
+   #:fd-duplicate #:file-from-fd #:file-into-fd #:file-from-pipe #:file-type-of-p #:fs-meta-accessed #:fs-meta-blksize
+   #:fs-meta-blocks #:fs-meta-changed #:fs-meta-created #:fs-meta-dev #:fs-meta-gid #:fs-meta-ino
+   #:fs-meta-mode #:fs-meta-modified #:fs-meta-nlink #:fs-meta-rdev #:fs-meta-uid #:fs-meta-when
+   #:fs-path-absolute #:home-dir #:join-paths #:nanos-of #:raw-fd #:seconds-of
+   #:split-paths #:terminal-p #:dir-entry-ino
    #:%make-var-error-not-unicode #:buffer-reader #:byte-reader-pos #:current-dir #:cursor-inner
    #:dir-entry-name #:dir-entry-path #:env-remove-var #:env-set-var #:env-var #:error-kind
    #:file-create #:file-create-new #:file-metadata #:file-open #:file-set-len #:file-sync
@@ -192,6 +199,7 @@
    #:fs-meta-file-type #:fs-meta-size #:fs-metadata #:fs-read #:fs-read-dir #:fs-read-link
    #:fs-read-to-string #:fs-remove-dir #:fs-remove-dir-all #:fs-remove-file #:fs-rename
    #:fs-symlink #:fs-symlink-metadata #:fs-write #:io-bytes #:io-copy #:io-error-custom #:io-error-downcast #:io-error-inner #:io-error-of-reserve
+   #:**stdin** #:**stdout** #:**stderr** #:standard-stream-lock #:open-pipe
    #:io-error-kind #:io-error-of-kind #:io-error-raw-os-error #:io-flush #:io-lines #:io-read
    #:io-consume #:io-fill-buf #:io-read-all-text #:io-read-exact #:io-read-line #:io-read-to-end
    #:io-read-to-string #:io-read-vectored #:io-rewind #:io-seek #:io-seek-relative #:io-skip-until
@@ -304,7 +312,8 @@
    ;; --- rt-process.lisp: std::process and std::env
    #:%make-process-child #:%make-process-output #:child-id #:child-kill #:child-stderr
    #:child-stdin #:child-stdout #:child-try-wait #:child-wait #:child-wait-with-output #:command
-   #:command-arg #:command-args-from #:command-dir #:command-env-clear #:command-envs-from
+   #:command-arg #:command-args-from #:command-args-told #:command-envs-told #:command-dir-told
+   #:command-dir #:command-env-clear #:command-envs-from
    #:command-output #:command-program #:command-set-env #:command-spawn #:command-status
    #:command-stderr #:command-stdin #:command-stdout #:exit-status-code #:new-command
    #:output-status #:output-stderr #:output-stdout #:process-child #:process-exit

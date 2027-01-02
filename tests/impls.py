@@ -55,7 +55,7 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, LinkedL
 use std::collections::{TryReserveError, VecDeque};
 use std::char::{CharTryFromError, ParseCharError, TryFromCharError};
 use std::convert::{TryFrom, TryInto};
-use std::env::VarError;
+use std::env::{JoinPathsError, VarError};
 use std::error::Error;
 use std::ffi::{CStr, CString, FromBytesUntilNulError, FromBytesWithNulError, IntoStringError, NulError, OsStr, OsString};
 use std::fmt::{self, Binary, Debug, Display, LowerExp, LowerHex, Octal, UpperExp, UpperHex};
@@ -64,7 +64,10 @@ use std::collections::hash_map::DefaultHasher;
 use std::future::{Future, IntoFuture, Pending, Ready};
 use std::hash::{BuildHasher, BuildHasherDefault, Hash, Hasher, RandomState};
 use std::io::{self, BufRead, BufReader, BufWriter, Cursor, Read, Seek, Write};
-use std::io::{Stderr, StderrLock, Stdin, StdinLock, Stdout, StdoutLock};
+use std::io::{IsTerminal, PipeReader, PipeWriter, Stderr, StderrLock, Stdin, StdinLock, Stdout, StdoutLock};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd};
+use std::os::unix::fs::{DirEntryExt, FileTypeExt, MetadataExt};
+use std::path::{Component, PrefixComponent};
 use std::iter::{Product, Sum};
 use std::mem::{ManuallyDrop, MaybeUninit};
 use std::ptr::NonNull;
@@ -358,6 +361,13 @@ NulError
 FromBytesWithNulError
 FromBytesUntilNulError
 IntoStringError
+JoinPathsError
+Component<'static>
+PrefixComponent<'static>
+OwnedFd
+PipeReader
+PipeWriter
+BorrowedFd<'static>
 File
 OpenOptions
 Metadata
@@ -459,6 +469,14 @@ BuildHasher
 Error
 Read
 BufRead
+IsTerminal
+AsFd
+AsRawFd
+FromRawFd
+IntoRawFd
+MetadataExt
+FileTypeExt
+DirEntryExt
 Write
 Seek
 Add

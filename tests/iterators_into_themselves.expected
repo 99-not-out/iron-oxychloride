@@ -1,0 +1,16 @@
+Ok([2, 1, 0])
+Err("the clock will not say 13")
+3
+the clock has 4 left
+3
+2
+Ok(1)
+Ok(0)
+Some(Ok(1)) Some(Ok(0))
+Some(Ok(0))
+[2, 1]
+Some(0)
+In(0)
+In(0)
+[7, 99]
+exit: 0

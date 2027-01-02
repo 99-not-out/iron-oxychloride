@@ -121,7 +121,7 @@ programs, which is the most honest list of all.
   impls are declared in that table, beside the program's own and those that a
   `#[derive]` writes, and [a check of the
   suite](contributing.md#the-test-suite) holds it to rustc's answer for more
-  than 114,000 pairs of a type and a bound of the library's. A bound that is not
+  than 120,000 pairs of a type and a bound of the library's. A bound that is not
   met is rustc's E0277, with its first line and at its place. Iterators and
   closures are outside the table: a parameter that is bounded by `Iterator`,
   `IntoIterator` or one of the `Fn` traits [stands for the iterator or the
@@ -212,9 +212,11 @@ programs, which is the most honest list of all.
 - **Traits stop short, too.** A trait of yours can be implemented for `&T`,
   for `&mut T` and [for
   closures](reference/traits.md#what-a-program-can-implement), and an operator
-  or a comparison of the library's, and `IntoIterator`, for the two
+  or a comparison of the library's, `Default` and `IntoIterator` for the two
   references: `impl Add for &Grid` is what `&a + &b` calls, and `Grid + Grid`
-  is then another impl's. `From` can be for a `&T` as well. No other trait of
+  is then another impl's. A comparison for a `&mut` to an enum or to a number is
+  what `==` between the two calls, and not what one of two `Vec`s that hold them
+  does. `From` can be for a `&T` as well. No other trait of
   the library's can be: not `Iterator`, `Extend` or `Write`. One that has no
   functions, a mark, can be
   implemented for a type of the library's iterators, `impl<T> Trivial for
@@ -465,10 +467,10 @@ programs, which is the most honest list of all.
   Rust, in [`src/library/std.rs`](../src/library/std.rs) and a file for each
   of its modules under `src/library/std/`: that is the list. Of the 1,535
   stable functions that Rust's library has on the types and in the modules
-  that programs use most, 1,356 are there, 88 in a hundred; and of the 179
-  that are not, 67 are unsafe or about raw pointers. What is most missed of
-  the rest: the `kind()` of a `ParseIntError`, `Path::components`,
-  `char::decode_utf16`, and the `_mut`
+  that programs use most, 1,370 are there, 89 in a hundred; and of the 165
+  that are not, 61 are unsafe or about raw pointers. What is most missed of
+  the rest: the `kind()` of a `ParseIntError`, `char::decode_utf16`,
+  `OsStr::display`, and the `_mut`
   forms of `first_chunk`, `as_chunks` and theirs, since an array is a row of
   its own here and not a part of a slice. A missing method is a compile error
   naming it. A `PhantomData<String>` is shown by `{:?}` as that, and by rustc
@@ -591,9 +593,18 @@ programs, which is the most honest list of all.
 
 ## Files, streams and the environment
 
-- **Files and streams stop short of** `try_clone`, `LineWriter`,
-  `Read::chain`, `as_raw_fd` and the rest of `std::os`, and a file's
-  permissions and times. A `BufReader` of a `&[u8]` does not give it back
+- **Files and streams stop short of** `LineWriter`, `Read::chain`, what sets a
+  file's permissions and times, and of `std::os` what is beyond [the numbers of
+  what is open and the facts of a
+  file](reference/files-and-streams.md#what-the-system-knows-of-a-file). A
+  `TcpStream` and a `TcpListener` are not made from a number nor given up for
+  one (`from_raw_fd`, `into_raw_fd`), nor is a `Stdio` made from one: a `File`
+  is, and a `Stdio` from that. The time at which a file was made and the parts
+  of a second of its times are there on macOS and nowhere else. The `ino()` of
+  a `DirEntry` is asked for when it is wanted, and is 0 if the file is gone by
+  then. Two readers of one pipe, the second a `try_clone()` of the first, can
+  each have read ahead what the other was to have; two of one file on a disk
+  cannot. A `BufReader` of a `&[u8]` does not give it back
   (`get_ref`, `get_mut`, `into_inner`), and a `Take` of one has no `get_mut`.
   In Rust a `VecDeque<u8>` is a reader and a writer, and here it is neither. A
   `File` cannot be put in another's place through a reference: `*file =
@@ -624,9 +635,8 @@ programs, which is the most honest list of all.
   UTF-8, SBCL gives it no arguments at all, so `bin/clrust` starts its prompt.
   Where one of the variables is not, `env::vars` ends in an error, as
   `env::vars_os` does not under rustc. And two that are not UTF-8 are put in
-  order by their characters, and not by their bytes. Of `std::env` there is no
-  `home_dir`, `join_paths` or `split_paths`. And `env::current_exe()` of a
-  program that is run and was not built is SBCL.
+  order by their characters, and not by their bytes. And `env::current_exe()` of
+  a program that is run and was not built is SBCL.
 - What the system's error numbers mean as `io::ErrorKind`s is checked against
   rustc on macOS, number by number. SBCL knows the numbers of the system that
   it runs on, but clrust has not been run on Linux.
@@ -660,7 +670,7 @@ programs, which is the most honest list of all.
   certain that Rust has none: on a type of the program's own, on a type
   parameter that no bound gives it to, and for a name that a trait of the
   library's gives. On a type of the library's or a number it is ``no method
-  named `components` found for type `&Path` ``, without the number, and a
+  named `display` found for type `&OsStr` ``, without the number, and a
   function that is looked for by such a type's path is ``cannot find function
   `Vec::from_parts` in this scope``: either is as likely to be missing here as to be a
   mistake, and [the scores](conformance.md) count them as gaps of the library.

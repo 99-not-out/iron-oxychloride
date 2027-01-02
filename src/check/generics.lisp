@@ -111,11 +111,14 @@ kept for a function that there is not, and nothing else follows.)"
 closure or an iterator? What is only an `IntoIterator` is an iterator where a
 fn is handed it, since it is made one where the fn is called; and what no
 parameter of the fn is of, as what a closure gives, `F: Fn(u8) -> U, U:
-IntoIterator`, is a type like any other."
+IntoIterator`, is a type like any other. So is one of which it is said what
+it becomes, `T: IntoIterator<IntoIter = I>`: that is an I, and not just any
+iterator."
   (cl:some (lambda (bound)
              (or (eq (car bound) :t-fn)
                  (range-bound-p bound)
                  (and (iterator-bound-p bound)
+                      (not (becomes-what-is-said-p bound))
                       (or (eq (car item) :fn) (eq *crate* *std-crate*))
                       (or (not (eq (car item) :fn))
                           (string/= (library-trait-name (second bound)) "IntoIterator")
@@ -1107,6 +1110,22 @@ is still to be known can make it so."
                               (solve-bound bound use nil)))
                        (use-bounds use))))))
 
+(defun settle-for-closure (node param)
+  "A closure is about to be checked, for a parameter of the type PARAM of the
+call NODE. What the closure is given may be what a type that is known by now
+has: the `M::Found` of a `fn each<M: Finder, F: FnMut(&M::Found)>(m: M, f: F)`."
+  (let* ((open (and (eq (type-head (prune param)) :fn)
+                    (mapcan #'type-vars-in (second (prune param)))))
+         (use (and open (listp *uses*) (find node *uses* :key #'use-node))))
+    (when use
+      (setf (use-bounds use)
+            (remove-if (lambda (bound)
+                         (and (null (type-vars-in (bound-subject bound)))
+                              (cl:some (lambda (said) (intersection open (type-vars-in (cdr said))))
+                                       (bound-assoc bound))
+                              (solve-bound bound use nil)))
+                       (use-bounds use))))))
+
 (defun settle-by-wanted (sig expected)
   "SIG is the signature of a call whose arguments have been checked, of a
 function of the library's. Where nothing says yet what it gives, `fn
@@ -1525,6 +1544,16 @@ is an iterator as well: `lent.take(2)` leaves the rest in `*lent`."
                 (values form nil)))
     (t (values form nil))))
 
+(defun own-iterator-itself (ty name kinds)
+  "The `into_iter` of TY, where that is a type of the program's that implements
+Iterator: what it gives is what it is called on, `impl<I: Iterator> IntoIterator
+for I`, and has whatever else that has. NIL of any other NAME, or where a method
+that takes its receiver as one of KINDS is not to take it by value."
+  (and (string= name "into_iter") (equal kinds '(:value))
+       (eq (type-head (prune ty)) :adt) (not (range-kind ty)) (iterator-impl ty)
+       (make-fsig :name name :ret (prune ty) :self-kind :value :self-type (prune ty)
+                  :emit #'identity)))
+
 (defun iterator-method (ty name node &optional targs kinds)
   "The function NAME that every iterator has, for TY, a type that is an
 iterator as well as what else it is: a range, or a type of the program's that
@@ -1631,7 +1660,13 @@ they are known; else one over inference variables (see TENTATIVE-IMPL)."
            (impl-instance template types))
           (t
            ;; SELF says what the parameters are, as far as it is known itself
-           (when (and self (not narrows)) (unify pattern self))
+           (when (and self (not narrows))
+             (let ((open (remove-if #'tv-sized (type-vars-in self))))
+               (unify pattern self)
+               ;; (to be looked up is not to be told anything: `Box::default()`
+               ;; may turn out to be a `Box<[u8]>`, which has an impl of its own)
+               (dolist (v open)
+                 (let ((v (prune v))) (when (tv-p v) (setf (tv-sized v) nil))))))
            (tentative-impl template bindings pattern args)))))
 
 (defun impls-of (trait &optional self)

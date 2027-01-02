@@ -23,6 +23,16 @@ its length, or its vtable, beside the address?"
         (eq (type-head ty) :slice)
         (and (eq (type-head ty) :dyn) (not (third ty))))))
 
+(defun unsized-end (ty)
+  "What has no size in TY: itself, or what a struct ends in, the `[u8]` of a
+`struct Raw { bytes: [u8] }`. NIL of a type that has a size."
+  (let ((ty (prune ty)))
+    (if (unsized-type-p ty)
+        ty
+        (let ((adt (and (eq (type-head ty) :adt) (adt-of ty))))
+          (and adt (eq (adt-kind adt) :struct) (adt-fields adt)
+               (unsized-end (field-type (car (last (adt-fields adt))))))))))
+
 (defun layout (size align &optional (niches 0) (where 0) (width align) never)
   (list size align niches where width never))
 

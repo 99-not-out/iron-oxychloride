@@ -90,9 +90,8 @@ $ bin/clrust status.rs Ada Bo; echo $?
 shell reports of a program that aborted; the program was not sent the signal,
 and `ExitStatus::code()` has the number where rustc's is `None`.
 
-These are left out: `Command::get_args`, `get_envs` and `get_current_dir`;
-an `impl Termination` of the program's own; and what `std::os::unix::process`
-adds (`exec`, `uid`, `ExitStatus::signal`). The
+These are left out: an `impl Termination` of the program's own, and what
+`std::os::unix::process` adds (`exec`, `uid`, `ExitStatus::signal`). The
 program is looked for along the `PATH` of this process, even when the
 `Command` gives it another. `{:#?}` shows a `Command` on one line. And a
 `Child` can be written as a struct literal, which rustc refuses because one

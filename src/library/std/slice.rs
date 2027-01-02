@@ -67,6 +67,7 @@ parts!(Range<usize>, RangeInclusive<usize>, RangeFrom<usize>, RangeTo<usize>,
        RangeToInclusive<usize>, RangeFull, (Bound<usize>, Bound<usize>));
 
 iterators! {
+    EscapeAscii<'a> of u8;
     IterMut<'a, T> of &'a mut T;
     Windows<'a, T> of &'a [T];
     Chunks<'a, T> of &'a [T];
@@ -87,7 +88,7 @@ iterators! {
     RSplitNMut<'a, T, P> of &'a mut [T];
 }
 unsupported! {
-    type ArrayWindows, EscapeAscii, GetDisjointMutError;
+    type ArrayWindows, GetDisjointMutError;
     fn from_mut;
 }
 
@@ -382,6 +383,9 @@ impl<T, const N: usize> [[T; N]] {
 // Bytes, taken as the text of ASCII that they may be.
 impl [u8] {
     pub fn is_ascii(&self) -> bool { self.iter().all(|byte| byte.is_ascii()) }
+    pub fn escape_ascii(&self) -> EscapeAscii<'_> {
+        self.iter().flat_map(|byte| byte.escape_ascii()).collect::<Vec<u8>>().into_iter()
+    }
     pub fn eq_ignore_ascii_case(&self, other: &[u8]) -> bool {
         self.len() == other.len() && self.iter().zip(other).all(|(a, b)| a.eq_ignore_ascii_case(b))
     }

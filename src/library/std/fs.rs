@@ -6,6 +6,7 @@ use crate::hash::Hash;
 use crate::io::{self, Read, Seek, Write};
 use crate::path::{Path, PathBuf};
 use crate::sync::Arc;
+use crate::time::SystemTime;
 
 #[lisp = "file"]
 pub struct File;
@@ -38,6 +39,8 @@ impl File {
     pub fn sync_all(&self) -> io::Result<()>;
     #[lisp = "file-sync"]
     pub fn sync_data(&self) -> io::Result<()>;
+    #[lisp = "fd-duplicate"]
+    pub fn try_clone(&self) -> io::Result<File>;
 }
 impl OpenOptions {
     #[lisp = "make-open-options"]
@@ -60,6 +63,10 @@ impl Metadata {
     pub fn len(&self) -> u64;
     #[lisp = "fs-meta-file-type"]
     pub fn file_type(&self) -> FileType;
+    // (an Err where the system does not keep that time)
+    pub fn modified(&self) -> io::Result<SystemTime>;
+    pub fn accessed(&self) -> io::Result<SystemTime>;
+    pub fn created(&self) -> io::Result<SystemTime>;
 }
 impl FileType {
     #[lisp = "file-type-file-p"]

@@ -1,4 +1,5 @@
-# A program over two crates of its own: `hull`, and `plank`, which `hull` stands on.
+# A program over crates of its own: `hull`, and `plank`, which `hull` stands on, as
+# it does on `rope`, which the program has through `hull` alone.
 [package]
 name = "tonnage"
 version = "0.1.0"

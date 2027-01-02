@@ -1,0 +1,7 @@
+Raw { bytes: [3, 1, 2] }
+[1, 2, 3]
+Raw { bytes: [9, 8, 3] } Raw { bytes: [9, 2, 3] } false
+[9, 8, 3] [9, 2, 3]
+0
+6 lintel
+exit: 0

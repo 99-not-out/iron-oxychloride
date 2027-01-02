@@ -64,6 +64,12 @@ impl Command {
     #[lisp = "command-status"]
     pub fn status(&mut self) -> io::Result<ExitStatus>;
     pub fn get_program(&self) -> &OsStr;
+    #[lisp = "command-args-told"]
+    pub fn get_args(&self) -> CommandArgs<'_>;
+    #[lisp = "command-envs-told"]
+    pub fn get_envs(&self) -> CommandEnvs<'_>;
+    #[lisp = "command-dir-told"]
+    pub fn get_current_dir(&self) -> Option<&Path>;
 }
 impl Stdio {
     pub fn piped() -> Stdio;
@@ -99,6 +105,8 @@ impl From<File> for Stdio {}
 impl From<ChildStdin> for Stdio {}
 impl From<ChildStdout> for Stdio {}
 impl From<ChildStderr> for Stdio {}
+impl From<io::PipeReader> for Stdio {}
+impl From<io::PipeWriter> for Stdio {}
 
 #[lisp = "process-exit"]
 pub fn exit(code: i32) -> !;
@@ -117,4 +125,9 @@ impl ExitCode {
 implement!(Debug, Clone, Copy, Default, PartialEq for ExitCode);
 impl From<u8> for ExitCode {}
 
-unsupported! { trait Termination; type CommandArgs, CommandEnvs; }
+iterators! {
+    CommandArgs<'a> of &'a OsStr;
+    CommandEnvs<'a> of (&'a OsStr, Option<&'a OsStr>);
+}
+
+unsupported! { trait Termination; }

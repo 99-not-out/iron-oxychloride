@@ -64,10 +64,14 @@ away: its value is what FIRST gave."
                (:tuple (let ((parts (mapcar #'default-form (cdr ty)))) `(vector ,@parts)))
                (:array `(array-repeat ,(default-form (second ty)) ,(third ty)))
                ;; (a str or a row of its own is the String or the Vec that owns it)
-               (:box (default-form (or (held-as-owned (second ty)) (second ty))))
+               (:box (let ((yours (default-impl ty))) ; `impl Default for Box<dyn Shape>`
+                       (if yours
+                           (call-form yours)
+                           (default-form (or (held-as-owned (second ty)) (second ty))))))
                ;; `&str` and `&OsStr`, and `&[T]` or `&mut [T]`: of nothing
-               (:ref (let ((of (prune (third ty))))
-                       (cond ((member of '(:str :os-str)) "")
+               (:ref (let ((of (prune (third ty))) (yours (default-impl ty)))
+                       (cond (yours (call-form yours)) ; `impl Default for &Name`
+                             ((member of '(:str :os-str)) "")
                              ((eq of :c-str) ''#(0))
                              ((eq (type-head of) :slice) '(vector)))))
                (:ptr '(null-pointer))
@@ -1298,9 +1302,11 @@ pair: the form of the pair of those."
 ;;; ------------------------------------------------------------------
 ;;; Dispatch
 
-(defun char-iter-type-p (ty)
+(defun text-iter-type-p (ty)
+  "Is TY an iterator that `{}` prints? One of chars is taken to be, as what
+`char::to_uppercase` gives is, and one of bytes, as what `escape_ascii` gives."
   (let ((ty (prune ty)))
-    (and (consp ty) (eq (car ty) :iter) (eq (prune (second ty)) :char))))
+    (and (consp ty) (eq (car ty) :iter) (member (prune (second ty)) '(:char :u8)) t)))
 
 ;;; What a trait gives whatever implements it. Each is declared in the trait,
 ;;; in src/library/std/, and here is what a call of it becomes, by the type
@@ -1552,6 +1558,9 @@ and a str are kept in two ways, and text is bytes only when it is asked for
 as that; whatever else is a view of a thing is the thing."
   (multiple-value-bind (behind type) (deref-all form type nil nil nil nil view)
     (cond ((equal (resolve type) (resolve view)) behind)
+          ;; (a Component is the one enum of the library's that is seen as anything)
+          ((eq (adt-of type) (gethash "Component" *builtin-types*))
+           (if (eq view :path) `(as-fs-path ,behind) `(component-text ,behind)))
           ((eq (type-head type) :adt) (seen-as behind type view))
           (t
            (case view
@@ -1658,7 +1667,10 @@ and WHAT are what LIBRARY-OPERATOR says of the two. B is of the type RIGHT."
     (cond ((eq (type-head (peel type)) :iter) (behind-form x type))
           ((hash-iteration type) (hash-iter-form x type))
           ((range-kind of) (range-iter-form x of))
-          ((iterator-impl type) x)
+          ;; (one of the program's own, and a `&mut` to one)
+          ((iterator-impl type) (user-iter-form x (iterator-impl type)))
+          ((and lent (second type) (iterator-impl of))
+           (user-iter-form x (iterator-impl of) (locative-ref-p type)))
           ((into-iterator-impl type) (into-iter-form x (into-iterator-impl type)))
           ((member (type-head of) '(:vec :array :slice))
            (if (and lent (second type) (not (container-type-p (second of))))
@@ -1698,15 +1710,25 @@ are taken, `impl Extend<&T> for Vec<T>`. NIL of any other type."
           ((row-like-p type) `(vec-extend ,x ,items))
           (t (not-carried-out (format nil "`extend` of a `~A`" (type-string type)))))))
 
-;;; `Error::source`: of a `dyn Error`, what the error in it says. The
-;;; library's own errors have none, which is what the trait provides.
-(defemit "std::error::Error::source" ((type "Self")) (e)
+;;; `Error::source`, and the two that were there before it: of a `dyn Error`,
+;;; what the error in it says. The library's own errors have no source, which is
+;;; what the trait provides.
+(defun error-method-form (e type name of-object provided)
+  "A call of the method NAME of Error's on E, of the type TYPE: of a `dyn Error`
+what the runtime's OF-OBJECT gives, and of an error of the library's PROVIDED."
   (multiple-value-bind (e type) (deref-all e type)
-    (let ((sig (program-method (std-trait "Error") '() type "source")))
+    (let ((sig (program-method (std-trait "Error") '() type name)))
       (cond (sig (call-form sig e))
-            ((eq (type-head type) :dyn) `(error-source ,e))
-            ((simple-form-p e) :none)
-            (t `(progn ,e :none))))))
+            ((eq (type-head type) :dyn) `(,of-object ,e))
+            ((simple-form-p e) provided)
+            (t `(progn ,e ,provided))))))
+
+(defemit "std::error::Error::source" ((type "Self")) (e)
+  (error-method-form e type "source" 'error-source :none))
+(defemit "std::error::Error::cause" ((type "Self")) (e)
+  (error-method-form e type "cause" 'error-cause :none))
+(defemit "std::error::Error::description" ((type "Self")) (e)
+  (error-method-form e type "description" 'error-description '*described*))
 
 ;;; std::mem::size_of and friends: see layouts.lisp
 

@@ -914,24 +914,33 @@ WANTED-ARGUMENTS."
 PARAMS. CONVERSIONS says which parameters were declared `impl Into<T>`, which
 `impl IntoIterator`, and which take what a closure can be; and of what is to be
 converted, what there is to do when it has been checked. WANTED is what
-WANTED-ARGUMENTS makes of PARAMS."
+WANTED-ARGUMENTS makes of PARAMS. A closure that is written there is checked
+after the others, as rustc has it: what they are may say what it is given."
   (unless (= (length args) (length params))
     (rust-error node "~A takes ~D argument~:P but ~D ~:*~[were~;was~:;were~] supplied"
                 what (length params) (length args)))
   (if (info node :args-checked)
       (coerce-args args params conversions wanted)
-      (loop for arg in args
-            for param in params
-            for how = (pop conversions)
-            for into = (pop wanted)
-            do (case (if (consp how) (first how) how)
+      (flet ((check (arg param how into)
+               (case (if (consp how) (first how) how)
                  (:closure (check-closure-argument arg param (second how)))
                  (:then (must-unify arg param (check-expr arg))
                   (funcall (second how)))
                  (:into (check-into-argument arg param))
                  (:iter (check-iter-argument arg param))
                  (:error-payload (check-error-payload arg))
-                 (t (if into (check-wanted arg param into) (check-arg arg param)))))))
+                 (t (if into (check-wanted arg param into) (check-arg arg param))))))
+        (let ((closures '()))
+          (loop for arg in args
+                for param in params
+                for how = (pop conversions)
+                for into = (pop wanted)
+                do (if (eq (car arg) :closure)
+                       (push (list arg param how into) closures)
+                       (check arg param how into)))
+          (loop for (arg param how into) in (nreverse closures)
+                do (settle-for-closure node param)
+                   (check arg param how into))))))
 
 (defun check-indirect-call (node callee args)
   "Calling a closure or function value, or what derefs to one."
@@ -1057,9 +1066,11 @@ WANTED-ARGUMENTS makes of PARAMS."
                                 (conversion-target owner-name owner-type type-targs)))
                      ;; Point::origin(), Lorry::parked("LRY 1"): a function of one of the type's traits
                      (candidates (and owner-type (not method) (not made)
-                                      (candidates-with
-                                       (trait-functions-by-path node owner-type name decided)
-                                       (decided-arguments node))))
+                                      (unless-the-librarys
+                                       (candidates-with
+                                        (trait-functions-by-path node owner-type name decided)
+                                        (decided-arguments node))
+                                       owner-type name x)))
                      (chosen (and candidates
                                   (choose-candidate node args candidates
                                                     (format nil "function `~{~A~^::~}`" written)
@@ -1639,6 +1650,8 @@ NO-METHOD-ERROR."
                           (when sig
                             (found sig (and impl (timpl-trait impl)) (and impl (timpl-args impl)) t)))))
                (theirs)
+               (let ((itself (and (null route) (own-iterator-itself self name kinds))))
+                 (when itself (return-from lookup-method (values itself self nil))))
                (the-librarys)
                ;; what an iterator is asked, of a range or of a type of the
                ;; program's that is one
@@ -1697,6 +1710,8 @@ NO-METHOD-ERROR."
     (when associated
       (rust-error node "`~A` is an associated function, not a method; call it as `~A(..)`"
                   name associated))
+    (when (index-by-name-p recv-type name (fifth node))
+      (return-from lookup-method nil))  ; (the caller makes an index of it)
     (let* ((by-path (named-by-path node)) ; `Peg::clone(&peg)`: see METHOD-BY-PATH
            (e (and (not (written-for-any-type-p)) ; (whose types rustc never saw)
                    (cond ((null (car *impl-bounds-unmet*))
@@ -2110,6 +2125,25 @@ at: which is one of them, or what the last of them is lent as (METHOD-DEREF)."
           (and view (equal (resolve view) self) (car (last chain))))
         (first chain))))
 
+(defun index-by-name-p (recv-type name args)
+  "Is a call of the method NAME with ARGS, on a value of RECV-TYPE that no
+method was found for, what Rust writes as an index: `map.index(\"a\")`?"
+  (and (member name '("index" "index_mut") :test #'string=)
+       (= (length args) 1)
+       (trait-in-scope-p (std-trait (if (string= name "index") "Index" "IndexMut")))
+       (cl:some (lambda (step) (may-implement-p step (std-trait "Index"))) (deref-chain recv-type))))
+
+(defun check-index-by-name (node expected recv recv-type mut index)
+  "NODE, a method call that is INDEX-BY-NAME-P, is `&recv[index]` from here on,
+or `&mut recv[index]` where MUT: what an index asks of the types, and of what
+is borrowed and changed, is then asked of this as well."
+  (let ((place (list :index recv index)))
+    (setf (gethash place *locs*) (node-loc node)
+          (car node) :ref
+          (cdr node) (list mut place))
+    (let ((*checked-receiver* (cons recv recv-type)))
+      (check-expr node expected))))
+
 (defun check-method-call (node expected recv name targs args)
   (setf (info node :args-checked) nil
         recv (as-it-was-written node 1))
@@ -2135,6 +2169,9 @@ at: which is one of them, or what the last of them is lent as (METHOD-DEREF)."
     (multiple-value-bind (callee self-type lent)
         (let ((*call-site* (cons node targs)))
           (lookup-method node recv-type name targs expected))
+      (when (and (null callee) (index-by-name-p recv-type name args))
+        (return-from check-method-call
+          (check-index-by-name node expected recv recv-type (string= name "index_mut") (first args))))
       (unless callee
         ;; there is no such method, and SELF-TYPE is the error that says so:
         ;; the call is of nothing, and what it gives is anybody's guess.
@@ -2337,7 +2374,9 @@ it (`String: Borrow<{integer}>`, of a map). True if something was said."
 
 (defun check-index (node base index)
   "NODE is `BASE[INDEX]`. => the type of what it names."
-  (let ((base-type (check-expr base))
+  (let ((base-type (if (eq (car *checked-receiver*) base)
+                       (cdr *checked-receiver*) ; (it was `base.index(..)`)
+                       (check-expr base)))
         (trait (std-trait "Index"))
         (subject nil)
         (fitting nil))

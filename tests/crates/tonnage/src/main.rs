@@ -1,5 +1,6 @@
 extern crate plank as wood;
 
+use hull::cordage::{self, splice, Coil};
 use hull::log::Journal;
 use hull::{build, count, Hold, Wood};
 use plank::knot;
@@ -76,4 +77,8 @@ fn main() {
         print!("{}; ", thing.said());
     }
     println!();
+
+    let long = splice::joined(&Coil { feet: 40 }, &hull::coil_of(30));
+    println!("{long:?} {}", long == cordage::coil!(68));
+    println!("{}", hull::rope::splice::LOST + hull::cordage::splice::LOST);
 }

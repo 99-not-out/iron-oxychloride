@@ -1,0 +1,20 @@
+8 "down the"
+14
+true
+PipeReader(FileDesc(OwnedFd { fd: the number }))
+PipeWriter(
+    FileDesc(
+        OwnedFd {
+            fd: N,
+        },
+    ),
+)
+0 at the end
+slow ahead/slow ahead it is/stop
+CAN YOU HEAR ME
+true
+Err(BrokenPipe)
+false
+by way of a File
+true
+exit: 0

@@ -320,6 +320,7 @@ fields are. All that is in X is taken to be X's own."
     ;; Or a File that Rust opened: see rt-io.lisp.
     (sb-sys:fd-stream (cond ((child-pipe-p x) (shut-pipe x))
                             ((opened-file-p x) (shut-file x))))
+    (synonym-stream (standard-stream-unlock x)) ; a StdoutLock: see rt-output.lisp
     (sb-bsd-sockets:socket (shut-socket x)) ; a TcpStream, or a TcpListener: rt-net.lisp
     ;; something of the library's that is not just memory: see rt-threads.lisp
     (structure-object (let ((drop (get (type-of x) 'dropped-by)))

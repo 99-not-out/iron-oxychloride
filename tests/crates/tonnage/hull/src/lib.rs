@@ -3,6 +3,9 @@ use std::collections::HashMap;
 
 pub use plank::Timber as Wood;
 
+pub extern crate rope;
+pub extern crate rope as cordage;
+
 pub mod log;
 
 /// What holds things for as long as it is there, and says so when it goes.
@@ -67,4 +70,8 @@ pub fn said(planks: &Vec<Plank>) -> String {
 #[derive(Debug, Default)]
 pub struct Mast {
     pub height: f32,
+}
+
+pub fn coil_of(feet: u32) -> cordage::Coil {
+    rope::coil!(feet)
 }

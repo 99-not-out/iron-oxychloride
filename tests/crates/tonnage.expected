@@ -12,10 +12,13 @@ the main hold is emptied of 3
 2 lines, the last: Mast { feet: 60 } Mast { height: 18.5 }
 a plank of 99 is longer than 12
 3 each; 146 kg; 9 of salt; 
+Coil { feet: 68 } true
+4
 exit: 0
 $ tree .
 hull v1.4.2|
 plank v0.3.0|
+rope v0.3.0|
 tonnage v0.1.0|
 exit: 0
 $ test hull

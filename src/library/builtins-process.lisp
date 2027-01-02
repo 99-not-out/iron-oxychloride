@@ -21,7 +21,7 @@
                                ("stdout" (:vec :u8) output-stdout)
                                ("stderr" (:vec :u8) output-stderr)))))
 
-(defparameter *stdio-likes* '(:stdio :file :child-stdin :child-stdout :child-stderr)
+(defparameter *stdio-likes* '(:stdio :file :child-stdin :child-stdout :child-stderr :pipe-reader :pipe-writer)
   "What a Command can be given for one of the program's standard streams:
 a Stdio, or what Rust makes one from.")
 

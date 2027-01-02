@@ -118,6 +118,7 @@
     ("std::ffi::os_str" "ffi" "OsStr" "OsString")
     ("std::fs" "fs" "DirEntry" "File" "FileType" "Metadata" "OpenOptions" "ReadDir")
     ("std::hash::random" "hash" "DefaultHasher" "RandomState")
+    ("std::io::pipe" "io" "PipeReader" "PipeWriter")
     ("std::io::stdio" "io" "Stderr" "StderrLock" "Stdin" "StdinLock" "Stdout" "StdoutLock")
     ("std::net::socket_addr" "net" "ToSocketAddrs")
     ("std::net::tcp" "net" "TcpListener" "TcpStream")

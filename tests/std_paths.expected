@@ -777,6 +777,7 @@ no	use alloc::env::vars
 yes	use std::env::vars_os
 no	use core::env::vars_os
 no	use alloc::env::vars_os
+yes	type 0 0 std::env::JoinPathsError
 yes	use std::env::VarError::NotPresent
 no	use core::env::VarError::NotPresent
 no	use alloc::env::VarError::NotPresent
@@ -1693,7 +1694,10 @@ unstable	use alloc::io::ErrorKind::Uncategorized
 yes	type 0 0 std::io::ErrorKind
 yes	type 1 0 std::io::IoSlice
 yes	type 1 0 std::io::IoSliceMut
+yes	trait 0 std::io::IsTerminal
 yes	type 0 1 std::io::Lines
+yes	type 0 0 std::io::PipeReader
+yes	type 0 0 std::io::PipeWriter
 yes	trait 0 std::io::Read
 yes	trait 0 std::io::Seek
 yes	use std::io::SeekFrom::Start
@@ -2376,6 +2380,33 @@ no	use alloc::os::raw
 yes	use std::os::unix
 no	use core::os::unix
 no	use alloc::os::unix
+yes	use std::os::fd::AsFd
+no	use core::os::fd::AsFd
+no	use alloc::os::fd::AsFd
+yes	use std::os::fd::AsRawFd
+no	use core::os::fd::AsRawFd
+no	use alloc::os::fd::AsRawFd
+yes	use std::os::fd::BorrowedFd
+no	use core::os::fd::BorrowedFd
+no	use alloc::os::fd::BorrowedFd
+yes	use std::os::fd::FromRawFd
+no	use core::os::fd::FromRawFd
+no	use alloc::os::fd::FromRawFd
+yes	use std::os::fd::IntoRawFd
+no	use core::os::fd::IntoRawFd
+no	use alloc::os::fd::IntoRawFd
+yes	use std::os::fd::OwnedFd
+no	use core::os::fd::OwnedFd
+no	use alloc::os::fd::OwnedFd
+yes	use std::os::fd::RawFd
+no	use core::os::fd::RawFd
+no	use alloc::os::fd::RawFd
+yes	trait 0 std::os::fd::AsFd
+yes	trait 0 std::os::fd::AsRawFd
+yes	type 1 0 std::os::fd::BorrowedFd
+yes	trait 0 std::os::fd::FromRawFd
+yes	trait 0 std::os::fd::IntoRawFd
+yes	type 0 0 std::os::fd::OwnedFd
 yes	use std::os::unix::ffi
 no	use core::os::unix::ffi
 no	use alloc::os::unix::ffi
@@ -2444,6 +2475,30 @@ no	use alloc::os::unix::fs::lchown
 yes	use std::os::unix::fs::symlink
 no	use core::os::unix::fs::symlink
 no	use alloc::os::unix::fs::symlink
+yes	trait 0 std::os::unix::fs::DirEntryExt
+yes	trait 0 std::os::unix::fs::FileTypeExt
+yes	trait 0 std::os::unix::fs::MetadataExt
+yes	use std::os::unix::io::AsFd
+no	use core::os::unix::io::AsFd
+no	use alloc::os::unix::io::AsFd
+yes	use std::os::unix::io::AsRawFd
+no	use core::os::unix::io::AsRawFd
+no	use alloc::os::unix::io::AsRawFd
+yes	use std::os::unix::io::BorrowedFd
+no	use core::os::unix::io::BorrowedFd
+no	use alloc::os::unix::io::BorrowedFd
+yes	use std::os::unix::io::FromRawFd
+no	use core::os::unix::io::FromRawFd
+no	use alloc::os::unix::io::FromRawFd
+yes	use std::os::unix::io::IntoRawFd
+no	use core::os::unix::io::IntoRawFd
+no	use alloc::os::unix::io::IntoRawFd
+yes	use std::os::unix::io::OwnedFd
+no	use core::os::unix::io::OwnedFd
+no	use alloc::os::unix::io::OwnedFd
+yes	use std::os::unix::io::RawFd
+no	use core::os::unix::io::RawFd
+no	use alloc::os::unix::io::RawFd
 yes	use std::panic::AssertUnwindSafe
 yes	use core::panic::AssertUnwindSafe
 no	use alloc::panic::AssertUnwindSafe
@@ -2523,9 +2578,27 @@ no	use alloc::path::absolute
 yes	use std::path::is_separator
 no	use core::path::is_separator
 no	use alloc::path::is_separator
+yes	use std::path::Component::Prefix
+no	use core::path::Component::Prefix
+no	use alloc::path::Component::Prefix
+yes	use std::path::Component::RootDir
+no	use core::path::Component::RootDir
+no	use alloc::path::Component::RootDir
+yes	use std::path::Component::CurDir
+no	use core::path::Component::CurDir
+no	use alloc::path::Component::CurDir
+yes	use std::path::Component::ParentDir
+no	use core::path::Component::ParentDir
+no	use alloc::path::Component::ParentDir
+yes	use std::path::Component::Normal
+no	use core::path::Component::Normal
+no	use alloc::path::Component::Normal
+yes	type 1 0 std::path::Component
+yes	type 1 0 std::path::Components
 yes	type 1 0 std::path::Display
 yes	type 0 0 std::path::Path
 yes	type 0 0 std::path::PathBuf
+yes	type 1 0 std::path::PrefixComponent
 yes	type 0 0 std::path::StripPrefixError
 yes	use std::pin::Pin
 yes	use core::pin::Pin
@@ -4092,7 +4165,9 @@ no	use ArgsOs
 no	use ArgumentListTooLong
 no	use Arguments
 no	use ArrayWindows
+no	use AsFd
 yes	use AsMut
+no	use AsRawFd
 yes	use AsRef
 no	use AssertUnwindSafe
 yes	use AsyncFn
@@ -4127,6 +4202,7 @@ no	use BorrowError
 no	use BorrowMut
 no	use BorrowMutError
 no	use Borrowed
+no	use BorrowedFd
 no	use Both
 no	use Bound
 yes	use Box
@@ -4176,6 +4252,7 @@ no	use Copied
 yes	use Copy
 no	use Cow
 no	use CrossesDevices
+no	use CurDir
 no	use Current
 no	use Cursor
 no	use Cycle
@@ -4269,6 +4346,7 @@ no	use FromBytesUntilNulError
 no	use FromBytesWithNulError
 no	use FromFn
 yes	use FromIterator
+no	use FromRawFd
 no	use FromStr
 no	use FromUtf16Error
 no	use FromUtf8Error
@@ -4304,6 +4382,7 @@ no	use IntoInnerError
 no	use IntoIter
 yes	use IntoIterator
 no	use IntoKeys
+no	use IntoRawFd
 no	use IntoStringError
 no	use IntoValues
 no	use InvalidData
@@ -4418,9 +4497,11 @@ no	use Other
 no	use OutOfMemory
 no	use Output
 no	use Owned
+no	use OwnedFd
 no	use PI
 no	use PanicHookInfo
 no	use PanicInfo
+no	use ParentDir
 no	use ParseBoolError
 no	use ParseCharError
 no	use ParseError
@@ -4471,6 +4552,7 @@ no	use RangeInclusive
 no	use RangeMut
 no	use RangeTo
 no	use RangeToInclusive
+no	use RawFd
 no	use RawWaker
 no	use RawWakerVTable
 no	use Rc
@@ -4497,6 +4579,7 @@ yes	use Result
 no	use Rev
 no	use Reverse
 no	use Right
+no	use RootDir
 no	use RwLock
 no	use RwLockReadGuard
 no	use RwLockWriteGuard

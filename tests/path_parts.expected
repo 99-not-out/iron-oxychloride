@@ -1,0 +1,53 @@
+"/usr/./lib//x.so/": the root, into usr, into lib, into x.so
+  backwards: [Normal("x.so"), Normal("lib"), Normal("usr"), RootDir]
+  tidied: "/usr/lib/x.so", 3 deep
+"./a/../b": here, into a, up, into b
+  backwards: [Normal("b"), ParentDir, Normal("a"), CurDir]
+  tidied: "b", 2 deep
+"..": up
+  backwards: [ParentDir]
+  tidied: "", 0 deep
+"": 
+  backwards: []
+  tidied: "", 0 deep
+"/": the root
+  backwards: [RootDir]
+  tidied: "/", 0 deep
+"a/b/.": into a, into b
+  backwards: [Normal("b"), Normal("a")]
+  tidied: "a/b", 2 deep
+"//x": the root, into x
+  backwards: [Normal("x"), RootDir]
+  tidied: "/x", 1 deep
+"./.": here
+  backwards: [CurDir]
+  tidied: "", 0 deep
+"a./.b": into a., into .b
+  backwards: [Normal(".b"), Normal("a.")]
+  tidied: "a./.b", 2 deep
+"/srv//logs/./today/a.txt"
+Some(RootDir) then "srv//logs/./today/a.txt"
+Some(Normal("srv")) then "logs/./today/a.txt"
+Some(Normal("logs")) then "today/a.txt"
+Some(Normal("a.txt")) then "today"
+Some(Normal("today")) then ""
+None None
+"c" "b/c"
+[RootDir, CurDir, ParentDir, Normal("a"), Normal("b"), Normal("x")]
+true
+true
+/a/b/c
+base/x/../y
+"top/leaf"
+".." "/"
+true false false
+/ /
+["a", "b", "c"]
+false
+"/a/b/../c/"
+"//a/b"
+"/a/b"
+true
+true
+Err((InvalidInput, "cannot make an empty path absolute"))
+exit: 0

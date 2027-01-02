@@ -323,8 +323,10 @@ a const parameter stands for? It is a Lisp integer, a Lisp character, or
     (:from-bytes-with-nul-error . "FromBytesWithNulError")
     (:from-bytes-until-nul-error . "FromBytesUntilNulError")
     (:path-display . "path::Display") (:strip-prefix-error . "StripPrefixError")
-    (:io-error . "io::Error") (:file . "File") (:open-options . "OpenOptions")
+    (:io-error . "io::Error") (:file . "File") (:owned-fd . "OwnedFd") (:borrowed-fd . "BorrowedFd")
+    (:join-paths-error . "JoinPathsError") (:open-options . "OpenOptions")
     (:metadata . "Metadata") (:file-type . "FileType") (:dir-entry . "DirEntry")
+    (:pipe-reader . "PipeReader") (:pipe-writer . "PipeWriter")
     (:stdin . "Stdin") (:stdout . "Stdout") (:stderr . "Stderr")
     (:stdin-lock . "StdinLock") (:stdout-lock . "StdoutLock") (:stderr-lock . "StderrLock")
     (:utf8-error . "Utf8Error") (:from-utf8-error . "FromUtf8Error")
@@ -364,7 +366,7 @@ with `::` in it is one that only means the type after its module. See
 builtins-io.lisp for what can be done with each.")
 
 (defparameter *copy-opaque-types*
-  '(:file-type :utf8-error :try-from-int-error :try-from-slice-error
+  '(:file-type :borrowed-fd :utf8-error :try-from-int-error :try-from-slice-error
     :char-try-from-error :try-from-char-error
     :from-bytes-with-nul-error :from-bytes-until-nul-error
     :duration :instant :system-time :thread-id :type-id :location
@@ -375,11 +377,12 @@ builtins-io.lisp for what can be done with each.")
 a value of one that is not is gone once it has been handed over.")
 
 (defparameter *dropped-opaque-types*
-  '(:file :command :child-stdin :child-stdout :child-stderr :tcp-stream :tcp-listener
-    :waker)
+  '(:file :owned-fd :pipe-reader :pipe-writer :command :child-stdin :child-stdout :child-stderr :tcp-stream :tcp-listener
+    :waker :stdin-lock :stdout-lock :stderr-lock)
   "Those of *OPAQUE-TYPES* that have something done to them when their owner
 is done with them: a File is shut, a socket and the end of a pipe to another
-program, and a Command shuts what it was given to hand on. See drops.lisp.")
+program, a Command shuts what it was given to hand on, and a StdoutLock lets
+the other threads write. See drops.lisp.")
 
 (defparameter *std-generics*
   '((buf-reader "BufReader" 1) (buf-writer "BufWriter" 1) (cursor "Cursor" 1) (take "Take" 1 "io")
@@ -468,7 +471,9 @@ what it says: the library has another type of the same name somewhere.")
     (:location . "Location<'_>") (:thread-builder . "Builder") (:path-display . "std::path::Display<'_>")
     (:io-slice . "IoSlice<'_>") (:io-slice-mut . "IoSliceMut<'_>")
     (:stdin-lock . "StdinLock<'_>") (:stdout-lock . "StdoutLock<'_>")
-    (:stderr-lock . "StderrLock<'_>") (:thread-scope . "Scope<'_, '_>")
+    (:stderr-lock . "StderrLock<'_>") (:borrowed-fd . "BorrowedFd<'_>")
+    ("PrefixComponent" . "PrefixComponent<'_>")
+    (:thread-scope . "Scope<'_, '_>")
     (:panic-hook-info . "PanicHookInfo<'_>") (:formatter . "Formatter<'_>")
     (:context . "Context<'_>") (:fmt-arguments . "Arguments<'_>") (:debug-struct . "DebugStruct<'_, '_>")
     (:debug-tuple . "DebugTuple<'_, '_>") (:debug-list . "DebugList<'_, '_>")
@@ -911,13 +916,13 @@ generic definition with them filled in as far as they are known."
                     adt))))))
 
 (defun shared-handle-p (ty)
-  "Is TY a `&File`, a `&TcpStream`, or a `&` to Stdin, Stdout or Stderr? Rust reads from one
-and writes to one as it does the thing itself (`impl Write for &File`), and
-here it is the thing itself: the stream."
+  "Is TY a `&File`, a `&TcpStream`, or a `&` to Stdin, Stdout, Stderr or an
+end of a pipe? Rust reads from one and writes to one as it does the thing
+itself (`impl Write for &File`), and here it is the thing itself: the stream."
   (let ((ty (prune ty)))
     (and (ref-type-p ty)
          (not (second ty))
-         (member (prune (third ty)) '(:file :stdin :stdout :stderr :tcp-stream))
+         (member (prune (third ty)) '(:file :stdin :stdout :stderr :tcp-stream :pipe-reader :pipe-writer))
          t)))
 
 (defun container-type-p (ty)

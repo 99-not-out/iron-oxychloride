@@ -45,6 +45,7 @@ iterators! {
     ArgsOs<> of OsString;
     Vars<> of (String, String);
     VarsOs<> of (OsString, OsString);
+    SplitPaths<'a> of PathBuf;
 }
 
 // What the program was compiled for.
@@ -55,7 +56,13 @@ pub mod consts {
     unsupported! { const DLL_EXTENSION, DLL_PREFIX, DLL_SUFFIX, EXE_EXTENSION, EXE_SUFFIX; }
 }
 
-unsupported! {
-    type JoinPathsError, SplitPaths;
-    fn home_dir, join_paths, split_paths;
-}
+// The paths that a variable such as PATH has in it.
+#[lisp = "join-paths-error"]
+pub struct JoinPathsError;
+implement!(Display, Debug, Error for JoinPathsError);
+#[lisp = "split-paths"]
+pub fn split_paths<T: ?Sized + AsRef<OsStr>>(unparsed: &T) -> SplitPaths<'_>;
+#[lisp = "join-paths"]
+pub fn join_paths<I: IntoIterator<Item = T>, T: AsRef<OsStr>>(paths: I) -> Result<OsString, JoinPathsError>;
+#[lisp = "home-dir"]
+pub fn home_dir() -> Option<PathBuf>;

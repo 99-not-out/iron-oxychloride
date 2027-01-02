@@ -706,7 +706,15 @@ E0277	std::env::set_current_dir without P: AsRef<Path>	env	no	fn Q<P>() { let _:
 yes	std::env::consts::OS	env::consts	yes	fn Q() { const HELD: &'static str = std::env::consts::OS; }
 yes	std::env::consts::ARCH	env::consts	yes	fn Q() { const HELD: &'static str = std::env::consts::ARCH; }
 yes	std::env::consts::FAMILY	env::consts	yes	fn Q() { const HELD: &'static str = std::env::consts::FAMILY; }
+yes	std::env::split_paths	env	yes	fn Q<'e1, T>() where T: AsRef<OsStr>, T: 'e1 { let _: fn(&'e1 T) -> SplitPaths<'e1> = std::env::split_paths; }
+E0277	std::env::split_paths without T: AsRef<OsStr>	env	no	fn Q<'e1, T>() where T: 'e1 { let _: fn(&'e1 T) -> SplitPaths<'e1> = std::env::split_paths; }
+yes	std::env::join_paths	env	yes	fn Q<I, T>() where I: IntoIterator<Item = T>, T: AsRef<OsStr> { let _: fn(I) -> Result<OsString, JoinPathsError> = std::env::join_paths::<I, T>; }
+E0277	std::env::join_paths without I: IntoIterator<Item = T>	env	no	fn Q<I, T>() where T: AsRef<OsStr> { let _: fn(I) -> Result<OsString, JoinPathsError> = std::env::join_paths::<I, T>; }
+E0277	std::env::join_paths without T: AsRef<OsStr>	env	no	fn Q<I, T>() where I: IntoIterator<Item = T> { let _: fn(I) -> Result<OsString, JoinPathsError> = std::env::join_paths::<I, T>; }
+yes	std::env::home_dir	env	yes	fn Q() { let _: fn() -> Option<PathBuf> = std::env::home_dir; }
 yes	<Own>::source	error	yes	fn Q<'s, Own>() where Own: Error, Own: 's { let _: fn(&'s Own) -> Option<&'s dyn Error> = <Own>::source; }
+yes	<Own>::description	error	yes	fn Q<'s, Own>() where Own: Error, Own: 's { let _: fn(&'s Own) -> &'s str = <Own>::description; }
+yes	<Own>::cause	error	yes	fn Q<'s, Own>() where Own: Error, Own: 's { let _: fn(&'s Own) -> Option<&'s dyn Error> = <Own>::cause; }
 yes	<(dyn Error + 'static)>::is	error	yes	fn Q<'s, T>() where T: Error, T: 'static, T: 's { let _: fn(&'s (dyn Error + 'static)) -> bool = <(dyn Error + 'static)>::is::<T>; }
 E0277	<(dyn Error + 'static)>::is without T: Error	error	no	fn Q<'s, T>() where T: 'static, T: 's { let _: fn(&'s (dyn Error + 'static)) -> bool = <(dyn Error + 'static)>::is::<T>; }
 yes	<(dyn Error + 'static)>::downcast_ref	error	yes	fn Q<'s, T>() where T: Error, T: 'static, T: 's { let _: fn(&'s (dyn Error + 'static)) -> Option<&'s T> = <(dyn Error + 'static)>::downcast_ref::<T>; }
@@ -776,6 +784,8 @@ yes	<OsStr>::to_string_lossy	ffi	yes	fn Q<'s>() { let _: fn(&'s OsStr) -> Cow<'s
 yes	<OsStr>::to_os_string	ffi	yes	fn Q<'s>() { let _: fn(&'s OsStr) -> OsString = <OsStr>::to_os_string; }
 yes	<OsStr>::eq_ignore_ascii_case	ffi	yes	fn Q<'s, S>() where S: AsRef<OsStr>, S: 's { let _: fn(&'s OsStr, S) -> bool = <OsStr>::eq_ignore_ascii_case; }
 E0277	<OsStr>::eq_ignore_ascii_case without S: AsRef<OsStr>	ffi	no	fn Q<'s, S>() where S: 's { let _: fn(&'s OsStr, S) -> bool = <OsStr>::eq_ignore_ascii_case; }
+yes	<OsStr>::as_encoded_bytes	ffi	yes	fn Q<'s>() { let _: fn(&'s OsStr) -> &'s [u8] = <OsStr>::as_encoded_bytes; }
+yes	<OsStr>::from_encoded_bytes_unchecked	ffi	yes	fn Q<'e1>() { let _: unsafe fn(&'e1 [u8]) -> &'e1 OsStr = <OsStr>::from_encoded_bytes_unchecked; }
 yes	<OsString>::new	ffi	yes	fn Q() { let _: fn() -> OsString = <OsString>::new; }
 yes	<OsString>::as_os_str	ffi	yes	fn Q<'s>() { let _: fn(&'s OsString) -> &'s OsStr = <OsString>::as_os_str; }
 yes	<OsString>::into_string	ffi	yes	fn Q() { let _: fn(OsString) -> Result<String, OsString> = <OsString>::into_string; }
@@ -783,6 +793,8 @@ yes	<OsString>::push	ffi	yes	fn Q<'s, S>() where S: AsRef<OsStr>, S: 's { let _:
 E0277	<OsString>::push without S: AsRef<OsStr>	ffi	no	fn Q<'s, S>() where S: 's { let _: fn(&'s mut OsString, S) = <OsString>::push; }
 yes	<OsString>::clear	ffi	yes	fn Q<'s>() { let _: fn(&'s mut OsString) = <OsString>::clear; }
 yes	<OsString>::into_boxed_os_str	ffi	yes	fn Q() { let _: fn(OsString) -> Box<OsStr> = <OsString>::into_boxed_os_str; }
+yes	<OsString>::into_encoded_bytes	ffi	yes	fn Q() { let _: fn(OsString) -> Vec<u8> = <OsString>::into_encoded_bytes; }
+yes	<OsString>::from_encoded_bytes_unchecked	ffi	yes	fn Q() { let _: unsafe fn(Vec<u8>) -> OsString = <OsString>::from_encoded_bytes_unchecked; }
 yes	<OsStr>::into_os_string	ffi	yes	fn Q() { let _: fn(Box<OsStr>) -> OsString = <OsStr>::into_os_string; }
 yes	<CStr>::from_bytes_with_nul	ffi	yes	fn Q<'e1>() { let _: fn(&'e1 [u8]) -> Result<&'e1 CStr, FromBytesWithNulError> = <CStr>::from_bytes_with_nul; }
 yes	<CStr>::from_bytes_until_nul	ffi	yes	fn Q<'e1>() { let _: fn(&'e1 [u8]) -> Result<&'e1 CStr, FromBytesUntilNulError> = <CStr>::from_bytes_until_nul; }
@@ -879,6 +891,7 @@ yes	<File>::metadata	fs	yes	fn Q<'s>() { let _: fn(&'s File) -> io::Result<Metad
 yes	<File>::set_len	fs	yes	fn Q<'s>() { let _: fn(&'s File, u64) -> io::Result<()> = <File>::set_len; }
 yes	<File>::sync_all	fs	yes	fn Q<'s>() { let _: fn(&'s File) -> io::Result<()> = <File>::sync_all; }
 yes	<File>::sync_data	fs	yes	fn Q<'s>() { let _: fn(&'s File) -> io::Result<()> = <File>::sync_data; }
+yes	<File>::try_clone	fs	yes	fn Q<'s>() { let _: fn(&'s File) -> io::Result<File> = <File>::try_clone; }
 yes	<OpenOptions>::new	fs	yes	fn Q() { let _: fn() -> OpenOptions = <OpenOptions>::new; }
 yes	<OpenOptions>::read	fs	yes	fn Q<'s>() { let _: fn(&'s mut OpenOptions, bool) -> &'s mut OpenOptions = <OpenOptions>::read; }
 yes	<OpenOptions>::write	fs	yes	fn Q<'s>() { let _: fn(&'s mut OpenOptions, bool) -> &'s mut OpenOptions = <OpenOptions>::write; }
@@ -893,6 +906,9 @@ yes	<Metadata>::is_dir	fs	yes	fn Q<'s>() { let _: fn(&'s Metadata) -> bool = <Me
 yes	<Metadata>::is_symlink	fs	yes	fn Q<'s>() { let _: fn(&'s Metadata) -> bool = <Metadata>::is_symlink; }
 yes	<Metadata>::len	fs	yes	fn Q<'s>() { let _: fn(&'s Metadata) -> u64 = <Metadata>::len; }
 yes	<Metadata>::file_type	fs	yes	fn Q<'s>() { let _: fn(&'s Metadata) -> FileType = <Metadata>::file_type; }
+yes	<Metadata>::modified	fs	yes	fn Q<'s>() { let _: fn(&'s Metadata) -> io::Result<SystemTime> = <Metadata>::modified; }
+yes	<Metadata>::accessed	fs	yes	fn Q<'s>() { let _: fn(&'s Metadata) -> io::Result<SystemTime> = <Metadata>::accessed; }
+yes	<Metadata>::created	fs	yes	fn Q<'s>() { let _: fn(&'s Metadata) -> io::Result<SystemTime> = <Metadata>::created; }
 yes	<FileType>::is_file	fs	yes	fn Q<'s>() { let _: fn(&'s FileType) -> bool = <FileType>::is_file; }
 yes	<FileType>::is_dir	fs	yes	fn Q<'s>() { let _: fn(&'s FileType) -> bool = <FileType>::is_dir; }
 yes	<FileType>::is_symlink	fs	yes	fn Q<'s>() { let _: fn(&'s FileType) -> bool = <FileType>::is_symlink; }
@@ -1060,6 +1076,10 @@ E0277	std::io::copy without R: Read	io	no	fn Q<'e1, 'e2, R, W>() where W: Write,
 E0277	std::io::copy without W: Write	io	no	fn Q<'e1, 'e2, R, W>() where R: Read, R: 'e1, R: 'e2, W: 'e1, W: 'e2 { let _: fn(&'e1 mut R, &'e2 mut W) -> Result<u64> = std::io::copy; }
 yes	std::io::read_to_string	io	yes	fn Q<R>() where R: Read { let _: fn(R) -> Result<String> = std::io::read_to_string; }
 E0277	std::io::read_to_string without R: Read	io	no	fn Q<R>() { let _: fn(R) -> Result<String> = std::io::read_to_string; }
+yes	<Own>::is_terminal	io	yes	fn Q<'s, Own>() where Own: IsTerminal, Own: 's { let _: fn(&'s Own) -> bool = <Own>::is_terminal; }
+yes	std::io::pipe	io	yes	fn Q() { let _: fn() -> Result<(PipeReader, PipeWriter)> = std::io::pipe; }
+yes	<PipeReader>::try_clone	io	yes	fn Q<'s>() { let _: fn(&'s PipeReader) -> Result<PipeReader> = <PipeReader>::try_clone; }
+yes	<PipeWriter>::try_clone	io	yes	fn Q<'s>() { let _: fn(&'s PipeWriter) -> Result<PipeWriter> = <PipeWriter>::try_clone; }
 yes	<Own>::next	iter	yes	fn Q<'s, Own>() where Own: Iterator, Own: 's { let _: fn(&'s mut Own) -> Option<<Own>::Item> = <Own>::next; }
 yes	<Own>::map	iter	yes	fn Q<Own, B, F>(a0: Own, a1: F) -> impl Iterator<Item = B> where Own: Iterator, F: FnMut(<Own>::Item) -> B, Own: Sized { let _: fn(Own, F) -> _ = <Own>::map::<B, F>; <Own>::map::<B, F>(a0, a1) }
 E0277	<Own>::map without F: FnMut(<Own>::Item) -> B	iter	no	fn Q<Own, B, F>(a0: Own, a1: F) -> impl Iterator<Item = B> where Own: Iterator, Own: Sized { let _: fn(Own, F) -> _ = <Own>::map::<B, F>; <Own>::map::<B, F>(a0, a1) }
@@ -2683,6 +2703,7 @@ yes	<u8>::to_ascii_lowercase	num	yes	fn Q<'s>() { let _: fn(&'s u8) -> u8 = <u8>
 yes	<u8>::make_ascii_uppercase	num	yes	fn Q<'s>() { let _: fn(&'s mut u8) = <u8>::make_ascii_uppercase; }
 yes	<u8>::make_ascii_lowercase	num	yes	fn Q<'s>() { let _: fn(&'s mut u8) = <u8>::make_ascii_lowercase; }
 yes	<u8>::eq_ignore_ascii_case	num	yes	fn Q<'e1, 's>() { let _: fn(&'s u8, &'e1 u8) -> bool = <u8>::eq_ignore_ascii_case; }
+yes	<u8>::escape_ascii	num	yes	fn Q() { let _: fn(u8) -> std::ascii::EscapeDefault = <u8>::escape_ascii; }
 yes	<f32>::MIN	num	yes	fn Q() { const HELD: f32 = <f32>::MIN; const _: () = assert!(HELD.to_bits() == 4286578687); }
 yes	<f32>::MAX	num	yes	fn Q() { const HELD: f32 = <f32>::MAX; const _: () = assert!(HELD.to_bits() == 2139095039); }
 yes	<f32>::MIN_POSITIVE	num	yes	fn Q() { const HELD: f32 = <f32>::MIN_POSITIVE; const _: () = assert!(HELD.to_bits() == 8388608); }
@@ -3222,10 +3243,38 @@ yes	<Option<T>>::as_pin_ref	option	yes	fn Q<'e1, T>() where T: 'e1 { let _: fn(P
 yes	<Option<T>>::as_pin_mut	option	yes	fn Q<'e1, T>() where T: 'e1 { let _: fn(Pin<&'e1 mut Option<T>>) -> Option<Pin<&'e1 mut T>> = <Option<T>>::as_pin_mut; }
 yes	<Option<T>>::as_slice	option	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s Option<T>) -> &'s [T] = <Option<T>>::as_slice; }
 yes	<Option<(A, B)>>::unzip	option	yes	fn Q<A, B>() { let _: fn(Option<(A, B)>) -> (Option<A>, Option<B>) = <Option<(A, B)>>::unzip; }
+yes	<Own>::as_fd	os::fd	yes	fn Q<'s, Own>() where Own: AsFd, Own: 's { let _: fn(&'s Own) -> BorrowedFd<'s> = <Own>::as_fd; }
+yes	<Own>::as_raw_fd	os::fd	yes	fn Q<'s, Own>() where Own: AsRawFd, Own: 's { let _: fn(&'s Own) -> RawFd = <Own>::as_raw_fd; }
+yes	<Own>::from_raw_fd	os::fd	yes	fn Q<Own>() where Own: FromRawFd { let _: unsafe fn(RawFd) -> Own = <Own>::from_raw_fd; }
+yes	<Own>::into_raw_fd	os::fd	yes	fn Q<Own>() where Own: IntoRawFd { let _: fn(Own) -> RawFd = <Own>::into_raw_fd; }
+yes	<OwnedFd>::try_clone	os::fd	yes	fn Q<'s>() { let _: fn(&'s OwnedFd) -> io::Result<OwnedFd> = <OwnedFd>::try_clone; }
+yes	<BorrowedFd<'e1>>::try_clone_to_owned	os::fd	yes	fn Q<'e1, 's>() where 'e1: 's { let _: fn(&'s BorrowedFd<'e1>) -> io::Result<OwnedFd> = <BorrowedFd<'e1>>::try_clone_to_owned; }
+yes	<BorrowedFd<'e1>>::borrow_raw	os::fd	yes	fn Q<'e1>() { let _: unsafe fn(RawFd) -> BorrowedFd<'e1> = <BorrowedFd<'e1>>::borrow_raw; }
 yes	<Own>::from_bytes	os::unix::ffi	yes	fn Q<'e1, Own>() where Own: OsStrExt, Own: 'e1 { let _: fn(&'e1 [u8]) -> &'e1 Own = <Own>::from_bytes; }
 yes	<Own>::as_bytes	os::unix::ffi	yes	fn Q<'s, Own>() where Own: OsStrExt, Own: 's { let _: fn(&'s Own) -> &'s [u8] = <Own>::as_bytes; }
 yes	<Own>::from_vec	os::unix::ffi	yes	fn Q<Own>() where Own: OsStringExt { let _: fn(Vec<u8>) -> Own = <Own>::from_vec; }
 yes	<Own>::into_vec	os::unix::ffi	yes	fn Q<Own>() where Own: OsStringExt { let _: fn(Own) -> Vec<u8> = <Own>::into_vec; }
+yes	<Own>::dev	os::unix::fs	yes	fn Q<'s, Own>() where Own: MetadataExt, Own: 's { let _: fn(&'s Own) -> u64 = <Own>::dev; }
+yes	<Own>::ino	os::unix::fs	yes	fn Q<'s, Own>() where Own: MetadataExt, Own: 's { let _: fn(&'s Own) -> u64 = <Own>::ino; }
+yes	<Own>::mode	os::unix::fs	yes	fn Q<'s, Own>() where Own: MetadataExt, Own: 's { let _: fn(&'s Own) -> u32 = <Own>::mode; }
+yes	<Own>::nlink	os::unix::fs	yes	fn Q<'s, Own>() where Own: MetadataExt, Own: 's { let _: fn(&'s Own) -> u64 = <Own>::nlink; }
+yes	<Own>::uid	os::unix::fs	yes	fn Q<'s, Own>() where Own: MetadataExt, Own: 's { let _: fn(&'s Own) -> u32 = <Own>::uid; }
+yes	<Own>::gid	os::unix::fs	yes	fn Q<'s, Own>() where Own: MetadataExt, Own: 's { let _: fn(&'s Own) -> u32 = <Own>::gid; }
+yes	<Own>::rdev	os::unix::fs	yes	fn Q<'s, Own>() where Own: MetadataExt, Own: 's { let _: fn(&'s Own) -> u64 = <Own>::rdev; }
+yes	<Own>::size	os::unix::fs	yes	fn Q<'s, Own>() where Own: MetadataExt, Own: 's { let _: fn(&'s Own) -> u64 = <Own>::size; }
+yes	<Own>::atime	os::unix::fs	yes	fn Q<'s, Own>() where Own: MetadataExt, Own: 's { let _: fn(&'s Own) -> i64 = <Own>::atime; }
+yes	<Own>::atime_nsec	os::unix::fs	yes	fn Q<'s, Own>() where Own: MetadataExt, Own: 's { let _: fn(&'s Own) -> i64 = <Own>::atime_nsec; }
+yes	<Own>::mtime	os::unix::fs	yes	fn Q<'s, Own>() where Own: MetadataExt, Own: 's { let _: fn(&'s Own) -> i64 = <Own>::mtime; }
+yes	<Own>::mtime_nsec	os::unix::fs	yes	fn Q<'s, Own>() where Own: MetadataExt, Own: 's { let _: fn(&'s Own) -> i64 = <Own>::mtime_nsec; }
+yes	<Own>::ctime	os::unix::fs	yes	fn Q<'s, Own>() where Own: MetadataExt, Own: 's { let _: fn(&'s Own) -> i64 = <Own>::ctime; }
+yes	<Own>::ctime_nsec	os::unix::fs	yes	fn Q<'s, Own>() where Own: MetadataExt, Own: 's { let _: fn(&'s Own) -> i64 = <Own>::ctime_nsec; }
+yes	<Own>::blksize	os::unix::fs	yes	fn Q<'s, Own>() where Own: MetadataExt, Own: 's { let _: fn(&'s Own) -> u64 = <Own>::blksize; }
+yes	<Own>::blocks	os::unix::fs	yes	fn Q<'s, Own>() where Own: MetadataExt, Own: 's { let _: fn(&'s Own) -> u64 = <Own>::blocks; }
+yes	<Own>::is_block_device	os::unix::fs	yes	fn Q<'s, Own>() where Own: FileTypeExt, Own: 's { let _: fn(&'s Own) -> bool = <Own>::is_block_device; }
+yes	<Own>::is_char_device	os::unix::fs	yes	fn Q<'s, Own>() where Own: FileTypeExt, Own: 's { let _: fn(&'s Own) -> bool = <Own>::is_char_device; }
+yes	<Own>::is_fifo	os::unix::fs	yes	fn Q<'s, Own>() where Own: FileTypeExt, Own: 's { let _: fn(&'s Own) -> bool = <Own>::is_fifo; }
+yes	<Own>::is_socket	os::unix::fs	yes	fn Q<'s, Own>() where Own: FileTypeExt, Own: 's { let _: fn(&'s Own) -> bool = <Own>::is_socket; }
+yes	<Own>::ino	os::unix::fs	yes	fn Q<'s, Own>() where Own: DirEntryExt, Own: 's { let _: fn(&'s Own) -> u64 = <Own>::ino; }
 yes	std::os::unix::fs::symlink	os::unix::fs	yes	fn Q<P, Q>() where P: AsRef<Path>, Q: AsRef<Path> { let _: fn(P, Q) -> io::Result<()> = std::os::unix::fs::symlink; }
 E0277	std::os::unix::fs::symlink without P: AsRef<Path>	os::unix::fs	no	fn Q<P, Q>() where Q: AsRef<Path> { let _: fn(P, Q) -> io::Result<()> = std::os::unix::fs::symlink; }
 E0277	std::os::unix::fs::symlink without Q: AsRef<Path>	os::unix::fs	no	fn Q<P, Q>() where P: AsRef<Path> { let _: fn(P, Q) -> io::Result<()> = std::os::unix::fs::symlink; }
@@ -3245,6 +3294,9 @@ yes	<Location<'a>>::caller	panic	yes	fn Q<'a>() { let _: fn() -> &'static Locati
 yes	<Location<'a>>::file	panic	yes	fn Q<'a, 's>() where 'a: 's { let _: fn(&'s Location<'a>) -> &'a str = <Location<'a>>::file; }
 yes	<Location<'a>>::line	panic	yes	fn Q<'a, 's>() where 'a: 's { let _: fn(&'s Location<'a>) -> u32 = <Location<'a>>::line; }
 yes	<Location<'a>>::column	panic	yes	fn Q<'a, 's>() where 'a: 's { let _: fn(&'s Location<'a>) -> u32 = <Location<'a>>::column; }
+yes	<Component<'a>>::as_os_str	path	yes	fn Q<'a>() { let _: fn(Component<'a>) -> &'a OsStr = <Component<'a>>::as_os_str; }
+yes	<PrefixComponent<'a>>::as_os_str	path	yes	fn Q<'a, 's>() where 'a: 's { let _: fn(&'s PrefixComponent<'a>) -> &'a OsStr = <PrefixComponent<'a>>::as_os_str; }
+yes	<Components<'a>>::as_path	path	yes	fn Q<'a, 's>() where 'a: 's { let _: fn(&'s Components<'a>) -> &'a Path = <Components<'a>>::as_path; }
 yes	<Path>::new	path	yes	fn Q<'e1, S>() where S: AsRef<OsStr>, S: 'e1 { let _: fn(&'e1 S) -> &'e1 Path = <Path>::new; }
 E0277	<Path>::new without S: AsRef<OsStr>	path	no	fn Q<'e1, S>() where S: 'e1 { let _: fn(&'e1 S) -> &'e1 Path = <Path>::new; }
 yes	<Path>::as_os_str	path	yes	fn Q<'s>() { let _: fn(&'s Path) -> &'s OsStr = <Path>::as_os_str; }
@@ -3256,6 +3308,7 @@ yes	<Path>::parent	path	yes	fn Q<'s>() { let _: fn(&'s Path) -> Option<&'s Path>
 yes	<Path>::file_name	path	yes	fn Q<'s>() { let _: fn(&'s Path) -> Option<&'s OsStr> = <Path>::file_name; }
 yes	<Path>::file_stem	path	yes	fn Q<'s>() { let _: fn(&'s Path) -> Option<&'s OsStr> = <Path>::file_stem; }
 yes	<Path>::extension	path	yes	fn Q<'s>() { let _: fn(&'s Path) -> Option<&'s OsStr> = <Path>::extension; }
+yes	<Path>::components	path	yes	fn Q<'s>() { let _: fn(&'s Path) -> Components<'s> = <Path>::components; }
 yes	<Path>::iter	path	yes	fn Q<'s>(a0: &'s Path) -> impl Iterator<Item = &'s OsStr> { let _: fn(&'s Path) -> _ = <Path>::iter; <Path>::iter(a0) }
 yes	<Path>::ancestors	path	yes	fn Q<'s>(a0: &'s Path) -> impl Iterator<Item = &'s Path> { let _: fn(&'s Path) -> _ = <Path>::ancestors; <Path>::ancestors(a0) }
 yes	<Path>::is_absolute	path	yes	fn Q<'s>() { let _: fn(&'s Path) -> bool = <Path>::is_absolute; }
@@ -3296,6 +3349,11 @@ E0277	<PathBuf>::set_extension without S: AsRef<OsStr>	path	no	fn Q<'s, S>() whe
 yes	<PathBuf>::clear	path	yes	fn Q<'s>() { let _: fn(&'s mut PathBuf) = <PathBuf>::clear; }
 yes	<PathBuf>::into_boxed_path	path	yes	fn Q() { let _: fn(PathBuf) -> Box<Path> = <PathBuf>::into_boxed_path; }
 yes	<Path>::into_path_buf	path	yes	fn Q() { let _: fn(Box<Path>) -> PathBuf = <Path>::into_path_buf; }
+yes	std::path::is_separator	path	yes	fn Q() { let _: fn(char) -> bool = std::path::is_separator; }
+yes	std::path::absolute	path	yes	fn Q<P>() where P: AsRef<Path> { let _: fn(P) -> io::Result<PathBuf> = std::path::absolute; }
+E0277	std::path::absolute without P: AsRef<Path>	path	no	fn Q<P>() { let _: fn(P) -> io::Result<PathBuf> = std::path::absolute; }
+yes	std::path::MAIN_SEPARATOR	path	yes	fn Q() { const HELD: char = std::path::MAIN_SEPARATOR; const _: () = assert!(HELD as u32 == 47); }
+yes	std::path::MAIN_SEPARATOR_STR	path	yes	fn Q() { const HELD: &'static str = std::path::MAIN_SEPARATOR_STR; }
 yes	<Pin<Ptr>>::new	pin	yes	fn Q<Ptr>() where Ptr: Deref, Ptr::Target: Unpin { let _: fn(Ptr) -> Pin<Ptr> = <Pin<Ptr>>::new; }
 E0599	<Pin<Ptr>>::new as it is declared	pin	no	fn Q<Ptr>() where Ptr: Deref { let _: fn(Ptr) -> Pin<Ptr> = <Pin<Ptr>>::new; }
 E0220	<Pin<Ptr>>::new without Ptr: Deref	pin	no	fn Q<Ptr>() where Ptr::Target: Unpin { let _: fn(Ptr) -> Pin<Ptr> = <Pin<Ptr>>::new; }
@@ -3467,6 +3525,9 @@ yes	<Command>::spawn	process	yes	fn Q<'s>() { let _: fn(&'s mut Command) -> io::
 yes	<Command>::output	process	yes	fn Q<'s>() { let _: fn(&'s mut Command) -> io::Result<Output> = <Command>::output; }
 yes	<Command>::status	process	yes	fn Q<'s>() { let _: fn(&'s mut Command) -> io::Result<ExitStatus> = <Command>::status; }
 yes	<Command>::get_program	process	yes	fn Q<'s>() { let _: fn(&'s Command) -> &'s OsStr = <Command>::get_program; }
+yes	<Command>::get_args	process	yes	fn Q<'s>() { let _: fn(&'s Command) -> CommandArgs<'s> = <Command>::get_args; }
+yes	<Command>::get_envs	process	yes	fn Q<'s>() { let _: fn(&'s Command) -> CommandEnvs<'s> = <Command>::get_envs; }
+yes	<Command>::get_current_dir	process	yes	fn Q<'s>() { let _: fn(&'s Command) -> Option<&'s Path> = <Command>::get_current_dir; }
 yes	<Stdio>::piped	process	yes	fn Q() { let _: fn() -> Stdio = <Stdio>::piped; }
 yes	<Stdio>::null	process	yes	fn Q() { let _: fn() -> Stdio = <Stdio>::null; }
 yes	<Stdio>::inherit	process	yes	fn Q() { let _: fn() -> Stdio = <Stdio>::inherit; }
@@ -3723,6 +3784,7 @@ yes	<[T]>::ends_with	slice	yes	fn Q<'e1, 's, T>() where T: PartialEq, T: 'e1, T:
 E0277	<[T]>::ends_with without T: PartialEq	slice	no	fn Q<'e1, 's, T>() where T: 'e1, T: 's { let _: fn(&'s [T], &'e1 [T]) -> bool = <[T]>::ends_with; }
 yes	<[[T; N]]>::as_flattened	slice	yes	fn Q<'s, T, const N: usize>() where T: 's { let _: fn(&'s [[T; N]]) -> &'s [T] = <[[T; N]]>::as_flattened; }
 yes	<[u8]>::is_ascii	slice	yes	fn Q<'s>() { let _: fn(&'s [u8]) -> bool = <[u8]>::is_ascii; }
+yes	<[u8]>::escape_ascii	slice	yes	fn Q<'s>() { let _: fn(&'s [u8]) -> EscapeAscii<'s> = <[u8]>::escape_ascii; }
 yes	<[u8]>::eq_ignore_ascii_case	slice	yes	fn Q<'e1, 's>() { let _: fn(&'s [u8], &'e1 [u8]) -> bool = <[u8]>::eq_ignore_ascii_case; }
 yes	<[u8]>::to_ascii_uppercase	slice	yes	fn Q<'s>() { let _: fn(&'s [u8]) -> Vec<u8> = <[u8]>::to_ascii_uppercase; }
 yes	<[u8]>::to_ascii_lowercase	slice	yes	fn Q<'s>() { let _: fn(&'s [u8]) -> Vec<u8> = <[u8]>::to_ascii_lowercase; }

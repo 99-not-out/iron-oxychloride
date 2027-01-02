@@ -194,7 +194,43 @@ two types hold:
 
 What was made for the look is not what is there. So to change a struct through
 a pointer that sees it as another type is a panic, where a change would be
-lost. Written over whole, `*p = value`, it is put back as what it was.
+lost. Written over whole, `*p = value`, it is put back as what it was. And a
+row of numbers can be looked at as a row of structs that are a number each, and
+not changed as one: `slice::from_raw_parts_mut(ids.as_mut_ptr().cast::<Id>(), n)`,
+where `ids` is a `&mut [u32]` and `Id` a `#[repr(transparent)] struct Id(u32)`,
+is a panic when it is made.
+
+A struct that ends in a slice or in a `str` is made of one, by a reference or in
+a `Box`, and holds the very row that it was made of:
+
+```rust
+#[repr(transparent)]
+struct Cargo([u8]);
+
+impl Cargo {
+    fn seen(bytes: &[u8]) -> &Cargo {
+        unsafe { &*(bytes as *const [u8] as *const Cargo) }
+    }
+    fn boxed(bytes: Box<[u8]>) -> Box<Cargo> {
+        unsafe { Box::from_raw(Box::into_raw(bytes) as *mut Cargo) }
+    }
+    fn weight(&self) -> u32 {
+        self.0.iter().map(|&each| each as u32).sum()
+    }
+}
+
+fn main() {
+    println!("{}", Cargo::seen(&[4, 5]).weight());
+    let mut hold = Cargo::boxed(vec![1, 2, 3].into());
+    hold.0[0] = 40;
+    println!("{} in {}", hold.weight(), hold.0.len());
+}
+```
+
+```
+9
+45 in 3
+```
 
 ## What Lisp sees
 

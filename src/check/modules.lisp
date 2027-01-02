@@ -546,7 +546,10 @@ before one that brings it in with a `*`."
         (multiple-value-bind (binding rest trouble)
             (if (extern-use-p use)
                 ;; `extern crate alloc;` is of the crate, whatever else has its name
-                (and (eq ns :type) (named-crate-binding (first segs)))
+                ;; (one of those that the crate with the `extern crate` depends on,
+                ;; whichever crate it is that asks)
+                (and (eq ns :type)
+                     (named-crate-binding (first segs) (module-crate (use-decl-home use))))
                 (walk ns))
           (and binding
                (null rest)
