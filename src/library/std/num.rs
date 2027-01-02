@@ -510,6 +510,16 @@ macro_rules! float {
             pub const INFINITY: $float;
             pub const NEG_INFINITY: $float;
             pub const NAN: $float;
+            // in what base it is kept, and how many digits of that it has, and
+            // how many of ten it has for sure
+            pub const RADIX: u32;
+            pub const MANTISSA_DIGITS: u32;
+            pub const DIGITS: u32;
+            // the exponents that it has, of two and of ten
+            pub const MIN_EXP: i32;
+            pub const MAX_EXP: i32;
+            pub const MIN_10_EXP: i32;
+            pub const MAX_10_EXP: i32;
 
             pub fn to_bits(self) -> $bits;
             pub fn from_bits(bits: $bits) -> $float;

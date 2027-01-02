@@ -97,7 +97,10 @@ yes	std::char::REPLACEMENT_CHARACTER	char	yes	fn Q() { const HELD: char = std::c
 yes	std::char::from_u32	char	yes	fn Q() { let _: fn(u32) -> Option<char> = std::char::from_u32; }
 yes	std::char::from_u32_unchecked	char	yes	fn Q() { let _: unsafe fn(u32) -> char = std::char::from_u32_unchecked; }
 yes	std::char::from_digit	char	yes	fn Q() { let _: fn(u32, u32) -> Option<char> = std::char::from_digit; }
+yes	<char>::MIN	char	yes	fn Q() { const HELD: char = <char>::MIN; const _: () = assert!(HELD as u32 == 0); }
 yes	<char>::MAX	char	yes	fn Q() { const HELD: char = <char>::MAX; const _: () = assert!(HELD as u32 == 1114111); }
+yes	<char>::MAX_LEN_UTF8	char	yes	fn Q() { const HELD: usize = <char>::MAX_LEN_UTF8; const _: () = assert!(HELD == 4); }
+yes	<char>::MAX_LEN_UTF16	char	yes	fn Q() { const HELD: usize = <char>::MAX_LEN_UTF16; const _: () = assert!(HELD == 2); }
 yes	<char>::REPLACEMENT_CHARACTER	char	yes	fn Q() { const HELD: char = <char>::REPLACEMENT_CHARACTER; const _: () = assert!(HELD as u32 == 65533); }
 yes	<char>::from_u32	char	yes	fn Q() { let _: fn(u32) -> Option<char> = <char>::from_u32; }
 yes	<char>::from_u32_unchecked	char	yes	fn Q() { let _: unsafe fn(u32) -> char = <char>::from_u32_unchecked; }
@@ -730,6 +733,13 @@ yes	std::f32::MIN	f32	yes	fn Q() { const HELD: f32 = std::f32::MIN; const _: () 
 yes	std::f32::MIN_POSITIVE	f32	yes	fn Q() { const HELD: f32 = std::f32::MIN_POSITIVE; const _: () = assert!(HELD.to_bits() == 8388608); }
 yes	std::f32::NAN	f32	yes	fn Q() { const HELD: f32 = std::f32::NAN; const _: () = assert!(HELD.to_bits() == 2143289344); }
 yes	std::f32::NEG_INFINITY	f32	yes	fn Q() { const HELD: f32 = std::f32::NEG_INFINITY; const _: () = assert!(HELD.to_bits() == 4286578688); }
+yes	std::f32::RADIX	f32	yes	fn Q() { const HELD: u32 = std::f32::RADIX; const _: () = assert!(HELD == 2); }
+yes	std::f32::MANTISSA_DIGITS	f32	yes	fn Q() { const HELD: u32 = std::f32::MANTISSA_DIGITS; const _: () = assert!(HELD == 24); }
+yes	std::f32::DIGITS	f32	yes	fn Q() { const HELD: u32 = std::f32::DIGITS; const _: () = assert!(HELD == 6); }
+yes	std::f32::MIN_EXP	f32	yes	fn Q() { const HELD: i32 = std::f32::MIN_EXP; const _: () = assert!(HELD == -125); }
+yes	std::f32::MAX_EXP	f32	yes	fn Q() { const HELD: i32 = std::f32::MAX_EXP; const _: () = assert!(HELD == 128); }
+yes	std::f32::MIN_10_EXP	f32	yes	fn Q() { const HELD: i32 = std::f32::MIN_10_EXP; const _: () = assert!(HELD == -37); }
+yes	std::f32::MAX_10_EXP	f32	yes	fn Q() { const HELD: i32 = std::f32::MAX_10_EXP; const _: () = assert!(HELD == 38); }
 yes	std::f32::consts::PI	f32::consts	yes	fn Q() { const HELD: f32 = std::f32::consts::PI; const _: () = assert!(HELD.to_bits() == 1078530011); }
 yes	std::f32::consts::TAU	f32::consts	yes	fn Q() { const HELD: f32 = std::f32::consts::TAU; const _: () = assert!(HELD.to_bits() == 1086918619); }
 yes	std::f32::consts::E	f32::consts	yes	fn Q() { const HELD: f32 = std::f32::consts::E; const _: () = assert!(HELD.to_bits() == 1076754516); }
@@ -749,6 +759,8 @@ yes	std::f32::consts::LOG2_E	f32::consts	yes	fn Q() { const HELD: f32 = std::f32
 yes	std::f32::consts::LOG10_E	f32::consts	yes	fn Q() { const HELD: f32 = std::f32::consts::LOG10_E; const _: () = assert!(HELD.to_bits() == 1054759897); }
 yes	std::f32::consts::LOG2_10	f32::consts	yes	fn Q() { const HELD: f32 = std::f32::consts::LOG2_10; const _: () = assert!(HELD.to_bits() == 1079286392); }
 yes	std::f32::consts::LOG10_2	f32::consts	yes	fn Q() { const HELD: f32 = std::f32::consts::LOG10_2; const _: () = assert!(HELD.to_bits() == 1050288283); }
+yes	std::f32::consts::EULER_GAMMA	f32::consts	yes	fn Q() { const HELD: f32 = std::f32::consts::EULER_GAMMA; const _: () = assert!(HELD.to_bits() == 1058260072); }
+yes	std::f32::consts::GOLDEN_RATIO	f32::consts	yes	fn Q() { const HELD: f32 = std::f32::consts::GOLDEN_RATIO; const _: () = assert!(HELD.to_bits() == 1070537661); }
 yes	std::f64::EPSILON	f64	yes	fn Q() { const HELD: f64 = std::f64::EPSILON; const _: () = assert!(HELD.to_bits() == 4372995238176751616); }
 yes	std::f64::INFINITY	f64	yes	fn Q() { const HELD: f64 = std::f64::INFINITY; const _: () = assert!(HELD.to_bits() == 9218868437227405312); }
 yes	std::f64::MAX	f64	yes	fn Q() { const HELD: f64 = std::f64::MAX; const _: () = assert!(HELD.to_bits() == 9218868437227405311); }
@@ -756,6 +768,13 @@ yes	std::f64::MIN	f64	yes	fn Q() { const HELD: f64 = std::f64::MIN; const _: () 
 yes	std::f64::MIN_POSITIVE	f64	yes	fn Q() { const HELD: f64 = std::f64::MIN_POSITIVE; const _: () = assert!(HELD.to_bits() == 4503599627370496); }
 yes	std::f64::NAN	f64	yes	fn Q() { const HELD: f64 = std::f64::NAN; const _: () = assert!(HELD.to_bits() == 9221120237041090560); }
 yes	std::f64::NEG_INFINITY	f64	yes	fn Q() { const HELD: f64 = std::f64::NEG_INFINITY; const _: () = assert!(HELD.to_bits() == 18442240474082181120); }
+yes	std::f64::RADIX	f64	yes	fn Q() { const HELD: u32 = std::f64::RADIX; const _: () = assert!(HELD == 2); }
+yes	std::f64::MANTISSA_DIGITS	f64	yes	fn Q() { const HELD: u32 = std::f64::MANTISSA_DIGITS; const _: () = assert!(HELD == 53); }
+yes	std::f64::DIGITS	f64	yes	fn Q() { const HELD: u32 = std::f64::DIGITS; const _: () = assert!(HELD == 15); }
+yes	std::f64::MIN_EXP	f64	yes	fn Q() { const HELD: i32 = std::f64::MIN_EXP; const _: () = assert!(HELD == -1021); }
+yes	std::f64::MAX_EXP	f64	yes	fn Q() { const HELD: i32 = std::f64::MAX_EXP; const _: () = assert!(HELD == 1024); }
+yes	std::f64::MIN_10_EXP	f64	yes	fn Q() { const HELD: i32 = std::f64::MIN_10_EXP; const _: () = assert!(HELD == -307); }
+yes	std::f64::MAX_10_EXP	f64	yes	fn Q() { const HELD: i32 = std::f64::MAX_10_EXP; const _: () = assert!(HELD == 308); }
 yes	std::f64::consts::PI	f64::consts	yes	fn Q() { const HELD: f64 = std::f64::consts::PI; const _: () = assert!(HELD.to_bits() == 4614256656552045848); }
 yes	std::f64::consts::TAU	f64::consts	yes	fn Q() { const HELD: f64 = std::f64::consts::TAU; const _: () = assert!(HELD.to_bits() == 4618760256179416344); }
 yes	std::f64::consts::E	f64::consts	yes	fn Q() { const HELD: f64 = std::f64::consts::E; const _: () = assert!(HELD.to_bits() == 4613303445314885481); }
@@ -775,6 +794,8 @@ yes	std::f64::consts::LOG2_E	f64::consts	yes	fn Q() { const HELD: f64 = std::f64
 yes	std::f64::consts::LOG10_E	f64::consts	yes	fn Q() { const HELD: f64 = std::f64::consts::LOG10_E; const _: () = assert!(HELD.to_bits() == 4601495173785380110); }
 yes	std::f64::consts::LOG2_10	f64::consts	yes	fn Q() { const HELD: f64 = std::f64::consts::LOG2_10; const _: () = assert!(HELD.to_bits() == 4614662735865160561); }
 yes	std::f64::consts::LOG10_2	f64::consts	yes	fn Q() { const HELD: f64 = std::f64::consts::LOG10_2; const _: () = assert!(HELD.to_bits() == 4599094494223104511); }
+yes	std::f64::consts::EULER_GAMMA	f64::consts	yes	fn Q() { const HELD: f64 = std::f64::consts::EULER_GAMMA; const _: () = assert!(HELD.to_bits() == 4603374316052002329); }
+yes	std::f64::consts::GOLDEN_RATIO	f64::consts	yes	fn Q() { const HELD: f64 = std::f64::consts::GOLDEN_RATIO; const _: () = assert!(HELD.to_bits() == 4609965796441453736); }
 yes	<OsStr>::new	ffi	yes	fn Q<'e1, S>() where S: AsRef<OsStr>, S: 'e1 { let _: fn(&'e1 S) -> &'e1 OsStr = <OsStr>::new; }
 E0277	<OsStr>::new without S: AsRef<OsStr>	ffi	no	fn Q<'e1, S>() where S: 'e1 { let _: fn(&'e1 S) -> &'e1 OsStr = <OsStr>::new; }
 yes	<OsStr>::len	ffi	yes	fn Q<'s>() { let _: fn(&'s OsStr) -> usize = <OsStr>::len; }
@@ -2711,6 +2732,13 @@ yes	<f32>::EPSILON	num	yes	fn Q() { const HELD: f32 = <f32>::EPSILON; const _: (
 yes	<f32>::INFINITY	num	yes	fn Q() { const HELD: f32 = <f32>::INFINITY; const _: () = assert!(HELD.to_bits() == 2139095040); }
 yes	<f32>::NEG_INFINITY	num	yes	fn Q() { const HELD: f32 = <f32>::NEG_INFINITY; const _: () = assert!(HELD.to_bits() == 4286578688); }
 yes	<f32>::NAN	num	yes	fn Q() { const HELD: f32 = <f32>::NAN; const _: () = assert!(HELD.to_bits() == 2143289344); }
+yes	<f32>::RADIX	num	yes	fn Q() { const HELD: u32 = <f32>::RADIX; const _: () = assert!(HELD == 2); }
+yes	<f32>::MANTISSA_DIGITS	num	yes	fn Q() { const HELD: u32 = <f32>::MANTISSA_DIGITS; const _: () = assert!(HELD == 24); }
+yes	<f32>::DIGITS	num	yes	fn Q() { const HELD: u32 = <f32>::DIGITS; const _: () = assert!(HELD == 6); }
+yes	<f32>::MIN_EXP	num	yes	fn Q() { const HELD: i32 = <f32>::MIN_EXP; const _: () = assert!(HELD == -125); }
+yes	<f32>::MAX_EXP	num	yes	fn Q() { const HELD: i32 = <f32>::MAX_EXP; const _: () = assert!(HELD == 128); }
+yes	<f32>::MIN_10_EXP	num	yes	fn Q() { const HELD: i32 = <f32>::MIN_10_EXP; const _: () = assert!(HELD == -37); }
+yes	<f32>::MAX_10_EXP	num	yes	fn Q() { const HELD: i32 = <f32>::MAX_10_EXP; const _: () = assert!(HELD == 38); }
 yes	<f32>::to_bits	num	yes	fn Q() { let _: fn(f32) -> u32 = <f32>::to_bits; }
 yes	<f32>::from_bits	num	yes	fn Q() { let _: fn(u32) -> f32 = <f32>::from_bits; }
 yes	<f32>::is_nan	num	yes	fn Q() { let _: fn(f32) -> bool = <f32>::is_nan; }
@@ -2785,6 +2813,13 @@ yes	<f64>::EPSILON	num	yes	fn Q() { const HELD: f64 = <f64>::EPSILON; const _: (
 yes	<f64>::INFINITY	num	yes	fn Q() { const HELD: f64 = <f64>::INFINITY; const _: () = assert!(HELD.to_bits() == 9218868437227405312); }
 yes	<f64>::NEG_INFINITY	num	yes	fn Q() { const HELD: f64 = <f64>::NEG_INFINITY; const _: () = assert!(HELD.to_bits() == 18442240474082181120); }
 yes	<f64>::NAN	num	yes	fn Q() { const HELD: f64 = <f64>::NAN; const _: () = assert!(HELD.to_bits() == 9221120237041090560); }
+yes	<f64>::RADIX	num	yes	fn Q() { const HELD: u32 = <f64>::RADIX; const _: () = assert!(HELD == 2); }
+yes	<f64>::MANTISSA_DIGITS	num	yes	fn Q() { const HELD: u32 = <f64>::MANTISSA_DIGITS; const _: () = assert!(HELD == 53); }
+yes	<f64>::DIGITS	num	yes	fn Q() { const HELD: u32 = <f64>::DIGITS; const _: () = assert!(HELD == 15); }
+yes	<f64>::MIN_EXP	num	yes	fn Q() { const HELD: i32 = <f64>::MIN_EXP; const _: () = assert!(HELD == -1021); }
+yes	<f64>::MAX_EXP	num	yes	fn Q() { const HELD: i32 = <f64>::MAX_EXP; const _: () = assert!(HELD == 1024); }
+yes	<f64>::MIN_10_EXP	num	yes	fn Q() { const HELD: i32 = <f64>::MIN_10_EXP; const _: () = assert!(HELD == -307); }
+yes	<f64>::MAX_10_EXP	num	yes	fn Q() { const HELD: i32 = <f64>::MAX_10_EXP; const _: () = assert!(HELD == 308); }
 yes	<f64>::to_bits	num	yes	fn Q() { let _: fn(f64) -> u64 = <f64>::to_bits; }
 yes	<f64>::from_bits	num	yes	fn Q() { let _: fn(u64) -> f64 = <f64>::from_bits; }
 yes	<f64>::is_nan	num	yes	fn Q() { let _: fn(f64) -> bool = <f64>::is_nan; }

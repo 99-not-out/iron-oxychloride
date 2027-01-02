@@ -700,12 +700,15 @@ one that the last of those expansions did not write."
 ;;; Syntactic types -> types
 
 (defvar *lengths-being-worked-out* '()
-  "The `const` items whose values are being worked out as array lengths, the
-innermost first.")
+  "The constants whose values are being worked out as array lengths, the
+innermost first: each the item that declares it, with what `Self` is there.")
 
-(defvar *inherent-impls* '()
-  "While the items of a program are declared: the impls among them of a type
-alone, and of no trait, that have a constant.")
+(defvar *impls-with-constants* '()
+  "While the items of a program are declared: the impls among them that may give
+a type a constant, which are those with one, and any of a trait.")
+
+(defvar *impls-being-read* '()
+  "Those of *IMPLS-WITH-CONSTANTS* of which it is being asked what type they are for.")
 
 (defun const-item-at (segs)
   "The `const` item that the path SEGS names where it is written, if it names
@@ -2336,11 +2339,12 @@ full item list: those of its modules too, and those that are inside its
 functions (see FLATTEN-MODULES)."
   (multiple-value-bind (items uses) (flatten-modules items)
     (let ((*declaring* t)
-          (*inherent-impls* (remove-if-not (lambda (item)
-                                             (and (eq (car item) :impl)
-                                                  (null (getf (cdr item) :trait))
-                                                  (find :const (getf (cdr item) :items) :key #'car)))
-                                           items))
+          (*impls-with-constants*
+            (remove-if-not (lambda (item)
+                             (and (eq (car item) :impl)
+                                  (or (getf (cdr item) :trait)
+                                      (find :const (getf (cdr item) :items) :key #'car))))
+                           items))
           (*reinstantiate* '())
           (*impls-for-objects* '())
           (unsized nil))

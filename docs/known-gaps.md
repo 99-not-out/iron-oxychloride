@@ -184,7 +184,8 @@ programs, which is the most honest list of all.
   have](reference/generics.md#over-any-iterator): `let few: Pairs<Range<i32>> =
   pairs(1..4);` is `mismatched types`, and without the type it runs.
 - **A length, and what a const parameter is given, are worked out only so
-  far**: literals, constants, arithmetic, comparisons, `if`, how long a
+  far**: literals, constants, those that a trait gives a type among them
+  (`[u8; <u64 as Written>::ROOM]`), arithmetic, comparisons, `if`, how long a
   constant array or text is, and most functions of the library's that go
   from numbers to a number, `2_u64.pow(63)`, `size_of::<u32>()`. A `const fn`
   of the program's in one, `[0u8; slots()]`, is refused, `array lengths must

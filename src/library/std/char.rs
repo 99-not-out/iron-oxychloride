@@ -24,7 +24,11 @@ pub unsafe fn from_u32_unchecked(number: u32) -> char { from_u32(number).unwrap(
 pub fn from_digit(digit: u32, radix: u32) -> Option<char>;
 
 impl char {
+    pub const MIN: char;
     pub const MAX: char;
+    // how many bytes one takes at most, and how many u16
+    pub const MAX_LEN_UTF8: usize;
+    pub const MAX_LEN_UTF16: usize;
     // (what stands for what could not be read)
     pub const REPLACEMENT_CHARACTER: char;
 

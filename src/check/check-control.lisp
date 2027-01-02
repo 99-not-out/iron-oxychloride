@@ -1196,50 +1196,147 @@ what was done: the operation, and what it was done with."
                       (t "attempt to negate with overflow"))))
             :code "E0080"))))
 
+;;; The value of a constant may be wanted before the compiler has the constant,
+;;; for how long an array is, as in `struct Header { bytes: [u8; Self::SIZE] }`.
+;;; So it is looked for among the items as they are written, and worked out from
+;;; there. What is found is what a body would find (CHECK-PATH-VALUE): what the
+;;; program or the library gives the type itself, and then what a trait does.
+
+(defun constant-worked-out (work expr item member self env)
+  "What the function WORK makes of the value and the type of the constant MEMBER,
+which EXPR names. It is written in ITEM, where `Self` is SELF and the names of
+types mean what ENV says; or it is ITEM."
+  (flet ((this-p (other) (and (eq (car other) member) (equal (cdr other) self))))
+    (when (or (cl:some #'this-p *lengths-being-worked-out*)
+              ;; (`<Held<Held<T>> as Deep>::N` in the N of a `Held<T>` has no end)
+              (nthcdr 100 *lengths-being-worked-out*))
+      (rust-error expr "cycle detected when evaluating the constant `~A`"
+                  (shown-name (getf (cdr member) :name))))
+    (let ((*lengths-being-worked-out* (acons member self *lengths-being-worked-out*)))
+      (with-item-scope (item)
+        (let* ((*self-type* self)
+               (*type-env* env)
+               (*trait-read* (and (eq (car item) :trait) (info item :trait)))
+               (type (resolve (resolve-type (getf (cdr member) :type)))))
+          (funcall work (getf (cdr member) :value) type))))))
+
+(defun constant-member (item name)
+  "The constant NAME that ITEM, an impl or a trait, has in it, as it is written."
+  (find-if (lambda (member)
+             (and (eq (car member) :const) (string= (getf (cdr member) :name) name)))
+           (getf (cdr item) :items)))
+
+(defun impl-read-for (impl owner)
+  "Is the item IMPL an impl for the type OWNER? => (values self env args unmet):
+the type that it is for and what the names of types mean in it, its parameters
+being what OWNER says; what it gives its trait; and a bound that they do not meet."
+  (unless (member impl *impls-being-read*)
+    (let ((*impls-being-read* (cons impl *impls-being-read*))
+          (*trait-read* nil))
+      (with-item-scope (impl)
+        (multiple-value-bind (env params bounds)
+            (let ((*type-env* nil) (*self-type* nil)) (generic-scope impl))
+          (let* ((bindings (fresh-bindings params env))
+                 (made (info impl :impl))
+                 (*self-type* nil)
+                 (*type-env* env)
+                 (self (subst-params (resolve-type (getf (cdr impl) :type)) bindings))
+                 (trait-syn (getf (cdr impl) :trait)))
+            (when (unify self owner)
+              (values (resolve self)
+                      (instance-env (append (and made (assoc-env (timpl-assoc made))) env) bindings)
+                      (and trait-syn
+                           (mapcar (lambda (arg) (subst-params arg bindings))
+                                   (trait-arguments (trait-named trait-syn) trait-syn self)))
+                      (and params (unmet-of (mapcar (lambda (bound) (subst-bound bound bindings)) bounds)))))))))))
+
+(defun own-constant-being-declared (expr owner name)
+  "As CONSTANT-BEING-DECLARED: the constant NAME that an impl of no trait gives
+OWNER, from the first that is for that type."
+  (dolist (impl *impls-with-constants*)
+    (let ((member (and (null (getf (cdr impl) :trait)) (constant-member impl name))))
+      (multiple-value-bind (self env) (and member (impl-read-for impl owner))
+        (when self
+          (return (lambda (work) (constant-worked-out work expr impl member self env))))))))
+
+(defun trait-of-impl-item (impl)
+  "The trait that the item IMPL is an impl of, if there is such a trait."
+  (when (getf (cdr impl) :trait)
+    (handler-case (with-item-scope (impl) (trait-named (getf (cdr impl) :trait)))
+      (rust-compile-error (e) (if (no-trait-error-p e) nil (error e))))))
+
+(defun trait-constant-being-declared (expr owner name &key among given)
+  "As CONSTANT-BEING-DECLARED: the constant NAME that an impl of a trait gives
+OWNER, or the trait does where the impl has none. AMONG: the traits that it may
+be of, where that is known, and else it is one that is in scope. GIVEN: what the
+trait is given, `Packed<u8>`, where the path says."
+  (let ((found '()))                    ; (trait likely . function)
+    (dolist (impl *impls-with-constants*)
+      (let ((trait (trait-of-impl-item impl)))
+        (when (and trait
+                   (or (null among) (member trait among))
+                   (constant-member (trait-item trait) name))
+          (multiple-value-bind (self env args unmet) (impl-read-for impl owner)
+            (when (and self (every #'could-unify given args))
+              (let* ((own (constant-member impl name))
+                     (item (if own impl (trait-item trait)))
+                     (env (if own env (append (trait-env trait args) env)))
+                     (member (or own (constant-member item name))))
+                (push (list* trait (cond (unmet 2) ((getf (cdr impl) :generics) 1) (t 0))
+                             (lambda (work) (constant-worked-out work expr item member self env)))
+                      found)))))))
+    ;; An impl for this type alone is ahead of one for many, and that of one for
+    ;; many whose bounds are not met. (They may be met by an impl that is not in the
+    ;; table yet: so if there is no other, it is this one.)
+    (cddr (first (stable-sort (those-in-scope (reverse found) owner name expr :trait #'first)
+                              #'< :key #'second)))))
+
+(defun constant-of-the-library-p (segs owner)
+  "Does the library give OWNER, which the path SEGS begins with, the constant
+that it ends with?"
+  (or (library-constant (path-for-builtins segs))
+      (library-constant-of owner (car (last segs)))))
+
+(defun constant-of-type-being-declared (expr segs)
+  "As CONSTANT-BEING-DECLARED, of a path with more than one name."
+  (let* ((name (car (last segs)))
+         (segs (fold-value-path segs))
+         (owner (and (cdr segs) (prune (path-owner-type segs (owner-arguments segs (fourth expr))))))
+         ;; `Self::ROOM`, in what a trait says: its own, or that of one above it
+         (among (and *trait-read* (equal (first segs) "Self")
+                     (trait-closure (list (trait-sym *trait-read*))))))
+    (cond ((or (null owner) (parameter-type-p owner)) nil)
+          (among (trait-constant-being-declared expr owner name :among among))
+          ((constant-of-the-library-p segs owner) nil)
+          ((own-constant-being-declared expr owner name))
+          (t (trait-constant-being-declared expr owner name)))))
+
 (defun constant-being-declared (expr)
   "If the path EXPR names a constant of the program's that may be declared
-further on, whose value is wanted before anything is known of it, as in `struct
-Header { bytes: [u8; Self::SIZE] }`: a function that works it out, as
-CONSTANT-NUMBER does."
-  (let ((segs (second expr)))
-    (flet ((worked-out (item member self env)
-             (lambda ()
-               (when (member member *lengths-being-worked-out*)
-                 (rust-error expr "cycle detected when evaluating the constant `~A`"
-                             (shown-name (getf (cdr member) :name))))
-               (let ((*lengths-being-worked-out* (cons member *lengths-being-worked-out*)))
-                 (with-item-scope (item)
-                   (let* ((*self-type* self)
-                          (*type-env* env)
-                          (type (resolve (resolve-type (getf (cdr member) :type)))))
-                     (constant-number (getf (cdr member) :value) type)))))))
-      (let ((item (and (not (folded-p (first segs)))
-                       (not (assoc (first segs) *type-env* :test #'string=))
-                       (const-item-at segs))))
-        (cond
-          (item (worked-out item item nil nil))
-          ((cdr segs)
-           ;; one of an impl: of the first that is for the type that is named
-           (let* ((folded (fold-value-path segs))
-                  (owner (and *inherent-impls* (not (library-path-p folded))
-                              (path-owner-type folded (owner-arguments folded (fourth expr))))))
-             (when (eq (type-head (prune owner)) :adt)
-               (dolist (impl *inherent-impls*)
-                 (let ((member (find-if (lambda (member)
-                                          (and (eq (car member) :const)
-                                               (string= (getf (cdr member) :name) (car (last segs)))))
-                                        (getf (cdr impl) :items))))
-                   (when member
-                     (with-item-scope (impl)
-                       (multiple-value-bind (env params)
-                           (let ((*type-env* nil) (*self-type* nil)) (generic-scope impl))
-                         (let* ((bindings (fresh-bindings params env))
-                                (self (let ((*type-env* env) (*self-type* nil))
-                                        (subst-params (resolve-type (getf (cdr impl) :type))
-                                                      bindings))))
-                           (when (unify self owner)
-                             (return (worked-out impl member (resolve self)
-                                                 (instance-env env bindings))))))))))))))))))
+further on, whose value is wanted before anything is known of it: a function
+of what is to be done with the value and the type (see CONSTANT-WORKED-OUT)."
+  (if (eq (car expr) :qpath)
+      (destructuring-bind (type-syn trait-syn name &rest rest) (cdr expr)
+        (declare (ignore rest))
+        (let* ((owner (prune (resolve-type type-syn)))
+               (trait (and trait-syn (trait-named trait-syn))))
+          (cond ((parameter-type-p owner) nil)
+                (trait (trait-constant-being-declared
+                        expr owner name :among (list trait)
+                        :given (written-trait-arguments trait trait-syn owner)))
+                (t (let ((path (unbracketed type-syn nil name nil expr)))
+                     (if path
+                         (constant-of-type-being-declared path (second path))
+                         (trait-constant-being-declared expr owner name)))))))
+      (let* ((segs (second expr))
+             (item (and (not (folded-p (first segs)))
+                        (not (assoc (first segs) *type-env* :test #'string=))
+                        (const-item-at segs))))
+        (cond ((null item) (and (cdr segs) *impls-with-constants*
+                                (constant-of-type-being-declared expr segs)))
+              ;; (the library declares its own without a value)
+              ((getf (cdr item) :value)
+               (lambda (work) (constant-worked-out work expr item item nil nil)))))))
 
 (defun constant-named (expr)
   "What the path EXPR names, where a constant is declared: found as the
@@ -1323,14 +1420,16 @@ constant: `SAILS.len()`. NIL, if EXPR is nothing that says so."
     (:lit-str (str-len (second expr)))
     (:lit-bytes (length (second expr)))
     (:ref (constant-length (third expr)))
-    (:path
-     (let ((item (and (null (third expr))
-                      (not (lookup-var (first (second expr)) (node-hygiene expr)))
-                      (const-item-at (second expr)))))
-       (if item
-           (and (not (member item *lengths-being-worked-out*))
-                (let ((*lengths-being-worked-out* (cons item *lengths-being-worked-out*)))
-                  (with-item-scope (item) (constant-length (getf (cdr item) :value)))))
+    ((:path :qpath)
+     (let ((declared (and (or (eq (car expr) :qpath)
+                              (and (null (third expr))
+                                   (not (lookup-var (first (second expr)) (node-hygiene expr)))))
+                          (constant-being-declared expr))))
+       (if declared
+           (funcall declared (lambda (value type)
+                               (if (and (eq (type-head type) :array) (integerp (third type)))
+                                   (third type)
+                                   (constant-length value))))
            (unless *declaring*
              (multiple-value-bind (node type) (constant-named expr)
                (declare (ignore node))
@@ -1437,9 +1536,10 @@ which rustc refuses."
                           (constant-length (second expr)))))
          (if length (values length :usize) (constant-call expr expected))))
       ((:path :qpath)
-       (let ((item (and *declaring* *crate* (eq (car expr) :path) (null (third expr))
-                        (constant-being-declared expr))))
-         (when item (return-from constant-number (funcall item))))
+       (let ((declared (and *declaring* *crate*
+                            (or (eq (car expr) :qpath) (null (third expr)))
+                            (constant-being-declared expr))))
+         (when declared (return-from constant-number (funcall declared #'constant-number))))
        (multiple-value-bind (node type) (constant-named expr)
          (case (info node :kind)
            ;; `N + 1`, where N is a parameter
