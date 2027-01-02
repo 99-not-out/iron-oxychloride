@@ -249,7 +249,7 @@ at all of the compiler's, and the runtime loads with no compiler there.
 ## The test suite
 
 ```sh
-tests/run.sh             # 886 checks
+tests/run.sh             # 888 checks
 tests/run.sh NAME        # one Rust program, by its name
 tests/run.sh --rustc     # first write the expected output again, with rustc
 tests/run.sh --rustc NAME
@@ -413,7 +413,7 @@ for each part of the runtime, and each has to do what it does when it is run fro
 its source. [There is no compiler in an executable](compiler-guide.md#executables),
 so what the runtime still asks of it is missed there and nowhere else. Four more
 programs, which are in the script, look for the compiler, and the two that name
-it have to find it. `tests/executables.sh all` builds all 595 programs, which takes four
+it have to find it. `tests/executables.sh all` builds all 614 programs, which takes four
 minutes. `conformance/test_run.py` checks the first of
 [the three scorers](conformance.md): how it tells that a program prints in no
 one order, and how it compares what such a program printed.
@@ -422,6 +422,11 @@ takes, and how it sets what two test runners said against each other.
 `conformance/test_crates.py` checks the third: which file of a crate it will
 unpack, and what it reads in a manifest. All three are run where there is a
 python3.
+
+`tests/terminal.py` gives two programs that start others a terminal of their
+own, which nothing else in the suite has. What shares a terminal with the
+program that started it has to be able to read from it, and a program that a
+shell has in the background is not to be stopped for starting one.
 
 `tests/docs.py` follows every link between the pages of the documentation,
 and to a heading where a link names one, and `tests/test_docs.py` checks

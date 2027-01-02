@@ -213,43 +213,46 @@ given for the program to have was its own: that is shut."
                           (cons (command-program command) (reverse (command-args command))))))))
 
 ;;; ------------------------------------------------------------------
-;;; Finding the program, as execvp(3) would: so that what cannot be started
-;;; fails with the error that Rust's program has from it.
+;;; How a program is started
+;;;
+;;; SBCL has two ways. One is fork(2), which takes the longer the more memory
+;;; this process has: some 30 ms for a small Lisp, and 90 ms for what `clrust
+;;; build` makes. The other is posix_spawn(3), which takes 1 ms, but where SBCL
+;;; does it, it leaves out the directory to start in, and looks for the program
+;;; along this process's PATH and not the one that it is to have. So that is
+;;; asked for where neither matters.
 
+(sb-ext:define-load-time-global **posix-spawn**
+    (flet ((name-of (parameter) (if (consp parameter) (first parameter) parameter)))
+      (and (find "USE-POSIX-SPAWN" (sb-kernel:%fun-lambda-list #'sb-ext:run-program)
+                 :key #'name-of :test #'string=)
+           t))
+  "Has this SBCL posix_spawn(3)? It has on macOS, and where glibc is new enough.")
 
-(defun runnable-failure (path)
-  "Why the file at PATH cannot be run: an error number, or NIL if it can."
-  (let ((meta (handler-case (path-meta path t)
-                (io-failure (failure)
-                  (return-from runnable-failure
-                    (or (io-error-code (io-failure-error failure)) sb-posix:enoent))))))
-    (if (and (file-type-file-p (fs-meta-file-type meta))
-             (sb-unix:unix-access (native-path path) sb-unix:x_ok))
-        nil
-        sb-posix:eacces)))
+(defun path-of-its-own-p (command)
+  "Is the program to have another PATH than this process?"
+  (or (command-clear command)
+      (and (assoc "PATH" (command-env command) :test #'string=) t)))
 
-(defun program-failure (program dir)
-  "Why PROGRAM cannot be started: an error number, or NIL if it can. With a
-`/` in it, PROGRAM says where it is: from DIR, if that was said and it does
-not start at the root. Otherwise it is looked for along PATH; this
-program's own, whatever the program started is to have for one."
-  (cond ((find #\/ program)
-         (runnable-failure (if (and dir (char/= (char program 0) #\/))
-                               (concatenate 'string dir "/" program)
-                               program)))
-        (t (let ((denied nil)
-                 (path (or (sb-ext:posix-getenv "PATH") "/usr/bin:/bin")))
-             (loop for start = 0 then (1+ end)
-                   for end = (position #\: path :start start)
-                   do (let* ((place (subseq path start end))
-                             (failure (runnable-failure
-                                       (if (string= place "")
-                                           program
-                                           (concatenate 'string place "/" program)))))
-                        (cond ((null failure) (return-from program-failure nil))
-                              ((= failure sb-posix:eacces) (setf denied t))))
-                   while end)
-             (if denied sb-posix:eacces sb-posix:enoent)))))
+(defun posix-spawn-p (command)
+  "Can COMMAND be started without a copy of this process?"
+  (and **posix-spawn**
+       (null (command-dir command))
+       (or (find #\/ (command-program command))
+           (not (path-of-its-own-p command)))
+       t))
+
+(defun fail-to-start (condition)
+  "RUN-PROGRAM signalled CONDITION: an IO-FAILURE with what the system said,
+which SBCL has as the last thing in its message."
+  (let* ((said (and (typep condition 'simple-condition)
+                    (first (last (simple-condition-format-arguments condition)))))
+         (code (and (stringp said)
+                    (loop for code from 1 below 200
+                          when (string= said (sb-int:strerror code)) return code))))
+    (if code
+        (os-fail code)
+        (io-fail (library-error :other (princ-to-string condition))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Child, and Output: structs, with fields a program can take things out of
@@ -304,6 +307,27 @@ this program's own three: see the top of this file."
           (input nil)
           (t stream))))
 
+(defun terminal-ours-p ()
+  "Is standard input a terminal, and one that is for this process's group? It
+is not for a program that a shell has in the background."
+  (let ((group (sb-alien:alien-funcall
+                (sb-alien:extern-alien "tcgetpgrp" (function sb-alien:int sb-alien:int)) 0)))
+    (and (plusp group) (= group (sb-posix:getpgrp)))))
+
+(defun inherited-input (posix-spawn)
+  "INHERITED-STREAM, for standard input. Given a stream, SBCL puts the program
+in a process group of its own, and the system stops one that reads from a
+terminal which is another group's. Given T, for the input that this process
+was started with, it does not; but where it forks, which it does without
+POSIX-SPAWN, it takes the terminal for this group then, and the system stops a
+group that does so in the background."
+  (let ((stream (inherited-stream *standard-input* t)))
+    (if (and stream
+             (eql (sb-sys:fd-stream-fd stream) 0)
+             (or posix-spawn (terminal-ours-p)))
+        t
+        stream)))
+
 (defun broken-pipe-noted (signal info context)
   "What this process does about SIGPIPE, once it has started a program: nothing."
   (declare (ignore signal info context))
@@ -323,33 +347,33 @@ then find SIGPIPE as a Rust program's find it."
   "Start the program that COMMAND describes => the Child. Each standard
 stream that COMMAND says nothing of is what DEFAULT says: DEFAULT-IN, for
 standard input. What cannot be started is an IO-FAILURE."
-  (let* ((program (command-program command))
-         (dir (command-dir command))
-         (search (not (find #\/ program))))
+  (let ((dir (command-dir command))
+        (posix-spawn (posix-spawn-p command)))
     (let-children-end-at-a-broken-pipe)
-    (when dir
-      (unless (file-type-dir-p (fs-meta-file-type (path-meta dir t)))
-        (os-fail sb-posix:enotdir)))
-    (let ((failure (program-failure program dir)))
-      (when failure (os-fail failure)))
-    (flet ((given (what shared input)
+    (flet ((given (what &optional shared)
              (case what
                (:null nil)
                (:piped :stream)
-               (:inherit (inherited-stream shared input))
+               (:inherit (if shared
+                             (inherited-stream shared nil)
+                             (inherited-input posix-spawn)))
                (t what))))
       (let* ((process
                (handler-case
-                   (apply #'sb-ext:run-program program (reverse (command-args command))
-                          :search search
+                   ;; (SEARCH is for the system to find the program as it does for
+                   ;; Rust: one with a `/` in it is where that says)
+                   (apply #'sb-ext:run-program
+                          (command-program command) (reverse (command-args command))
+                          :search t
                           :environment (command-environment command)
-                          :input (given (or (command-stdin command) default-in) *standard-input* t)
-                          :output (given (or (command-stdout command) default) *standard-output* nil)
-                          :error (given (or (command-stderr command) default) *error-output* nil)
+                          :input (given (or (command-stdin command) default-in))
+                          :output (given (or (command-stdout command) default) *standard-output*)
+                          :error (given (or (command-stderr command) default) *error-output*)
                           :wait nil
-                          (and dir (list :directory dir)))
+                          (append (and dir (list :directory dir))
+                                  (and posix-spawn (list :use-posix-spawn t))))
                  (io-failure (failure) (error failure))
-                 (error (e) (io-fail (library-error :other (princ-to-string e))))))
+                 (error (condition) (fail-to-start condition))))
              (in (sb-ext:process-input process))
              (out (sb-ext:process-output process))
              (err (sb-ext:process-error process)))

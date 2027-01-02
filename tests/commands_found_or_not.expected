@@ -1,0 +1,27 @@
+-- by where it is
+exit status: 0 "toot a\n" ""
+exit status: 0 "ding b\n" ""
+NotFound, Some(2): No such file or directory (os error 2)
+PermissionDenied, Some(13): Permission denied (os error 13)
+PermissionDenied, Some(13): Permission denied (os error 13)
+NotFound, Some(2): No such file or directory (os error 2)
+-- from another directory
+exit status: 0 "bell\nhorn\nlist\nlost\ntrue\n" ""
+exit status: 0 "toot c\n" ""
+exit status: 0 "ding d\n" ""
+NotFound, Some(2): No such file or directory (os error 2)
+NotFound, Some(2): No such file or directory (os error 2)
+-- along a path
+NotFound, Some(2): No such file or directory (os error 2)
+exit status: 0 "" ""
+exit status: 0 "toot e calm\n" ""
+exit status: 0 "ding f\n" ""
+exit status: 0 "one of ours\n" ""
+PermissionDenied, Some(13): Permission denied (os error 13)
+NotFound, Some(2): No such file or directory (os error 2)
+exit status: 0 "" ""
+exit status: 0 "SEA=rough\n" ""
+exit status: 0 "" ""
+-- with our standard input
+of our group
+exit: 0

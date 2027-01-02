@@ -23,7 +23,7 @@ bin/clrust expand FILE.rs         # print the Lisp it compiles to
 bin/clrust eval 'RUST'            # one expression or some statements
 bin/clrust test DIR               # a package of cargo's, given as a file is; run, build and expand too
 
-tests/run.sh                      # the whole suite: 886 checks, some two minutes
+tests/run.sh                      # the whole suite: 888 checks, some two minutes
 tests/run.sh NAME                 # one Rust program of the suite, or the packages of tests/crates/NAME
 tests/run.sh --rustc NAME         # write NAME's expected output again, from rustc
 sbcl --noinform --non-interactive --load tests/interop.lisp    # the Lisp-side checks alone
@@ -35,6 +35,7 @@ python3 tests/docs.py             # every link between the pages
 tests/kept.sh                     # what is kept of the crates that a package needs, alone
 tests/kept_by_path.sh             # the same of those that it has by their path
 tests/executables.sh [all|NAME]   # programs built into executables and run: some, all or one
+python3 tests/terminal.py         # programs that start others at a terminal, alone
 tests/emacs.sh                    # the Emacs side; only on a machine doing nothing else
 ```
 

@@ -102,6 +102,9 @@
 #    AGENTS.md, docs/, conformance/): each has to lead to a file that is there,
 #    and to a heading of it where it names one. tests/test_docs.py checks that
 #    script first. Both need python3 as well.
+# 10. tests/terminal.py gives two programs that start others a terminal, which
+#    nothing else here has: what shares one has to be able to read from it, and
+#    a program in the background is not to be stopped. It needs python3.
 #
 # Nothing is waited for without end. A program has two minutes, and each of the
 # other checks ten; what is not over by then is stopped, with all that it
@@ -608,6 +611,11 @@ if [ -z "$only" ]; then
     else
       echo "FAIL scorer of crates"; head -40 "$tmp/crates.out"; fail=$((fail + 1))
     fi
+    if python3 "$here/tests/terminal.py" > "$tmp/terminal.out" 2>&1 < /dev/null; then
+      grep "^ok" "$tmp/terminal.out"; pass=$((pass + 1))
+    else
+      echo "FAIL terminal"; head -40 "$tmp/terminal.out"; fail=$((fail + 1))
+    fi
     if python3 "$here/tests/test_docs.py" > "$tmp/docs.out" 2>&1 &&
        python3 "$here/tests/docs.py" > "$tmp/docs.out" 2>&1; then
       echo "ok   docs ($(sed -n 's/^\([0-9]*\) links in .*/\1/p' "$tmp/docs.out") links)"
@@ -616,7 +624,7 @@ if [ -z "$only" ]; then
       echo "FAIL docs"; head -40 "$tmp/docs.out"; fail=$((fail + 1))
     fi
   else
-    echo "skip scorer and docs (there is no python3)"
+    echo "skip scorer, terminal and docs (there is no python3)"
   fi
 
   if wait "$kept"; then

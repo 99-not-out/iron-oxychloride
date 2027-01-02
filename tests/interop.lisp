@@ -7321,6 +7321,21 @@ fn ends(row: &[u32]) -> (usize, usize, usize) {
   (check "and the last piece of it, and the first from its end"
          (makes-little (progn (last-chunk row) (first-whole row) (ends row))) '(#(99998 3 0) :little)))
 
+;;; A program is started without a copy of this process where SBCL can do that
+;;; and it does all that was asked: see POSIX-SPAWN-P.
+(rust:rust "
+use std::process::Command;
+fn by_name() -> Command { let mut c = Command::new(\"ls\"); c.arg(\"-l\").env(\"SEA\", \"calm\"); c }
+fn by_place() -> Command { let mut c = Command::new(\"/bin/ls\"); c.env_clear(); c }
+fn elsewhere() -> Command { let mut c = by_name(); c.current_dir(\"/\"); c }
+fn on_another_path() -> Command { let mut c = by_name(); c.env(\"PATH\", \"/bin\"); c }
+fn on_no_path() -> Command { let mut c = Command::new(\"ls\"); c.env_clear(); c }
+")
+(check "what starts quickly, and what SBCL has to fork for"
+       (map 'vector #'clrust.runtime::posix-spawn-p
+            (vector (by-name) (by-place) (elsewhere) (on-another-path) (on-no-path)))
+       (let ((quickly clrust.runtime::**posix-spawn**)) (vector quickly quickly nil nil nil)))
+
 (format t "~:[FAIL~;ok  ~] interop (~D checks~@[, ~D failed~])~%"
         (zerop *failures*) *checks* (and (plusp *failures*) *failures*))
 (sb-ext:exit :code (if (zerop *failures*) 0 1))
