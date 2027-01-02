@@ -1076,7 +1076,11 @@ out of a place has to duplicate it to keep Rust's value semantics."
           ((member ty '(:waker :context)) 'waker) ; (a Context has that in it alone)
           ((atom ty) t)
           (t (case (car ty)
-               (:ref (if (locative-ref-p ty) 'loc (cl-type (third ty))))
+               ;; (an array that is referred to may be a part of a longer row:
+               ;; see ARRAY-PART)
+               (:ref (cond ((locative-ref-p ty) 'loc)
+                           ((eq (type-head (prune (third ty))) :array) 'vector)
+                           (t (cl-type (third ty)))))
                (:ptr 'pointer)
                (:box (cl-type (second ty)))
                ((:tuple :array) 'simple-vector)

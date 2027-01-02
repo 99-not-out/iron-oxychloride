@@ -581,6 +581,42 @@ Some(4) Some(25)
 None Err(ParseIntError { kind: Zero })
 ```
 
+### An array that is a part of a row
+
+An array behind a reference, `&[u8; 4]` or `&mut [u8; 4]`, can be a part of a longer
+row. It is what `try_into` makes of a slice, and what `first_chunk`, `last_chunk` and
+their `_mut` forms give; and what `rest @ ..` names in the pattern of an array that is
+lent is an array too. None of these is a copy, so what is written through one is
+written in the row:
+
+```rust
+fn seal(frame: &mut [u8]) -> Option<()> {
+    let (length, body) = frame.split_first_chunk_mut::<2>()?;
+    *length = (body.len() as u16).to_be_bytes();
+    let [sum, rest @ ..] = body.first_chunk_mut::<4>()?;
+    *sum = rest.iter().sum();
+    Some(())
+}
+
+fn main() {
+    let mut frame = vec![0, 0, 0, 10, 20, 30, 40];
+    println!("{:?}", seal(&mut frame));
+    println!("{frame:?}");
+
+    let length: &[u8; 2] = frame[..2].try_into().unwrap();
+    println!("{}", u16::from_be_bytes(*length));
+}
+```
+
+```
+Some(())
+[0, 5, 60, 10, 20, 30, 40]
+5
+```
+
+`*length` is a copy, and a row of its own. [Decision
+0045](adr/0045-an-array-behind-a-reference-may-be-a-part-of-a-row.md) has how it is done.
+
 ### C strings
 
 `CString`, `CStr` and the literal `c"Wick"` are text for C: bytes, with a 0 to

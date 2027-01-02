@@ -129,6 +129,25 @@ fn main() {
 0x3fc00000
 ```
 
+A pointer to an item can be cast to one to an array of them. That is to as many as
+the array has, from there on, and is stepped by whole arrays:
+
+```rust
+fn main() {
+    let mut row = [1, 2, 3, 4, 5, 6];
+    let pairs = row.as_mut_ptr().cast::<[i32; 2]>();
+    unsafe {
+        (*pairs.add(1)).swap(0, 1);
+        *pairs.add(2) = [50, 60];
+    }
+    println!("{row:?}");
+}
+```
+
+```text
+[1, 2, 4, 3, 50, 60]
+```
+
 It works, and it is not fast. A step and a read take 5 ns here, where an index
 takes 1.6: each step makes a new pointer. Code that uses pointers to be quick
 is slower for them.

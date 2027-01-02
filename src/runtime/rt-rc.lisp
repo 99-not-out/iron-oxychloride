@@ -240,7 +240,7 @@ refers to the same thing), (:by FUNCTION) (X is a struct or an enum, whose
         ((symbolp x) x)
         (t (let ((part (second how)))
              (ecase (first how)
-               (:seq (if (simple-vector-p x)
+               (:seq (if (not (array-has-fill-pointer-p x)) ; an array: see ARRAY-PART
                          (map 'simple-vector (lambda (item) (clone-as item part)) x)
                          (let ((v (make-vec (length x))))
                            (loop for item across x do (vector-push-extend (clone-as item part) v))

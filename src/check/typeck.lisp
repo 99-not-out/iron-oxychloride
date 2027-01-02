@@ -2831,6 +2831,16 @@ TYPE: now, before what is in it is asked for."
                (rust-error pat "cannot pattern-match on an array without a fixed length"))
              (unify len fixed)
              (setf len fixed))
+           ;; (or of one that is a parameter of the function's)
+           (when (and len (not (integerp len)))
+             (error (if rest
+                        (loc-error (node-loc pat)
+                                   "cannot pattern-match on an array without a fixed length"
+                                   :code "E0730")
+                        (loc-error (node-loc pat) "mismatched types" :code "E0308"
+                                   :label (format nil "expected an array with a size of ~D, found ~
+                                                       one with a size of ~A"
+                                                  fixed (type-string len))))))
            (when (and len (if rest (> fixed len) (/= fixed len)))
              (rust-error pat "pattern requires ~D element~:P but the array has ~D" fixed len))
            (setf (info pat :rest) rest
@@ -2840,10 +2850,14 @@ TYPE: now, before what is in it is asked for."
                  do (cond ((not (eql i rest)) (check-pattern p elt mode))
                           ((eq (car p) :p-bind)
                            ;; rest @ ..  binds what the others leave over: lent as
-                           ;; what is matched is lent, a `&mut [T]` out of a `&mut [T]`
-                           (let ((rest-type (if (and len (eq mode :move))
-                                                (list :array elt (- len fixed))
-                                                (list :ref (eq mode :ref-mut) (list :slice elt)))))
+                           ;; what is matched is lent, a `&mut [T]` out of a `&mut [T]`;
+                           ;; and an array out of an array. (A `ref` and a `mut` say
+                           ;; of it what they say of any name.)
+                           (let* ((mode (or (fourth p) (if (and len (third p)) :move mode)))
+                                  (left (if len (list :array elt (- len fixed)) (list :slice elt)))
+                                  (rest-type (if (and len (eq mode :move))
+                                                 left
+                                                 (list :ref (eq mode :ref-mut) left))))
                              (note-pattern-name p (second p))
                              (setf (ty-of p) rest-type
                                    (info p :mode) mode

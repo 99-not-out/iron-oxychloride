@@ -289,8 +289,6 @@ is for a bound that says what an associated type is, which {E} then is.")
 (defparameter *not-carried-out*
   '(("From<i32>" "LazyCell<i32>" "a lazy cell is made with what will make its value, and not From the value")
     ("From<i32>" "LazyLock<i32>" "the same")
-    ("TryFrom<&'static [u8]>" "&[u8; 4]"
-     "a slice is tried as an array by copying it: there is no array that is a part of another row")
     ("DerefMut" "LazyCell<i32>" "what a lazy cell has made is read through it, and not written")
     ("DerefMut" "LazyLock<i32>" "the same")
     ("Extend<()>" "()" "nothing is put into nothing: `extend` is not there for `()`")

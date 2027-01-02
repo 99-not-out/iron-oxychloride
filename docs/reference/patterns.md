@@ -130,7 +130,8 @@ and the last arm of `ends` to
 - **The rest of a slice is a slice.** `rest @ ..` is a view of the row from
   there on, [lent as the row is](borrows.md): matched through a `&mut`, it
   can be written to, and so can the elements that the pattern names beside
-  it.
+  it. Of an array it is an array, `&mut [u8; 3]` out of a `&mut [u8; 4]`, and [a
+  part of that one](../compiler-guide.md#an-array-that-is-a-part-of-a-row).
 
 ## Conditions with a `let` among them
 

@@ -286,8 +286,7 @@ programs, which is the most honest list of all.
   alternative binds and another does not (E0408), the borrows of that body
   are not checked.
 - **Not read as patterns:** `&&mut depth`, which is taken for
-  `&&(mut depth)` and then does not fit; `ref mut rest @ ..` in the pattern
-  of an array that is held by value; and an end of a range that is named
+  `&&(mut depth)` and then does not fit; and an end of a range that is named
   through a trait, `0..=<Deck as Limit>::TOP`.
 
 ## Moves, borrows and drops
@@ -469,12 +468,13 @@ programs, which is the most honest list of all.
   Rust, in [`src/library/std.rs`](../src/library/std.rs) and a file for each
   of its modules under `src/library/std/`: that is the list. Of the 1,535
   stable functions that Rust's library has on the types and in the modules
-  that programs use most, 1,370 are there, 89 in a hundred; and of the 165
-  that are not, 61 are unsafe or about raw pointers. What is most missed of
+  that programs use most, 1,375 are there, nearly 90 in a hundred; and of the
+  160 that are not, 61 are unsafe or about raw pointers. What is most missed of
   the rest: the `kind()` of a `ParseIntError`, `char::decode_utf16`,
-  `OsStr::display`, and the `_mut`
-  forms of `first_chunk`, `as_chunks` and theirs, since an array is a row of
-  its own here and not a part of a slice. A missing method is a compile error
+  `OsStr::display`, and `as_chunks_mut` and `as_rchunks_mut`, since an array
+  that is in a row is a value there and not a part of another row:
+  `chunks_exact_mut(4)`, with a `try_into` of each to a `&mut [u8; 4]`, does
+  what they do. A missing method is a compile error
   naming it. A `PhantomData<String>` is shown by `{:?}` as that, and by rustc
   with the whole path of the type, `PhantomData<alloc::string::String>`. A
   `dyn Any + Send` is written `dyn Any` in a message, and a panic hook is not
@@ -499,10 +499,9 @@ programs, which is the most honest list of all.
   type of the language's (`use u8 as Byte;`), none of which clrust does.
 - **A few of the library's impls are known and not carried out.** A bound that
   names one is met, and the program that uses one is refused in clrust's
-  words: ``trying a `&[u8]` as a `&[u8; 4]` is in Rust's library, and clrust
-  does not carry it out yet``. A slice is tried as an array, `[u8; 4]`, and
-  not as a reference to one. A `LazyCell` and a `LazyLock` are not made `From`
-  a value, and what one has made is read through it and not changed; nor is
+  words: ``the conversion of a `i32` to a `LazyCell<i32>` is in Rust's library,
+  and clrust does not carry it out yet``. A `LazyCell` and a `LazyLock` are not
+  made `From` a value, and what one has made is read through it and not changed; nor is
   the type of what makes it ever written, `LazyLock<u8, fn() -> u8>`. The
   `args` and the `envs` of a `Command` take the library's own kinds of text,
   and not what a type of the program's lends by its `impl AsRef<OsStr>`, which

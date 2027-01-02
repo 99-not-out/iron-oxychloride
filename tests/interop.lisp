@@ -7448,6 +7448,33 @@ fn plain() -> Plain { let mut p = Plain(7); p.0 += 1; p }")
 (check "a struct becomes a number when it is marked, and the other way round"
        (coerce (reverse *plains*) 'vector)
        #(#(4 5 nil) #(7 5 t) #(8 5 nil)))
+;;; ------------------------------------------------------------------
+;;; An array behind a reference may be a part of a row: docs/adr/0045
+(defpackage :clrust-interop-parts (:use :cl) (:import-from :clrust-interop-test #:check))
+(in-package :clrust-interop-parts)
+(rust:rust "
+fn tag(frame: &[u8]) -> Option<&[u8; 3]> { frame.first_chunk() }
+fn clear(tag: &mut [u8; 3]) -> [u8; 3] { let was = *tag; *tag = [0; 3]; was }
+fn swapped(a: &mut [u8; 3], b: &mut [u8; 3]) { std::mem::swap(a, b); }
+fn twice(tag: [u8; 3]) -> [u8; 3] { tag.map(|n| n * 2) }
+")
+(check "Lisp is handed the part, and what it changes there is changed in the row"
+       (let* ((frame (vector 7 8 9 10)) (tag (rust:some-value (tag frame))))
+         (setf (aref tag 1) 80)
+         (vector tag frame (tag (vector 1 2))))
+       #(#(7 80 9) #(7 80 9 10) :none))
+(check "a vector of any kind that Lisp has is taken for one that is lent"
+       (let ((row (vector 1 2 3 4 5 6 7))
+             (grown (make-array 3 :adjustable t :fill-pointer 3 :initial-contents '(7 8 9))))
+         (flet ((part (at) (make-array 3 :displaced-to row :displaced-index-offset at)))
+           (let ((was (clear (part 1))))
+             (swapped (part 4) grown)
+             (vector (and (typep was '(simple-vector 3)) was) row (clear grown) grown))))
+       #(#(2 3 4) #(1 0 0 0 7 8 9) #(5 6 7) #(0 0 0)))
+(check "what is copied out of a part is an array as a value is"
+       (let ((was (clear (rust:some-value (tag (vector 1 2 3 4))))))
+         (twice was))
+       #(2 4 6))
 (in-package :clrust-interop-test)
 
 (format t "~:[FAIL~;ok  ~] interop (~D checks~@[, ~D failed~])~%"

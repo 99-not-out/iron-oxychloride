@@ -1286,11 +1286,13 @@ in order."
 (declaim (inline copy-row copy-option copy-result))
 (defun copy-row (x)
   "A copy of the array or tuple X, in which nothing has to be copied."
-  (if (simple-vector-p x) (copy-seq x) x))
+  (cond ((simple-vector-p x) (copy-seq x))
+        ((vectorp x) (coerce x 'simple-vector)) ; (a part of a row: see ARRAY-PART)
+        (t x)))
 
 (defun copy-row-by (copier x)
   "A copy of the array X, of what COPIER makes of each thing in it."
-  (if (simple-vector-p x) (map 'simple-vector copier x) x))
+  (if (vectorp x) (map 'simple-vector copier x) x))
 
 (defun copy-option (x)
   (if (some-p x) (some (some-value x)) x))
@@ -1320,9 +1322,11 @@ at the same thing."
   (typecase x
     (string (to-string x))
     (simple-vector (map 'simple-vector #'clone-value x))
-    (vector (let ((v (make-vec (length x))))
-              (loop for e across x do (vector-push-extend (clone-value e) v))
-              v))
+    (vector (if (array-has-fill-pointer-p x)
+                (let ((v (make-vec (length x))))
+                  (loop for e across x do (vector-push-extend (clone-value e) v))
+                  v)
+                (map 'simple-vector #'clone-value x))) ; (see ARRAY-PART)
     ((or loc stream pointer) x)
     (iter (clone-iter x))
     (function (clone-closure x))        ; see rt-rc.lisp
@@ -1560,8 +1564,11 @@ has both keywords: the compiler, which knows the enum, does not ask here."
   (etypecase target
     (string (setf (fill-pointer target) 0) (push-str target source))
     (simple-vector (replace target source))
-    (vector (setf (fill-pointer target) 0)
-     (loop for x across source do (vector-push-extend x target)))
+    (vector
+     (cond ((array-has-fill-pointer-p target)
+            (setf (fill-pointer target) 0)
+            (loop for x across source do (vector-push-extend x target)))
+           (t (replace target source)))) ; (see ARRAY-PART)
     ;; a File is the stream that Lisp made, and one stream cannot become another
     (stream (error "A File cannot be replaced through a `&mut` to it: assign to the variable ~
                     that holds it instead."))
@@ -1586,9 +1593,11 @@ given back is this. Nothing in it is cloned."
   (typecase object
     (string (to-string object))
     (simple-vector (copy-seq object))
-    (vector (let ((v (make-vec (length object))))
-              (loop for item across object do (vector-push-extend item v))
-              v))
+    (vector (if (array-has-fill-pointer-p object)
+                (let ((v (make-vec (length object))))
+                  (loop for item across object do (vector-push-extend item v))
+                  v)
+                (copy-row object)))     ; (see ARRAY-PART)
     (hash-table (let ((table (make-table-like object)))
                   (assign-hash-table table object)
                   table))

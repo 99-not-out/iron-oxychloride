@@ -137,10 +137,12 @@ the type TO, by `TryFrom`: a Result. HOW is as FIND-TRY-CONVERSION found it."
     (:bool `(int-try-bool ,form))
     (:char `(char-try-from ,form))
     (:char-code `(char-try-into ,form ,(int-bits to)))
-    ;; a Vec as an array: itself, which is given back if it is not as long; and
-    ;; a slice, of which copies are made
+    ;; a Vec as an array: itself, which is given back if it is not as long; a
+    ;; slice, of which copies are made; and a slice as a reference to an array,
+    ;; which it is
     (:vec `(vec-try-into-array ,form ,(third (if (eq (type-head to) :box) (prune (second to)) to))))
     (:slice `(slice-try-into-array ,form ,(third to) ,@(clone-how (second to))))
+    (:part `(slice-try-as-array ,form ,(third (prune (third to)))))
     (:text `(string-from-utf8 ,form))))
 
 (defun text-reading-form (how form to)

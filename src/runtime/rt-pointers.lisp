@@ -7,8 +7,9 @@
 ;;;;   * OBJECT-POINTER, to a value that is changed in place wherever it is, a
 ;;;;     struct or a String: what a `&mut` to one is, the object itself;
 ;;;;   * ROW-POINTER, to one of the values that stand in a row: the row that
-;;;;     they are kept in and which of them it is. It is the one kind that can
-;;;;     be stepped along;
+;;;;     they are kept in and which of them it is. It can be stepped along;
+;;;;   * ARRAY-POINTER, to an array that is so many of the values in a row: a
+;;;;     ROW-POINTER to the first, and how many. It is stepped along by arrays;
 ;;;;   * PLACE-POINTER, to a variable, a field or whatever else holds a number,
 ;;;;     an enum or another value that is replaced and not changed: how the
 ;;;;     place is read and written, and what it is a part of;
@@ -32,6 +33,11 @@
 (defstruct (row-pointer (:include pointer) (:constructor make-row-pointer (row at)) (:copier nil))
   (row #() :type (simple-array * (*)) :read-only t) ; (what a Vec keeps its items in now)
   (at 0 :type fixnum :read-only t))
+
+(defstruct (array-pointer (:include pointer) (:constructor make-array-pointer (start count))
+                          (:copier nil))
+  (start nil :type row-pointer :read-only t) ; to the first of the things that are in the array
+  (count 0 :type fixnum :read-only t))  ; and how many those are
 
 (defstruct (place-pointer (:include pointer)
                           (:constructor make-place-pointer (getter setter base key)) (:copier nil))
@@ -66,8 +72,8 @@
 (defstruct (bare-pointer (:include pointer) (:constructor bare-pointer (address)) (:copier nil))
   (address 0 :type unsigned-byte :read-only t))
 
-(declaim (sb-ext:freeze-type object-pointer row-pointer place-pointer slice-pointer value-pointer
-                             seen-pointer byte-pointer bare-pointer))
+(declaim (sb-ext:freeze-type object-pointer row-pointer array-pointer place-pointer slice-pointer
+                             value-pointer seen-pointer byte-pointer bare-pointer))
 
 (sb-ext:define-load-time-global **null** (bare-pointer 0))
 (defmethod make-load-form ((pointer bare-pointer) &optional environment)
@@ -108,6 +114,35 @@ such pointer is another where they are of the same `&mut`."
   (sb-kernel:with-array-data ((data row) (from index) (to nil))
     (declare (ignore to))
     (make-row-pointer data from)))
+
+(defun array-pointer-to (array)
+  "The pointer that a reference to ARRAY is cast to. One that is a part of a
+row (see ARRAY-PART) is where it is in that, and no object that is its own place."
+  (sb-kernel:with-array-data ((data array) (from 0) (to nil))
+    (declare (ignore to))
+    (if (and (zerop from) (= (length data) (length array)))
+        (object-pointer data)
+        (make-array-pointer (make-row-pointer data from) (length array)))))
+
+(defun array-at (pointer count)
+  "POINTER, to an element of a row, as one to an array of COUNT of them that
+begins there; or NIL, where it is to no element of a row."
+  (and (row-pointer-p pointer)
+       (simple-vector-p (row-pointer-row pointer))
+       (make-array-pointer pointer count)))
+
+(defun array-start (pointer)
+  "POINTER, to an array, as one to the first thing that is in it."
+  (if (array-pointer-p pointer)
+      (array-pointer-start pointer)
+      (row-start (pointer-ref-slowly pointer))))
+
+(defun array-there (pointer)
+  "The array that the ARRAY-POINTER POINTER is to, or NIL where its row ends before it does."
+  (let* ((start (array-pointer-start pointer)) (at (row-pointer-at start))
+         (row (row-pointer-row start)) (count (array-pointer-count pointer)))
+    (and (<= 0 at (+ at count) (length row))
+         (array-part row at count))))
 
 (defvar *text-rows* (make-hash-table :test 'eq :weakness :key :synchronized t)
   "What `as_ptr` gave of a text => its bytes. A text is no bytes here, and
@@ -157,6 +192,12 @@ was made of a text, unless both were of whole Strings."
     (row-pointer
      (panic (format nil "pointer out of bounds: it is to place ~D of a row that has ~D, and cannot be ~A"
                     (row-pointer-at pointer) (length (row-pointer-row pointer)) doing)))
+    ;; (the first place of it that the row has not)
+    (array-pointer
+     (let* ((start (array-pointer-start pointer)) (at (row-pointer-at start)))
+       (pointer-fault (make-row-pointer (row-pointer-row start)
+                                        (if (minusp at) at (max at (length (row-pointer-row start)))))
+                      doing)))
     ((or seen-pointer byte-pointer) (seen-fault))
     (value-pointer
      (panic "a pointer that was made from a `&` cannot be written through"))
@@ -168,6 +209,7 @@ was made of a text, unless both were of whole Strings."
     (row-pointer
      (let ((row (row-pointer-row pointer)) (at (row-pointer-at pointer)))
        (if (< -1 at (length row)) (aref row at) (pointer-fault pointer))))
+    (array-pointer (or (array-there pointer) (pointer-fault pointer)))
     (place-pointer (funcall (place-pointer-getter pointer)))
     (slice-pointer (slice-pointer-row pointer))
     (value-pointer (value-pointer-value pointer))
@@ -205,6 +247,7 @@ not changed in place (POINTER-PUT is for any)."
     (row-pointer
      (let ((row (row-pointer-row pointer)) (at (row-pointer-at pointer)))
        (if (< -1 at (length row)) (setf (aref row at) value) (pointer-fault pointer "written"))))
+    (array-pointer (assign-into (or (array-there pointer) (pointer-fault pointer "written")) value))
     (place-pointer (funcall (place-pointer-setter pointer) value))
     (seen-pointer
      (let ((writer (seen-pointer-writer pointer)))
@@ -309,6 +352,9 @@ as it is."
     (byte-pointer (make-byte-pointer (byte-pointer-origin pointer) (byte-pointer-held pointer)
                                      (+ (byte-pointer-at pointer) (* count size))
                                      (byte-pointer-seen pointer)))
+    (array-pointer                      ; (a step is as many things as are in one)
+     (let ((each (array-pointer-count pointer)))
+       (make-array-pointer (pointer-add (array-pointer-start pointer) (* count each) 1) each)))
     (t (cond ((or (zerop count) (zerop size)) pointer)
              ((bare-pointer-p pointer)
               (bare-pointer (ldb (byte 64 0) (+ (bare-pointer-address pointer) (* count size)))))
@@ -327,6 +373,7 @@ and :VALUE of a value whose place cannot be told."
   (etypecase pointer
     (object-pointer (values (object-pointer-object pointer) :self 0))
     (row-pointer (values (row-pointer-row pointer) :row (row-pointer-at pointer)))
+    (array-pointer (spot (array-pointer-start pointer)))
     (place-pointer (values (place-pointer-base pointer) (place-pointer-key pointer) 0))
     (slice-pointer (sb-kernel:with-array-data ((data (slice-pointer-row pointer)) (from 0) (to nil))
                      (declare (ignore to))
@@ -352,6 +399,7 @@ and :VALUE of a value whose place cannot be told."
     (row-pointer (if (< -1 (row-pointer-at pointer) (length (row-pointer-row pointer)))
                      (pointer-ref-slowly pointer)
                      '#:nothing))
+    (array-pointer (or (array-there pointer) '#:nothing))
     (t (pointer-ref-slowly pointer))))
 
 (defun place-unknown ()
@@ -420,6 +468,10 @@ and :VALUE of a value whose place cannot be told."
             ((pointer-same-p a b) 0)
             (t (panic "the distance was asked between two pointers that are not to one row"))))))
 
+(defun size-in-array (pointer size)
+  "How many bytes each thing is of an array of SIZE bytes that POINTER is to."
+  (floor size (max 1 (array-pointer-count pointer))))
+
 (defun byte-place (pointer size)
   "How many bytes POINTER, which is to a row of items of SIZE bytes, or of what
 is seen as those, is from the start of it."
@@ -427,6 +479,7 @@ is seen as those, is from the start of it."
     (byte-pointer (+ (byte-pointer-at pointer)
                      (* (nth-value 2 (spot (byte-pointer-origin pointer)))
                         (raw-size (byte-pointer-held pointer)))))
+    (array-pointer (byte-place (array-pointer-start pointer) (size-in-array pointer size)))
     (t (* (max size 1) (nth-value 2 (spot pointer))))))
 
 (declaim (inline pointer-equal))
@@ -491,6 +544,7 @@ number to reckon with, and so none is given of what may be a part of a text."
      (let* ((row (row-pointer-row pointer)) (there (there-now pointer)))
        (or (and (null (gethash row *addresses*)) (thing-p there) (gethash there *addresses*))
            (+ (row-address row size) (* size (row-pointer-at pointer))))))
+    (array-pointer (some-address (array-pointer-start pointer) (size-in-array pointer size)))
     (object-pointer (object-address (object-pointer-object pointer) size))
     (slice-pointer (multiple-value-bind (row key past) (spot pointer)
                      (declare (ignore key))
@@ -707,7 +761,12 @@ written to, and there has to be such a row."
                           count at (length row))))))
     (t (cond ((zerop count) (vector))
              ((bare-pointer-p pointer) (pointer-fault pointer))
-             ((and mut (or (byte-pointer-p pointer) (seen-pointer-p pointer))) (seen-fault))
+             ((and mut (or (byte-pointer-p pointer) (seen-pointer-p pointer) (array-pointer-p pointer)))
+              (seen-fault))
+             ;; (an array that is in a row is a value, and so a copy)
+             ((array-pointer-p pointer)
+              (coerce (loop for i below count collect (pointer-take (pointer-add pointer i 1)))
+                      'simple-vector))
              ((and mut (not (object-pointer-p pointer))) (step-fault))
              ;; (one value is a row of one: it is there to be read, and where it
              ;; is an object, to be changed)

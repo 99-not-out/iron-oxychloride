@@ -1331,6 +1331,10 @@ as HOW says, if S has N things."
         (ok array))
       (err :not-as-long)))
 
+(defun slice-try-as-array (s n)
+  "<&[T; N]>::try_from(slice), and of a `&mut`: Ok of S itself, if it has N things."
+  (if (= (length s) n) (ok (array-part s 0 n)) (err :not-as-long)))
+
 (defun vec-try-into-array (v n)
   "<[T; N]>::try_from(vec): Ok of an array of what V had, if that is N things;
 if not, V comes back as the error."
@@ -1834,32 +1838,44 @@ ORDERING-BY)."
                          ((minusp c) (err (1+ base)))
                          (t (err base))))))))))
 
+(defun array-part (row start n)
+  "The N elements of ROW from START on, as a reference to an array has them: no
+copy, but ROW itself, or a part of it as SLICE makes one. An array that is a
+value is a simple vector; one behind a reference need not be. It never has a
+fill pointer, which is how those who copy a thing without being told its type,
+or write over it, know it from a Vec."
+  (declare (type vector row) (type fixnum start n))
+  (if (and (= n (length row)) (not (array-has-fill-pointer-p row)))
+      row
+      (slice row start (+ start n))))
+
 (defun row-array (v start n)
-  "The N elements of V from START on, as an array."
+  "The N elements of V from START on, as an array: a copy."
   (declare (type vector v) (type fixnum start n))
   (let ((row (make-array n)))
     (dotimes (i n row) (setf (svref row i) (aref v (+ start i))))))
 
 (defun slice-whole (v n)
   "as_array::<N>()"
-  (if (= n (length v)) (some (row-array v 0 n)) :none))
+  (if (= n (length v)) (some (array-part v 0 n)) :none))
 
 (defun slice-first-chunk (v n &optional and-rest)
   "first_chunk::<N>(), and with AND-REST split_first_chunk."
   (cond ((> n (length v)) :none)
-        (and-rest (some (vector (row-array v 0 n) (slice v n nil))))
-        (t (some (row-array v 0 n)))))
+        (and-rest (some (vector (array-part v 0 n) (slice v n nil))))
+        (t (some (array-part v 0 n)))))
 
 (defun slice-last-chunk (v n &optional and-rest)
   "last_chunk::<N>(), and with AND-REST split_last_chunk."
   (let ((at (- (length v) n)))
     (cond ((minusp at) :none)
-          (and-rest (some (vector (slice v 0 at) (row-array v at n))))
-          (t (some (row-array v at n))))))
+          (and-rest (some (vector (slice v 0 at) (array-part v at n))))
+          (t (some (array-part v at n))))))
 
 (defun slice-as-chunks (v n &optional from-end)
   "as_chunks::<N>(): (the arrays of N elements that V is made of, what is
-left over). FROM-END, as_rchunks: what is left over is at the front, and first."
+left over). An array that is in a row is a value there, so they are copies, and
+there is no as_chunks_mut. FROM-END, as_rchunks: what is left over is at the front, and first."
   (multiple-value-bind (count left) (floor (length v) n)
     (let ((chunks (make-array count)) (start (if from-end left 0)))
       (dotimes (i count) (setf (svref chunks i) (row-array v (+ start (* i n)) n)))
@@ -1868,7 +1884,8 @@ left over). FROM-END, as_rchunks: what is left over is at the front, and first."
           (vector chunks (slice v (* count n) nil))))))
 
 (defun slice-array-windows (v n)
-  "array_windows::<N>()"
+  "array_windows::<N>(). (Each is a copy, which is sooner made than a part is,
+of the few things that are in one.)"
   (pieces-iter (- (length v) n -1) (lambda (start) (row-array v start n))))
 
 (defun rows-flattened (rows)

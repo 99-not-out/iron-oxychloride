@@ -183,13 +183,19 @@ impl<T> [T] {
     #[lisp = "slice-split-at"]
     pub fn split_at_mut(&mut self, at: usize) -> (&mut [T], &mut [T]);
 
-    // pieces of it whose length is part of their type. (There are none here
-    // to change it by: an array is a row of its own.)
+    // pieces of it whose length is part of their type. (Those of `as_chunks`
+    // are in a row again, where each is a value: so they are copies, and there
+    // is none to change it by.)
     pub fn as_array<const N: usize>(&self) -> Option<&[T; N]>;
+    pub fn as_mut_array<const N: usize>(&mut self) -> Option<&mut [T; N]>;
     pub fn first_chunk<const N: usize>(&self) -> Option<&[T; N]>;
+    pub fn first_chunk_mut<const N: usize>(&mut self) -> Option<&mut [T; N]>;
     pub fn last_chunk<const N: usize>(&self) -> Option<&[T; N]>;
+    pub fn last_chunk_mut<const N: usize>(&mut self) -> Option<&mut [T; N]>;
     pub fn split_first_chunk<const N: usize>(&self) -> Option<(&[T; N], &[T])>;
+    pub fn split_first_chunk_mut<const N: usize>(&mut self) -> Option<(&mut [T; N], &mut [T])>;
     pub fn split_last_chunk<const N: usize>(&self) -> Option<(&[T], &[T; N])>;
+    pub fn split_last_chunk_mut<const N: usize>(&mut self) -> Option<(&mut [T], &mut [T; N])>;
     pub fn as_chunks<const N: usize>(&self) -> (&[[T; N]], &[T]);
     pub fn as_rchunks<const N: usize>(&self) -> (&[T], &[[T; N]]);
     pub fn array_windows<const N: usize>(&self) -> impl Iterator<Item = &[T; N]>;

@@ -54,6 +54,7 @@ it.
 | [0042](0042-what-a-package-has-by-its-path-is-kept-too.md) | What a package has by its path is kept too | 2027-01-01 |
 | [0043](0043-an-executable-has-no-compiler-in-it.md) | An executable has no compiler in it | 2027-01-01 |
 | [0044](0044-a-transparent-struct-of-a-number-is-that-number.md) | A transparent struct of a number is that number | 2027-01-02 |
+| [0045](0045-an-array-behind-a-reference-may-be-a-part-of-a-row.md) | An array behind a reference may be a part of a row | 2027-01-02 |
 
 ## Writing one
 

@@ -113,7 +113,8 @@
    #:slice-copy-from #:slice-copy-within #:slice-of #:slice-chunk-by #:slice-split #:slice-strip
    #:vec-binary-search-by #:vec-try-reserve #:vec-dedup-by #:vec-retain-mut #:vec-split-first-mut #:vec-split-last-mut
    #:slice-repeat #:slice-rotate-left #:slice-rotate-right #:slice-split-at
-   #:slice-try-into-array #:str-bytes #:str-concat #:str-contains #:str-ends-with #:str-find
+   #:slice-try-into-array #:slice-try-as-array #:array-part
+   #:str-bytes #:str-concat #:str-contains #:str-ends-with #:str-find
    #:str-insert #:str-len #:str-lines #:str-matches #:str-remove #:str-repeat #:str-replace
    #:str-rfind #:str-rsplit-once #:str-slice #:str-slice-mut #:str-split #:str-split-at
    #:str-split-once #:str-split-whitespace #:str-splitn #:str-starts-with #:str-strip-prefix
@@ -270,6 +271,7 @@
    #:weak-weak-count
    ;; --- rt-pointers.lisp: `*const T` and `*mut T`
    #:bare-pointer #:element-pointer #:hash-pointer #:initialized #:kept-pointer #:loc-pointer #:no-zeroed-value #:not-initialized #:null-pointer
+   #:array-at #:array-pointer-to #:array-start
    #:numbers-seen-as #:object-pointer #:place-pointer #:pointed #:pointer #:pointer-add
    #:pointer-address #:pointer-compare #:pointer-copy #:pointer-distance #:pointer-equal
    #:pointer-fill #:pointer-loc #:some-address

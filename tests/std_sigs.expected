@@ -3730,10 +3730,15 @@ E0277	<[T]>::chunk_by_mut without F: FnMut(&T, &T) -> bool	slice	no	fn Q<'s, T, 
 yes	<[T]>::split_at	slice	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s [T], usize) -> (&'s [T], &'s [T]) = <[T]>::split_at; }
 yes	<[T]>::split_at_mut	slice	yes	fn Q<'s, T>() where T: 's { let _: fn(&'s mut [T], usize) -> (&'s mut [T], &'s mut [T]) = <[T]>::split_at_mut; }
 yes	<[T]>::as_array	slice	yes	fn Q<'s, T, const N: usize>() where T: 's { let _: fn(&'s [T]) -> Option<&'s [T; N]> = <[T]>::as_array::<N>; }
+yes	<[T]>::as_mut_array	slice	yes	fn Q<'s, T, const N: usize>() where T: 's { let _: fn(&'s mut [T]) -> Option<&'s mut [T; N]> = <[T]>::as_mut_array::<N>; }
 yes	<[T]>::first_chunk	slice	yes	fn Q<'s, T, const N: usize>() where T: 's { let _: fn(&'s [T]) -> Option<&'s [T; N]> = <[T]>::first_chunk::<N>; }
+yes	<[T]>::first_chunk_mut	slice	yes	fn Q<'s, T, const N: usize>() where T: 's { let _: fn(&'s mut [T]) -> Option<&'s mut [T; N]> = <[T]>::first_chunk_mut::<N>; }
 yes	<[T]>::last_chunk	slice	yes	fn Q<'s, T, const N: usize>() where T: 's { let _: fn(&'s [T]) -> Option<&'s [T; N]> = <[T]>::last_chunk::<N>; }
+yes	<[T]>::last_chunk_mut	slice	yes	fn Q<'s, T, const N: usize>() where T: 's { let _: fn(&'s mut [T]) -> Option<&'s mut [T; N]> = <[T]>::last_chunk_mut::<N>; }
 yes	<[T]>::split_first_chunk	slice	yes	fn Q<'s, T, const N: usize>() where T: 's { let _: fn(&'s [T]) -> Option<(&'s [T; N], &'s [T])> = <[T]>::split_first_chunk::<N>; }
+yes	<[T]>::split_first_chunk_mut	slice	yes	fn Q<'s, T, const N: usize>() where T: 's { let _: fn(&'s mut [T]) -> Option<(&'s mut [T; N], &'s mut [T])> = <[T]>::split_first_chunk_mut::<N>; }
 yes	<[T]>::split_last_chunk	slice	yes	fn Q<'s, T, const N: usize>() where T: 's { let _: fn(&'s [T]) -> Option<(&'s [T], &'s [T; N])> = <[T]>::split_last_chunk::<N>; }
+yes	<[T]>::split_last_chunk_mut	slice	yes	fn Q<'s, T, const N: usize>() where T: 's { let _: fn(&'s mut [T]) -> Option<(&'s mut [T], &'s mut [T; N])> = <[T]>::split_last_chunk_mut::<N>; }
 yes	<[T]>::as_chunks	slice	yes	fn Q<'s, T, const N: usize>() where T: 's { let _: fn(&'s [T]) -> (&'s [[T; N]], &'s [T]) = <[T]>::as_chunks::<N>; }
 yes	<[T]>::as_rchunks	slice	yes	fn Q<'s, T, const N: usize>() where T: 's { let _: fn(&'s [T]) -> (&'s [T], &'s [[T; N]]) = <[T]>::as_rchunks::<N>; }
 yes	<[T]>::array_windows	slice	yes	fn Q<'s, T, const N: usize>(a0: &'s [T]) -> impl Iterator<Item = &'s [T; N]> where T: 's { let _: fn(&'s [T]) -> _ = <[T]>::array_windows::<N>; <[T]>::array_windows::<N>(a0) }

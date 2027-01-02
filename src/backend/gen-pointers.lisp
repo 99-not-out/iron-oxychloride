@@ -49,6 +49,7 @@ they are in two places? So are those of an enum that has fields."
 the reference is to, as far as the reference says where that is."
   (destructuring-bind (mut to) (rest (prune ty))
     (cond ((text-or-slice-p to) `(slice-pointer ,form))
+          ((eq (type-head (prune to)) :array) `(array-pointer-to ,form))
           ((container-type-p to) `(object-pointer ,form))
           (mut `(loc-pointer ,form))
           (t `(value-pointer ,form ,(told-apart-p to))))))
@@ -111,7 +112,7 @@ from the reference FROM, after what HOW says has been made of that."
   "The place that the form POINTER, of a pointer to the type TY, is to; TO-CHANGE
 where what is there is about to be changed."
   `(pointed (,(if (and to-change (container-type-p ty)) 'pointer-ref-to-change 'pointer-ref) ,pointer)
-            ,(cl-type ty) ,(type-string ty)))
+            ,(cl-type (if (container-type-p ty) (list :ref to-change ty) ty)) ,(type-string ty)))
 
 (defun pointer-reference-form (pointer ty mut)
   "`&*p`, or `&mut *p` where MUT, of the form POINTER, of a pointer to the type
@@ -282,14 +283,19 @@ other names, or is as many bytes of numbers. FORM, where the two are one here."
 
 (defun pointer-cast-form (form from to)
   "The form FORM, of a pointer to the type FROM, as one to the type TO."
-  (let* ((from (held-type from)) (to (held-type to))
-         (raw-from (raw-type from)) (raw-to (raw-type to)))
+  (let ((from (held-type from)) (to (held-type to)))
     (cond ((equal from to) form)
           ;; an array is a row of what is in it
-          ((and (eq (type-head from) :array) (equal (second from) to))
-           `(row-start (pointer-ref ,form)))
-          ((and (eq (type-head from) :array) raw-to (raw-type (second from)))
-           (pointer-cast-form `(row-start (pointer-ref ,form)) (second from) to))
+          ((and (eq (type-head from) :array)
+                (or (equal (second from) to)
+                    (and (eq (type-head to) :array) (equal (second from) (second to)))
+                    (and (raw-type to) (raw-type (second from)))))
+           (pointer-cast-form `(array-start ,form) (second from) to))
+          ;; and where one of those is, an array of them begins
+          ((and (eq (type-head to) :array) (integerp (third to)) (equal (second to) from))
+           (let ((pointer (gensym "POINTER")))
+             `(let ((,pointer ,form))
+                (or (array-at ,pointer ,(third to)) ,(seen-as-form pointer from to)))))
           ;; `*const [T] as *const T`: to the first
           ((and (eq (type-head from) :slice) (not (behind-length-p to)))
            (pointer-cast-form `(row-start (slice-pointer-row ,form)) (second from) to))
@@ -300,7 +306,13 @@ other names, or is as many bytes of numbers. FORM, where the two are one here."
                 (raw-type (second from)) (raw-type (second to))
                 (not (equal (raw-type (second from)) (raw-type (second to)))))
            `(slice-seen-as ,form ',(raw-type (second from)) ',(raw-type (second to))))
-          ((and raw-from raw-to)
+          (t (seen-as-form form from to)))))
+
+(defun seen-as-form (form from to)
+  "POINTER-CAST-FORM, of two types neither of which is a row of the other: what
+is there is seen as something else. The types are as HELD-TYPE has them."
+  (let ((raw-from (raw-type from)) (raw-to (raw-type to)))
+    (cond ((and raw-from raw-to)
            (flet ((said (raw) (if (eq raw :unit) nil raw)))
              `(numbers-seen-as ,form ',(said raw-from) ',(said raw-to))))
           ((or (eq from :unit) (eq to :unit)) form)

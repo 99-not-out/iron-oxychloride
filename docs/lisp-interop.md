@@ -379,7 +379,7 @@ it is done like this.
 | `fn half` that `fn port` declares in its body | function `HALF#PORT`: what a block declares is named after what it is declared in. A `const LIMIT` in the method `boil` of `Kettle` is `+LIMIT#KETTLE.BOIL+` |
 | integers, `bool`, `char`, `f64`, `f32` | integers, `t`/`nil`, characters, double floats, single floats |
 | `String`, `&str` | strings |
-| `Vec<T>`, tuples, arrays, slices | vectors: `(total #(1 2 3))` |
+| `Vec<T>`, tuples, arrays, slices | vectors: `(total #(1 2 3))`. What a function gives back as a slice, or as a reference to an array, may be a part of another vector: `aref` reads it, and `svref` does not |
 | `Option<T>` | `:none` or `(rust:some v)` |
 | `Result<T, E>` | `(rust:ok v)` or `(rust:err e)` |
 | `HashMap<K, V>`, `HashSet<T>` | hash tables: `gethash`, `maphash`, `(rust:make-hash-map)`, `(rust:make-hash-set)`; see [hash tables](reference/hashmap.md) |
