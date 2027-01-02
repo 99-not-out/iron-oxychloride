@@ -176,6 +176,13 @@ which the bounds are all that is known, where it is written?"
 
 (defvar *scope-bounds* nil
   "The BOUNDs on the type parameters in scope, while a generic item is declared.")
+(defvar *scope-claims* nil
+  "What the item that is being read asks of its type parameters, as it is written:
+((type . syntax) ...), one for each bound. A `T::Output` is that of a trait which
+something in the item asks of T, before or after: see TRAIT-CLAIMED.")
+(defvar *kept-apart* nil
+  "(ITEM . NAMES): the fn whose type parameters NAMES go by another name now: see
+NAME-KEPT-APART.")
 (defvar *trait-read* nil
   "The trait whose text is being read, if it is that of one.")
 
@@ -836,6 +843,16 @@ than can be followed here."
 (defvar *aliases-being-declared* '()
   "The `type` items that are being declared, innermost first.")
 
+(defmacro unless-unmet (form &body otherwise)
+  "=> what FORM gives. Where it asks for an associated type that no impl in the
+table gives, which is E0277, it is left, and what OTHERWISE gives is it. While a
+program is being declared that impl may be one that is further on."
+  `(handler-case ,form
+     (rust-compile-error (e)
+       (if (equal (compile-error-code e) "E0277")
+           (progn ,@otherwise)
+           (error e)))))
+
 (defun declare-alias (item)
   "ITEM is `type Name = ...;`: say what Name stands for. Once for an item, in
 the module that the item is written in."
@@ -849,13 +866,20 @@ the module that the item is written in."
           (syntax (getf (cdr item) :type)))
       (with-item-scope (item)
         (let ((*type-env* nil) (*self-type* nil))
-          (cond (params
-                 (set-table (crate-aliases *crate*) name
-                            (make-generic-alias :name name :params params :syntax syntax
-                                                :context (source-context)))
-                 (alias-type (marked name) nil item)) ; a mistake in it is reported here, not where it is used
-                (t
-                 (set-table (crate-aliases *crate*) name (resolve (resolve-type syntax)))))))
+          (flet ((written-out-where-used ()
+                   (set-table (crate-aliases *crate*) name
+                              (make-generic-alias :name name :params params :syntax syntax
+                                                  :context (source-context)))))
+            ;; a mistake in it is reported here, not where it is used: but that
+            ;; there is no impl for a `<Ink as Shade>::Tone` is said where it is,
+            ;; and no impl of the program's is in the table yet
+            (cond (params
+                   (written-out-where-used)
+                   (unless-unmet (alias-type (marked name) nil item) nil))
+                  (t
+                   (unless-unmet
+                       (set-table (crate-aliases *crate*) name (resolve (resolve-type syntax)))
+                     (written-out-where-used)))))))
       (setf (info item :declared) t))))
 
 (defun alias-at (name)
@@ -891,21 +915,29 @@ NIL if there is no such alias."
              ;; the alias is written out again with its arguments in place; one
              ;; that is left out is its default, or else whatever fits. What
              ;; it is written with means what it means where the alias is.
-             (destructuring-bind (&optional text file offset *module* *block-uses* (*crate* *crate*))
-                 (generic-alias-context alias)
-               (declare (ignore text file offset))
-               (let ((*type-env* nil)) (setf env (const-entries params)))
-               (loop for (param default const) in params
-                     for i from 0
-                     do (push (cons param
-                                    (cond ((nth i args))
-                                          (default (let ((*type-env* env) (*self-type* nil))
-                                                     (argument-for default
-                                                                   (and const (const-parameter-type const)))))
-                                          (t (fresh))))
-                              env))
-               (let ((*type-env* env) (*self-type* nil))
-                 (resolve-type (generic-alias-syntax alias)))))))))
+             ;; What no impl gives of it is said of where the alias is named.
+             (handler-case
+                 (destructuring-bind (&optional text file offset *module* *block-uses* (*crate* *crate*))
+                     (generic-alias-context alias)
+                   (declare (ignore text file offset))
+                   (let ((*type-env* nil)) (setf env (const-entries params)))
+                   (loop for (param default const) in params
+                         for i from 0
+                         do (push (cons param
+                                        (cond ((nth i args))
+                                              (default
+                                               (let ((*type-env* env) (*self-type* nil))
+                                                 (argument-for default
+                                                               (and const (const-parameter-type const)))))
+                                              (t (fresh))))
+                                  env))
+                   (let ((*type-env* env) (*self-type* nil))
+                     (resolve-type (generic-alias-syntax alias))))
+               (rust-compile-error (e)
+                 (error (if (and where (equal (compile-error-code e) "E0277"))
+                            (loc-error (node-loc where) (compile-error-message e)
+                                       :code "E0277" :label (compile-error-label e))
+                            e)))))))))
 
 (defun library-alias (segs)
   (gethash (format nil "~{~A~^::~}" (rest segs)) (crate-aliases *std-crate*)))
@@ -1134,14 +1166,20 @@ it is made of, and NODE names it with SYNS: `Wrapper::<i32>(5)`. => TY."
      (fresh))
     (:t-dyn (resolve-dyn-type syn))
     (:t-qpath
-     (destructuring-bind (self-syn trait-syn name) (cdr syn)
+     (destructuring-bind (self-syn trait-syn name &optional own) (cdr syn)
        (let* ((self-type (resolve-type self-syn))
               (trait (and trait-syn (trait-named trait-syn))))
          (or (projection self-type name trait syn
                          ;; `<[T] as Index<I>>::Output`: of the trait with that argument
                          (and trait (trait-params trait)
-                              (trait-arguments trait trait-syn self-type)))
-             (rust-error syn "cannot find the associated type `~A` of `~A`" name (type-string self-type))))))
+                              (trait-arguments trait trait-syn self-type))
+                         (mapcar #'resolve-type own))
+             (if (and trait (member name (trait-assoc-types trait) :test #'string=))
+                 (error (unmet-error (node-loc (if *fn-ret* self-syn syn)) self-type trait
+                                     (and (trait-params trait)
+                                          (trait-arguments trait trait-syn self-type))))
+                 (rust-error syn "cannot find the associated type `~A` of `~A`"
+                             name (type-string self-type)))))))
     (:t-binding
      (rust-error syn "`~A = ...` only means something in a trait bound such as `impl Iterator<Item = u32>`"
                  (second syn)))
@@ -1228,8 +1266,15 @@ program's that KEY, the first name of a folded path, is of."
                                  (shown-name key)))
                     (t (rust-error syn "expected a type, found `~{~A~^::~}`" (second syn)))))
             (or (and (equal head "Self")   ; Self::Output
-                     (or (cdr (assoc (format nil "Self::~A" name) *type-env* :test #'string=))
-                         (and *self-type* (projection *self-type* name nil syn))))
+                     (let ((said (cdr (assoc (format nil "Self::~A" name) *type-env*
+                                             :test #'string=))))
+                       (cond (said
+                              (when (and (null args) (unplaced-p said name))
+                                (coded-error (segment-loc (second syn) 1) "E0107"
+                                             "missing generics for associated type `~A::~A`"
+                                             (trait-name (get (third said) 'trait)) name))
+                              (given-its-own said name args))
+                             (*self-type* (projection *self-type* name nil syn nil args)))))
                 (and (null (cdr segs)) (const-parameter name)
                      (error (loc-error (node-loc syn) (format nil "cannot find type `~A` in this scope" name)
                                        :code "E0573"
@@ -1239,7 +1284,7 @@ program's that KEY, the first name of a folded path, is of."
                 (and head (null (cddr segs))
                      (let ((subject (assoc head *type-env* :test #'string=)))
                        (and subject
-                            (or (projection (cdr subject) name nil syn)
+                            (or (projection (cdr subject) name nil syn nil args)
                                 (rust-error syn "cannot find the associated type `~A` of `~A`"
                                             name (type-string (cdr subject)))))))
                 ;; a type of the language, by its name alone or as the
@@ -1699,7 +1744,16 @@ said, and the variant has NEXT, the one after the variant before it."
 
 (defun check-discriminants (item variants type)
   "VARIANTS are those of the enum ITEM, each with its number, which is one of
-the integer type TYPE: is there room for it, and is it no other's?"
+the integer type TYPE: is there room for it, and is it no other's? TYPE is NIL
+where the enum does not say what it is: then only an enum of which no variant
+has fields may number them."
+  (when (and (null type)
+             (find-if (lambda (v) (getf v :disc)) (getf (cdr item) :variants))
+             (find :unit variants :key (lambda (v) (getf v :style)) :test-not #'eq))
+    (coded-error (node-loc item) "E0732"
+                 "`#[repr(inttype)]` must be specified for enums with explicit discriminants and ~
+                  non-unit variants"))
+  (unless type (setf type :isize))
   (loop for v in variants
         for written in (getf (cdr item) :variants)
         when (> (getf v :disc) (int-max type))
@@ -1756,7 +1810,7 @@ has: see TYPE-IN-FULL."
           *undo-log*)
     (when (eq (car item) :enum)
       (check-discriminants item (getf description :variants)
-                           (or (repr-integer (getf description :repr)) :isize)))
+                           (repr-integer (getf description :repr))))
     (let ((promised (adt-promised (gethash (getf (cdr item) :name) (crate-types *crate*))))
           (adt (register-adt description)))
       ;; (as an `unsafe impl Send` of the program's was)
@@ -2004,6 +2058,23 @@ happens where the function is called, so the function itself is handed a T."
              (and (eq (car given) :t-binding) (string= (second given) "IntoIter")))
            (third bound)))
 
+(defun handed-alone-p (item name)
+  "Are there parameters of the fn ITEM whose type is its type parameter NAME,
+`things: I`, and none whose type only has that in it, `things: Vec<I>`? Nor may
+the fn give one back, `-> Kept<I>`: what it gives is what it was handed then,
+and not what that was made. (An `I::IntoIter` is.)"
+  (let ((mentions (remove-if-not (lambda (param) (type-parameter-mentioned (second param) (list name)))
+                                 (getf (cdr item) :params))))
+    (labels ((itself-in-p (syn)
+               (and (consp syn)
+                    (or (simple-path-p syn name)
+                        (loop for tail on syn
+                              while (consp tail)
+                                thereis (itself-in-p (car tail)))))))
+      (and mentions
+           (every (lambda (param) (simple-path-p (second param) name)) mentions)
+           (not (itself-in-p (getf (cdr item) :ret)))))))
+
 (defun iterable-parameter-p (item syn)
   "Is SYN, the type of a parameter of the fn ITEM, anything that can be
 looped over: `impl IntoIterator<Item = T>`, or a type parameter of ITEM that
@@ -2019,6 +2090,7 @@ see BECOMES-WHAT-IS-SAID-P.)"
       (:t-path
        (let ((name (and (null (cdr (second syn))) (null (third syn)) (first (second syn)))))
          (and name
+              (handed-alone-p item name)
               (or (cl:some (lambda (generic)
                              (and (string= (first generic) name)
                                   (cl:some #'into-iterator-p (second generic))))
@@ -2082,6 +2154,7 @@ then over (:param ...) types."
            (*self-type* self-type)
            (*type-env* (append env *type-env*))
            (*scope-bounds* (append bounds *scope-bounds*))
+           (*scope-claims* (append (claims-of item env self-type) *scope-claims*))
            (params (getf plist :params))
            (conv (mapcar (lambda (p)
                            (cond ((into-parameter (second p)) :into)
@@ -2386,19 +2459,32 @@ functions (see FLATTEN-MODULES)."
           (derive-impls (gethash (getf (cdr item) :name) (crate-types *crate*)) item)))
       ;; (an impl of a trait that there is not: that is said, and the rest of
       ;; the program is gone over without the impl)
-      (let ((without '()))
-        (do-items (item items)
-          (when (and (eq (car item) :impl) (getf (cdr item) :trait))
-            (handler-case
-                (let ((marker (marker-impl item)))
-                  ;; (which there is nothing more to do with)
-                  (cond (marker (declare-marker-impl item marker) (push item without))
-                        (t (declare-trait-impl-shell item))))
-              (rust-compile-error (e)
-                (unless (no-trait-error-p e) (error e))
-                (keep-move-errors (list e))
-                (setf *tainted* t)
-                (push item without)))))
+      (let ((without '())
+            (waiting (remove-if-not (lambda (item)
+                                      (and (eq (car item) :impl) (getf (cdr item) :trait)))
+                                    items)))
+        (flet ((declare-it (item)
+                 (handler-case
+                     (let ((marker (marker-impl item)))
+                       ;; (which there is nothing more to do with)
+                       (cond (marker (declare-marker-impl item marker) (push item without))
+                             (t (declare-trait-impl-shell item))))
+                   (rust-compile-error (e)
+                     (unless (no-trait-error-p e) (error e))
+                     (keep-move-errors (list e))
+                     (setf *tainted* t)
+                     (push item without)))))
+          ;; (an impl may ask what another says that is further on, `type Tone =
+          ;; <Ink as Shade>::Tone;`, and is then looked at again after the rest)
+          (loop
+            (let ((left '()))
+              (do-items (item waiting)
+                (unless-unmet (declare-it item) (push item left)))
+              (setf left (nreverse left))
+              (when (= (length left) (length waiting))
+                (do-items (item left) (declare-it item))
+                (return))
+              (setf waiting left))))
         (setf items (remove-if (lambda (item) (member item without :test #'eq)) items)))
       ;; what a field is may hang on an impl, `Peekable<Words>` or
       ;; `<Words as Iterator>::Item`: so they are all in the table by now

@@ -1,0 +1,13 @@
+(3, true) (9, false)
+true false
+false true
+65 beside 'A' no. 7
+[10, 9, 7, 8, 1, 2, 3] Some(7)
+["<10>", "<9>", "<7>", "<8>", "<1>", "<2>", "<3>"]
+[1, 2, 3] None
+Ok(Well(10))
+[Ok(Well(20)), Err("dry at 3")]
+true (500, 500)
+7
+[4, 5] 2
+exit: 0

@@ -810,6 +810,32 @@ owns something: see TAKE-IF-OWNING."
       (or (names-in-p names (car form)) (names-in-p names (cdr form)))
       (and (member form names) t)))
 
+(defun taken-marks (owners variables)
+  "OWNERS are the pattern BINDINGS whose variables, which VARIABLES names, take
+what they are bound to: => the forms that mark each place as moved out of, and
+what has to be bound around them, for a `let`: which alternative of a `|` each
+came from."
+  (let ((marks '()) (choices '()))
+    (loop for (var . form) in owners
+          for name in variables
+          do (let ((alternatives (binding-alternatives form))
+                   (variable (and (maybe-owning-p (var-type var)) name)))
+               (if (null (cdr alternatives))
+                   (push (moved-out-form form variable) marks)
+                   ;; which it was is asked before anything is marked: a test may look
+                   ;; at a place that another variable has just been taken out of
+                   (let ((choice (gensym "ALT")))
+                     (push (list choice `(cond ,@(loop for (test) in alternatives
+                                                       for i from 0
+                                                       collect (list test i))))
+                           choices)
+                     (push `(case ,choice
+                              ,@(loop for (nil . place) in alternatives
+                                      for i from 0
+                                      collect (list i (moved-out-form place variable))))
+                           marks)))))
+    (values (nreverse marks) (nreverse choices))))
+
 (defun bind-forms (bindings body &key owning after)
   "BODY (a list of forms) with the pattern BINDINGS established around it.
 Returns a list of forms. Variables of the rust> prompt become global values.
@@ -827,28 +853,11 @@ drops it after BODY. The forms AFTER come between those two."
          (taken (and (names-in-p (mapcar (lambda (b) (var-sym (car b))) locals)
                                  (list (mapcar #'cdr owners) after))
                      (mapcar (lambda (b) (gensym (symbol-name (var-sym (car b))))) locals)))
-         (choices '())                  ; which alternative of a `|` each owner came from
-         (marks '()))
-    (dolist (b owners)
-      (let ((alternatives (binding-alternatives (cdr b)))
-            (variable (and (maybe-owning-p (var-type (car b)))
-                           (if taken
-                               (nth (position b locals) taken)
-                               (var-sym (car b))))))
-        (if (null (cdr alternatives))
-            (push (moved-out-form (cdr b) variable) marks)
-            ;; which it was is asked before anything is marked: a test may look
-            ;; at a place that another variable has just been taken out of
-            (let ((choice (gensym "ALT")))
-              (push (list choice `(cond ,@(loop for (test) in alternatives
-                                                for i from 0
-                                                collect (list test i))))
-                    choices)
-              (push `(case ,choice
-                       ,@(loop for (nil . place) in alternatives
-                               for i from 0
-                               collect (list i (moved-out-form place variable))))
-                    marks)))))
+         (marks '()) (choices '()))
+    (multiple-value-setq (marks choices)
+      (taken-marks owners (mapcar (lambda (b)
+                                    (if taken (nth (position b locals) taken) (var-sym (car b))))
+                                  owners)))
     (let* ((names (mapcar (lambda (b) (var-sym (car b))) locals))
            (owned (reduce (lambda (forms b)
                             (owned-forms (var-sym (car b)) (var-type (car b)) forms))
@@ -859,13 +868,13 @@ drops it after BODY. The forms AFTER come between those two."
                       (loop for b in locals
                             for type = (number-type (var-type (car b)))
                             when type collect (cons (var-sym (car b)) type))))
-           (body (append (reverse marks)
+           (body (append marks
                          after
                          (if taken `((let ,(mapcar #'list names taken) ,@declared ,@owned)) owned))))
       (append (mapcar (lambda (b) `(setf (symbol-value ',(var-sym (car b))) ,(cdr b))) globals)
               (if locals
                   (list `(let (,@(mapcar #'list (or taken names) (mapcar #'cdr locals))
-                               ,@(reverse choices))
+                               ,@choices)
                            ,@(unless taken declared)
                            ,@body))
                   body)))))

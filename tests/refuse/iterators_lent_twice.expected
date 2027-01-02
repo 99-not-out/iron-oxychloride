@@ -1,0 +1,2 @@
+E0499 19:5 cannot borrow `stock` as mutable more than once at a time
+E0502 22:5 cannot borrow `stock` as immutable because it is also borrowed as mutable

@@ -269,6 +269,53 @@ To Lisp these are the structs `PAIRS<RANGE<I32>>`, `PAIRS<ITER<CHAR>>` and
 [Why the two differ](../adr/0027-a-type-over-an-iterator-is-made-for-that-iterator.md)
 is written down.
 
+What is asked of the items may stand where the trait is named, as a bound or as
+an `impl` of its own:
+
+```rust
+use std::fmt::Display;
+
+fn listed(items: impl IntoIterator<Item: Display>) -> String {
+    items.into_iter().map(|item| format!("[{item}]")).collect()
+}
+
+fn doubled(upto: u32) -> impl Iterator<Item = impl Display> {
+    (1..=upto).map(|n| n * 2)
+}
+
+fn main() {
+    println!("{} {}", listed(["fore", "aft"]), listed(doubled(3)));
+}
+```
+
+```
+[fore][aft] [2][4][6]
+```
+
+A `&mut` to an iterator is an iterator, as in Rust: what is handed one takes from
+the front, and leaves the rest to whoever lent it.
+
+```rust
+fn first_word(letters: impl Iterator<Item = char>) -> String {
+    letters.take_while(|c| *c != ' ').collect()
+}
+
+fn main() {
+    let mut letters = "fair winds ahead".chars();
+    println!("{}", first_word(&mut letters));
+    println!("{}", first_word(&mut letters));
+    println!("{}", letters.as_str());
+}
+```
+
+```
+fair
+winds
+ahead
+```
+
+To Lisp the `&mut letters` is `letters`: an iterator keeps its place itself.
+
 ## The body is checked where it is written
 
 A generic body is checked twice. Where it is declared, it is checked as it is

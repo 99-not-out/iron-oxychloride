@@ -1,0 +1,13 @@
+true true
+false true
+true true
+false true
+true true true
+Some(Equal) Some(Greater)
+(true, false) (false, true)
+true false
+42 44 7
+8 -5 -7.5
+ink
+(2, 4)
+exit: 0

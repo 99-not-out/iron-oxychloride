@@ -487,6 +487,19 @@ splits `>>`, where generics open back to back, `Vec<<T as Shape>::Side>`.
            (when (tok-pos tok) (incf (tok-pos tok)))
            tok))))
 
+(defun type-of-trait-ahead-p ()
+  "Does something come next that is said of a type of a trait: a name, and
+then a `=` or a `:`? There may be lifetimes between the two, which are the
+type's own: the `Item<'a> =` of `Lender<Item<'a> = &'a str>`."
+  (flet ((said-p (i) (or (tok-is (la i) :punct "=") (tok-is (la i) :punct ":"))))
+    (and (at-ident)
+         (or (said-p 1)
+             (and (tok-is (la) :punct "<") (tok-is (la 2) :lifetime)
+                  (loop for i from 2
+                        do (cond ((or (tok-is (la i) :lifetime) (tok-is (la i) :punct ",")))
+                                 ((tok-is (la i) :punct ">") (return (said-p (1+ i))))
+                                 (t (return (tok-is (la i) :punct ">="))))))))))
+
 (defun parse-generic-args (&optional bindings)
   "The types that a path is given, wherever one is: after the name of a
 type, `Vec<u8>`, or after `::` where an expression or a pattern is read,
@@ -494,18 +507,30 @@ type, `Vec<u8>`, or after `::` where an expression or a pattern is read,
 opens them: read them up to the `>` that closes them, and past it. => (values
 types lifetimes): the types in order, and the lifetimes among them, each as
 TAKE-LIFETIME has it. With BINDINGS, a type may be `Item = u32`, which says
-what a type of a trait is: that is (:t-binding name type) among the types.
+what a type of a trait is: that is (:t-binding name type) among the types. And
+it may be `Item: Display`, which asks something of it: (:t-bounded name bounds)
+among them, until ASKED-OF-ITEMS or MADE-IMPLS has seen to it.
 There may be no types at all, and a comma may follow the last."
   (let ((types '()) (lifetimes '()))
     (loop until (at-close-angle)
           do (cond ((tok-is (cur) :lifetime) (push (take-lifetime) lifetimes))
-                   ((and bindings (at-ident) (tok-is (la) :punct "="))
+                   ((and bindings (type-of-trait-ahead-p))
                     (let ((tok (cur))
                           (name (expect-ident)))
-                      (next)
-                      (push (mark tok (list :t-binding name (parse-type))) types)))
+                      (when (accept-open-angle)
+                        (loop until (at-close-angle) do (next))
+                        (expect-close-angle))
+                      (push (mark tok (if (accept-punct "=")
+                                          (list :t-binding name (parse-type))
+                                          (progn (expect-punct ":")
+                                                 (list :t-bounded name (values (parse-bounds))))))
+                            types)))
                    ((const-argument-ahead-p) (push (parse-const-argument) types))
-                   ((generic-arg-ahead-p) (push (parse-type) types))
+                   ((generic-arg-ahead-p)
+                    (push (parse-type) types)
+                    (when (and bindings (at-punct "="))
+                      (rust-error (cur) "what an associated type is of some types that it is given, as in ~
+                                         `Of<u8> = Vec<u8>`, is not supported yet")))
                    ;; (a second comma, or what ends something else: in rustc's words)
                    (t (rust-error (cur) "expected one of `>`, a const expression, lifetime, or type, found ~A"
                                   (token-descr (cur)))))
@@ -802,6 +827,11 @@ where a macro's tokens are measured.)")
                    (if (and *skim* (not (bound-start-p)))
                        (values '() '())
                        (parse-bounds))
+                 (if impl
+                     (made-impls bounds)
+                     (let ((bounded (cl:some #'bounded-types bounds)))
+                       (when (and bounded (not *skim*))
+                         (rust-error (first bounded) "associated type bounds are not allowed in `dyn` types"))))
                  (with-lifetimes (list :t-dyn bounds impl) lifetimes))))
             ((accept-open-angle)
              ;; <Type as Trait>::Name
@@ -809,7 +839,13 @@ where a macro's tokens are measured.)")
                     (trait (and (accept-kw "as") (parse-type))))
                (expect-close-angle)
                (expect-punct "::")
-               (list :t-qpath ty trait (expect-ident))))
+               (let ((name (expect-ident)))
+                 ;; <Type as Trait>::Name<'a, u8>
+                 (if (accept-open-angle)
+                     (multiple-value-bind (args lifetimes) (parse-generic-args)
+                       (with-lifetimes (list* :t-qpath ty trait name (and args (list args)))
+                         lifetimes))
+                     (list :t-qpath ty trait name)))))
             ((at-kw "fn") (next) (parse-fn-type-tail))
             ((or (at-ident) (at-punct "::"))
              (let* ((outside (accept-punct "::")) ; ::std::string::String
@@ -858,6 +894,54 @@ where a macro's tokens are measured.)")
           do (next)
              (when (tok-is (cur) :eof) (return)))
     (expect-close-angle)))
+
+;;; `impl Iterator<Item: Display>` asks something of a type of the trait where
+;;; the trait is named. There is no such thing in the tree: what it stands for
+;;; is written in its place. In an `impl Trait`, that is `Item = impl Display`.
+;;; Where something is asked of a type that has a name, `I: Iterator<Item:
+;;; Display>`, it is one more clause of the `where`, `<I as Iterator>::Item:
+;;; Display`.
+
+(defun bounded-types (bound)
+  "The (:t-bounded name bounds) among what BOUND gives its trait."
+  (and (eq (car bound) :t-path)
+       (remove :t-bounded (third bound) :key #'car :test-not #'eq)))
+
+(defun made-impls (bounds)
+  "BOUNDS, those of an `impl Trait`, with the `Item: Display` of each as the
+`Item = impl Display` that it is there. => BOUNDS."
+  (dolist (bound bounds bounds)
+    (when (bounded-types bound)
+      (setf (third bound)
+            (mapcar (lambda (arg)
+                      (if (eq (car arg) :t-bounded)
+                          (mark arg (list :t-binding (second arg)
+                                          (mark arg (list :t-dyn (made-impls (third arg)) t))))
+                          arg))
+                    (third bound))))))
+
+(defun asked-of-items (subject bounds)
+  "BOUNDS are asked of the type SUBJECT. Take the `Item: Display` out of each:
+=> what they are as clauses of a `where`, ((type bounds) ...)."
+  (loop for bound in bounds
+        append (loop for (nil name asked) in (bounded-types bound)
+                     for arg in (bounded-types bound)
+                     do (setf (third bound) (remove arg (third bound)))
+                     append (let* ((trait (list :t-path (second bound)
+                                                (remove-if (lambda (arg)
+                                                             (member (car arg) '(:t-binding :t-bounded)))
+                                                           (third bound))))
+                                   (item (mark arg (list :t-qpath subject (mark bound trait) name)))
+                                   (within (asked-of-items item asked)))
+                              (cons (list item asked) within)))))
+
+(defvar *asked-in-generics* '()
+  "What PARSE-GENERICS read the last time that belongs in a `where`, until
+PARSE-WHERE takes it: see ASKED-OF-ITEMS.")
+
+(defvar *known-of-types* '()
+  "What the trait that is being read says of the types of its types, `type Row:
+IntoIterator<Item: Display>;`, as the clauses of a `where`.")
 
 (defun parse-bounds ()
   "Shape + Send + 'a  =>  the bounds as a list of types: and, as a second
@@ -1521,7 +1605,8 @@ the type parameters with what each is bound by; and (name nil default type) for
 a const parameter, with the type of its values. Lifetimes say nothing here."
   (setf *generic-lifetimes* nil
         *type-outlives* nil
-        *maybe-unsized* nil)
+        *maybe-unsized* nil
+        *asked-in-generics* '())
   (when (accept-punct "<")
     (let ((params '()))
       (loop
@@ -1536,11 +1621,15 @@ a const parameter, with the type of its values. Lifetimes say nothing here."
               ((at-kw "const")
                (multiple-value-bind (name default type) (parse-const-parameter)
                  (push (list name nil default type) params)))
-              (t (let ((name (expect-ident)))
+              (t (let* ((tok (cur))
+                        (name (expect-ident)))
                    (multiple-value-bind (bounds lifetimes unsized)
                        (and (accept-punct ":")
                             (not (or (at-punct ",") (at-punct ">") (at-punct "=")))
                             (parse-bounds))
+                     (setf *asked-in-generics*
+                           (append *asked-in-generics*
+                                   (asked-of-items (mark tok (list :t-path (list name) nil)) bounds)))
                      (when unsized (push name *maybe-unsized*))
                      (when lifetimes
                        (setf *type-outlives*
@@ -2203,35 +2292,41 @@ been said, and the `self` is not among the parameters."
 
 (defun parse-where ()
   "where T: Display, Option<T>: Debug, 'a: 'b  =>  ((type bounds) ...): each
-type with what it is bound by."
+type with what it is bound by. First what the type parameters before it were
+bound by that belongs here."
   (setf *where-lifetimes* nil)
-  (when (accept-kw "where")
-    (let ((clauses '()))
-      (loop until (or (at-punct "{") (at-punct ";") (tok-is (cur) :eof))
-            do (cond ((tok-is (cur) :lifetime)
-                      (let ((entry (list (tok-val (next)))))
+  (append (shiftf *asked-in-generics* '()) (and (accept-kw "where") (parse-where-clauses))))
+
+(defun parse-where-clauses ()
+  "What comes after a `where`, for PARSE-WHERE."
+  (let ((clauses '()))
+    (loop until (or (at-punct "{") (at-punct ";") (at-punct "=") (tok-is (cur) :eof))
+          do (cond ((tok-is (cur) :lifetime)
+                    (let ((entry (list (tok-val (next)))))
+                      (expect-punct ":")
+                      (loop while (tok-is (cur) :lifetime)
+                            do (setf entry (append entry (list (tok-val (next)))))
+                               (unless (accept-punct "+") (return)))
+                      (setf *where-lifetimes* (append *where-lifetimes* (list entry)))))
+                   (t (let ((ty (progn (skip-for-lifetimes) ; for<'a> &'a C: IntoIterator
+                                       (parse-type))))
                         (expect-punct ":")
-                        (loop while (tok-is (cur) :lifetime)
-                              do (setf entry (append entry (list (tok-val (next)))))
-                                 (unless (accept-punct "+") (return)))
-                        (setf *where-lifetimes* (append *where-lifetimes* (list entry)))))
-                     (t (let ((ty (progn (skip-for-lifetimes) ; for<'a> &'a C: IntoIterator
-                                         (parse-type))))
-                          (expect-punct ":")
-                          (multiple-value-bind (bounds lifetimes unsized)
-                              (and (not (or (at-punct ",") (at-punct "{") (at-punct ";")))
-                                   (parse-bounds))
-                            (when (and unsized (eq (car ty) :t-path) (null (cdr (second ty))))
-                              (push (first (second ty)) *maybe-unsized*))
-                            ;; `F: 'a`, of a type parameter
-                            (when (and lifetimes (eq (car ty) :t-path)
-                                       (null (cdr (second ty))) (null (third ty)))
-                              (setf *type-outlives*
-                                    (append *type-outlives*
-                                            (list (cons (first (second ty)) (mapcar #'car lifetimes))))))
-                            (push (list ty bounds) clauses)))))
-               (unless (accept-punct ",") (return)))
-      (nreverse clauses))))
+                        (multiple-value-bind (bounds lifetimes unsized)
+                            (and (not (or (at-punct ",") (at-punct "{") (at-punct ";")))
+                                 (parse-bounds))
+                          (when (and unsized (eq (car ty) :t-path) (null (cdr (second ty))))
+                            (push (first (second ty)) *maybe-unsized*))
+                          ;; `F: 'a`, of a type parameter
+                          (when (and lifetimes (eq (car ty) :t-path)
+                                     (null (cdr (second ty))) (null (third ty)))
+                            (setf *type-outlives*
+                                  (append *type-outlives*
+                                          (list (cons (first (second ty)) (mapcar #'car lifetimes))))))
+                          (let ((more (asked-of-items ty bounds)))
+                            (push (list ty bounds) clauses)
+                            (setf clauses (revappend more clauses)))))))
+             (unless (accept-punct ",") (return)))
+    (nreverse clauses)))
 
 (defun unnamed-parameters (params &optional (open-p (constantly nil)))
   "PARAMS, the parameters of a fn as they are read, ((pattern type) ...), each
@@ -2433,9 +2528,9 @@ name is."
                      (mark start (list (princ-to-string (incf i)) ty pub))))))))
 
 (defun named-item (name-tok item)
-  "ITEM, a struct or an enum whose name is the token NAME-TOK: the cons that
-holds the name stands for where it is written (see NAME-LOC), which is where
-rustc says what is wrong with the type as a whole."
+  "ITEM, a struct, an enum or an associated type that is named by the token
+NAME-TOK: the cons that holds the name stands for where it is written (see
+NAME-LOC), which is where rustc says what is wrong with the type as a whole."
   (mark name-tok (cdr (member :name (cdr item))))
   item)
 
@@ -2487,9 +2582,9 @@ is left out (see lifetimes.lisp)."
                                        (list :name vname :style :tuple :fields (parse-tuple-fields)))
                                       ((accept-punct "{")
                                        (list :name vname :style :named :fields (parse-field-list)))
-                                      ((accept-punct "=")
-                                       (list :name vname :style :unit :fields nil :disc (parse-expr)))
                                       (t (list :name vname :style :unit :fields nil)))
+                                ;; (the number of one with fields is after them)
+                                (and (accept-punct "=") (list :disc (parse-expr)))
                                 ;; #[default] marks the variant that #[derive(Default)] makes
                                 (list :attrs vattrs))))
                         (when (cfg-off-p vattrs) (note-left-out from))
@@ -2501,15 +2596,36 @@ is left out (see lifetimes.lisp)."
                    :generics generics :where where :lifetimes lifetimes)))))
 
 (defun parse-associated-type ()
-  "After `type`, inside a trait or an impl: Name [: Bounds] [= Type];"
-  (let* ((name (expect-ident))
+  "After `type`, inside a trait or an impl: Name [<'a, T>] [: Bounds] [= Type]
+[where ..]; or with the `where` before the `=`, as it once was written."
+  (let* ((name-tok (cur))
+         (name (expect-ident))
+         ;; (the lifetimes that the type is given are its own, and say no more
+         ;; here than any others)
+         (*generic-lifetimes* nil) (*where-lifetimes* nil) (*type-outlives* nil)
+         (*maybe-unsized* nil)
+         (first-tok (la 1))
+         (generics (parse-generics))
+         (lifetimes (length *generic-lifetimes*))
          ;; (what a trait asks of the type, `type Item: Display;`: every impl
          ;; has to give it one that is that, and so it is known of it wherever
          ;; the trait is all that is known)
          (bounds (and (accept-punct ":") (values (parse-bounds))))
-         (ty (and (accept-punct "=") (parse-type))))
+         (known (asked-of-items (mark name-tok (list :t-path (list "Self" name) nil)) bounds))
+         (before (parse-where))
+         (ty (and (accept-punct "=") (parse-type)))
+         (where (append before (parse-where))))
     (expect-punct ";")
-    (list :assoc-type :name name :type ty :bounds bounds)))
+    (when (and known generics)
+      (rust-error name-tok "what is asked of a type of `~A`, which is given types itself, is not supported yet"
+                  name))
+    (setf *known-of-types* (append *known-of-types* known))
+    (when generics (mark first-tok generics)) ; (where rustc says that there are too many)
+    (named-item name-tok
+                (append (list :assoc-type :name name :type ty :bounds bounds)
+                        (and generics (list :generics generics))
+                        (and where (list :where where))
+                        (list :lifetimes lifetimes)))))
 
 (defun parse-impl (attrs &optional unsafe)
   "impl Type { ... }, or impl Trait for Type { ... }"
@@ -2613,7 +2729,10 @@ says the same: `where K: Hash + Eq`."
                         (name (expect-ident))
                         (bounds (and (accept-punct ":") (values (parse-bounds)))))
                    (when bounds
-                     (push (list (mark tok (list :t-path (list name) nil)) bounds) asked))
+                     (let* ((subject (mark tok (list :t-path (list name) nil)))
+                            (more (asked-of-items subject bounds)))
+                       (push (list subject bounds) asked)
+                       (setf asked (revappend more asked))))
                    (push (list name (and (accept-punct "=") (parse-type)) nil) params))))
         (unless (accept-punct ",") (return)))
       (expect-close-angle)
@@ -2626,6 +2745,9 @@ says the same: `where K: Hash + Eq`."
          (params-and-asked (multiple-value-list (parse-trait-params)))
          (params (first params-and-asked))
          (supers (and (accept-punct ":") (values (parse-bounds))))
+         ;; what is known of its types, and of those above it, wherever the
+         ;; trait is: `trait Names: Iterator<Item: Display>`
+         (*known-of-types* (asked-of-items (list :t-path (list "Self") nil) supers))
          ;; (what the trait asks of its implementors beside: `where u64: From<Self>`,
          ;; and what it asks of its own parameters where it names them, which
          ;; is the same thing said there. A method that it provides may lean
@@ -2636,9 +2758,11 @@ says the same: `where K: Hash + Eq`."
     (setf items (let ((*said-there* t) (*self-written* nil))
                   (parse-trait-members (lambda () (at-punct "}")))))
     (next)
-    (let ((trait (list* :trait :name name :params params :supers supers :where where
+    (let ((trait (list* :trait :name name :params params :supers supers
+                               :where (append where *known-of-types*)
                                :items items :pub pub :attrs attrs
-                               (and unsafe (list :unsafe t)))))
+                               (append (and *known-of-types* (list :known *known-of-types*))
+                                       (and unsafe (list :unsafe t))))))
       (dolist (item (getf (cdr trait) :items))
         (when (eq (car item) :fn) (setf (gethash item *item-home*) trait)))
       trait)))

@@ -464,16 +464,24 @@ type."
 (defun converts-what-is-wanted-p (sig expected)
   "Is the function of SIG, which is handed over where EXPECTED is wanted, to be
 called there with something that it makes of another type first? Its type is
-that of a function that takes what it makes of it."
+that of a function that takes what it makes of it: a String, of an `impl
+Into<String>`, and an object, of an `impl Debug`."
   (let ((wanted (and expected (prune expected))) (conv (fsig-all-conv sig)))
     (and (eq (type-head wanted) :fn)
          (= (length (second wanted)) (length (fsig-all-params sig)))
          (loop for given in (second wanted)
                for param in (fsig-all-params sig)
                for how = (pop conv)
-               thereis (and (member how '(:into :iter :error-payload))
-                            (not (tv-p (prune given)))
-                            (not (equal (resolve given) (resolve param))))))))
+               thereis (or (and (member how '(:into :iter :error-payload))
+                                (not (tv-p (prune given)))
+                                (not (equal (resolve given) (resolve param))))
+                           (and (some-impl-p param)
+                                (not (equal (resolve given) (resolve param)))))))))
+
+(defun some-impl-p (ty)
+  "Is TY what an `impl Debug` in a parameter's place is, or a reference to one?"
+  (let ((ty (behind-references ty)))
+    (and (eq (type-head ty) :dyn) (third ty) t)))
 
 (defun resolve-value-path (node segs &optional expected)
   "Type of a path used as a value (not a local variable); sets NODE's info.
@@ -709,6 +717,14 @@ EXPECTED is the type that is wanted of it, if that is known."
 ;;; ------------------------------------------------------------------
 ;;; Calls
 
+(defun refuse-iterating (node ty)
+  "Say that NODE, of type TY, is nothing to go through."
+  (let ((said (let ((*as-rustc-names* t)) (type-said ty))))
+    (error (loc-error (expr-start node) (format nil "`~A` is not an iterator" said)
+                      :code "E0277"
+                      :label (format nil "`~A` is not an iterator~:[~;; try calling `.chars()` or `.bytes()`~]"
+                                     said (member (peel ty) '(:str :string)))))))
+
 (defun fit-iterable (arg ty item)
   "ARG, of type TY, stands where anything `for` could loop over is wanted,
 with items of the type ITEM."
@@ -736,12 +752,9 @@ with items of the type ITEM."
                      ;; (behind a `&mut`, each thing is there to be changed)
                      (must-unify arg item (list :ref (second ty) (second inner)))
                      (when (second ty) (setf (info arg :coerce) (list :lent-items inner))))
-                    ((and (second ty) (iterator-impl inner)) ; a `&mut` of one of yours
-                     (let ((impl (iterator-impl inner)))
-                       (must-unify arg item (item-given impl arg))
-                       (setf (info arg :coerce) (list :iter impl))))
+                    ((fit-lent-iterator arg ty item))
                     ((fit-gone-into arg ty item)) ; impl IntoIterator for &Locker
-                    (t (rust-error arg "`~A` is not an iterator" (type-string ty))))))
+                    (t (refuse-iterating arg ty)))))
       (t (let ((impl (iterator-impl ty)))  ; a type of yours with `impl Iterator`
            (multiple-value-bind (kind held) (and (not impl) (range-kind ty))
              (cond (impl
@@ -752,7 +765,7 @@ with items of the type ITEM."
                     (must-unify arg item held)
                     (note-range-struct ty)
                     (setf (info arg :coerce) (list :range-iter ty)))
-                   (t (rust-error arg "`~A` is not an iterator" (type-string ty))))))))))
+                   (t (refuse-iterating arg ty)))))))))
 
 (defun fit-gone-into (arg ty item)
   "ARG, of type TY, stands where something to go through is wanted, with
@@ -2037,6 +2050,9 @@ rustc says so at AT, once the types of the body are right: a map is read by
                                   (could-unify (first (timpl-args impl)) (first (timpl-args by)))))
                            (impls-of trait (timpl-self-type by)))))
         (when impl
+          ;; (which of those made from a generic one it is)
+          (unify (timpl-self-type impl) (timpl-self-type by))
+          (unify (first (timpl-args impl)) (first (timpl-args by)))
           (setf (info place :index-mut-impl) (gethash "index_mut" (timpl-methods impl))))))
     (when of
       (destructuring-bind (subject . index-type) of
@@ -2334,6 +2350,12 @@ it settles."
     (when method
       (unify (timpl-self-type impl) subject)
       (unify (first (timpl-args impl)) index-type)
+      ;; (a range that is written there is a value to an `index` of the program's,
+      ;; which is handed it: see the check of a RANGE)
+      (let ((index (third node)) (ty (prune index-type)))
+        (when (and (eq (car index) :range) (range-type-p ty))
+          (setf (info index :adt) (adt-of ty)
+                (ty-of index) ty)))
       (setf (info node :index-impl) method
             (info node :index-by) impl))))
 

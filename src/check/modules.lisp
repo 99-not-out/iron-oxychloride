@@ -1605,14 +1605,14 @@ written here, declares."
 
 (defun name-loc (node)
   "Where the name is that NODE ends in: the method of a method call, the
-field of a field access, the last name of a path; and of a struct or an enum,
-where it is named."
+field of a field access, the last name of a path; and of a struct, an enum or an
+associated type, where it is named."
   (or (and (consp node)
            (case (car node)
              ((:method-call :field) (node-loc (cddr node)))
              ;; (the cons that holds the name, wherever it is among what the
              ;; item says of itself: see NAMED-ITEM)
-             ((:struct :enum) (node-loc (cdr (member :name (cdr node)))))
+             ((:struct :enum :assoc-type) (node-loc (cdr (member :name (cdr node)))))
              ((:path :struct-lit :p-path :p-tuple-struct :p-struct :t-path)
               (segment-loc (second node) (1- (length (second node)))))
              (:qpath (node-loc (cdddr node))) ; <Type as Trait>::name

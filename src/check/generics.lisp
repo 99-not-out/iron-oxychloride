@@ -109,9 +109,9 @@ kept for a function that there is not, and nothing else follows.)"
 (defun standing-bound-p (item name bounds)
   "Do BOUNDS, the bounds on the type parameter NAME of ITEM, make it a
 closure or an iterator? What is only an `IntoIterator` is an iterator where a
-fn is handed it, since it is made one where the fn is called; and what no
-parameter of the fn is of, as what a closure gives, `F: Fn(u8) -> U, U:
-IntoIterator`, is a type like any other. So is one of which it is said what
+fn is handed it, since it is made one where the fn is called (HANDED-ALONE-P);
+and what the fn is handed in something else, or what a closure gives, `F: Fn(u8)
+-> U, U: IntoIterator`, is a type like any other. So is one of which it is said what
 it becomes, `T: IntoIterator<IntoIter = I>`: that is an I, and not just any
 iterator."
   (cl:some (lambda (bound)
@@ -122,9 +122,7 @@ iterator."
                       (or (eq (car item) :fn) (eq *crate* *std-crate*))
                       (or (not (eq (car item) :fn))
                           (string/= (library-trait-name (second bound)) "IntoIterator")
-                          (find-if (lambda (param)
-                                     (type-parameter-mentioned (second param) (list name)))
-                                   (getf (cdr item) :params))))))
+                          (handed-alone-p item name)))))
            bounds))
 
 (defun plain-bounds (clauses names)
@@ -214,9 +212,10 @@ the name of that it is that: rustc's E0405."
 ;;; behind an inference variable which is known to be it, and the method's own
 ;;; is given its name back (TOLD-APART); and what is filled in for the method's
 ;;; parameters is not filled in behind such a variable (SUBST-GIVEN).
-
-(defvar *kept-apart* nil
-  "(ITEM . NAMES): the fn whose type parameters NAMES go by another name now.")
+;;;
+;;; An impl may have a T of its own as well: `impl<T: Clone> Shelf for Row<T>`,
+;;; whose Item is that T, of a trait with a `fn fold<T, F>(self, first: T, ..)`.
+;;; The trait's own is `T'` in what the impl has of it, and stays so.
 
 (defun name-kept-apart (item name)
   (if (and (eq item (car *kept-apart*)) (member name (cdr *kept-apart*) :test #'string=))
@@ -226,6 +225,10 @@ the name of that it is that: rustc's E0405."
 (defun name-given-back (name)
   "The type parameter NAME as the program writes it."
   (string-right-trim "'" name))
+
+(defun parameter-written-p (written param)
+  "Is PARAM, one of the parameters of a GFN, the one that is WRITTEN so?"
+  (string= written (name-given-back param)))
 
 (defun told-apart (ty names)
   "The type TY, made while NAMES were kept apart, with the two of each name
@@ -263,6 +266,23 @@ told from each other as USE-GFN does it."
                                       :origin (bound-origin bound)))))
     gfn))
 
+(defun claims-of (item env self-type)
+  "What ITEM asks of its type parameters and of `Self`, for *SCOPE-CLAIMS*. ENV
+says what the names of the parameters mean."
+  (flet ((claimed (name syns)
+           (let ((subject (if (equal name "Self")
+                              self-type
+                              (cdr (assoc name env :test #'string=)))))
+             (and subject (parameter-type-p subject)
+                  (loop for syn in syns
+                        when (eq (car syn) :t-path) collect (cons subject syn))))))
+    (append (loop for (name syns) in (getf (cdr item) :generics)
+                  append (claimed name syns))
+            (loop for (subject syns) in (getf (cdr item) :where)
+                  when (and (eq (car subject) :t-path) (null (cdr (second subject)))
+                            (null (third subject)))
+                    append (claimed (first (second subject)) syns)))))
+
 (defun generic-scope (item)
   "ITEM may have type parameters, as in <T: Display, F: Fn(T) -> T>, and a
 where clause. Returns three values. ENV says what their names mean, to go on
@@ -277,7 +297,8 @@ have to implement, a list of BOUND."
       (made (values made nil nil))      ; made from a template: the types are chosen
       ((and (null generics) (null where)) (values nil nil nil))
       (t
-       (let ((clauses (let ((all (append (loop for (name bounds) in generics
+       (let ((*scope-claims* *scope-claims*)
+             (clauses (let ((all (append (loop for (name bounds) in generics
                                                when bounds
                                                  collect (list (list :t-path (list name) nil) bounds))
                                          where)))
@@ -295,11 +316,16 @@ have to implement, a list of BOUND."
                   (loop for (subject syns) in clauses
                         when (simple-path-p subject name) append syns)))
            (setf env (const-entries generics #'fourth))
-           (loop for (name) in generics
+           (loop for (name nil nil const) in generics
                  do (cond ((standing-bound-p item name (bounds-on name)) (push name standing))
                           (t (let ((called (name-kept-apart item name)))
+                               (when (and const (string/= called name))
+                                 (push (cons (const-key called) (cdr (assoc (const-key name) env
+                                                                            :test #'string=)))
+                                       env))
                                (push called params)
                                (push (cons name (list :param called)) env)))))
+           (setf *scope-claims* (append (claims-of item env *self-type*) *scope-claims*))
            (dolist (name (reverse standing))
              (multiple-value-bind (ty extra)
                  (let* ((*type-env* (append env *type-env*))
@@ -328,8 +354,45 @@ have to implement, a list of BOUND."
                                (subject (resolve (resolve-type subject-syn))))
                           (dolist (syn syns)
                             (let ((bound (bound-from-syntax subject syn)))
-                              (when bound (setf bounds (append bounds (list bound)))))))))))
+                              (when bound
+                                (setf bounds (append bounds (list bound)
+                                                     (known-from bound)))))))))))
          (values env (append (nreverse params) (nreverse extras)) bounds))))))
+
+(defun known-from (bound &optional through)
+  "What is known of the types of the trait that BOUND asks for, and of those
+above it, since the traits say so themselves: of `N: Names`, where that is a
+`trait Names: Iterator<Item: Display>`, the BOUND `N::Item: Display`; and what
+follows from that in its turn, but for what the traits THROUGH have said."
+  (let* ((trait (bound-trait bound))
+         (subject (bound-subject bound))
+         (args (bound-args bound)))
+    (unless (member trait through)
+      (append
+       (loop for (subject-syn syns) in (getf (cdr (trait-item trait)) :known)
+             append (let* ((*self-type* subject)
+                           (*scope-bounds* (cons bound *scope-bounds*))
+                           (*type-env* (append (and (= (length args) (length (trait-params trait)))
+                                                    (trait-env trait args))
+                                               *type-env*)))
+                      (with-trait-scope (trait)
+                        (let ((item (resolve (resolve-type subject-syn))))
+                          (loop for syn in syns
+                                for known = (bound-from-syntax item syn)
+                                when known
+                                  append (cons known (known-from known (cons trait through))))))))
+       (loop for super in (trait-supers trait)
+             unless (marker-bound-p super)
+               append (let* ((*self-type* subject)
+                             (*scope-bounds* (cons bound *scope-bounds*))
+                             (*type-env* (append (and (= (length args) (length (trait-params trait)))
+                                                      (trait-env trait args))
+                                                 *type-env*)))
+                        (with-trait-scope (trait)
+                          (let ((above (super-trait trait super)))
+                            (known-from (make-bound :subject subject :trait above
+                                                    :args (trait-arguments above super subject))
+                                        (cons trait through))))))))))
 
 (defun value-syntax-string (expr)
   "The same of EXPR, which stands for a value among types."
@@ -434,11 +497,13 @@ has it, a bound comes before an impl, and then no more is known than it says."
         (let ((said (associated-type subject name trait args)))
           (and said (resolve said)))))))
 
-(defun project (subject trait name &optional args)
+(defun project (subject trait name &optional args own)
   "The associated type NAME that SUBJECT's impl of TRAIT has: of TRAIT with
 the type arguments ARGS, where those are known (`<I as SliceIndex<[T]>>::Output`).
 Over a type parameter that is a (:proj ...) type; while SUBJECT is being
-inferred, an inference variable, with a bound that will say what it is."
+inferred, an inference variable, with a bound that will say what it is. OWN is
+what the type is given itself, where whoever asks has still to give it that
+(GIVEN-ITS-OWN): such a bound says it of the type with them."
   (let ((subject (resolve subject))
         (args (and (= (length args) (length (trait-params trait))) args)))
     (cond ((associated-type-by-nature subject name trait))
@@ -446,7 +511,7 @@ inferred, an inference variable, with a bound that will say what it is."
            (or (associated-type subject name trait args)
                ;; (which impl it is hangs on what a type parameter is)
                (and (cl:some #'type-has-params-p args)
-                    (list :proj subject (trait-sym trait) name args))
+                    (projection-type subject trait name args))
                ;; `&T::Target` in the signature of a use, of a T that is
                ;; known there and has not the trait: that is a bound of the
                ;; use which is not met, and is said as one, in rustc's words
@@ -460,7 +525,7 @@ inferred, an inference variable, with a bound that will say what it is."
                                                              (declare (ignore param))
                                                              (fresh))
                                                            (trait-params trait)))
-                                         :assoc (list (cons name awaited))))
+                                         :assoc (list (cons name awaited)) :own own))
                       awaited))
                (rust-error nil "cannot find the associated type `~A` of `~A`" name (type-string subject))))
           ;; (where what the trait is asked with is still being inferred, that
@@ -476,15 +541,40 @@ inferred, an inference variable, with a bound that will say what it is."
                ;; (what anything turns into is an iterator, whatever it is)
                (and (eq trait (std-trait "IntoIterator")) (string= name "IntoIter")
                     (list :iter (projection subject "Item" trait)))
-               (list* :proj subject (trait-sym trait) name (and args (list args)))))
+               (projection-type subject trait name args)))
           ((and (not (tv-p subject)) (associated-type subject name trait args)))
           (t (let ((awaited (fresh)))
                (await-bound (make-bound :subject subject :trait trait
                                   :args (or args
                                             (mapcar (lambda (param) (declare (ignore param)) (fresh))
                                                     (trait-params trait)))
-                                  :assoc (list (cons name awaited))))
+                                  :assoc (list (cons name awaited)) :own own))
                awaited)))))
+
+(defun trait-claimed (subject name)
+  "The trait with an associated type NAME that the item which is being read asks
+of SUBJECT, a type parameter, and what it gives the trait for type arguments: in
+`T: Fits<T::Output> + Sizes` that is Sizes. The traits above one that is asked
+come after those that are. NIL if there is none."
+  (let ((claims (loop for claim in *scope-claims*
+                      for (of . syn) = claim
+                      for trait = (and (equal of subject)
+                                       (multiple-value-bind (own known) (trait-path (second syn))
+                                         (or own (and known (std-trait known)))))
+                      when trait collect (cons trait claim))))
+    (flet ((has-it (trait) (member name (trait-assoc-types trait) :test #'string=)))
+      (loop for (trait . claim) in claims
+            when (has-it trait)
+              do (return-from trait-claimed
+                   (values trait
+                           ;; (of itself a bound says nothing)
+                           (let ((*scope-claims* (remove claim *scope-claims*)))
+                             (and (trait-params trait)
+                                  (handler-case (trait-arguments trait (cdr claim) subject)
+                                    (rust-compile-error () nil)))))))
+      (loop for (trait) in claims
+            for above = (find-if #'has-it (trait-closure (list (trait-sym trait))))
+            when above return above))))
 
 (defun trait-of-associated-type (subject name where)
   "The trait whose associated type `SUBJECT::NAME` names: one that SUBJECT
@@ -492,12 +582,16 @@ is bound by, else the only trait with an associated type by that name. The
 second value is what the bound gives the trait for type arguments, where it
 is a bound that says."
   (let* ((bounds (bounds-on subject))
+         (claimed nil)
+         (claimed-args nil)
          (candidates
            (flet ((has-it (trait) (member name (trait-assoc-types trait) :test #'string=)))
              (remove-duplicates
               (or (loop for bound in bounds
                         when (has-it (bound-trait bound))
                           collect (bound-trait bound))
+                  (when (setf (values claimed claimed-args) (trait-claimed subject name))
+                    (list claimed))
                   ;; (one of a trait that is above what it is bound by: a
                   ;; `D: DerefMut` has a `D::Target`, which is Deref's)
                   (loop for bound in bounds
@@ -533,6 +627,7 @@ is a bound that says."
     (let ((by (find (first candidates) bounds :key #'bound-trait)))
       (values (first candidates)
               (cond (by (bound-args by))
+                    (claimed claimed-args)
                     ;; (of a trait above a bound, what the traits on the way
                     ;; give it: `C: IndexMut<usize>` is an `Index<usize>`)
                     ((and bounds (first candidates))
@@ -556,12 +651,18 @@ impl that is depends on the parameter. NIL where no bound in scope does."
                            *scope-bounds*)))
       (when (and bound (member name (trait-assoc-types trait) :test #'string=))
         (or (cdr (assoc name (bound-assoc bound) :test #'string=))
-            (list :proj subject (trait-sym trait) name args))))))
+            (projection-type subject trait name args))))))
 
-(defun projection (subject name trait &optional where args)
+(defun projection (subject name trait &optional where args own)
   "What `T::NAME` (or `<T as TRAIT>::NAME`) means for the type SUBJECT. NIL
 if it has no such associated type. ARGS: the type arguments that were
-written for TRAIT, where it was written with some."
+written for TRAIT, where it was written with some; and OWN, those that were
+written for NAME, `T::NAME<u8>`."
+  (let ((type (projection-of subject name trait where args own)))
+    (and type (given-its-own type name own))))
+
+(defun projection-of (subject name trait where args own)
+  "The same, of a NAME that has still to be given OWN."
   (let ((subject (resolve subject)))
     (or (promised-projection subject name trait args)
         (if (concrete-type-p subject)
@@ -576,7 +677,7 @@ written for TRAIT, where it was written with some."
                         (note-projected-by where trait args))
                       (values trait args)))
               (if trait
-                  (project subject trait name args)
+                  (project subject trait name args own)
                   (associated-type subject name nil)))))))
 
 (defvar *subst-given* nil
@@ -595,8 +696,11 @@ it, in which a type parameter is not the template's: see KEPT-APART.")
           ((assoc (closure-parameter-name ty) bindings :test #'equal)
            (cdr (assoc (closure-parameter-name ty) bindings :test #'equal)))
           ((eq (car ty) :proj)
-           (project (subst-params (second ty) bindings) (get (third ty) 'trait) (fourth ty)
-                    (mapcar (lambda (arg) (subst-params arg bindings)) (fifth ty))))
+           (flet ((filled-in (args) (mapcar (lambda (arg) (subst-params arg bindings)) args)))
+             (let ((own (filled-in (sixth ty))))
+               (given-its-own (project (subst-params (second ty) bindings) (get (third ty) 'trait)
+                                       (fourth ty) (filled-in (fifth ty)) own)
+                              (fourth ty) own))))
           (t (map-type (lambda (part) (subst-params part bindings)) ty)))))
 
 (defun subst-bound (bound bindings)
@@ -1042,7 +1146,7 @@ is only one of the functions NODE may mean: noting it about a node chooses it."
         (loop for given in targs
               for name in declared
               for i from 0
-              do (let ((binding (assoc name bindings :test #'string=))
+              do (let ((binding (assoc name bindings :test #'parameter-written-p))
                        (syn (nth i (written-arguments node)))
                        (const (cdr (assoc (const-key name) (gfn-env gfn) :test #'string=))))
                    ;; one that stands for a closure is not there to be given,
@@ -1670,11 +1774,16 @@ they are known; else one over inference variables (see TENTATIVE-IMPL)."
                  (let ((v (prune v))) (when (tv-p v) (setf (tv-sized v) nil))))))
            (tentative-impl template bindings pattern args)))))
 
-(defun impls-of (trait &optional self)
+(defun impls-of (trait &optional self args)
   "The impls of TRAIT that a lookup may choose from, for a value of the
 type SELF when that is given. Each generic impl is there ready for use: see
-IMPL-FOR-USE."
-  (let ((impls (trait-impls trait))
+IMPL-FOR-USE. With ARGS, those that can be seen to be of the trait with other
+type arguments are not among them."
+  (let ((impls (if args
+                   (let ((args (mapcar #'prune args)))
+                     (remove-if (lambda (impl) (cl:some #'head-apart-p (timpl-args impl) args))
+                                (trait-impls trait)))
+                   (trait-impls trait)))
         (promised (if (and self (eq (type-head (prune self)) :dyn))
                       ;; (what an object is, it is ahead of any impl as well)
                       (append (and *as-written* (promised-impls trait self))
@@ -1779,7 +1888,7 @@ one that yields its items, as every iterator is here."
                                        (cond ((type-has-params-p subject)
                                               (project subject trait name args))
                                              ((find-if #'type-has-params-p args)
-                                              (list :proj subject (trait-sym trait) name args))
+                                              (projection-type subject trait name args))
                                              (t (fresh))))))))
     (when (and (trait-std trait) (string= (trait-name trait) "IntoIterator")
                (not (assoc "IntoIter" assoc :test #'string=)))
@@ -1925,6 +2034,20 @@ written there: the `Display` and the `Clone` of `type Item: Display + Clone;`."
                          (getf (cdr (trait-item trait)) :items))))
     (and member (getf (cdr member) :bounds))))
 
+(defun declared-given (trait name)
+  "What the type parameters of TRAIT's associated type NAME mean where that is
+declared, `type To<T: Debug>: Deref<Target = T>;`, and what is asked of them:
+an environment, and a list of BOUND."
+  (let* ((generics (cdr (assoc name (trait-assoc-given trait) :test #'string=)))
+         (env (mapcar #'cons (mapcar #'first generics) (own-placeholders trait name)))
+         (*type-env* (append env *type-env*)))
+    (values env
+            (loop for (nil syns) in generics
+                  for (nil . subject) in env
+                  append (loop for syn in syns
+                               for bound = (bound-from-syntax subject syn)
+                               when bound collect bound)))))
+
 (defun implied-bounds (ty)
   "What is known of the type TY, `<T as Trait>::Name`, from what Trait asks
 of that associated type where it declares it (DECLARED-BOUNDS): a list of
@@ -1937,21 +2060,23 @@ since a promise is kept for the bound that made it (PROMISES-OF)."
           (cdr known)
           (let ((cell (list ty)))
             (when *as-written* (push cell *implied*))
-            (destructuring-bind (subject sym name &optional args) (cdr ty)
+            (destructuring-bind (subject sym name &optional args own) (cdr ty)
               (let* ((trait (get sym 'trait))
                      (syns (and (trait-p trait) (declared-bounds trait name))))
                 (when syns
                   (let ((*self-type* subject)
                         (*type-env*
-                          (append (and (= (length args) (length (trait-params trait)))
+                          (append (mapcar #'cons (mapcar #'first (cdr (assoc name (trait-assoc-given trait)
+                                                                             :test #'string=)))
+                                          own)
+                                  (and (= (length args) (length (trait-params trait)))
                                        (trait-env trait args))
                                   ;; (`Self::Other`, in the same words; or what it
                                   ;; is, if a bound in scope says: `T: Trait<Other = u32>`)
                                   (mapcar (lambda (other)
                                             (cons (format nil "Self::~A" other)
                                                   (or (said-by-bound subject trait other args)
-                                                      (list* :proj subject sym other
-                                                             (and args (list args))))))
+                                                      (projection-type subject trait other args))))
                                           (trait-assoc-types trait)))))
                     (with-trait-scope (trait)
                       (setf (cdr cell)
@@ -2453,7 +2578,7 @@ that as well, and first."
              (*awaited* '()))
         (loop for (name . wanted) in (bound-assoc bound)
               for theirs = (let ((ty (cdr (assoc name (timpl-assoc impl) :test #'string=))))
-                             (and ty (subst-params ty bindings)))
+                             (and ty (given-its-own (subst-params ty bindings) name (bound-own bound))))
               when (and theirs (null (params-named-in theirs))
                         (not (could-unify theirs wanted)))
                 collect name)))))
@@ -2476,7 +2601,7 @@ STANDING-TYPE."
   (and (consp syn) (eq (car syn) :t-path) (null (cdr (second syn)))
        (let ((name (car (second syn))))
          (and (assoc name (getf (cdr (gfn-item gfn)) :generics) :test #'equal)
-              (not (member name (gfn-params gfn) :test #'equal))))))
+              (not (member name (gfn-params gfn) :test #'parameter-written-p))))))
 
 (defun unmet-place (use bound &optional argument-first)
   "Where rustc says that BOUND, which USE asks, is not met: at the type that
@@ -2528,7 +2653,8 @@ said of a method at the argument of the type that the trait is given,
         (and (gfn-p gfn) names (null (cdr names))
              (flet ((turbofish ()       ; the type that a turbofish gave
                       (let* ((declared (mapcar #'first (getf (cdr (gfn-item gfn)) :generics)))
-                             (at (position (first names) declared :test #'string=))
+                             (at (position (name-given-back (first names)) declared
+                                           :test #'string=))
                              (syn (and at (nth at given))))
                         (and syn (node-loc syn))))
                     (argument ()        ; the one argument of a type that mentions it
@@ -2704,7 +2830,8 @@ about is not known well enough to say; an error if it is not met."
                 (settle-what-it-asks impl node (unmet-place use bound) finally)
                 (loop for (name . ty) in (bound-assoc bound)
                       do (let ((theirs (cdr (assoc name (timpl-assoc impl) :test #'string=))))
-                           (when (and theirs (not (unify ty theirs)))
+                           (when (and theirs
+                                      (not (unify ty (given-its-own theirs name (bound-own bound)))))
                              (say-mismatch (or (unmet-place use bound t)
                                                (and (consp node) (node-loc node)))
                                            (bound-subject bound) trait (bound-args bound) name ty)
@@ -3243,7 +3370,10 @@ template, was declared from: `impl<T: Area> Area for Fenced<T>`."
     (when (and entry (getf (cdr member) :body))
       (let* ((copy (copy-ast member))
              (*self-type* (timpl-self-type impl))
-             (bounds (let ((*type-env* (impl-env impl t)))
+             (bounds (let ((*type-env* (impl-env impl t))
+                           ;; (a method may ask `I: IntoIterator<Item = A::Item>`, of
+                           ;; what the impl asks of A)
+                           (*scope-bounds* (append (timpl-bounds impl) *scope-bounds*)))
                        (append (timpl-bounds impl)
                                ;; (what the method asks beside: of its own
                                ;; type parameters, of other types, of `Self`)

@@ -34,8 +34,9 @@
 
 (defvar *chain-lets* nil
   "While a condition is read, a list that begins with :CHAIN and then has the
-`let`s found in it. They are (:chain-let pattern scrutinee), which is in no
-tree that a parser hands on.")
+`let`s found in it; or with :GUARD, while that of an arm of a `match` is. They
+are (:chain-let pattern scrutinee), which is in no tree that a parser hands on
+but in such a guard.")
 
 (defun parse-chain-let ()
   "A `let` in a condition, up to the `&&` or the `{` after it."
@@ -45,17 +46,32 @@ tree that a parser hands on.")
       (push node (rest *chain-lets*))
       node)))
 
+(defun let-in-p (node)
+  "Is the condition NODE a `let`, or are there any among what its `&&` join?"
+  (case (first node)
+    (:chain-let t)
+    (:binary (and (eq (second node) :and)
+                  (or (let-in-p (third node)) (let-in-p (fourth node)))))))
+
+(defun parse-guard ()
+  "The condition of an arm of a `match`. It stays as it was written, whatever
+`let`s are among what its `&&` join: what they bind is there in the arm."
+  (let* ((*chain-lets* (list :guard)) (guard (parse-expr)))
+    (labels ((placed (node)
+               (cond ((gethash node *parenthesized*) 0)
+                     ((eq (first node) :chain-let) 1)
+                     ((let-in-p node) (+ (placed (third node)) (placed (fourth node))))
+                     (t 0))))
+      (when (< (placed guard) (length (rest *chain-lets*)))
+        (rust-error (second *chain-lets*) "expected expression, found `let` statement")))
+    guard))
+
 (defun parse-condition ()
   "The parts of a condition, each to be asked if the one before it held: an
 expression, or a (:chain-let pattern scrutinee)."
   (let* ((*chain-lets* (list :chain)) (condition (parse-expr-no-struct))
          (parts '()) (placed 0))
-    (labels ((let-in-p (node)
-               (case (first node)
-                 (:chain-let t)
-                 (:binary (and (eq (second node) :and)
-                               (or (let-in-p (third node)) (let-in-p (fourth node)))))))
-             (part (node)
+    (labels ((part (node)
                (cond ((eq (first node) :chain-let) (incf placed) (push node parts))
                      ((let-in-p node) (part (third node)) (part (fourth node)))
                      ;; (two expressions that stand side by side are one)
@@ -531,7 +547,9 @@ that a statement begins with, which rustc reads as it reads a name there."
        (next)
        (let ((parts (parse-condition)))
          (while-chain parts (parse-block))))
-      ((and (string= kw "let") *chain-lets* *no-struct*) (parse-chain-let))
+      ((and (string= kw "let") *chain-lets*
+            (or *no-struct* (eq (first *chain-lets*) :guard)))
+       (parse-chain-let))
       ((string= kw "for")
        (next)
        (let ((pat (parse-pattern)))
@@ -582,7 +600,7 @@ that a statement begins with, which rustc reads as it reads a name there."
       (loop until (accept-punct "}")
             do (let* ((attrs (parse-attributes))
                       (pat (parse-pattern))
-                      (guard (and (accept-kw "if") (parse-expr))))
+                      (guard (and (accept-kw "if") (parse-guard))))
                  (expect-punct "=>")
                  (let ((body (parse-expr-ending-with-its-block)))
                    (unless (cfg-off-p attrs) ; an arm that a #[cfg] leaves out

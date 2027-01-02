@@ -489,8 +489,8 @@ may name it. The fields of a tuple struct are named \"0\", \"1\" and so on.")
   (plist (name string) (style (member :unit :tuple :named)) (fields (list field))
          (disc (optional expression)) (attrs (list attribute)))
   "A variant: its name; whether it is written `Name`, `Name(..)` or
-`Name { .. }`; its fields; the number that it is given, `Name = 3`; and its
-attributes. Each is written after its name: `(:name \"Dot\" :style :unit
+`Name { .. }`; its fields; the number that it is given, `Name = 3` or `Name(..)
+= 3`; and its attributes. Each is written after its name: `(:name \"Dot\" :style :unit
 :fields nil :attrs nil)`.")
 
 (defshape import "an import"
@@ -677,6 +677,11 @@ with it and that the `then` leaves.")
 (defnode :match expression ((scrutinee expression) (arms (list arm)))
   "`match scrutinee { arms }`.")
 
+(defnode :chain-let expression ((pat pattern) (scrutinee expression))
+  "`let pat = scrutinee` in the guard of an arm of a `match`, `Some(x) if let
+Some(y) = x.get() => ..`: it stands there alone, or is joined by `&&` to what
+else the guard asks.")
+
 (defnode :matches expression ((scrutinee expression) (pat pattern) (guard (optional expression)))
   "`matches!(scrutinee, pat if guard)`.")
 
@@ -790,7 +795,8 @@ of `unsafe fn(u8)`.")
 (defnode :t-async type ((output type))
   "What an `async fn` that is written with `-> T` returns: the future of a `T`.")
 
-(defnode :t-qpath type ((type type) (trait (optional type)) (name string))
+(defnode :t-qpath type ((type type) (trait (optional type)) (name string)
+                        &optional (args (list type)))
   "`<T as Iterator>::Item`.")
 
 (defnode :t-never type ()
@@ -878,15 +884,22 @@ of its type parameters that are `?Sized`. UNSAFE is true of an `unsafe impl`.")
     (&key (name string) (params (list alias-parameter)) (supers (list type))
           (where (list where-clause))
           (items (list (or :fn :const :assoc-type))) (pub visibility) (attrs (list attribute))
-          (unsafe boolean))
+          (unsafe boolean) (known (list where-clause)))
   "A trait. SUPERS are the traits after its `:`, and WHERE is what it asks of
 its implementors beside, as in `where u64: From<Self>`: with what it asks of
 its own parameters where it names them, `trait Store<K: Hash>`, as the clause
-`K: Hash`. UNSAFE is true of an `unsafe trait`.")
+`K: Hash`. UNSAFE is true of an `unsafe trait`. KNOWN are those of the clauses
+that are known to hold wherever the trait is known to be implemented: what
+`trait Names: Iterator<Item: Display>` says of the `Item`, and `type Row:
+IntoIterator<Item: Display>;` in it of the `Item` of a `Row`.")
 
-(defnode :assoc-type item (&key (name string) (type (optional type)) (bounds (list type)))
+(defnode :assoc-type item
+    (&key (name string) (type (optional type)) (bounds (list type)) (generics (list generic))
+          (where (list where-clause)) (lifetimes integer))
   "`type Item = u32;` in an impl, or `type Item;` in a trait. BOUNDS is what a
-trait asks of it, as in `type Item: Display + Clone;`.")
+trait asks of it, as in `type Item: Display + Clone;`. GENERICS are the type
+parameters that it has of its own, `type Of<T>;`, and LIFETIMES is how many
+lifetimes, `type Item<'a>;`.")
 
 (defnode :const item
     (&key (name string) (type type) (value (optional expression)) (pub visibility)

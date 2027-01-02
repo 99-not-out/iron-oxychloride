@@ -1,0 +1,3 @@
+E0499 45:18 cannot borrow `film` as mutable more than once at a time
+E0502 52:5 cannot borrow `film` as mutable because it is also borrowed as immutable
+E0505 59:10 cannot move out of `film` because it is borrowed

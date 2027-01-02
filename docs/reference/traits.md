@@ -1005,6 +1005,67 @@ The `where` may ask of a part of `Self` as well, of an associated type:
 under `where Self::Item: Display` the method is there for the types whose
 `Item` is shown, and to call it on another is the same error, of the `Item`.
 
+## An associated type with parameters
+
+An associated type can take lifetimes, so that what a method gives back is lent
+by the value it was called on, and types. Each impl says what it is for all of
+them:
+
+```rust
+trait Store {
+    type Item<'a>
+    where
+        Self: 'a;
+    type Of<T>;
+
+    fn first(&self) -> Option<Self::Item<'_>>;
+    fn of<T>(value: T) -> Self::Of<T>;
+}
+
+struct Hold {
+    cargo: Vec<String>,
+}
+
+impl Store for Hold {
+    type Item<'a> = &'a str;
+    type Of<T> = Vec<T>;
+
+    fn first(&self) -> Option<&str> {
+        self.cargo.first().map(String::as_str)
+    }
+
+    fn of<T>(value: T) -> Vec<T> {
+        vec![value]
+    }
+}
+
+fn opened<S: Store>(store: &S) -> usize
+where
+    for<'a> S::Item<'a>: AsRef<str>,
+{
+    store.first().map_or(0, |item| item.as_ref().len())
+}
+
+fn main() {
+    let hold = Hold { cargo: vec!["tea".to_string(), "slate".to_string()] };
+    println!("{:?} {}", hold.first(), opened(&hold));
+    let mut depths: <Hold as Store>::Of<u32> = Hold::of(4);
+    depths.push(7);
+    println!("{depths:?} {:?}", Hold::of('q'));
+}
+```
+
+```
+Some("tea") 3
+[4, 7] ['q']
+```
+
+A lifetime says nothing to Lisp, and a type that is asked for, `<Hold as
+Store>::Of<u32>`, is worked out where it is written. So nothing of this is left
+in what the Rust is compiled to: `Hold::of` is a function for each type that it
+is called with, as [any generic function](generics.md) is. What is lent is
+[checked](borrows.md) where the type is known.
+
 ## By a path
 
 A method is a function, and can be named as one: by the path of its trait,

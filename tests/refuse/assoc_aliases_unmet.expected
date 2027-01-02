@@ -1,0 +1,1 @@
+E0277 29:16 the trait bound `Ink: Mix<char>` is not satisfied

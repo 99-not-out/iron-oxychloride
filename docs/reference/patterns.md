@@ -207,6 +207,64 @@ whichever of them it is that fails:
     (fmt "no ~A" (light-name light))))
 ```
 
+The `if` of a `match` arm can have them as well. Where one fails, the next arm is
+asked:
+
+```rust
+use std::collections::HashMap;
+
+enum Order {
+    Steer(&'static str),
+    Hold,
+}
+
+fn answer(order: &Order, marks: &HashMap<&str, u32>) -> String {
+    match order {
+        Order::Steer(mark) if let Some(bearing) = marks.get(mark) && *bearing < 360 => {
+            format!("steering {bearing} for {mark}")
+        }
+        Order::Steer(mark) => format!("no bearing for {mark}"),
+        Order::Hold => String::from("holding"),
+    }
+}
+
+fn main() {
+    let marks = HashMap::from([("the light", 85), ("the wreck", 900)]);
+    for order in [Order::Steer("the light"), Order::Steer("the wreck"), Order::Hold] {
+        println!("{}", answer(&order, &marks));
+    }
+}
+```
+
+```
+steering 85 for the light
+no bearing for the wreck
+holding
+```
+
+An arm with such a condition is left with its value, and what follows it is
+what there is to do otherwise:
+
+```lisp
+(defun answer (order marks)
+  "fn answer(order: &Order, marks: &HashMap<&str, u32>) -> String"
+  (declare (type order order)
+           (type hash-table marks))
+  (block arm
+    (when (typep order 'order-steer)
+      (let ((mark (order-steer-0 order)))
+        (let ((m385 (hash-map-get marks mark)))
+          (when (some-p m385)
+            (let ((bearing (some-value m385)))
+              (declare (type (unsigned-byte 32) bearing))
+              (when (< bearing 360)
+                (return-from arm (fmt "steering ~D for ~A" bearing mark))))))))
+    (if (typep order 'order-steer)
+        (let ((mark (order-steer-0 order)))
+          (fmt "no bearing for ~A" mark))
+        (to-string "holding"))))
+```
+
 What is missing is in [known gaps](../known-gaps.md#patterns).
 
 ---

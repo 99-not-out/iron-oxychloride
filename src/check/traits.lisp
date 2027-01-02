@@ -134,6 +134,9 @@ for three impls is three trees."
         ;; which node that is. See DECIDE and REFUSED-AS-WRITTEN-P.)
         ;; (and what a `T::Name` is: see *PROJECTED-BY*)
         (when (and (or (member (car node) '(:method-call :call :path :fn :const))
+                       ;; (a `write!` is a call as well: see OWN-WRITE-FMT-P)
+                       (and (eq (car node) :macro)
+                            (member (second node) '("write" "writeln") :test #'equal))
                        (and (eq (car node) :t-path) (cdr (second node))))
                    (not (gethash copy *copied-from*)))
           (setf (gethash copy *copied-from*) node))
@@ -185,6 +188,11 @@ function for each set of types it is used with, as for any generic function."
                             :assoc-types (loop for member in (getf plist :items)
                                                when (eq (car member) :assoc-type)
                                                  collect (getf (cdr member) :name))
+                            :assoc-given (loop for member in (getf plist :items)
+                                               when (and (eq (car member) :assoc-type)
+                                                         (getf (cdr member) :generics))
+                                                 collect (cons (getf (cdr member) :name)
+                                                               (getf (cdr member) :generics)))
                             :std (and (eq *crate* *std-crate*)
                                       ;; (what the functions of one that is open do is
                                       ;; Rust, as that of a trait of the program's is)
@@ -342,6 +350,69 @@ is where that is written: in `where u64: From<Self>` it is not the u64."
                (push (cons name ty) env)))
     (values (nreverse args) (length given))))
 
+;;; An associated type may be given types of its own, `type Of<T>;` (a
+;;; "generic associated type"). What an impl says that it is, `type Of<T> =
+;;; Vec<T>;`, is kept with a parameter for each, which is named after its place:
+;;; (:vec (:param "Of.0")). So is `<F as Family>::Of`, where that is all that is
+;;; known. Whoever names one, `F::Of<u8>`, puts what it is given in their place
+;;; (GIVEN-ITS-OWN).
+
+(defun placeholder-name (name i) (format nil "~A.~D" name i))
+
+(defun own-placeholders (trait name)
+  "What stands for each type that the associated type NAME of TRAIT is given."
+  (loop for nil in (cdr (assoc name (trait-assoc-given trait) :test #'string=))
+        for i from 0
+        collect (list :param (placeholder-name name i))))
+
+(defun given-its-own (type name args)
+  "TYPE, which is what the associated type NAME is, of ARGS."
+  (let ((places (loop for nil in args
+                      for i from 0
+                      collect (placeholder-name name i))))
+    (cond ((null args) type)
+          ;; (no more is known of it than which it is)
+          ((and (eq (type-head type) :proj) (string= (fourth type) name)
+                (equal (mapcar #'second (sixth type)) places))
+           (append (subseq type 0 5) (list args)))
+          (t (subst-params type (mapcar #'cons places args))))))
+
+(defun unplaced-p (type name)
+  "Is TYPE the associated type NAME of something of which no more is known, and
+which has still to be given its own?"
+  (and (eq (type-head type) :proj) (string= (fourth type) name)
+       (sixth type)
+       (equal (mapcar #'second (sixth type))
+              (loop for nil in (sixth type)
+                    for i from 0 collect (placeholder-name name i)))))
+
+(defun own-given-env (trait name member)
+  "What the type parameters mean that MEMBER, the `type NAME<T>` of an impl of
+TRAIT or of TRAIT itself, has: for *TYPE-ENV*."
+  (let ((generics (getf (cdr member) :generics))
+        (declared (cdr (assoc name (trait-assoc-given trait) :test #'string=))))
+    (when (cl:some #'fourth generics)
+      (rust-error member "a const parameter of an associated type, as `~A` has, is not supported yet"
+                  name))
+    (unless (= (length generics) (length declared))
+      (coded-error (or (node-loc generics)
+                       ;; (where there are none, it is right after the name)
+                       (destructuring-bind (line . col) (name-loc member)
+                         (cons line (+ col (length name)))))
+                   "E0049"
+                   "associated type `~A` has ~D type parameter~:P but its trait declaration has ~D type parameter~:P"
+                   name (length generics) (length declared)))
+    (loop with placeholders = (own-placeholders trait name)
+          for (name) in generics
+          collect (cons name (or (pop placeholders) (fresh))))))
+
+(defun projection-type (subject trait name args)
+  "`<SUBJECT as TRAIT<ARGS>>::NAME`, of which no more is known."
+  (let ((own (own-placeholders trait name)))
+    (list* :proj subject (trait-sym trait) name
+           (cond (own (list args own))
+                 (args (list args))))))
+
 (defun assoc-env (assoc)
   (mapcar (lambda (entry) (cons (format nil "Self::~A" (car entry)) (cdr entry))) assoc))
 
@@ -417,7 +488,8 @@ some, and a Vec for others."
       (or (associated-type-by-nature self-type name trait)
           (dolist (candidate (if trait (list trait) (all-traits)))
             (when (member name (trait-assoc-types candidate) :test #'string=)
-              (let* ((impls (impls-of candidate self-type))
+              (let* ((impls (impls-of candidate self-type
+                                      (and (= (length args) (length (trait-params candidate))) args)))
                      (rest (member-if #'fits-p impls))
                      (impl (first rest)))
                 (when impl
@@ -727,7 +799,8 @@ here (the item then says which template it comes from)."
                 (rust-error member "type `~A` is not a member of trait `~A`" name (trait-name trait)))
               (unless (getf (cdr member) :type)
                 (rust-error member "the associated type `~A` needs a definition: `type ~:*~A = ...;`" name))
-              (push (cons name (let ((*type-env* (append (assoc-env (timpl-assoc impl)) *type-env*)))
+              (push (cons name (let ((*type-env* (append (own-given-env trait name member)
+                                                         (assoc-env (timpl-assoc impl)) *type-env*)))
                                  (resolve (resolve-type (getf (cdr member) :type)))))
                     (timpl-assoc impl))))
           (let ((missing (remove-if (lambda (name) (assoc name (timpl-assoc impl) :test #'string=))
@@ -984,7 +1057,9 @@ only says what the method looks like: see TENTATIVE-IMPL.)"
                                      name (trait-name trait)))))
              (multiple-value-bind (env own bounds) (generic-scope member)
                (declare (ignore env))
-               (let* ((theirs (let ((*type-env* (impl-env impl))) ; (the trait's words)
+               (let* (;; (the trait's B is not the impl's: see NAME-KEPT-APART)
+                      (*kept-apart* (cons (tmethod-item tm) (timpl-params impl)))
+                      (theirs (let ((*type-env* (impl-env impl))) ; (the trait's words)
                                 (with-trait-scope (trait)
                                   (nth-value 1 (generic-scope (tmethod-item tm))))))
                       (wanted (trait-signature tm impl))
@@ -1075,8 +1150,9 @@ EXPLICIT-WORK does."
         (case (car member)
           (:fn
            (when (and (getf (cdr member) :body) (not (gethash name (timpl-methods impl))))
-             (let ((tm (gethash name (trait-methods trait)))
-                   (copy (copy-ast member)))
+             (let* ((tm (gethash name (trait-methods trait)))
+                    (copy (copy-ast member))
+                    (*kept-apart* (cons copy (timpl-params impl))))
                (push name (timpl-defaults impl))
                (multiple-value-bind (env own bounds)
                    (with-trait-scope (trait) (generic-scope copy))
@@ -1162,9 +1238,16 @@ a type parameter implements what the impl asks of it and no more."
                (ty (cdr (assoc name (timpl-assoc impl) :test #'string=))))
           (when ty
             (dolist (syn (declared-bounds trait name))
-              (let ((bound (with-trait-scope (trait) (bound-from-syntax ty syn))))
+              (let ((bound (with-trait-scope (trait)
+                             (multiple-value-bind (env bounds) (declared-given trait name)
+                               (let ((*type-env* (append env *type-env*))
+                                     (*scope-bounds* (append bounds *scope-bounds*)))
+                                 (bound-from-syntax ty syn))))))
                 (when bound
-                  (require-bound (or (node-loc (getf (cdr member) :type)) at-type) bound))))))))
+                  (let ((*scope-bounds* (append (nth-value 1 (with-trait-scope (trait)
+                                                               (declared-given trait name)))
+                                                *scope-bounds*)))
+                    (require-bound (or (node-loc (getf (cdr member) :type)) at-type) bound)))))))))
     (when clauses
       (dolist (bound (with-trait-scope (trait)
                        (append (nth-value 2 (generic-scope (list :fn :where clauses)))
@@ -1270,17 +1353,48 @@ KNOWN, those that say something here, and an error of none."
                                        (eq (second (timpl-self-type impl)) sym)))
                                 (trait-impls trait))))
 
+(defun parameters-types-in-fields (item env own-bounds)
+  "The associated types of its own type parameters that the fields of ITEM, a
+struct or an enum, are written with: the `G::Output` of a `Vec<G::Output>`.
+It is by how they are written that `#[derive]` knows them: of a `<G as
+Gen>::Output` it knows nothing, here as in rustc. OWN-BOUNDS is what ITEM asks
+of its parameters."
+  (let ((*type-env* (append env *type-env*))
+        (*scope-bounds* (append own-bounds *scope-bounds*))
+        (params (mapcar #'first (getf (cdr item) :generics)))
+        (found '()))
+    (labels ((look (syn)
+               (when (consp syn)
+                 (when (and (eq (car syn) :t-path) (rest (second syn))
+                            (member (first (second syn)) params :test #'equal))
+                   ;; (what is no type is said where the field is declared)
+                   (handler-case (pushnew (resolve (resolve-type syn)) found :test #'equal)
+                     (rust-compile-error () nil)))
+                 (loop for rest = syn then (cdr rest)
+                       while (consp rest) do (look (car rest))))))
+      (dolist (fields (if (eq (car item) :struct)
+                          (list (getf (cdr item) :fields))
+                          (loop for variant in (getf (cdr item) :variants)
+                                collect (getf variant :fields))))
+        (loop for (nil type) in fields do (look type))))
+    (nreverse found)))
+
 (defun derive-impls (adt item)
   "Put into the table the impls that the `#[derive(...)]`s of ITEM write for
 ADT, the struct or enum that it declares: one for each trait named, which
-asks the same trait of each type parameter. Those of an earlier definition
-of the type go."
+asks the same trait of each type parameter and of each associated type of one
+that a field is written with. Those of an earlier definition of the type go."
   (let* ((sym (adt-sym adt))
          (params (adt-params adt))
          (own (mapcar (lambda (name) (list :param name)) params))
          (env (append (mapcar #'cons params own)
                       (const-entries (getf (cdr item) :generics) #'fourth)))
          (self-type (list* :adt sym own))
+         (traits (intersection (derived-traits item) *derivable-traits* :test #'string=))
+         (own-bounds (and traits (adt-own-bounds item env)))
+         (asked-of (and traits
+                        (append (type-arguments adt own)
+                                (and params (parameters-types-in-fields item env own-bounds)))))
          (phantom (and (eq *crate* *std-crate*) (string= (adt-name adt) "PhantomData"))))
     (dolist (old (derived-impls-of sym))
       (let* ((trait (timpl-trait old))
@@ -1297,11 +1411,15 @@ of the type go."
                               (trait-arguments trait (list :t-path (list name) nil) self-type))
                       :explicit-args 0 :derived t :unsized t
                       :params params :env env :crate *crate* :source (source-context)
-                      ;; (the library's PhantomData<T> is all of these whatever T is)
+                      ;; (the library's PhantomData<T> is all of these whatever T is;
+                      ;; and the default of an enum is a variant that has nothing
+                      ;; in it, of which nothing is asked)
                       :bounds (and (not phantom)
-                                   (append (adt-own-bounds item env)
-                                           (mapcar (lambda (type) (trait-bound type trait))
-                                                   (type-arguments adt own)))))))
+                                   (append own-bounds
+                                           (unless (and (eq (car item) :enum)
+                                                        (string= name "Default"))
+                                             (mapcar (lambda (type) (trait-bound type trait))
+                                                     asked-of)))))))
           (install-impl impl))))))
 
 ;;; ------------------------------------------------------------------
@@ -1620,12 +1738,20 @@ asking."
                       (if open :maybe verdict))))
                 :no))))))
 
+(defvar *narrowed* '()
+  "The traits and the types that NARROWED-BY-P is asking about: ((trait . type)
+...).")
+
 (defun narrowed-by-p (subject trait args)
   "Is there one impl and no other by which the type SUBJECT, which is known,
 can implement TRAIT with ARGS, which are not? What it says of ARGS is settled
-then, for as long as the trial lasts that this is part of."
-  (when (and args (cl:some #'type-vars-in args) (null (type-vars-in subject)))
-    (let ((impls (candidate-impls subject trait args)))
+then, for as long as the trial lasts that this is part of. (Nothing is known
+where that is being asked already: `impl<T> PartialEq<&T> for Ink where Ink:
+PartialEq<T>` asks it of every `T` that there could be.)"
+  (when (and args (cl:some #'type-vars-in args) (null (type-vars-in subject))
+             (not (member (cons trait subject) *narrowed* :test #'equal)))
+    (let* ((*narrowed* (acons trait subject *narrowed*))
+           (impls (candidate-impls subject trait args)))
       (when (and impls (null (cdr impls)))
         (let* ((impl (first impls))
                (bindings (impl-bindings impl)))
@@ -1847,6 +1973,13 @@ type beside."
                        (not (eq (impl-verdict impl ty nil nil nil) :no))))
                 (trait-impls trait))
        t))
+
+(defun derives-beside-p (ty trait)
+  "Is there an impl of TRAIT that a `#[derive]` wrote for the type TY? What
+that does is built in, and it is no function that a lookup would find."
+  (cl:some (lambda (impl)
+             (and (timpl-derived impl) (not (eq (impl-verdict impl ty nil nil nil) :no))))
+           (trait-impls trait)))
 
 (defun unless-the-librarys (candidates ty name wanted)
   "CANDIDATES, the functions NAME that impls of the program's give the type TY;
@@ -2220,10 +2353,13 @@ whether a `use` has brought the trait in or not."
         ;; Where they are not what the program's takes, it is the
         ;; library's, which LOOKUP-METHOD comes to last. So it is where a
         ;; bound said another than the program's, or another is wanted:
-        ;; `"a/b".as_ref()` for a `&Path`, beside an `impl AsRef<Text> for str`
+        ;; `"a/b".as_ref()` for a `&Path`, beside an `impl AsRef<Text> for str`.
+        ;; (So it is of a type of the program's that derives the trait, and
+        ;; has an `impl PartialEq<Nib> for Ink` as well)
         ((and (eq (car node) :method-call)
-              (not (adt-of ty))
-              (library-gives-p ty (first traits) name))
+              (if (adt-of ty)
+                  (derives-beside-p ty (first traits))
+                  (library-gives-p ty (first traits) name)))
          (let ((chosen (and (find-if (lambda (candidate) (impl-with-p (car candidate) args))
                                      candidates)
                             (choose-candidate node (fifth node) candidates
@@ -3236,14 +3372,19 @@ ASSIGN AddAssign, for `+=`; PartialEq for `==` and `!=`, and PartialOrd for
 LEFT as it is, whatever is on the operator's right: those written for the
 type, whose own bounds may hold. :UNKNOWN where the type is not known yet,
 and so nothing can be said of it. Of a type that a bound in scope asks the
-operator of as it is, `&'a T: Add<&'a T, Output = T>`, they are what the
-bound promises, which rustc takes before any impl."
+operator of as it is, `&'a T: Add<&'a T, Output = T>` or `u32: Add<T>`, they
+are what the bound promises, which rustc takes before any impl."
   (let ((left (prune left)))
     (cond ((or (and (tv-p left) (eq (tv-kind left) :any))
                (member (type-head left) '(:param :proj))
                (eq left :never))
            :unknown)
-          ((and *as-written* (type-has-params-p left) (promised-impls trait left)))
+          ((and *as-written*
+                ;; (a bound with no type parameter in it is as good as not there)
+                (remove-if-not (lambda (impl)
+                                 (or (type-has-params-p left)
+                                     (cl:some #'type-has-params-p (timpl-args impl))))
+                               (promised-impls trait left))))
           (t (remove-if (lambda (impl) (eq (impl-verdict impl left nil nil nil) :no))
                         (impls-in-table trait left))))))
 
@@ -3573,6 +3714,30 @@ Gauge>` that is made a `Box<dyn Shown>`, for an `impl<G: Gauge> Shown for G`."
                                            (impls-of trait box))))))))
               (second target) (object-arguments target))))
 
+(defun fit-lent-iterator (node ty item)
+  "NODE, of type TY, stands where an iterator over ITEM is wanted, or something
+to go through. If TY is a `&mut` to an iterator, it is one: what it refers to
+is gone on with, and is there afterwards, as far as it was left. True if so."
+  (let ((ty (prune ty)))
+    (when (and (ref-type-p ty) (second ty))
+      (let ((inner (prune (third ty))))
+        ;; (`&mut &mut I`, or a `&mut Box<dyn Iterator>`: the last of them is it)
+        (loop while (or (eq (type-head inner) :box) (and (ref-type-p inner) (second inner)))
+              do (setf inner (prune (if (ref-type-p inner) (third inner) (second inner)))))
+        (let ((impl (iterator-impl inner)) (promised (promised-item inner)))
+          (multiple-value-bind (kind held) (and (not impl) (range-kind inner))
+            (flet ((fits (given coerce)
+                     (must-unify node item given)
+                     (setf (info node :coerce) coerce)
+                     t))
+              (cond ((eq (type-head inner) :iter)
+                     (fits (second inner) (and (locative-ref-p ty) (list :deref ty))))
+                    (impl (fits (item-given impl node) (list :iter impl)))
+                    (promised (fits promised nil))
+                    ((and kind (stepped-type-p held))
+                     (note-range-struct inner)
+                     (fits held (list :range-iter inner)))))))))))
+
 (defun unsize-coercion (node actual target &optional cast)
   "TARGET is a trait object type, or `impl Iterator<Item = T>`; ACTUAL the
 type of the expression NODE. True if NODE fits as it is or after a change of
@@ -3600,7 +3765,8 @@ implement the trait."
                   (must-unify node (second target) item)
                   (note-range-struct actual)
                   (setf (info node :coerce) (list :range-iter actual))
-                  t)))))
+                  t)
+                 ((fit-lent-iterator node actual (second target)))))))
       (:dyn
        (cond ((and (tv-p actual) (eq (tv-kind actual) :any))
               ;; no value is a `dyn Trait` by itself: this is the `e` of a

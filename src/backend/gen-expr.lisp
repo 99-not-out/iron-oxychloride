@@ -893,22 +893,108 @@ otherwise."
               (cond ((eq (car (last keys)) t) `(case ,subject ,@clauses))
                     (exhaustive `(ecase ,subject ,@clauses))
                     (t `(case ,subject ,@clauses (t (match-failed))))))
-            (let ((exhausted nil) (last-arm (car (last arms))))
-              (tidy-cond
-               (clauses-form
-                `(,@(loop for arm in arms
-                          collect
-                          (destructuring-bind (pat guard body) arm
-                            (multiple-value-bind (tests bindings) (compile-pattern-at pat m scrutinee)
-                              (when (and (null tests) (null guard)) (setf exhausted t))
-                              ;; when the arms cover every case, the last needs no test
-                              (when (and exhaustive (eq arm last-arm) (null guard))
-                                (setf tests nil exhausted t))
-                              `(,(guarded-tests tests bindings guard)
-                                ,@(bind-forms bindings (clause-forms body) :owning t)))))
-                  ,@(unless exhausted '((() (match-failed)))))))))))
+            (gen-arms arms m scrutinee exhaustive))))
     :owned (cl:some (lambda (arm) (binds-whole-p (first arm))) arms)
     :patterns (mapcar #'first arms)))
+
+(defun gen-arms (arms m scrutinee exhaustive)
+  "ARMS, of a `match` on SCRUTINEE, which the form M names, as a COND with a
+clause for each. EXHAUSTIVE: they cover every case."
+  (let ((exhausted nil) (clauses '()))
+    (loop for (arm . rest) on arms
+          until exhausted
+          do (destructuring-bind (pat guard body) arm
+               (when (and guard (let-in-p guard))
+                 (push (list '() (gen-arm-with-let arm m scrutinee
+                                                   (gen-arms rest m scrutinee exhaustive)))
+                       clauses)
+                 (return (setf exhausted t)))
+               (multiple-value-bind (tests bindings) (compile-pattern-at pat m scrutinee)
+                 (when (and (null tests) (null guard)) (setf exhausted t))
+                 ;; when the arms cover every case, the last needs no test
+                 (when (and exhaustive (null rest) (null guard))
+                   (setf tests nil exhausted t))
+                 (push `(,(guarded-tests tests bindings guard)
+                         ,@(bind-forms bindings (clause-forms body) :owning t))
+                       clauses))))
+    (unless exhausted (push '(() (match-failed)) clauses))
+    (tidy-cond (clauses-form (nreverse clauses)))))
+
+(defun gen-arm-with-let (arm m scrutinee otherwise)
+  "ARM, of a `match` as GEN-ARMS has it, whose guard has a `let`; and then the
+form OTHERWISE, where it is not taken. What the `let` binds is there in the
+body: so the body is in the middle of the guard, and leaves all of it with what
+it comes to.
+
+  (block arm
+    (when (some-p m) (let ((x m)) (when-let (y (get x)) (return-from arm body))))
+    otherwise)"
+  (destructuring-bind (pat guard body) arm
+    (multiple-value-bind (tests bindings) (compile-pattern-at pat m scrutinee)
+      (let* ((arm (make-symbol "ARM"))
+             ;; (a `None` is read as a binder, and has no variable)
+             (vars (loop for binder in (append (pattern-binders pat) (guard-binders guard))
+                         when (info binder :var) collect it))
+             (names (mapcar #'var-sym vars)))
+        ;; What PAT takes is taken once the guard has held, and by then a name
+        ;; may mean what the guard bound: so each has a name of its own, if
+        ;; they have not.
+        (when (or (names-in-p names (cons m (mapcar #'cdr bindings)))
+                  (/= (length names) (length (remove-duplicates names))))
+          (dolist (var (remove-duplicates vars))
+            (setf (var-sym var) (make-symbol (symbol-name (var-sym var))))))
+        `(block ,arm
+           (when ,(and-form tests)
+             ,@(bind-forms bindings (taken-if-held guard bindings body arm)))
+           ,otherwise)))))
+
+(defun taken-if-held (guard bindings body arm)
+  "The forms that do BODY and leave the block ARM with what it comes to, if
+GUARD holds. What BINDINGS, which are around them, take is taken then, and
+dropped after BODY, and after what GUARD bound: where GUARD does not hold,
+nothing was taken and nothing is dropped."
+  (let* ((owners (remove-if-not (lambda (b) (needs-drop-p (var-type (car b)))) bindings))
+         (held (gensym "HELD")))
+    (multiple-value-bind (marks choices)
+        (taken-marks owners (mapcar (lambda (b) (var-sym (car b))) owners))
+      (let ((form (with-temps
+                    (gen-guard guard
+                               (lambda ()
+                                 (let ((body (clause-forms body)))
+                                   `(return-from ,arm
+                                      ,(if owners
+                                           `(let ,choices ,@marks (setf ,held t) ,@body)
+                                           (progn-form body)))))))))
+        (if owners
+            `((let ((,held nil))
+                ,(reduce (lambda (form b)
+                           `(unwind-protect ,form
+                              (when ,held ,(drop-form (var-sym (car b)) (var-type (car b))))))
+                         (reverse owners)
+                         :initial-value form)))
+            (list form))))))
+
+(defun guard-binders (guard)
+  "The `:p-bind` nodes of the `let`s in GUARD."
+  (case (first guard)
+    (:chain-let (pattern-binders (second guard)))
+    (:binary (and (let-in-p guard)
+                  (append (guard-binders (third guard)) (guard-binders (fourth guard)))))))
+
+(defun gen-guard (guard then)
+  "The form that THEN returns, where the condition GUARD holds."
+  (cond ((eq (first guard) :chain-let)
+         (destructuring-bind (pat scrutinee) (rest guard)
+           (call-with-scrutinee scrutinee
+             (lambda (m)
+               (multiple-value-bind (tests bindings) (compile-pattern-at pat m scrutinee)
+                 `(when ,(and-form tests)
+                    ,@(bind-forms bindings (list (funcall then)) :owning t))))
+             :owned (binds-whole-p pat)
+             :patterns (list pat))))
+        ((let-in-p guard)
+         (gen-guard (third guard) (lambda () (gen-guard (fourth guard) then))))
+        (t `(when ,(with-temps (gen guard)) ,(funcall then)))))
 
 (defun tidy-cond (form)
   "(cond (t x)) is x, and a two-way COND with single-form branches is an IF."

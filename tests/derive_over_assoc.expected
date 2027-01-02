@@ -1,0 +1,10 @@
+Block { results: [1, 2], earlier: [[3, 4]], core: Steps(4) } true
+Greater
+2
+1 true
+Two { a: [1, 2], b: Some([3, 4]) } false
+None
+true
+Flat(Small, 5) true
+Some('b')
+exit: 0

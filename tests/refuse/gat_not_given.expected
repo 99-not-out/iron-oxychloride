@@ -1,0 +1,6 @@
+E0107 11:30 missing generics for associated type `Crates::Of`
+E0049 17:12 associated type `Of` has 0 type parameters but its trait declaration has 1 type parameter
+E0049 18:16 associated type `Label` has 1 type parameter but its trait declaration has 0 type parameters
+E0038 33:25 the trait `Crates` is not dyn compatible
+E0038 35:25 the trait `Reel` is not dyn compatible
+E0038 37:28 the trait `Reel` is not dyn compatible

@@ -174,6 +174,9 @@ any order, and one that is not written is `nil`.
 - **`(:match scrutinee arms)`**: `match scrutinee { arms }`.
   - `scrutinee`: `expression`
   - `arms`: `(list arm)`
+- **`(:chain-let pat scrutinee)`**: `let pat = scrutinee` in the guard of an arm of a `match`, `Some(x) if let Some(y) = x.get() => ..`: it stands there alone, or is joined by `&&` to what else the guard asks.
+  - `pat`: `pattern`
+  - `scrutinee`: `expression`
 - **`(:matches scrutinee pat guard)`**: `matches!(scrutinee, pat if guard)`.
   - `scrutinee`: `expression`
   - `pat`: `pattern`
@@ -266,10 +269,11 @@ any order, and one that is not written is `nil`.
   - `impl`: `boolean`
 - **`(:t-async output)`**: What an `async fn` that is written with `-> T` returns: the future of a `T`.
   - `output`: `type`
-- **`(:t-qpath type trait name)`**: `<T as Iterator>::Item`.
+- **`(:t-qpath type trait name &optional args)`**: `<T as Iterator>::Item`.
   - `type`: `type`
   - `trait`: `(optional type)`
   - `name`: `string`
+  - `args`: `(list type)`
 - **`(:t-never)`**: `!`.
 - **`(:t-const value)`**: The `3` of `first_chunk::<3>()`, and the `{ SLOTS * 2 }` of `Ring<u8, { SLOTS * 2 }>`: a value among the types that a path is given. One that is only a name is a `:t-path`, as a type is.
   - `value`: `expression`
@@ -343,7 +347,7 @@ The kinds of item:
   - `where`: `(list where-clause)`
   - `unsized`: `(list string)`
   - `unsafe`: `boolean`
-- **`(:trait &key name params supers where items pub attrs unsafe)`**: A trait. `supers` are the traits after its `:`, and `where` is what it asks of its implementors beside, as in `where u64: From<Self>`: with what it asks of its own parameters where it names them, `trait Store<K: Hash>`, as the clause `K: Hash`. `unsafe` is true of an `unsafe trait`.
+- **`(:trait &key name params supers where items pub attrs unsafe known)`**: A trait. `supers` are the traits after its `:`, and `where` is what it asks of its implementors beside, as in `where u64: From<Self>`: with what it asks of its own parameters where it names them, `trait Store<K: Hash>`, as the clause `K: Hash`. `unsafe` is true of an `unsafe trait`. `known` are those of the clauses that are known to hold wherever the trait is known to be implemented: what `trait Names: Iterator<Item: Display>` says of the `Item`, and `type Row: IntoIterator<Item: Display>;` in it of the `Item` of a `Row`.
   - `name`: `string`
   - `params`: `(list alias-parameter)`
   - `supers`: `(list type)`
@@ -352,10 +356,14 @@ The kinds of item:
   - `pub`: `visibility`
   - `attrs`: `(list attribute)`
   - `unsafe`: `boolean`
-- **`(:assoc-type &key name type bounds)`**: `type Item = u32;` in an impl, or `type Item;` in a trait. `bounds` is what a trait asks of it, as in `type Item: Display + Clone;`.
+  - `known`: `(list where-clause)`
+- **`(:assoc-type &key name type bounds generics where lifetimes)`**: `type Item = u32;` in an impl, or `type Item;` in a trait. `bounds` is what a trait asks of it, as in `type Item: Display + Clone;`. `generics` are the type parameters that it has of its own, `type Of<T>;`, and `lifetimes` is how many lifetimes, `type Item<'a>;`.
   - `name`: `string`
   - `type`: `(optional type)`
   - `bounds`: `(list type)`
+  - `generics`: `(list generic)`
+  - `where`: `(list where-clause)`
+  - `lifetimes`: `integer`
 - **`(:const &key name type value pub mut attrs)`**: `const NAME: Type = value;`. `value` is NIL for one that a trait only declares.
   - `name`: `string`
   - `type`: `type`
@@ -412,7 +420,7 @@ What a field holds that is no node, and has parts of its own.
 - **`parameter`**: `(tuple pattern type)`. A parameter of a function, `(a, b): (u8, u8)`: its pattern, and its type. `self` is not among the parameters: `:fn` has a field for it.
 - **`closure-parameter`**: `(tuple pattern (optional type))`. A parameter of a closure, `n` or `n: u8`: its pattern, and its type if it is given one.
 - **`field`**: `(tuple string type visibility)`. A field as a struct or a variant declares it: its name, its type, and who may name it. The fields of a tuple struct are named "0", "1" and so on.
-- **`variant`**: `(plist (name string) (style (member :unit :tuple :named)) (fields (list field)) (disc (optional expression)) (attrs (list attribute)))`. A variant: its name; whether it is written `Name`, `Name(..)` or `Name { .. }`; its fields; the number that it is given, `Name = 3`; and its attributes. Each is written after its name: `(:name "Dot" :style :unit :fields nil :attrs nil)`.
+- **`variant`**: `(plist (name string) (style (member :unit :tuple :named)) (fields (list field)) (disc (optional expression)) (attrs (list attribute)))`. A variant: its name; whether it is written `Name`, `Name(..)` or `Name { .. }`; its fields; the number that it is given, `Name = 3` or `Name(..) = 3`; and its attributes. Each is written after its name: `(:name "Dot" :style :unit :fields nil :attrs nil)`.
 - **`import`**: `(tuple (list string) (optional string) boolean)`. One path of a `use`: its names, the name after `as` if there is one, and whether it ends with `*`. `use a::{b, c as d};` has two of them.
 - **`field-value`**: `(tuple string expression)`. `x: 1` in a struct literal: the field's name, and its value. `x` alone is the name and the path `x`.
 - **`field-pattern`**: `(tuple string pattern)`. `x: 0` in a struct pattern: the field's name, and its pattern. `x` alone is the name and a binding of `x`.

@@ -1,0 +1,9 @@
+[1, 3, 6, 10]
+2
+2 four! 1 three! 0 one! 6 3
+[2: four!][1: three!][0: one!]
+4 55 abab
+["'a'=1.0", "'b'=2.5"] 2
+Sailor { berth: 7, name: "Ann" } 7 Some("Bo")
+true
+exit: 0

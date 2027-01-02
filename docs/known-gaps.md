@@ -65,7 +65,8 @@ programs, which is the most honest list of all.
   taken, and which of them is called is not promised; a trait that one type
   derives twice is taken as well. And a `&mut` that is in a variable can be
   handed on by a plain `let` twice, `let a = x; let b = x;`: it is lent each
-  time, as it is to a call, where rustc has moved it (E0382).
+  time, as it is to a call, where rustc has moved it (E0382). So it is when it is
+  given twice to a generic function, `f(r); f(r)` of an `fn f<T>(what: T)`.
 - **A method takes `self`, a reference to it, or a `Box`, an `Rc` or an `Arc`
   of it**, and that by reference as well: `self: Rc<Self>`, `self: &Arc<Self>`.
   So is `self: Pin<&mut Self>`, and a `Pin` of any of those. A box in a box is
@@ -77,9 +78,6 @@ programs, which is the most honest list of all.
   the number that a variant is given, `Big = 300` under `#[repr(u8)]`, nor
   in a number that is cast where the length of an array is written,
   `[0u8; 300 as u8 as usize]`.
-- **Not read:** a bound on an associated type where the trait is named, `impl
-  Iterator<Item: Display>`; and an `if let` as what an arm of a `match` asks,
-  `n if let Some(m) = spare =>`.
 - **A file is tidied as it is read, and other text is not.** A byte order
   mark, `\r\n` at the ends of lines and a `#!` first line are dealt with
   where a file is read. Text that is handed over as a string, to `rust:eval`
@@ -173,14 +171,26 @@ programs, which is the most honest list of all.
 - **A `dyn` type that cannot be is refused wherever it is written,** an alias
   that nothing uses included, `type Any = dyn Clone;`. rustc says so where the
   alias is used.
-- **Generics stop short of** generic associated types. Lifetime
-  parameters are parsed and ignored, and so is `for<'a>` in a bound, and the
-  `use<..>` of an `impl Trait`. In what a function gives back, an `impl
-  Trait` is all of it or what is in an `Option` or a `Result` there: `-> (impl
-  Display, impl Display)` and `-> impl Iterator<Item = impl Display>` are
-  `mismatched types`. A function that takes an `I: Iterator`
-  and returns a struct over it, `fn pairs<I: Iterator>(from: I) -> Pairs<I>`,
-  returns a `Pairs` of [the one type that iterators
+- **Of an associated type with parameters** most is here ([the
+  page](reference/traits.md#an-associated-type-with-parameters)). A `const`
+  among its parameters, `type Row<const N: usize>`, is refused, and so are a
+  bound that says what it is for one type, `F: Shelf<Of<u8> = Vec<u8>>`, and a
+  `where` about what it gives for a type of its own: each is `not supported
+  yet`. What the trait asks of the parameter, `type Of<T: Clone>`, is not asked
+  of what is given for it where the type is written.
+- **Types that are numbers** are worked out as far as an impl that asks the same
+  trait of a smaller type. One that asks it of a larger type each time, `impl<T,
+  N> Shl<Next<N>> for Next<T> where Next<Next<T>>: Shl<N>`, can be declared. To
+  use it is refused, `reached the recursion limit` or `the compiler ran out of
+  stack`, where rustc comes to the end of it; and a crate with many of those,
+  `typenum` for one, is not compiled.
+- **Lifetime parameters are parsed and ignored,** and so is `for<'a>` in a
+  bound, and the `use<..>` of an `impl Trait`.
+- **An iterator has one type here, whatever made it.** A function that gives
+  back an `impl IntoIterator<Item = impl IntoIterator<Item = u8>>` cannot give a
+  `Vec` of `Vec`s: that is `mismatched types`. A function that takes an `I:
+  Iterator` and returns a struct over it, `fn pairs<I: Iterator>(from: I) ->
+  Pairs<I>`, returns a `Pairs` of [the one type that iterators
   have](reference/generics.md#over-any-iterator): `let few: Pairs<Range<i32>> =
   pairs(1..4);` is `mismatched types`, and without the type it runs.
 - **A length, and what a const parameter is given, are worked out only so
@@ -198,8 +208,10 @@ programs, which is the most honest list of all.
   `[u8; Self::SIZE]` in an impl with parameters.
 - **The number that a variant is given is worked out as far as that**, from
   literals, constants, arithmetic and the library: `Ebb = 1 << 4`. A `const fn`
-  of the program's in one is refused, and so is another variant's number,
-  `Flow = Tide::Ebb as isize + 1`.
+  of the program's in one is refused, and so is another variant's number, `Flow
+  = Tide::Ebb as isize + 1`. The number of a variant that has fields is what
+  such variants are compared and hashed by, and is not in the value: to read it
+  through a pointer, `*(self as *const Self as *const u8)`, is a panic.
 - **A struct of yours loses sight of what it holds in a `Box` or behind a `&`
   alone.** There a `Box<Lid<Slate>>` is taken for a `Box<Lid<dyn Shape>>`, where
   `Lid` is a `struct Lid<T: ?Sized>(T)`. Behind a `&mut`, in an `Rc` and in an
@@ -452,10 +464,8 @@ programs, which is the most honest list of all.
   does Rust's. There are no benchmarks and no tests in doc comments.
   A `#[should_panic]` or an `#[ignore]` that is written wrongly is not said
   to be. The report does not say where a panic was.
-- **`#[cfg]` is honoured where it is usually written:** on an item, a member
-  of an impl or a trait, a field, a variant, a match arm, a field of a struct
-  literal, and a statement or block. On a parameter, a type parameter, an
-  element of an array or an argument of a call it is a syntax error.
+- **`#[cfg]` is honoured [where it is usually
+  written](reference/cfg.md),** and on a type parameter it is a syntax error.
   `#![cfg(...)]` at the top of a file is ignored. `rust:*cfg*` has the names
   listed [on the page about `#[cfg]`](reference/cfg.md) and no others: not
   `target_feature`. `cfg!(test)` is true at the `rust>` prompt and under
@@ -652,12 +662,12 @@ programs, which is the most honest list of all.
   rustc. Two systems have different ones, and two processors with one system may
   as well.
 - **On x86-64** clrust has been run on Linux, in a container that an ARM64
-  machine emulates, and not on a processor of that kind. All but four of the 899
+  machine emulates, and not on a processor of that kind. All but four of the 931
   checks of its suite passed. Those four are about a program that cannot be
   started and a division by nought that Lisp is told of, and there rustc's
   programs and SBCL by itself do the same.
-- **With the SBCL of Debian 13, which is 2.5.2**, clrust builds, and 888 of the
-  899 checks passed. The floats next to nought are printed with too many digits
+- **With the SBCL of Debian 13, which is 2.5.2**, clrust builds, and 920 of the
+  931 checks passed. The floats next to nought are printed with too many digits
   there (`4.9406564584124654e-324`, and not `5e-324`) and the smallest is read as
   0, a comparison with a NaN can be true, Lisp is not told of a division by
   nought, one of the test programs does not compile, and every thread has as much

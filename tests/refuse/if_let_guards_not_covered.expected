@@ -1,0 +1,2 @@
+E0004 6:11 non-exhaustive patterns: `Some(_)` not covered
+E0004 13:11 non-exhaustive patterns: `true` and `false` not covered

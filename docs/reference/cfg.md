@@ -49,6 +49,10 @@ as `rustc -O` does.
 `rust:rust` is a macro, so it asks when its form is compiled: bind
 `rust:*cfg*` around `compile-file`, not around the form.
 
+A `#[cfg]` may stand before an item, a member of an impl or a trait, a field, a
+variant, a match arm, a statement, a parameter of a function, and an element of
+a call's arguments, of an array, of a tuple or of a `vec!`.
+
 An item, a member or a statement that a `#[cfg]` leaves out is skipped by its
 brackets, without being parsed. It only has to be Rust as far as its tokens
 go, so a file can carry a module, a `union`, or inline assembly for another

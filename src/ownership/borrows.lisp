@@ -1345,6 +1345,14 @@ worked out to a `bool` first: each part of them decides."
         ((and (eq (car condition) :unary) (eq (second condition) :not)
               (eq (prune (ty-of (third condition))) :bool))
          (lower-condition (third condition) else then))
+        ((eq (car condition) :chain-let)
+         (destructuring-bind (pat scrutinee) (cdr condition)
+           (let ((subject (lower-scrutinee scrutinee)) (matched (fresh-block)))
+             (link *bblock* matched)
+             (unless (irrefutable-p pat) (link *bblock* else))
+             (setf *bblock* matched)
+             (bind-subject pat subject)
+             (link *bblock* then))))
         ;; (rustc has the way on where it does not hold first: see BLOCK-PLACES)
         (t (lower condition)
            (link *bblock* else)
@@ -1527,6 +1535,20 @@ they are for ends."
     (setf *bblock* after)
     (result-of dest)))
 
+(defun take-what-was-lent (pat subject)
+  "The guard of an arm has held: what PAT takes of SUBJECT is taken only now,
+and nothing of it may be lent still, to what a `let` of the guard has bound."
+  (let* ((spot (subject-spot subject))
+         (ways (and spot (binder-ways pat))))
+    (dolist (binder (pattern-binders pat))
+      (let ((var (info binder :var)) (way (assoc binder ways)))
+        (when (and var (eq (info binder :mode) :move)
+                   (let ((ty (var-type var))) (or (moved-type-p ty) (mut-ref-p ty))))
+          (note :access var '() :move binder
+                (if way
+                    (extended-spot spot (cdr way))
+                    (make-spot nil nil nil nil nil nil (var-type var)))))))))
+
 (deflower (:match scrutinee arms)
   (let* ((back (back-for-arms *bthis* node (mapcar #'third arms)))
          (subject (lower-scrutinee scrutinee))
@@ -1546,7 +1568,8 @@ they are for ends."
                  (when guard
                    (let ((held (fresh-block)))
                      (lower-condition guard held next)
-                     (setf *bblock* held)))
+                     (setf *bblock* held)
+                     (when (let-in-p guard) (take-what-was-lent pat subject))))
                  (lower-into dest body back))
                (leave-scope scope :end)
                (link *bblock* after)
@@ -1915,12 +1938,13 @@ is known to be so."
        nil)
       (("write" "writeln")
        (let ((writer (first args)))
-         (if (place-expr-p writer)
-             (let ((spot (lower-place writer t)))
-               (when (spot-root spot) (note :use (spot-root spot) writer)))
-             (lower writer)))
-       (formatted node)
-       nil)
+         (cond ((info node :expansion) (lower (info node :expansion)))
+               (t (if (place-expr-p writer)
+                      (let ((spot (lower-place writer t)))
+                        (when (spot-root spot) (note :use (spot-root spot) writer)))
+                      (lower writer))
+                  (formatted node)
+                  nil))))
       ;; what is to be said if it fails is worked out only if it does, and
       ;; then the code goes no further
       (("assert" "debug_assert")

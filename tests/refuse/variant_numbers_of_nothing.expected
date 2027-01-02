@@ -1,0 +1,5 @@
+E0732 4:1 `#[repr(inttype)]` must be specified for enums with explicit discriminants and non-unit variants
+E0732 11:1 `#[repr(inttype)]` must be specified for enums with explicit discriminants and non-unit variants
+E0081 17:1 discriminant value `2` assigned more than once
+E0370 26:5 enum discriminant overflowed
+E0605 37:20 non-primitive cast: `Kind` as `u8`

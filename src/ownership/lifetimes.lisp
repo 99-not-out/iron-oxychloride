@@ -394,6 +394,14 @@ SYN itself, and not of `Self`."
                                    ((and library (string= (first segs) "Self")
                                          (string/= name "Output"))
                                     (mapc #'add self-names))
+                                   ;; (of `T::Item<'a>`, that it is lent for 'a, and
+                                   ;; may hold what T does)
+                                   ((lifetimes-of syn)
+                                    (dolist (entry (lifetimes-of syn)) (lifetime entry syn t))
+                                    (if (string= (first segs) "Self")
+                                        (mapc #'add self-names)
+                                        (add (first segs)))
+                                    (mapc #'walk args))
                                    (t (setf unsure t))))
                             (t
                              (let ((given (lifetimes-of syn)))

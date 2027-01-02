@@ -32,7 +32,8 @@
 (defun open-types (trait)
   "The associated types that an object of TRAIT has to say: TRAIT's own, and
 those of the traits above it that nothing on the way to them says, as `trait
-Bytes: Feed<Item = u8>` does. A list of (name . the trait that declares it)."
+Bytes: Feed<Item = u8>` does; and but for those that are only there `where
+Self: Sized`. A list of (name . the trait that declares it)."
   (if (listp (trait-open trait))
       (trait-open trait)
       (let ((seen '()) (open '()))
@@ -41,7 +42,8 @@ Bytes: Feed<Item = u8>` does. A list of (name . the trait that declares it)."
                      (push trait seen)
                      (dolist (name (trait-assoc-types trait))
                        (unless (or (member name said :test #'string=)
-                                   (assoc name open :test #'string=))
+                                   (assoc name open :test #'string=)
+                                   (sized-only-type-p trait name))
                          (push (cons name trait) open)))
                      (dolist (super (trait-supers trait))
                        (unless (marker-bound-p super)
@@ -160,6 +162,14 @@ it is, as `Vec<Self>` does? `Self::Item` is another type, which is known."
                        (find-if #'sized-bound-p syns)
                        t)))
 
+(defun sized-only-type-p (trait name)
+  "Is TRAIT's associated type NAME declared with a `where Self: Sized`?"
+  (let ((member (find-if (lambda (member)
+                           (and (eq (car member) :assoc-type)
+                                (string= (getf (cdr member) :name) name)))
+                         (getf (cdr (trait-item trait)) :items))))
+    (sized-only-p (getf (cdr member) :where))))
+
 (defun sized-bound-p (syn)
   (and (marker-bound-p syn) (string= (car (last (second syn))) "Sized")))
 
@@ -181,11 +191,15 @@ object from what is in it.)"
 a trait above it has, what a value alone does not say: a constant; a function
 without a `self`; a method that takes or gives a `Self`, that has type
 parameters of its own or that asks something of `Self`; an associated type
-whose bounds speak of `Self`. Nor of one that is for types that are Sized. What
-a method that is only for those needs, `where Self: Sized`, does not count: it is
-no part of the object. :ABOVE where it is what the trait itself is declared to
-be, `trait Shape: PartialEq`, which rustc sees sooner than the rest."
-  (flet ((above-p (trait)
+whose bounds speak of `Self`, or that is given something itself, `type Of<T>`.
+Nor of one that is for types that are Sized. What a method or a type that is
+only for those needs, `where Self: Sized`, does not count: it is no part of the
+object. :ABOVE where it is the last of those types, or what the trait itself is
+declared to be, `trait Shape: PartialEq`: rustc sees both sooner than the rest.
+=> (values fault trait), with the one of the traits that rustc names."
+  (flet ((given-p (trait)
+           (cl:some #'given-something-p (getf (cdr (trait-item trait)) :items)))
+         (above-p (trait)
            (or (self-said-p (mapcar #'third (mapcan (lambda (clause) (copy-list (second clause)))
                                                     (getf (cdr (trait-item trait)) :where))))
                (cl:some (lambda (super)
@@ -204,8 +218,17 @@ be, `trait Shape: PartialEq`, which rustc sees sooner than the rest."
                  (cl:some #'sized-bound-p (trait-supers trait))
                  (cl:some #'member-at-fault-p (getf plist :items))))))
     (let ((traits (trait-closure (list (trait-sym trait)))))
-      (cond ((cl:some #'above-p traits) :above)
-            ((cl:some #'at-fault-p traits) t)))))
+      (cond ((cl:some #'above-p traits) (values :above trait))
+            ((cl:some #'given-p traits) (values :above (find-if #'given-p traits)))
+            ((cl:some #'at-fault-p traits) (values t trait))))))
+
+(defun given-something-p (member)
+  "Is MEMBER, an item of a trait, an associated type that is given types or
+lifetimes, in an object too?"
+  (let ((plist (cdr member)))
+    (and (eq (car member) :assoc-type)
+         (or (getf plist :generics) (plusp (getf plist :lifetimes)))
+         (not (sized-only-p (getf plist :where))))))
 
 (defun member-at-fault-p (member)
   "Is MEMBER, an item of a trait, one that there is no object with?"
@@ -213,7 +236,8 @@ be, `trait Shape: PartialEq`, which rustc sees sooner than the rest."
     (case (car member)
       (:const t)
       ;; (`type Owned: Borrow<Self>`)
-      (:assoc-type (self-said-p (mapcar #'third (getf plist :bounds))))
+      (:assoc-type (and (not (sized-only-p (getf plist :where)))
+                        (self-said-p (mapcar #'third (getf plist :bounds)))))
       (:fn (and (not (sized-only-p (getf plist :where)))
                 (or (null (getf plist :self))
                     ;; (what an object is known by has to be in the pointer that
@@ -227,11 +251,11 @@ be, `trait Shape: PartialEq`, which rustc sees sooner than the rest."
 (defun check-object-of (trait bound syn)
   "Refuse the `dyn TRAIT` that SYN is, where there can be none, as rustc does:
 at the `dyn`, or at the name of the trait, in BOUND. => is there one?"
-  (let ((fault (no-object-of-p trait)))
+  (multiple-value-bind (fault named) (no-object-of-p trait)
     (when fault
       ;; (rustc looks at the types of a body in another way than at the rest)
       (coded-error (node-loc (if (or *fn-ret* (eq fault :above)) bound syn)) "E0038"
-                   "the trait `~A` is not dyn compatible" (trait-name trait))
+                   "the trait `~A` is not dyn compatible" (trait-name named))
       (setf *tainted* t))
     (not fault)))
 

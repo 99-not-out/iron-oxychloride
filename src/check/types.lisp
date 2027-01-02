@@ -135,7 +135,8 @@ the trait provides and `Self` stands for itself: NIL elsewhere.")
     (:range-bounds ty)
     (:key-range (list :key-range (funcall fn (second ty))))
     (:proj (list* :proj (funcall fn (second ty)) (third ty) (fourth ty)
-                  (and (fifth ty) (list (mapcar fn (fifth ty))))))
+                  (cond ((sixth ty) (list (mapcar fn (fifth ty)) (mapcar fn (sixth ty))))
+                        ((fifth ty) (list (mapcar fn (fifth ty)))))))
     ;; (what follows the result says how it may be called: see FN-TRAIT-MARK)
     (:fn (list* :fn (mapcar fn (second ty)) (funcall fn (third ty)) (cdddr ty)))))
 
@@ -205,7 +206,7 @@ An `Fn` is an `FnMut` too, and both are an `FnOnce`. What says nothing of it may
   (ecase (car ty)
     ((:ref :ptr) (list (third ty)))
     ((:vec :option :box :slice :iter) (list (second ty)))
-    (:proj (cons (second ty) (fifth ty)))
+    (:proj (cons (second ty) (append (fifth ty) (sixth ty))))
     (:array (if (integerp (third ty)) (list (second ty)) (list (second ty) (third ty))))
     (:result (list (second ty) (third ty)))
     (:tuple (cdr ty))
@@ -250,6 +251,7 @@ a const parameter stands for? It is a Lisp integer, a Lisp character, or
   supers                                ; supertraits, as type syntax
   (methods (make-hash-table :test 'equal))   ; name -> TMETHOD
   assoc-types                           ; names of associated types, in the order they are declared
+  assoc-given                           ; of `type Of<T>`, what it is given: ((name generic ...) ...)
   (consts (make-hash-table :test 'equal))    ; name -> the `const` item
   impls                                 ; list of TIMPL
   (open :unknown)                       ; what an object of it has to say: see OPEN-TYPES
@@ -593,19 +595,22 @@ it was until then."
                ;; is named as the program names it: see STANDING-TYPE.)
                (:range-bounds "impl RangeBounds<usize>")
                (:key-range (format nil "impl RangeBounds<~A>" (type-string (second ty))))
-               (:param (let* ((name (second ty))
+               (:param (let* ((name (name-given-back (second ty)))
                               (at (and *as-rustc-names* (search "::" name))))
                          (if at
                              (format nil "<~A as Iterator>::~A" (subseq name 0 at)
                                      (subseq name (+ at 2)))
                              name)))
                (:proj (let ((trait (get (third ty) 'trait)))
-                        (if (and (not *as-rustc-names*)
-                                 (eq (type-head (prune (second ty))) :param))
-                            (format nil "~A::~A" (type-string (second ty)) (fourth ty))
-                            (format nil "<~A as ~A~@[<~{~A~^, ~}>~]>::~A" (type-string (second ty))
-                                    (if trait (trait-name trait) "_")
-                                    (mapcar #'type-string (fifth ty)) (fourth ty)))))
+                        (format nil "~A::~A~@[<~{~A~^, ~}>~]"
+                                (if (and (not *as-rustc-names*)
+                                         (eq (type-head (prune (second ty))) :param))
+                                    (type-string (second ty))
+                                    (format nil "<~A as ~A~@[<~{~A~^, ~}>~]>" (type-string (second ty))
+                                            (if trait (trait-name trait) "_")
+                                            (mapcar #'type-string (fifth ty))))
+                                (fourth ty)
+                                (mapcar #'type-string (sixth ty)))))
                (:fn (format nil "~:[~;unsafe ~]fn(~{~A~^, ~})~:[ -> ~A~;~]" (eq (fourth ty) :unsafe)
                             (mapcar #'type-string (second ty))
                             (eq (prune (third ty)) :unit) (type-string (third ty))))
@@ -729,7 +734,20 @@ one type there."
              (:dyn (and (equal (second a) (second b))
                         (= (length a) (length b))
                         (every #'unify (cdddr a) (cdddr b))))
-             ((:param :proj) (equal a b))
+             (:param (equal a b))
+             ;; `<I as SliceIndex<[T]>>::Output` is itself, however much of it was
+             ;; found out on the way
+             (:proj (destructuring-bind ((subject trait name &optional args own)
+                                         (other same-trait same-name &optional other-args other-own))
+                        (list (cdr a) (cdr b))
+                      (and (eq trait same-trait)
+                           (string= name same-name)
+                           (or (null args) (null other-args)
+                               (= (length args) (length other-args)))
+                           (= (length own) (length other-own))
+                           (unify subject other)
+                           (every #'unify args other-args)
+                           (every #'unify own other-own))))
              (:fn (and (= (length (second a)) (length (second b)))
                        (every #'unify (second a) (second b))
                        (unify (third a) (third b))))))
@@ -1185,6 +1203,7 @@ out of a place has to duplicate it to keep Rust's value semantics."
   trait
   args                                  ; the trait's type arguments
   assoc                                 ; alist: associated type name -> type
+  own                                   ; what that one is given, of `F::Of<u8>`: see GIVEN-ITS-OWN
   origin)                               ; of one written out for a use: the bound as declared
 
 (defstruct gvar name sym type mutable kind value   ; consts and statics

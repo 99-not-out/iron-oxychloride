@@ -1,0 +1,8 @@
+Err(Spoiled("torn at 5")) Err(Spoiled("four")) Ok(6)
+Ok([3, 5, 7])
+Ok(true)
+Ok(false)
+Err(Torn(5))
+Ok(false)
+2 4
+exit: 0

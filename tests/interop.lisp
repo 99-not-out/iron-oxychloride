@@ -4355,7 +4355,7 @@ fn before(a: &Reverse<u32>, b: &Reverse<u32>) -> bool { a < b }
 (check "nor by looping over a `&mut` to it"
        (compile-error (in-main "let mut stack: BinaryHeap<u8> = BinaryHeap::from([1]);"
                                "for n in &mut stack { *n += 1; }"))
-       "error: `&mut BinaryHeap<u8>` is not an iterator")
+       "error[E0277]: `&mut BinaryHeap<u8>` is not an iterator")
 (check "a BinaryHeap does not stand where a Vec is wanted"
        (compile-error (in-main "let stack: BinaryHeap<u8> = BinaryHeap::from([1]);" "let row: Vec<u8> = stack;"))
        "error: mismatched types: expected `Vec<u8>`, found `BinaryHeap<u8>`")
@@ -4575,13 +4575,13 @@ fn main() { let a: std::rc::Rc<Lamp> = std::rc::Rc::default(); }")
        (list (compile-error (in-main "let beds = 0..5;" "for bed in &beds { println!(\"{bed}\"); }"))
              (compile-error (in-main "let span = 0.5..2.5;" "for x in span { println!(\"{x}\"); }"))
              (compile-error (in-main "let span = 0.5..2.5;" "let v: Vec<f64> = span.map(|x| x * 2.0).collect();")))
-       '("error: `&Range<{integer}>` is not an iterator"
-         "error: `Range<{float}>` is not an iterator"
+       '("error[E0277]: `&std::ops::Range<{integer}>` is not an iterator"
+         "error[E0277]: `std::ops::Range<{float}>` is not an iterator"
          "error: no method named `map` found for type `Range<{float}>`"))
 (check "nor is a range of floats that is said to be one"
        (list (compile-error (in-main "let span: std::ops::Range<f64> = 0.5..2.5;" "for x in span { println!(\"{x}\"); }"))
              (compile-error (in-main "let span: std::ops::Range<f64> = 0.5..2.5;" "let v: Vec<f64> = span.map(|x| x * 2.0).collect();")))
-       '("error: `Range<f64>` is not an iterator"
+       '("error[E0277]: `std::ops::Range<f64>` is not an iterator"
          "error: no method named `map` found for type `Range<f64>`"))
 (check "a search moves the range along: so it has to be `mut`, whichever search it is"
        (list (compile-error (in-main "let beds = 0..3;" "println!(\"{:?}\", beds.find(|n| *n > 1));"))
@@ -4621,7 +4621,7 @@ fn main() { let a: std::rc::Rc<Lamp> = std::rc::Rc::default(); }")
        (list (compile-error (in-main "let a = 0..4;" "let same = a.eq(0..4);" "println!(\"{} {}\", same, a.start);"))
              (compile-error (in-main "let a = 0..4;" "let b = 0..4;" "println!(\"{}\", a.eq(&b));")))
        '("error[E0382]: borrow of moved value: `a`"
-         "error: `&Range<{integer}>` is not an iterator"))
+         "error[E0277]: `&std::ops::Range<{integer}>` is not an iterator"))
 
 (check "an array is mapped as it stands; a Vec and a slice are not"
        (list (rust:eval "[1, 2, 3].map(|n| n * 10)")

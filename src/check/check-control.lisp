@@ -372,6 +372,12 @@ whatever else is cast, which is of the type it is of."
                                        (format nil "casting `~A` as `~A` is invalid"
                                                (type-string s) (type-string dst))
                                        :code "E0606")))
+                    ;; (an enum with fields among them: it has a number, and is none)
+                    ((or (adt-of s) (adt-of dst))
+                     (error (loc-error (expr-start operand)
+                                       (format nil "non-primitive cast: `~A` as `~A`"
+                                               (type-string s) (type-string dst))
+                                       :code "E0605")))
                     (t (rust-error node "cannot cast `~A` as `~A`" (type-string s) (type-string dst)))))))
     target))
 
@@ -486,9 +492,11 @@ that has it in an Option (values that :POLL-OPTION). NIL of any other type."
                 ;; The error is passed on as it is, or converted with `From`. Which
                 ;; of the two may only show later: in `text.parse()?` nothing has
                 ;; said yet what is being parsed, so what can go wrong is not known.
+                ;; Nor is what it is to be, in a closure that goes on to return
+                ;; an error of its own, `return Err(Stop::Early)`.
                 (flet ((settle (finally)
                          (let ((from (prune (third ty))) (to (prune target)))
-                           (cond ((and (tv-p from) (not finally)) nil)
+                           (cond ((and (or (tv-p from) (tv-p to)) (not finally)) nil)
                                  ((could-unify from to) (unify from to))
                                  (t
                                   (setf (info node :conversion)
@@ -2073,6 +2081,11 @@ is a body that rustc asks nothing more of, and so T.)"
     (push (lambda () (check-match-covers node scrutinee ty arms)) *pattern-checks*)
     (met meeting node)))
 
+(defcheck (:chain-let pat scrutinee)
+  ;; (in the scope of the arm, for that is where what it binds is)
+  (check-pattern pat (check-expr scrutinee))
+  :bool)
+
 (defcheck (:matches scrutinee pat guard)
   (let ((ty (check-expr scrutinee)))
     (with-scope
@@ -2184,13 +2197,12 @@ is a body that rustc asks nothing more of, and so T.)"
                       ((yours inner))
                       ((gone-into ty))  ; impl IntoIterator for &Locker
                       ((and (second ty) (ranged inner))) ; for x in &mut range
-                      (t (rust-error iter "`~A` is not an iterator" (type-string ty))))))
+                      (t (refuse-iterating iter ty)))))
              (t (or (promised ty)
                     (yours ty)
                     (gone-into ty)
                     (ranged ty)
-                    (rust-error iter "`~A` is not an iterator~:[~;; try `.chars()`~]"
-                                (type-string ty) (member (peel ty) '(:str :string))))))))))))
+                    (refuse-iterating iter ty))))))))))
 
 (defcheck (:for pat iter body label)
   (let ((item (check-iterable node iter)))
@@ -2304,7 +2316,9 @@ macro's own and one of its caller's are two labels."
       (let ((*fn-ret* ret-type) (*fn-ret-at* nil) (*loops* nil)
             (*async-body* (info node :async)))
         (when (eq (prune (check-expr body ret-type)) :never)
-          (push (cons ret-type :unit) *never-given*))))
+          ;; (one that never returns gives a `!`, where nothing says what it is
+          ;; to give: `let Ok(n) = r.map_err(|e| panic!("{e}"));`)
+          (push (cons ret-type (if *async-body* :unit :never)) *never-given*))))
     (list :fn param-types ret-type)))
 
 ;;; ------------------------------------------------------------------
@@ -2653,6 +2667,42 @@ its items."
   "Is NAME! a macro that was defined in Lisp, with RUST:DEFINE-RUST-MACRO?"
   (and (gethash name *rust-macros*) t))
 
+(defun own-write-fmt-p (node ty)
+  "Is the `write_fmt` that `write!` and `writeln!` call on a value of the type
+TY at NODE none of the library's, but one that a type of the program's has or a
+trait of the program's gives? In an instance of something generic it is so
+where it was so when that was written."
+  (cond ((decision-of node) t)
+        ((and (written-for-any-type-p) (not *as-written*)) nil)
+        (t
+         (let ((own (remove-if-not (lambda (trait) (gethash "write_fmt" (trait-methods trait)))
+                                   (remove-if #'trait-std (all-traits))))
+               (librarys (list (std-trait "Write") (std-trait "fmt::Write"))))
+           (loop for at in (deref-chain ty)
+                 for holder = (inherent-holder at)
+                 do (flet ((given-p (trait)
+                             (and (in-scope-for-p trait at) (implements-p at trait))))
+                      (cond ((tv-p at) (return nil))
+                            ((and holder (inherent-candidates holder "write_fmt")) (return t))
+                            ((cl:some #'given-p own) (return t))
+                            ((or (library-method-arity at "write_fmt")
+                                 (cl:some #'given-p librarys))
+                             (return nil)))))))))
+
+(defun written-by-call (node args newline)
+  "`x.write_fmt(format_args!(..))`, which is what NODE, a `write!` or a
+`writeln!` of ARGS, comes to: for the type that it is checked for. NEWLINE: with
+the end of a line after it."
+  (destructuring-bind (target &optional (text (list :lit-str "")) &rest values) args
+    (unless (eq (car text) :lit-str)
+      (rust-error node "the format string must be a string literal"))
+    (let ((text (if newline
+                    (mark text (list :lit-str (concatenate 'string (second text) (string #\Newline))))
+                    text)))
+      (stand-for (mark node (list :method-call target "write_fmt" nil
+                                  (list (mark node (list :macro "format_args" (cons text values))))))
+                 node))))
+
 (defcheck (:macro name args &optional texts)
   (string-case name
     (("println" "print" "eprintln" "eprint")
@@ -2664,6 +2714,7 @@ its items."
      ;; write!(f, "...", args): into a Formatter, onto the end of a String, or
      ;; to anything of std::io that is written to, a File or a Vec<u8>
      (unless args (rust-error node "`~A!` needs something to write to" name))
+     (setf (info node :expansion) nil)
      (let* ((given (check-expr (first args)))
             (target (peel given))
             (text (or (member target '(:formatter :string))
@@ -2676,7 +2727,12 @@ its items."
                          (member "Write" (io-traits-of target) :test #'string=))))
             ;; what nothing writes into, as rustc says it
             (unwritten (and (not text) (not io) (cannot-write-error (first args) given))))
-       (cond (unwritten
+       (cond ((own-write-fmt-p node given)
+              (let ((call (written-by-call node args (string= name "writeln")))
+                    (*checked-receiver* (cons (first args) given)))
+                (setf (info node :expansion) call)
+                (check-expr call expected)))
+             (unwritten
               (say-kept unwritten)
               (let ((nothing (unknown-after-fault)))
                 (when (rest args) (check-format node (rest args)))
