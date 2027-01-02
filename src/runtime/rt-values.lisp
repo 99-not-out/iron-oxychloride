@@ -24,7 +24,8 @@
   variants                              ; enums: list of VARIANT
   copy-p                                ; #[derive(Copy)]
   derives                               ; names of the traits in #[derive(...)]
-  functions                             ; what a derive wrote for it: (:eq POINT.PARTIAL-EQ.EQ ...)
+  functions                             ; what a derive wrote for it, (:eq POINT.PARTIAL-EQ.EQ ...),
+                                        ; and what copies it, :COPY, if Rust does
   repr                                  ; the words of its #[repr(...)], if it has one
   ctor                                  ; internal positional constructor
   shape                                 ; for spotting redefinitions
@@ -40,6 +41,7 @@
                                         ; (name . asked), see DECLARE-MARKER-IMPL
 
 (defstruct field name type accessor index
+  owner                                 ; the struct that it is a field of; NIL of a variant's
   view)                                 ; in a view: (adt) or (adt variant), whose it is
 
 (defstruct variant
@@ -1281,16 +1283,36 @@ in order."
          (adt (or (get type 'adt) (get type 'variant-of))))
     (and adt (adt-copy-p adt) t)))
 
+(declaim (inline copy-row copy-option copy-result))
+(defun copy-row (x)
+  "A copy of the array or tuple X, in which nothing has to be copied."
+  (if (simple-vector-p x) (copy-seq x) x))
+
+(defun copy-row-by (copier x)
+  "A copy of the array X, of what COPIER makes of each thing in it."
+  (if (simple-vector-p x) (map 'simple-vector copier x) x))
+
+(defun copy-option (x)
+  (if (some-p x) (some (some-value x)) x))
+
+(defun copy-result (x)
+  (if (ok-p x) (ok (ok-value x)) (err (err-value x))))
+
 (defun copy-value (x)
   "What a Rust copy (of a `Copy` type) does: duplicate the value, not the
-pointer. A struct in it that is not of a `Copy` type is there by reference --
+pointer. This one goes by the value, where its type does not say how: see
+COPY-FORM. A struct in it that is not of a `Copy` type is there by reference --
 `Option<&Rc<T>>`, `(&Cell<u8>, u8)` -- and a reference is copied by pointing
 at the same thing."
   (typecase x
     (simple-vector (map 'simple-vector #'copy-value x))
     ((or loc iter stream hash-table pointer) x)
     ((or some ok err) (map-struct x #'copy-value))
-    (structure-object (if (copy-struct-p x) (map-struct x #'copy-value) x))
+    (structure-object
+     (let ((copier (impl-of x :copy)))
+       (cond (copier (funcall copier x))
+             ((copy-struct-p x) (map-struct x #'copy-value))
+             (t x))))
     (t x)))
 
 (defun clone-value (x)

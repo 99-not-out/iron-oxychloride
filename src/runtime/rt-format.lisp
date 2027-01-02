@@ -1074,6 +1074,7 @@ an identical description keeps the existing one (and its methods)."
                                         :repr repr :ctor ctor :shape description
                                         :params params :instance-of instance-of
                                         :fields (make-fields fields))))
+                     (dolist (field (adt-fields adt)) (setf (field-owner field) adt))
                      (setf (adt-variants adt)
                            (loop for v in variants
                                  for i from 0

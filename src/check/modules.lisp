@@ -1796,7 +1796,8 @@ has one: see LATE-NAME."
       (unless (adt-params adt)          ; (a generic definition is no Lisp type itself)
         (ecase (adt-kind adt)
           (:struct
-           (out (predicate-name (adt-sym adt) (adt-name adt)))
+           (unless (number-field adt)
+             (out (predicate-name (adt-sym adt) (adt-name adt))))
            (record (adt-fields adt) (adt-ctor adt) (adt-name adt) nil))
           (:enum
            ;; what a variant has is as public as the enum

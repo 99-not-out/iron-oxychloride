@@ -342,7 +342,7 @@ out of it, :MAYBE if it does when what is there owns something."
     (dolist (step (nthcdr (if known (car known) 1) path) form)
       (setf form (if (integerp step)
                      `(svref ,form ,step)
-                     `(,(field-accessor step) ,form))))))
+                     (field-place-form step form))))))
 
 (defun owned-path (path)
   "The place that is taken when PATH is taken by value: itself, unless that
@@ -395,7 +395,7 @@ dropped. With MOVE it is a `move` closure, which takes all it refers to."
     (cond ((maybe-owning-p ty)
            (note-path path :maybe)
            `(take-if-owning ,form ,(needs-copy-p ty)))
-          ((needs-copy-p ty) (note-path path) `(copy-value ,form))
+          ((needs-copy-p ty) (note-path path) (copy-form form ty))
           ((copy-type-p ty) (note-path path) form)
           ((and (ref-type-p ty) (second ty)) (note-path path) form)
           ((needs-drop-p ty) (note-path path :move) `(shiftf ,form '%moved))
@@ -423,7 +423,7 @@ what the closure took of the place PATH."
   (let ((ty (path-type path)))
     (cond ((ref-type-p ty) variable)    ; a reference: both point at the one thing
           ((maybe-owning-p ty) `(clone-value ,variable))
-          ((needs-copy-p ty) `(copy-value ,variable))
+          ((needs-copy-p ty) (copy-form variable ty))
           ((copy-type-p ty) variable)
           (t (clone-form variable ty)))))
 

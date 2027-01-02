@@ -333,12 +333,28 @@ of a module exports what is `pub` in it then, and nothing else."
               (format nil "~A~:[::~;:~]~A" prefix (member symbol *shown-public*) name)))
         text)))
 
+(defun name-copiers (items)
+  "Give each struct and enum among ITEMS that an `impl Copy` is written out for
+the function that copies it: one that derives Copy has its own (WITH-COPIER).
+It is named before anything is compiled that may copy one. Where the impl comes
+later than the type, at the prompt, there is none, and COPY-VALUE does it."
+  (do-items (item items)
+    (when (member (car item) '(:struct :enum))
+      (let ((adt (info item :adt)))
+        (when (and adt (adt-copy-p adt) (null (adt-params adt))
+                   (not (getf (adt-functions adt) :copy))
+                   (or (adt-fields adt) (cl:some #'variant-sym (adt-variants adt))))
+          (setf (adt-functions adt)
+                (list* :copy (copier-name (adt-sym adt) (adt-name adt) item)
+                       (adt-functions adt))))))))
+
 (defun generate-items (items &optional instances)
   "=> (values forms groups summaries). FORMS are in the order they must be
 evaluated; GROUPS maps each defined Lisp name to its forms. INSTANCES are
 the entries of *PENDING* to compile with them."
   (let ((types '()) (functions '()) (globals '()) (groups '()) (summaries '())
         (*shown-public* (public-symbols-in-sight)))
+    (name-copiers items)
     (labels ((group (sym forms) (push (cons sym forms) groups) forms)
              (note (fmt &rest args) (push (apply #'format nil fmt args) summaries))
              (note-generic (gfn)

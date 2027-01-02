@@ -32,7 +32,7 @@
    #:adt-variants #:adt-view #:call-as-program #:%done #:char-rank #:condvar #:copy-adt #:copy-field
    #:copy-variant #:debug-writer #:directory-names #:exhaustion-words #:field #:field-accessor
    #:field-index #:field-name
-   #:field-type #:field-view #:find-adt #:float-constant-form #:flush-quietly #:hash-set-p #:int-symbol
+   #:field-owner #:field-type #:field-view #:find-adt #:float-constant-form #:flush-quietly #:hash-set-p #:int-symbol
    #:*interface-of-the-runtime* #:iter-next #:lacking #:lazy #:lent #:loc-p #:make-adt #:once #:own-method #:processors #:program-toplevel
    #:rc-cell-p #:receiver-p #:ref-cell-p #:run-main #:rust-enums #:settle-stack #:sorted-set-p
    #:stacks-for-saving #:utf8-length #:variant #:variant-ctor #:variant-default #:variant-disc #:variant-fields

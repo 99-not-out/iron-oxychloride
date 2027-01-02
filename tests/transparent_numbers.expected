@@ -1,0 +1,57 @@
+seat 4 seat 9 Seat(5) Seat(0) true
+Seat(1) Seat(42) Seat(1)
+Seat(79) Seat(
+    79,
+)
+79 seat 158 seat 3 seat 5
+Metres { length: 3.75 } Metres { length: -3.75 } true
+3.75 Metres {
+    length: 3.75,
+}
+none, the first, even, low, high, 
+Row { name: "a", from: Seat(14), to: Seat(2), length: Metres { length: 2.5 } } false seat 1
+[Seat(100), Seat(17), Seat(28)] Some(Seat(100)) true
+Err(0) 145
+(Seat(8), [Seat(2), Seat(9)]) (Seat(1), [Seat(2), Seat(3)])
+None Some(Seat(55)) None
+seat 6 Seat(6)
+2 Some("three again") None
+{"a": Seat(2), "b": Seat(1)}
+2 true true
+true
+{Booking(Seat(2)), Booking(Seat(4))}
+Booking(Seat(8)) true
+one two! 1
+Only(7) 5 true
+Only("yz.") Only(0) Only(Only(2.5))
+Only(Only('c'))
+Ticket(12) 12 Some(Ticket(12))
+Open(true) Grade('b') true
+80 5 -1
+worth 40; 3 o'clock; worth -1; 
+worth 100
+seat 10
+9 o'clock
+seat 10 5
+Some(Seat(2)) None false
+None Some(2) false
+None None true
+false
+true 4
+Depth(7) 7 49
+[Seat(2), Seat(1), Seat(0)]
+Some(Seat(4)) Some(Seat(2)) 2
+10
+Cell { value: Seat(2) } RefCell { value: Seat(17) } 17
+Seat(6) seat 7
+seat 14
+seat 15 seat 16 seat 14 seat 14
+[Seat(40), Seat(2), Seat(8)]
+[40, 2, 8]
+seat 6 7
+seat 10
+10
+3
+lamp 1 is out
+lamp 2 is out
+exit: 0

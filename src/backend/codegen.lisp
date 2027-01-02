@@ -188,7 +188,7 @@ owner's to do, and the place it came from is left with nothing to drop."
                 ((and (maybe-owning-p ty) (place-root-own-p node))
                  (note-move node)
                  `(take-if-owning ,form ,(needs-copy-p ty)))
-                ((needs-copy-p ty) `(copy-value ,form))
+                ((needs-copy-p ty) (copy-form form ty))
                 ((moved-p node) (note-move node) `(shiftf ,form '%moved))
                 (t (note-move node) form))))))
 
@@ -495,6 +495,15 @@ too, and what it is given afterwards does not move the place."
                      tmp)))
              (object (base)
                (frozen (deref-all (gen base) (ty-of base))))
+             ;; (where a struct is that is the number in it, and that BASE is or
+             ;; leads to: what is read once is what leads to it)
+             (number-place (base)
+               (let ((ty (prune (ty-of base))))
+                 (loop while (or (eq (type-head ty) :box) (kept-inner ty))
+                       do (setf ty (prune (or (kept-inner ty) (second ty)))))
+                 (cond ((not (number-struct-p ty)) (deref-all (frozen (gen base)) (ty-of base)))
+                       ((place-expr-p base) (place base))
+                       (t (object base)))))
              (place (e)
                (ecase (car e)
                  ;; (a static that holds a number is read through THE: the place is the variable)
@@ -505,10 +514,13 @@ too, and what it is given afterwards does not move the place."
                     (or (and path (captured path)) ; the closure being written took it
                         (progn
                           (when (and path (not *in-place*)) (note-path path))
-                          (let ((obj (let ((*in-place* (and path t))) (object (second e)))))
-                            (if (info e :field)
-                                `(,(field-accessor (info e :field)) ,obj)
-                                `(svref ,obj ,(info e :tuple-index))))))))
+                          (let* ((field (info e :field))
+                                 (*in-place* (and path t))
+                                 (number (and field (number-field-p field)))
+                                 (obj (if number (number-place (second e)) (object (second e)))))
+                            (cond ((null field) `(svref ,obj ,(info e :tuple-index)))
+                                  ((and number freeze) obj)
+                                  (t `(,(field-accessor field) ,obj))))))))
                  (:index
                   (let* ((obj (object (second e)))
                          (index (frozen (let ((*to-change* nil)) (gen-value (third e)))))
@@ -563,9 +575,13 @@ what `at` points at now, wherever `at` is made to point later."
         ((place-expr-p expr)
          (multiple-value-bind (bindings place)
              (let ((*to-change* t)) (gen-place expr :for-good))
-           (if bindings
-               `(let* ,bindings (locative ,place))
-               `(locative ,place))))
+           (let ((form (if (eq (type-head place) 'loc-value)
+                           (second place) ; (the number of a struct that is one: that is lent already)
+                           `(locative ,place))))
+             (cond ((null bindings) form)
+                   ((and (null (rest bindings)) (eq form (first (first bindings))))
+                    (second (first bindings)))
+                   (t `(let* ,bindings ,form))))))
         (t (let ((tmp (gensym "TMP")))
              `(let ((,tmp ,(gen-value expr))) (locative ,tmp))))))
 
@@ -665,7 +681,7 @@ forms, and an alist of (var . value-form)."
                       (note-path owner (and (eq (info pat :mode) :move) (not (copy-type-p ty)) :move)))
                     (push (cons (info pat :var)
                                 (ecase (info pat :mode)
-                                  (:move (if (needs-copy-p ty) `(copy-value ,form) form))
+                                  (:move (copy-form form ty))
                                   (:ref form)
                                   (:ref-mut (if (container-type-p ty) form (fixed-locative form)))))
                           bindings)
@@ -740,7 +756,7 @@ forms, and an alist of (var . value-form)."
                      (when (info pat :variant)
                        (test `(typep ,obj ',(variant-sym (info pat :variant)))))
                      (walk-fields pats indices
-                                  (mapcar (lambda (f) (lambda (o) `(,(field-accessor f) ,o)))
+                                  (mapcar (lambda (f) (lambda (o) (field-place-form f o)))
                                           (info pat :fields))
                                   obj
                                   (and (null (info pat :variant)) path)
@@ -754,7 +770,7 @@ forms, and an alist of (var . value-form)."
                 (loop for (nil fpat) in (third pat)
                       do (let ((*pattern-path* (and path (null (info pat :variant))
                                                     (append path (list (info fpat :field))))))
-                           (walk fpat `(,(field-accessor (info fpat :field)) ,obj)))))))))
+                           (walk fpat (field-place-form (info fpat :field) obj)))))))))
       (walk pat form))
     (values (nreverse tests) (nreverse bindings))))
 
@@ -850,23 +866,60 @@ drops it after BODY. The forms AFTER come between those two."
                            ,@body))
                   body)))))
 
-(defun call-with-scrutinee (expr function &optional owned)
+(defun lends-the-place-p (pat)
+  "Has the pattern PAT a `ref mut` of the very thing that it is matched against,
+and not only of a part of an object that it is? A struct that is the number in
+it is no object."
+  (case (car pat)
+    (:p-bind (or (eq (info pat :mode) :ref-mut)
+                 (and (fifth pat) (lends-the-place-p (fifth pat)))))
+    (:p-or (cl:some #'lends-the-place-p (second pat)))
+    (:p-tuple-struct (and (cl:some #'number-field-p (info pat :fields))
+                          (cl:some #'lends-the-place-p (third pat))))
+    (:p-struct (loop for (nil inside) in (third pat)
+                     thereis (and (number-field-p (info inside :field))
+                                  (lends-the-place-p inside))))
+    (t nil)))
+
+(defun lent-to-patterns-p (expr patterns)
+  "Does one of PATTERNS lend the place that EXPR is, where what is there is no
+object, but a number, say? Then a copy of it would not do for any of them."
+  (let ((ty (prune (ty-of expr))))
+    (and (place-expr-p expr)
+         (not (container-type-p ty))
+         (cl:some (lambda (pat)
+                    (if (ref-type-p ty)
+                        (and (eq (car pat) :p-bind) (eq (info pat :mode) :ref-mut))
+                        (lends-the-place-p pat)))
+                  patterns))))
+
+(defun gen-place-to-lend (expr)
+  "GEN-PLACE, of a place that is kept and changed."
+  (let ((*to-change* t)) (gen-place expr :for-good)))
+
+(defun call-with-scrutinee (expr function &key owned patterns)
   "Call FUNCTION with a form naming EXPR's value; returns the wrapped result.
 With OWNED, the value is moved into a variable of its own, for a pattern
 that takes the whole of it. What no pattern took is dropped afterwards, if
-it was made for this; if it was in a variable, it goes back there."
-  (if owned
-      (let ((tmp (gensym "M")))
-        `(let ((,tmp ,(gen-value expr)))
-           (unwind-protect ,(funcall function tmp)
-             ,(if (moved-p expr)
-                  `(setf ,(gen-plain expr) ,tmp)
-                  (drop-form tmp (ty-of expr))))))
-      (let ((form (gen-scrutinee expr)))
-        (if (and (symbolp form) form (not (keywordp form)))
-            (funcall function form)
-            (let ((tmp (gensym "M")))
-              `(let ((,tmp ,form)) ,(funcall function tmp)))))))
+it was made for this; if it was in a variable, it goes back there. PATTERNS are
+those that it is matched against: see LENT-TO-PATTERNS-P."
+  (cond (owned
+         (let ((tmp (gensym "M")))
+           `(let ((,tmp ,(gen-value expr)))
+              (unwind-protect ,(funcall function tmp)
+                ,(if (moved-p expr)
+                     `(setf ,(gen-plain expr) ,tmp)
+                     (drop-form tmp (ty-of expr)))))))
+        ((lent-to-patterns-p expr patterns)
+         (multiple-value-bind (bindings place) (gen-place-to-lend expr)
+           (let ((form (funcall function place)))
+             (if bindings `(let* ,bindings ,form) form))))
+        (t
+         (let ((form (gen-scrutinee expr)))
+           (if (and (symbolp form) form (not (keywordp form)))
+               (funcall function form)
+               (let ((tmp (gensym "M")))
+                 `(let ((,tmp ,form)) ,(funcall function tmp))))))))
 
 (defun simple-binding-p (pat)
   "Is PAT just a variable name, bound by value?"
@@ -996,6 +1049,18 @@ TYPE, the variable is declared to be of that Lisp type."
                                                     (declared (rest vars)))))
                       (funcall rest))))
          (declared (remove nil (mapcar (lambda (binder) (info binder :var)) (pattern-binders pat))))))
+      ((lent-to-patterns-p init (list pat))
+       (let ((kept (cons (gensym "KEPT") nil)))
+         (frame-forms
+          kept
+          (multiple-value-bind (bindings place)
+              (let ((*kept-frame* kept) (*kept-nodes* (kept-temporaries init)))
+                (gen-place-to-lend init))
+            (multiple-value-bind (tests bound) (compile-pattern-at pat place init)
+              (let ((forms (append (when (and tests else-block)
+                                     `((unless ,(and-form tests) ,(gen else-block))))
+                                   (bind-forms bound (funcall rest) :owning t))))
+                (if bindings (list `(let* ,bindings ,@forms)) forms)))))))
       (t
        (let* ((tmp (gensym "V"))
               (frame (cons (gensym "TEMPS") nil))

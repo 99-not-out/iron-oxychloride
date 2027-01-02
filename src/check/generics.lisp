@@ -747,6 +747,7 @@ type parameters: what the checker looks at until they are."
              (mapcar (lambda (field)
                        (let ((copy (copy-field field)))
                          (setf (field-type copy) (subst-params (field-type field) bindings)
+                               (field-owner copy) (and (null (rest owner)) view)
                                (field-view copy) owner)
                          copy))
                      fields)))
@@ -828,7 +829,7 @@ arguments ARGS, which are known in full."
                                 ;; (in what is written down of it too: that is all
                                 ;; that a Lisp which loads the compiled file has)
                                 (setf (getf description :copy) (copy-made-p def args))
-                                description))
+                                (with-copier description item)))
                  (sym (getf description :sym))
                  (old (get sym 'adt))
                  (adt (register-adt description)))

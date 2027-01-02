@@ -96,7 +96,10 @@ only the names of the program's types are known."
     (and (eq (type-head ty) :adt) (find-adt (second ty)))))
 
 (defun struct-type-p (ty)
-  (let ((adt (adt-definition ty))) (and adt (eq (adt-kind adt) :struct))))
+  "Is TY a struct that is an object of its own when the program runs, whose class
+says what it is?"
+  (let ((adt (adt-definition ty)))
+    (and adt (eq (adt-kind adt) :struct) (not (number-struct-p ty)))))
 
 (defun super-trait (trait super)
   "The trait that SUPER names, one of those that TRAIT is written after: `trait

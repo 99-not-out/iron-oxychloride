@@ -1540,6 +1540,10 @@ which are what the parameters mean in *TYPE-ENV*."
          ;; #[repr(C)], #[repr(u8)]: what std::mem::size_of goes by
          (repr (loop for attr in (getf plist :attrs)
                      when (equal (first attr) "repr") append (rest attr)))
+         ;; (a number cannot say that it is to be dropped: see NUMBER-FIELD)
+         (repr (if (dropped-by-impl-p (if instance-of (first instance-of) sym))
+                   (remove "transparent" repr :test #'string=)
+                   repr))
          (generic (if repr (list* :repr repr generic) generic))
          ;; (what a derive writes for it, each a function: see DERIVED-FUNCTIONS.
          ;; A struct of the library's own that takes no type arguments is
@@ -1597,6 +1601,45 @@ which are what the parameters mean in *TYPE-ENV*."
                                :fields (and vsym (field-specs vlname path (getf v :fields) item
                                                               template))))))
                  generic)))))))
+
+(defun dropped-by-impl-p (sym)
+  "Is there an `impl Drop` of the struct or the enum whose symbol is SYM?"
+  (let ((drop (std-trait "Drop")))
+    (and drop (find sym (trait-impls drop) :key #'impl-of-type) t)))
+
+(defun impl-of-type (impl)
+  "The symbol of the struct or the enum that IMPL is of, or NIL."
+  (let ((of (prune (timpl-self-type impl))))
+    (and (eq (type-head of) :adt) (second of))))
+
+(defun check-dropped-numbers (items)
+  "Refuse an `impl Drop` among ITEMS of a struct that an earlier compilation made
+the number that is in it: nothing that was compiled then would drop one."
+  (do-items (item items)
+    (when (and (eq (car item) :impl) (info item :impl))
+      (let* ((impl (info item :impl)) (of (timpl-self-type impl)))
+        (when (and (eq (timpl-trait impl) (std-trait "Drop")) (number-struct-p of))
+          (rust-error item "`~A` is the number in it, for it is marked `#[repr(transparent)]`, and ~
+                            was compiled without this: write its `impl Drop` where the struct is"
+                      (type-string of)))))))
+
+(defun with-copier (description item)
+  "DESCRIPTION, of the struct or enum that ITEM declares, with the name of the
+function that copies one among its :FUNCTIONS, as :COPY, where Rust copies
+such a value and there is something in it to copy. It is written where the type
+is defined: see COPIER-FORM."
+  (destructuring-bind (&key name sym copy fields variants functions params instance-of
+                       &allow-other-keys)
+      description
+    (when (and copy
+               (or fields (cl:some (lambda (variant) (getf variant :sym)) variants))
+               (not (get sym 'runtime-record))
+               ;; (as for what a derive writes: such a one is defined by no compilation)
+               (null params)
+               (or instance-of (not (eq *crate* *std-crate*))))
+      (setf (getf description :functions)
+            (list* :copy (copier-name sym name item) functions)))
+    description))
 
 (defparameter *derived-functions*
   '(("PartialEq" :eq "eq") ("PartialOrd" :partial-cmp "partial_cmp") ("Ord" :cmp "cmp")
@@ -1699,7 +1742,7 @@ has: see TYPE-IN-FULL."
                         (loop for (nil nil default const) in (getf (cdr item) :generics)
                               when default
                                 do (argument-for default (and const (const-parameter-type const))))
-                        (adt-description item)))
+                        (with-copier (adt-description item) item)))
          (sym (getf description :sym))
          (known (get sym 'adt))
          (old (and known (adt-shape known) known)) ; (and not what DECLARE-ADT-SHELL made)
@@ -2359,6 +2402,7 @@ functions (see FLATTEN-MODULES)."
         (when (member (car item) '(:struct :enum))
           (setf (info item :adt) (install-adt item))))
       (setf unsized (check-sizes items))
+      (check-dropped-numbers items)
       (do-items (item items) (declare-signatures item))
       (finish-traits items)
       (finish-generics)

@@ -27,6 +27,7 @@ whose clone refers to the same thing. Otherwise by parts."
             ((:ref :ptr) :share)
             (:adt (let ((function (type-function ty :clone)))
                     (cond ((cow-inner ty) (of :cow (clone-descriptor (cow-owns ty))))
+                          ((derived-number ty :clone) t)
                           (function (setf *calls-functions* t)
                                     (list :by function))
                           (t t))))
@@ -84,6 +85,113 @@ if it has none. This is for CLONE-STRUCT, which clones a struct that has no
     (and plan `(setf (get ',type-sym 'clone-plan) ',plan))))
 
 ;;; ------------------------------------------------------------------
+;;; What Rust copies
+
+;;; A struct, a tuple, an array and a `Some` are each an object here, which can
+;;; be changed where it is. So a copy of one is another object, with a copy in
+;;; it of whatever it holds that is such an object too. That is for the type to
+;;; say as well: a struct or an enum has a function for it, COPY-POINT, and what
+;;; the library has is copied by its parts.
+
+(defun copied-parts-form (form reader make types)
+  "A copy of the object that FORM computes: MAKE is given a form for each of
+its parts, which are of TYPES, and makes the form of the copy. READER gives the
+form that reads the part of that number from a variable."
+  (let ((object (make-symbol "OBJECT")))
+    `(let ((,object ,form))
+       ,(funcall make object
+                 (loop for type in types
+                       for i from 0
+                       collect (copy-form (funcall reader object i) type))))))
+
+(defun copied-row-form (form type)
+  "A copy of the array that FORM computes, of things of the TYPE."
+  (if (needs-copy-p type)
+      (let* ((each (make-symbol "EACH"))
+             (copy (copy-form each type)))
+        `(copy-row-by ,(if (and (consp copy) (equal (rest copy) (list each)))
+                           `(function ,(first copy))
+                           `(lambda (,each) ,copy))
+                      ,form))
+      `(copy-row ,form)))
+
+(defun copied-tuple-form (form types)
+  (if (cl:some #'needs-copy-p types)
+      (copied-parts-form form
+                         (lambda (tuple i) `(svref ,tuple ,i))
+                         (lambda (tuple parts) (declare (ignore tuple)) `(vector ,@parts))
+                         types)
+      `(copy-row ,form)))
+
+(defun copied-option-form (form type)
+  (if (needs-copy-p type)
+      (copied-parts-form form
+                         (lambda (option i) (declare (ignore i)) `(some-value ,option))
+                         (lambda (option parts) `(if (some-p ,option) (some ,@parts) ,option))
+                         (list type))
+      `(copy-option ,form)))
+
+(defun copied-result-form (form types)
+  (if (cl:some #'needs-copy-p types)
+      (copied-parts-form form
+                         (lambda (result i) (list (if (zerop i) 'ok-value 'err-value) result))
+                         (lambda (result parts)
+                           `(if (ok-p ,result) (ok ,(first parts)) (err ,(second parts))))
+                         types)
+      `(copy-result ,form)))
+
+(defun copy-form (form type)
+  "A form for a copy of what FORM computes, a value of the type TYPE, which is
+one that Rust copies."
+  (let* ((type (prune type))
+         (adt (adt-of type))
+         (copier (and adt (getf (adt-functions adt) :copy))))
+    (cond ((not (needs-copy-p type)) form)
+          ;; (nothing can be changed in a struct without fields)
+          ((and adt (eq (adt-kind adt) :struct) (null (adt-fields adt))) form)
+          ;; (only the value knows whether there is a closure in it that owns
+          ;; something, and is left alone; and only it what an `impl Copy` is)
+          ((maybe-owning-p type) `(copy-value ,form))
+          (copier `(,copier ,form))
+          (t (case (type-head type)
+               (:tuple (copied-tuple-form form (rest type)))
+               (:array (copied-row-form form (second type)))
+               (:option (copied-option-form form (second type)))
+               (:result (copied-result-form form (rest type)))
+               (:std (if (or (kept-inner type) (pin-inner type))
+                         (copy-form form (third type))
+                         `(copy-value ,form)))
+               (t `(copy-value ,form)))))))
+
+(defun copied-fields-form (ctor fields self)
+  "What CTOR makes of a copy of each of FIELDS of the struct that the variable
+SELF holds."
+  `(,ctor ,@(loop for field in fields
+                  collect (copy-form `(,(field-accessor field) ,self) (field-type field)))))
+
+(defun small-copy-p (adt)
+  "Is a copy of an ADT so little to make that it is made where it is wanted,
+without a call?"
+  (and (eq (adt-kind adt) :struct)
+       (<= (length (adt-fields adt)) 4)
+       (notany (lambda (field) (needs-copy-p (field-type field))) (adt-fields adt))))
+
+(defun copier-form (adt name)
+  "The function NAME, which copies an ADT."
+  (let ((self (make-symbol "SELF")))
+    `(defun ,name (,self)
+       ,@(if (eq (adt-kind adt) :struct)
+             `((declare (type ,(adt-sym adt) ,self))
+               ,(copied-fields-form (adt-ctor adt) (adt-fields adt) self))
+             `((typecase ,self
+                 ,@(loop for variant in (adt-variants adt)
+                         when (variant-sym variant)
+                           collect (list (variant-sym variant)
+                                         (copied-fields-form (variant-ctor variant)
+                                                             (variant-fields variant) self)))
+                 (t ,self)))))))
+
+;;; ------------------------------------------------------------------
 ;;; What `#[derive(Clone)]` writes
 
 (defun fields-clone-forms (fields self)
@@ -102,7 +210,7 @@ its own clone. What is `Copy` is cloned by being copied."
                        (remove nil (adt-variants adt) :key #'variant-sym)))
          (body (cond ((adt-copy-p adt)
                       (if (or (eq (adt-kind adt) :struct) records)
-                          `(copy-value ,self)
+                          (copy-form self (adt-type adt))
                           self))
                      ((eq (adt-kind adt) :struct)
                       `(,(adt-ctor adt) ,@(fields-clone-forms (adt-fields adt) self)))

@@ -194,11 +194,38 @@ two types hold:
 
 What was made for the look is not what is there. So to change a struct through
 a pointer that sees it as another type is a panic, where a change would be
-lost. Written over whole, `*p = value`, it is put back as what it was. And a
-row of numbers can be looked at as a row of structs that are a number each, and
-not changed as one: `slice::from_raw_parts_mut(ids.as_mut_ptr().cast::<Id>(), n)`,
-where `ids` is a `&mut [u32]` and `Id` a `#[repr(transparent)] struct Id(u32)`,
-is a panic when it is made.
+lost. Written over whole, `*p = value`, it is put back as what it was.
+
+A struct of one number that is marked `#[repr(transparent)]` is that number while
+the program runs ([decision
+0044](../adr/0044-a-transparent-struct-of-a-number-is-that-number.md)). So a row of
+the one is a row of the other, and can be changed as either:
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(transparent)]
+struct Id(u32);
+
+fn as_ids(numbers: &mut [u32]) -> &mut [Id] {
+    unsafe { std::slice::from_raw_parts_mut(numbers.as_mut_ptr().cast::<Id>(), numbers.len()) }
+}
+
+fn main() {
+    let mut numbers = vec![3, 1, 2];
+    let ids = as_ids(&mut numbers);
+    ids.sort();
+    ids[0].0 += 40;
+    println!("{ids:?}");
+    println!("{numbers:?}");
+}
+```
+
+```text
+[Id(41), Id(2), Id(3)]
+[41, 2, 3]
+```
+
+Without the mark an `Id` is a struct, and `as_ids` is a panic.
 
 A struct that ends in a slice or in a `str` is made of one, by a reference or in
 a `Box`, and holds the very row that it was made of:
@@ -257,8 +284,8 @@ what it is to: `#<pointer to #<Buoy { depth: 6 }>>`.
 - **A pointer that was made from a reference** is to the object that was there.
   If the variable is then given another whole value, the pointer still has the
   old one. One that was made from the variable itself sees the new one.
-- **`transmute` of a `Vec<A>` to a `Vec<B>`** is a panic: `Vec::from_raw_parts`
-  does it. So is that of a number to a function.
+- **`transmute` of a `Vec<A>` to a `Vec<B>`** is a panic where an `A` and a `B` are
+  not one thing while the program runs: `Vec::from_raw_parts` does it. So is that of a number to a function.
 - **An `unsafe fn` is taken where a `fn()` is wanted**, which rustc refuses
   (E0308).
 - `String::as_mut_vec`, `str::as_bytes_mut`, `offset_of!` and `align_to` are

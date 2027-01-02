@@ -372,6 +372,30 @@ it is lent by: see PLACED-FORM."
              collect `(,(field-accessor f) (missing-field)
                        :type ,(if (needs-drop-p (field-type f)) t (cl-type (field-type f)))))))
 
+(defun number-struct-forms (adt)
+  "What defines ADT, a struct that is the number in it (NUMBER-FIELD): no
+class, and what makes one and what gets at its fields, which are there for
+whoever calls them. A PhantomData beside the number is in no place."
+  (let* ((kept (number-field adt))
+         (type (cl-type (field-type kept)))
+         (made (loop for field in (adt-fields adt)
+                     collect (local-symbol-called (symbol-name (field-accessor field)))))
+         (number (nth (position kept (adt-fields adt)) made))
+         (it (make-symbol "IT")))
+    (flet ((others (names) `(declare (ignore ,@(remove number names)))))
+      `((declaim (inline ,(adt-ctor adt) ,@(mapcar #'field-accessor (adt-fields adt))))
+        (defun ,(adt-ctor adt) ,made
+          (declare (type ,type ,number))
+          ,@(when (rest made) (list (others made)))
+          ,number)
+        ,@(loop for field in (adt-fields adt)
+                collect (if (eq field kept)
+                            `(defun ,(field-accessor field) (,it) (declare (type ,type ,it)) ,it)
+                            `(defun ,(field-accessor field) (,it)
+                               (declare (ignore ,it))
+                               (,(adt-ctor (adt-of (field-type field)))))))
+        (define-same-place ,(field-accessor kept))))))
+
 (defun constructor-form (style fields ctor rust-name where)
   "MAKE-POINT, the constructor meant for people calling from Lisp: see
 CONSTRUCTOR-NAME, which RUST-NAME and WHERE are for. Named fields become
@@ -431,16 +455,22 @@ variants of the enum ADT, where there are very many of them; else NIL."
     (ecase (adt-kind adt)
       (:struct
        (append
-        (remove nil
+        (if (number-field adt)
+            (number-struct-forms adt)
+            (append
+             (loop for field in (adt-fields adt)
+                   when (get (field-accessor field) 'same-place)
+                     collect `(undefine-same-place ,(field-accessor field)))
+             (remove nil
                 (list (record-form (adt-sym adt) (adt-ctor adt) (adt-fields adt)
                                    (predicate-name (adt-sym adt) (adt-name adt) (adt-item adt)))
                       (and (drops-in-use-p) (drop-plan-form (adt-sym adt) (adt-fields adt)))
                       ;; (a struct that a derive wrote a `clone` for is cloned by that)
                       (and (not (getf (adt-functions adt) :clone))
-                           (clone-plan-form (adt-sym adt) (adt-fields adt)))
-                      (simplify-key-parameters
-                       (constructor-form (adt-style adt) (adt-fields adt) (adt-ctor adt)
-                                         (adt-name adt) (adt-item adt)))))
+                           (clone-plan-form (adt-sym adt) (adt-fields adt)))))))
+        (list (simplify-key-parameters
+               (constructor-form (adt-style adt) (adt-fields adt) (adt-ctor adt)
+                                 (adt-name adt) (adt-item adt))))
         (derived-forms adt)))
       (:enum
        (let* ((keywords (remove nil (mapcar #'variant-keyword (adt-variants adt))))

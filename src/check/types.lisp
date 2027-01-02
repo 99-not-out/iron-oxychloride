@@ -902,6 +902,63 @@ which `{}` does not show at all."
     ty))
 
 ;;; ------------------------------------------------------------------
+;;; A struct that is a number
+;;;
+;;; `#[repr(transparent)] struct Seat(u32)` is the number in it when the program
+;;; runs, as docs/adr/0044 has it. What makes one and what gets at its fields are
+;;; functions all the same (NUMBER-STRUCT-FORMS), so that who makes one or looks
+;;; into it need not ask. Who keeps the place of one has to, and who would go by
+;;; the class of a value.
+
+(defun number-field (adt &optional (depth 0))
+  "The field that ADT is when the program runs, where it is a struct that is
+the number in it: the only one that is no PhantomData. Else NIL. DEPTH: in how
+many others it is, for one that has itself in it has no end."
+  (and adt
+       (eq (adt-kind adt) :struct)
+       (transparent-p adt)
+       (< depth 32)
+       (let ((fields (remove-if (lambda (field)
+                                  (let ((ty (prune (field-type field))))
+                                    (and (eq (type-head ty) :adt) (phantom-data-p (find-adt (second ty))))))
+                                (adt-fields adt))))
+         (and fields
+              (null (rest fields))
+              (number-kept (field-type (first fields)) (1+ depth))
+              (first fields)))))
+
+(defun transparent-p (adt) (member "transparent" (adt-repr adt) :test #'string=))
+
+(defun number-kept (ty &optional (depth 0))
+  "The type of the number that a value of the type TY is when the program runs: TY
+itself, if it is a number's, a `bool`, a `char` or a `NonZero`; what is in it, if it
+is a struct that is that; or NIL."
+  (let ((ty (prune ty)))
+    (cond ((or (int-type-p ty) (float-type-p ty) (member ty '(:bool :char))) ty)
+          ((number-inner ty) ty)
+          ((eq (type-head ty) :adt)
+           (let* ((def (find-adt (second ty)))
+                  (field (and def (transparent-p def)
+                              ;; (none is made for the types it is given: see ADT-DEFINITION)
+                              (number-field (if (cddr ty) (make-view def (cddr ty)) def) depth))))
+             (and field (number-kept (field-type field) (1+ depth))))))))
+
+(defun number-struct-p (ty)
+  "Is TY a struct that is the number in it when the program runs?"
+  (and (eq (type-head (prune ty)) :adt) (number-kept ty) t))
+
+(defun number-field-p (field)
+  "Is FIELD the number that its struct is?"
+  (and (field-owner field) (eq field (number-field (field-owner field)))))
+
+(defun field-place-form (field object)
+  "The place of FIELD in what the form OBJECT is the place of. That of the
+number that a struct is, is the struct's own."
+  (if (number-field-p field)
+      object
+      `(,(field-accessor field) ,object)))
+
+;;; ------------------------------------------------------------------
 ;;; How types are represented at run time
 
 (defun adt-of (ty)
@@ -944,7 +1001,8 @@ For these, `&mut T` is simply the object. For everything else it is a locative."
                ;; of another type than what was there, and so another object)
                (:box (and (not (eq (type-head (prune (second ty))) :dyn))
                           (container-type-p (second ty))))
-               (:adt (let ((adt (adt-of ty))) (and adt (eq (adt-kind adt) :struct))))
+               (:adt (let ((adt (adt-of ty)))
+                       (and adt (eq (adt-kind adt) :struct) (not (number-struct-p ty)))))
                ;; a `&mut &File` is the File still
                (:ref (shared-handle-p ty))
                (t nil))))))
@@ -995,7 +1053,8 @@ out of a place has to duplicate it to keep Rust's value semantics."
          (case (car ty)
            ((:tuple :array :option :result) t)
            (:adt (let ((adt (adt-of ty)))
-                   (or (eq (adt-kind adt) :struct)
+                   (if (eq (adt-kind adt) :struct)
+                       (not (number-struct-p ty))
                        (cl:some #'variant-sym (adt-variants adt)))))
            ;; (an `impl Copy`: whether it is one, COPY-VALUE finds out)
            (:dyn t)
@@ -1026,6 +1085,7 @@ out of a place has to duplicate it to keep Rust's value semantics."
                (:result '(or ok err))
                (:adt (let ((adt (adt-of ty)))
                        (cond
+                         ((number-struct-p ty) (cl-type (number-kept ty)))
                          ;; (an enum with no variants has no values, and its
                          ;; Lisp type is the empty one. To declare that a
                          ;; function takes that is to say that it is never

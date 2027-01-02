@@ -213,8 +213,10 @@ nobody's until the call takes it, how that value is dropped: see OPERAND-HOW."
                             (not (equal (resolve recv-type) (resolve self-type)))))))
          (multiple-value-bind (form inner)
              (deref-all (if lent (gen recv) (gen-value recv)) recv-type nil nil nil nil self-type)
-           (values (if (and (needs-copy-p inner) (or (place-expr-p recv) (ref-type-p recv-type)))
-                       `(copy-value ,form)
+           (values (if (and (needs-copy-p inner) (or (place-expr-p recv) (ref-type-p recv-type))
+                            ;; (GEN-VALUE has made a copy of what is copied as it is)
+                            (or lent (not (needs-copy-p recv-type))))
+                       (copy-form form inner)
                        form)
                    ;; (what a Box holds is the Box: but nothing further in is
                    ;; the value that was taken)
@@ -792,7 +794,7 @@ literal NODE, which has FIELDS and a BASE to take the rest from."
                                         (note-path (append path (list def)) :move))
                                       (cond ((maybe-owning-p ty)
                                              `(take-if-owning ,form ,(needs-copy-p ty)))
-                                            ((needs-copy-p ty) `(copy-value ,form))
+                                            ((needs-copy-p ty) (copy-form form ty))
                                             ((needs-drop-p ty) `(shiftf ,form '%moved))
                                             (t form)))))
                               defs)))))))))))
@@ -834,7 +836,8 @@ literal NODE, which has FIELDS and a BASE to take the rest from."
           (if else
               `(if ,(and-form tests) ,(progn-form then-forms) ,(progn-form (body-forms else)))
               `(when ,(and-form tests) ,@then-forms)))))
-    (binds-whole-p pat)))
+    :owned (binds-whole-p pat)
+    :patterns (list pat)))
 
 (defun case-keys (pat)
   "If PAT matches by EQL against constants: the list of them. T for a
@@ -904,7 +907,8 @@ otherwise."
                               `(,(guarded-tests tests bindings guard)
                                 ,@(bind-forms bindings (clause-forms body) :owning t)))))
                   ,@(unless exhausted '((() (match-failed)))))))))))
-    (cl:some (lambda (arm) (binds-whole-p (first arm))) arms)))
+    :owned (cl:some (lambda (arm) (binds-whole-p (first arm))) arms)
+    :patterns (mapcar #'first arms)))
 
 (defun tidy-cond (form)
   "(cond (t x)) is x, and a two-way COND with single-form branches is an IF."
@@ -973,7 +977,8 @@ that establishes a NIL block."
                               `(if ,(and-form tests)
                                    ,(progn-form (bind-forms bindings forms :owning t))
                                    (return))))
-                          (binds-whole-p pat)))))))
+                          :owned (binds-whole-p pat)
+                          :patterns (list pat)))))))
 
 (defgen (:for pat iter body label)
   (multiple-value-bind (var wrap) (gen-parameter pat)

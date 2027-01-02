@@ -51,7 +51,7 @@ an Rc, and of an Arc. The rest is as DEFEMIT has it."
 
 (defun cell-get-form (cell inner)
   "What the Cell computed by CELL holds, a value of the type INNER, copied."
-  (if (needs-copy-p inner) `(copy-value (ref-cell-value ,cell)) `(ref-cell-value ,cell)))
+  (copy-form `(ref-cell-value ,cell) inner))
 
 (defun cell-replace-form (cell value)
   "What the Cell computed by CELL holds, and VALUE is there from then on."

@@ -233,7 +233,8 @@ programs, which is the most honest list of all.
   which rustc refuses. (A bound is held to it: `Box<Slate>` is not handed over
   for a `T: Shape`.) Of an `Rc<RefCell<dyn Trait>>`, and of an `Arc` of a
   `Mutex` or an `RwLock`, what is in the cell has to be a struct: a number, a
-  tuple or an enum there is refused by name. So it is with a `Weak<dyn
+  tuple or an enum there is refused by name, and so is a `#[repr(transparent)]`
+  struct of a number, which is that number. So it is with a `Weak<dyn
   Trait>`. An object of a trait of yours that has
   `Iterator` above it, `Box<dyn Queue>`, is gone through by its `next`: a
   method that `Iterator` provides and the type has written again, an `nth` of

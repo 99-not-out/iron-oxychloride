@@ -200,7 +200,7 @@ to keep, as a Box<dyn Trait> is, and so is what drops it."
         ;; that GEN-VALUE would copy it out of: so it is copied here.
         (:global (let* ((g (info node :gvar))
                         (form (global-form g)))
-                   (if (needs-copy-p (gvar-type g)) `(copy-value ,form) form)))
+                   (copy-form form (gvar-type g))))
         (:literal (float-constant-form (info node :value))) ; <f64>::INFINITY
         (:fn (fn-value-form (info node :fsig))))))
 

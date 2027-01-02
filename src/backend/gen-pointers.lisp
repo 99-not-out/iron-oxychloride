@@ -159,7 +159,7 @@ nothing else (RAW-SIZE), :UNIT where it is `()`; or NIL."
                (:tuple (raw-parts (cdr ty) (loop for nil in (cdr ty) for i from 0 collect i)
                                   'vector nil))
                (:std (and (or (kept-inner ty) (place-inner ty)) (raw-type (third ty))))
-               (:adt (raw-adt ty)))))))
+               (:adt (if (number-struct-p ty) (raw-type (number-kept ty)) (raw-adt ty))))))))
 
 (defun raw-adt (ty)
   "RAW-TYPE of a struct, or of an enum that is no more than a number."
@@ -176,13 +176,14 @@ nothing else (RAW-SIZE), :UNIT where it is `()`; or NIL."
                           collect (cons (variant-keyword variant) (variant-disc variant)))))))))
 
 (defun held-type (ty)
-  "TY without the ManuallyDrops, MaybeUninits and Pins in it, each of which is
-what it holds here."
+  "TY without the ManuallyDrops, MaybeUninits and Pins in it, and the structs that
+are the number in them, each of which is what it holds here."
   (let ((ty (resolve ty)))
     (labels ((walk (ty)
                (cond ((atom ty) ty)
                      ((and (eq (car ty) :std) (or (kept-inner ty) (place-inner ty) (pin-inner ty)))
                       (walk (third ty)))
+                     ((number-struct-p ty) (number-kept ty))
                      ((member (car ty) '(:adt :std :fn :dyn :iter)) ty)
                      (t (cons (car ty) (mapcar #'walk (cdr ty)))))))
       (walk ty))))

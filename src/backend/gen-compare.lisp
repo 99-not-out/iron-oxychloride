@@ -115,13 +115,34 @@ library's with TY on the other side (FOREIGN-FUNCTION)."
   (let ((adt (adt-of ty)))
     (and (or adt (eq (type-head ty) :dyn))
          (or (and adt (getf (adt-functions adt) key))
-             (let ((trait (std-trait (first (find key *derived-functions* :key #'second)))))
-               (find-if (lambda (impl)
-                          (or (could-unify (timpl-self-type impl) ty)
-                              (and (timpl-args impl)
-                                   (could-unify (timpl-first-arg impl) ty))))
-                        (program-impls-of trait))))
+             (impl-written-p ty key))
          t)))
+
+(defun impl-written-p (ty key)
+  "Did the program write out an impl of KEY's trait that TY is on either side of?"
+  (let ((trait (std-trait (first (find key *derived-functions* :key #'second)))))
+    (and (find-if (lambda (impl)
+                    (or (could-unify (timpl-self-type impl) ty)
+                        (and (timpl-args impl)
+                             (could-unify (timpl-first-arg impl) ty))))
+                  (program-impls-of trait))
+         t)))
+
+(defun derived-number (ty key)
+  "Where TY is a struct that is the number in it (NUMBER-FIELD), and a derive wrote
+what it does for KEY: the type of that number, for which the same is done. Else NIL."
+  (let* ((ty (prune ty)) (adt (and (number-struct-p ty) (adt-of ty))))
+    (when (and adt (getf (adt-functions adt) key) (not (impl-written-p ty key)))
+      (let ((number (prune (field-type (number-field adt)))))
+        (or (derived-number number key) number)))))
+
+(defun as-numbers (key ta tb)
+  "TA and TB, two types that are compared for KEY; or those of the numbers that values
+of them are, where that comes to the same."
+  (let ((number-a (derived-number ta key)) (number-b (derived-number tb key)))
+    (if (and number-a number-b)
+        (values number-a number-b)
+        (values (prune ta) (prune tb)))))
 
 (defun plain-type-p (ty key)
   "Is a value of the type TY all the library's, as far as KEY goes: is there
@@ -139,7 +160,8 @@ since one that is no number has no order, wherever it is held."
         (not (and (eq key :partial-cmp) (float-type-p ty)))
         (case (car ty)
           ;; (a Cow is what it holds, and what it is held against need be no Cow)
-          (:adt (let ((adt (adt-of ty)))
+          (:adt (let ((adt (adt-of ty)) (number (derived-number ty key)))
+                  (when number (return-from plain-type-p (plain-type-p number key)))
                   (not (or (cow-inner ty)
                            (own-function-p ty key)
                            (and order adt (eq (adt-kind adt) :enum))))))
@@ -207,7 +229,8 @@ the `==` of their types has it: A is of the type TA and B of TB, each with
 its references, boxes and Rcs taken off already (HELD-EQUAL-FORM takes them
 off). The two are one type, or two that the library compares with each
 other: text of two kinds, or rows of two kinds."
-  (multiple-value-bind (a ta b tb) (beside-an-ip a (prune ta) b (prune tb))
+  (multiple-value-setq (ta tb) (as-numbers :eq ta tb))
+  (multiple-value-bind (a ta b tb) (beside-an-ip a ta b tb)
     (if (and (plain-type-p ta :eq) (plain-type-p tb :eq))
         (plain-equal-form a b ta)
         (flet ((held (part) (held-equal-fn (funcall part ta) (funcall part tb)))
@@ -338,7 +361,8 @@ of what is in it, turned round?"
 have it under MODE: A is of the type TA and B of TB, each with its
 references, boxes and Rcs taken off already (HELD-ORDER-FORM takes them
 off)."
-  (multiple-value-bind (a ta b tb) (beside-an-ip a (prune ta) b (prune tb))
+  (multiple-value-setq (ta tb) (as-numbers mode ta tb))
+  (multiple-value-bind (a ta b tb) (beside-an-ip a ta b tb)
     (flet ((held (part) (held-order-fn mode (funcall part ta) (funcall part tb)))
            (by-value () `(ordering-of (rust-compare ,a ,b)))
            (same-kind-p ()
@@ -525,7 +549,7 @@ WITH: one type, or two that the library compares with each other, which are
 then kept the same way at run time. But text that is compared with a path is
 compared as the path that it is, by its components, and a path is not kept
 as text is."
-  (let ((ty (prune ty)))
+  (multiple-value-bind (ty with) (as-numbers (if (member op '(:eq :ne)) :eq :partial-cmp) ty with)
     (when (and (path-kind-p with) (not (path-kind-p ty)) (not (tv-p ty)))
       (setf a `(as-fs-path ,a)
             ty with))
@@ -670,6 +694,9 @@ so that what goes by the value, as Lisp does, comes to the same function."
                      (:eq (derived-eq-form adt name))
                      ((:cmp :partial-cmp) (derived-order-form adt name key))
                      (:clone (derived-clone-form adt name))
+                     (:copy (and (not (number-field adt)) (copier-form adt name)))
                      (:hash (derived-hash-form adt name)))
+        when (and form (eq key :copy) (small-copy-p adt))
+          collect `(declaim (inline ,name))
         when form
           append (list form `(register-impl ',(adt-sym adt) ,key ',name))))

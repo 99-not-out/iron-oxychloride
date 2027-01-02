@@ -50,7 +50,7 @@ and Rcs taken off already (HELD-HASH-FORM takes them off). An integer is its
 bytes, as many as its type has; text is its bytes and one more; a row says
 how many it holds and then feeds each; an Option and a Result say which of
 the two they are, as an enum does. The form gives nothing."
-  (let ((ty (prune ty)))
+  (let ((ty (or (derived-number ty :hash) (prune ty))))
     (flet ((held (part) (held-hash-fn part)))
       (cond
         ((int-type-p ty) `(hasher-feed ,state ,x ,ty))
@@ -177,6 +177,7 @@ so as well, where its two are what derives write: a keyword is equal to
 itself and to nothing else, which is all that those say."
   (let ((ty (prune ty)))
     (cond ((atom ty) t)
+          ((and (derived-number ty :eq) (derived-number ty :hash)) t)
           ((eq (car ty) :adt)
            (let ((adt (adt-of ty)))
              (or (not (or (own-function-p ty :eq) (own-function-p ty :hash)))

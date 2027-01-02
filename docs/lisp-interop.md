@@ -368,6 +368,8 @@ it is done like this.
 | --- | --- |
 | `fn my_func` | function `MY-FUNC` in the crate's package (`RUST-USER` by default) |
 | `struct Point { x, y }` | `defstruct`: `(make-point :x 1 :y 2)`, `point-x`, `point-p` |
+| `#[derive(Clone, Copy)] struct Point` | `copy-point` as well, which copies what is in it that Rust copies too |
+| `#[repr(transparent)] struct Id(u32)` | the number: `(make-id 5)` is 5; see [below](#a-struct-that-is-a-number) |
 | `impl Point { fn new }` | function `POINT.NEW` |
 | `enum Shape { Circle { radius }, Empty }` | struct `SHAPE-CIRCLE` with `make-shape-circle`; the unit variant is the keyword `:EMPTY` |
 | `const MAX`, `static COUNTER` | `+MAX+`, `*COUNTER*` |
@@ -407,6 +409,42 @@ it is done like this.
 
 Rust functions declare their parameter types, so a Lisp caller that passes
 the wrong thing gets SBCL's type error at the call.
+
+### A struct that is a number
+
+A struct of one number that is marked `#[repr(transparent)]` is that number when
+the program runs. An integer, a float, a `bool`, a `char` and a `NonZero` are
+numbers here, and a `PhantomData` beside one does not count:
+
+```lisp
+(rust:rust "
+#[derive(Debug, Clone, Copy, PartialEq)] #[repr(transparent)]
+struct Fathoms(u32);
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Sounding { at: (i32, i32), depth: Fathoms }
+
+fn deeper(by: Fathoms) -> Fathoms { Fathoms(by.0 + 1) }
+fn sink(s: &mut Sounding) { s.depth.0 += 10; }
+fn told(depth: Fathoms) -> String { format!(\"{depth:?}\") }
+")
+
+(deeper (make-fathoms 4))          ; => 5
+(told 4)                           ; => "Fathoms(4)"
+(let* ((first (make-sounding :at #(1 2) :depth 4))
+       (second (copy-sounding first)))
+  (sink second)
+  (list first second))
+;; => (#<Sounding { at: (1, 2), depth: Fathoms(4) }>
+;;     #<Sounding { at: (1, 2), depth: Fathoms(14) }>)
+```
+
+`make-fathoms` and `fathoms-0` are there and hand over what they are given, and
+`(setf (fathoms-0 place) 6)` sets the place. There is no `fathoms-p` and no class: 5
+may be a `Fathoms`, or a `u32`. Rust knows which, since it knows the types, and
+Lisp has to. A `&mut Fathoms` is a locative, as a `&mut u32` is. One that has an
+`impl Drop` is a struct after all, for a number cannot be dropped.
+[Decision 0044](adr/0044-a-transparent-struct-of-a-number-is-that-number.md) has
+why.
 
 A Lisp symbol has one case, so two Rust names can come to one Lisp name:
 `tide_table` and `tideTable` are both `TIDE-TABLE`, and so are a field and a

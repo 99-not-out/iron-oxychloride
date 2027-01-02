@@ -315,6 +315,14 @@ in. RUST-NAME is what the struct, or the variant, is called in Rust."
                :function (cons "the predicate of" rust-name) where
                :package (symbol-package type-sym) :spare t))
 
+(defun copier-name (type-sym rust-name &optional where)
+  "COPY-POINT, for the struct or enum POINT, which RUST-NAME is in Rust: the
+function that copies one, where Rust does. Compiled code calls it, as it does
+the accessor of a field, and so the name stays."
+  (lisp-symbol (format nil "COPY-~A" (symbol-name type-sym))
+               :function (cons "the copier of" rust-name) where
+               :package (symbol-package type-sym)))
+
 ;;; ------------------------------------------------------------------
 ;;; Modules: a package each
 

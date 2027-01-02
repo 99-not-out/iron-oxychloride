@@ -1,0 +1,30 @@
+Leg { from: Mark { east: 0, north: 0 }, to: Mark { east: 1, north: 1 }, tides: [1, 2, 3], by: (Mark { east: 5, north: 5 }, 'h') }
+Leg { from: Mark { east: 0, north: 0 }, to: Mark { east: 1, north: 7 }, tides: [1, 2, 0], by: (Mark { east: 5, north: 5 }, 'x') }
+Mark { east: 10, north: 0 } Mark { east: 0, north: 0 }
+(Mark { east: 5, north: 8 }, 'h') 1
+Mark { east: -4, north: 1 } Mark { east: 1, north: 1 }
+Mark { east: 0, north: 0 } Mark { east: 0, north: 12 } Mark { east: 0, north: 0 }
+2 Pair { first: Mark { east: 1, north: 1 }, second: Mark { east: 0, north: 0 } }
+true Mark { east: 1, north: 1 } [1, 2, 3]
+false Mark { east: 40, north: 1 } [1, 41, 3]
+hold
+Steer(Mark { east: 3, north: 4 }) Steer(Mark { east: 30, north: 4 })
+[Mark { east: 1, north: 1 }, Mark { east: 1, north: 1 }, Mark { east: 1, north: 1 }]
+[Mark { east: 1, north: 1 }, Mark { east: 8, north: 1 }, Mark { east: 1, north: 1 }]
+[[1, 2], [3, 4]] [[1, 2], [9, 4]]
+Some(Mark { east: 1, north: 1 }) Some(Mark { east: 1, north: 6 })
+Some(4) Some(5) None
+Ok((Mark { east: 1, north: 1 }, 1)) Ok((Mark { east: 2, north: 1 }, 3))
+Err([Mark { east: 1, north: 1 }]) Err([Mark { east: 1, north: 50 }])
+Mark { east: 77, north: 0 } [Mark { east: 0, north: 0 }, Mark { east: 1, north: 1 }] [Mark { east: 0, north: -1 }, Mark { east: 1, north: 0 }]
+4 5
+Buoy { lit: true, at: Mark { east: 1, north: 1 } } Buoy { lit: false, at: Mark { east: 6, north: 1 } } Mark { east: 1, north: 1 }
+14 true 1
+Nothing Nothing
+Mark { east: 1, north: 1 } Mark { east: 21, north: 1 }
+250 4
+Mark { east: 1, north: 1 } Mark { east: 1, north: 33 }
+Mark { east: 1, north: 1 } Mark { east: 90, north: 1 }
+Mark { east: 2, north: 1 } Mark { east: 3, north: 1 }
+Mark { east: 1, north: 0 } Mark { east: 4, north: 1 }
+exit: 0

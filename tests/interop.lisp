@@ -7336,6 +7336,120 @@ fn on_no_path() -> Command { let mut c = Command::new(\"ls\"); c.env_clear(); c 
             (vector (by-name) (by-place) (elsewhere) (on-another-path) (on-no-path)))
        (let ((quickly clrust.runtime::**posix-spawn**)) (vector quickly quickly nil nil nil)))
 
+;;; What Rust copies is copied by a function of its type, and not by looking at
+;;; what is in it. Lisp can call that as well.
+(rust:rust "
+#[derive(Clone, Copy, Debug, PartialEq)] struct Shoal { depth: u32, sand: bool }
+#[derive(Clone, Copy, Debug, PartialEq)] struct Strait { left: Shoal, right: Shoal, width: (f64, Shoal) }
+#[derive(Clone, Copy, Debug, PartialEq)] enum Water { Deep, Flat(Shoal), Between { strait: Strait, row: [Shoal; 2] } }
+#[derive(Clone, Copy, Debug, PartialEq)] struct Both<T> { one: T, two: Option<T> }
+#[derive(Debug, PartialEq)] struct Kelp { at: Shoal }
+impl Clone for Kelp { fn clone(&self) -> Kelp { *self } }
+impl Copy for Kelp {}
+fn a_strait(depth: u32) -> Strait { let s = Shoal { depth, sand: true }; Strait { left: s, right: s, width: (1.5, s) } }
+fn all_kinds(strait: Strait) -> u32 {
+    let mut water = [Water::Deep, Water::Flat(strait.left), Water::Between { strait, row: [strait.right; 2] }];
+    let first = water;
+    if let Water::Between { strait, row } = &mut water[2] { strait.width.1.depth = 1; row[0].depth = 2; }
+    let both = Both { one: strait, two: Some(strait) };
+    let mut other = both;
+    other.one.left.depth = 3;
+    if let Some(s) = &mut other.two { s.left.depth = 4; }
+    let result: Result<Shoal, (Shoal, u8)> = Err((strait.left, 1));
+    let again = result;
+    let buoy = Kelp { at: strait.left };
+    let mut moved = buoy;
+    moved.at.depth += 5;
+    if buoy == moved { return 0; }
+    (first != water) as u32 + (both != other) as u32 + (again == result) as u32 + both.two.unwrap().left.depth
+}
+")
+(check "no copy is made by looking at what is there"
+       (let ((looked 0))
+         (sb-int:encapsulate 'clrust.runtime:copy-value 'looks
+                             (lambda (f &rest arguments) (incf looked) (apply f arguments)))
+         (unwind-protect (vector (all-kinds (a-strait 40)) looked)
+           (sb-int:unencapsulate 'clrust.runtime:copy-value 'looks)))
+       #(43 0))
+(let* ((strait (a-strait 6)) (other (copy-strait strait)))
+  (setf (shoal-depth (strait-left other)) 7)
+  (check "a struct that Rust copies has a copier for Lisp"
+         (vector (shoal-depth (strait-left strait)) (shoal-depth (strait-left other))) #(6 7)))
+
+;;; A struct of one number that is marked `#[repr(transparent)]` is that number.
+;;; Lisp makes one and looks into it as it does with any other, and sees what it is.
+(defpackage :clrust-interop-numbers (:use :cl) (:import-from :clrust-interop-test #:check))
+(in-package :clrust-interop-numbers)
+(rust:rust "
+use std::marker::PhantomData;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)] #[repr(transparent)] struct Fathom(u32);
+#[derive(Clone, Copy, Debug, PartialEq)] #[repr(transparent)] struct Heading { degrees: f64 }
+#[derive(Clone, Copy, Debug)] #[repr(transparent)] struct Mark<T>(u8, PhantomData<T>);
+#[derive(Debug)] #[repr(transparent)] struct Flare(u8);
+impl Drop for Flare { fn drop(&mut self) {} }
+#[derive(Clone, Copy, Debug)] struct Plain(u32);
+trait Sounded { fn sounded(&self) -> String; }
+impl Sounded for Fathom { fn sounded(&self) -> String { format!(\"{} deep\", self.0) } }
+fn deeper(at: Fathom) -> Fathom { Fathom(at.0 + 1) }
+fn sink(at: &mut Fathom) { at.0 += 10; }
+fn all_deeper(row: &mut [Fathom]) { for at in row.iter_mut() { sink(at); *at = deeper(*at); } }
+fn turned(by: Heading) -> Heading { Heading { degrees: by.degrees + 90.0 } }
+fn of_text(at: u8) -> Mark<String> { Mark(at, PhantomData) }
+fn flare() -> Flare { Flare(3) }
+fn plain() -> Plain { Plain(4) }
+fn heard(at: &dyn Sounded) -> String { at.sounded() }
+fn hear(at: Fathom) -> String { heard(&at) }
+fn as_it_is_shown(at: Fathom) -> String { format!(\"{at:?} {:?}\", Some(at)) }
+")
+(check "a struct that is a number is made, looked into and set as any other"
+       (let ((fathom (make-fathom 5)) (heading (make-heading :degrees 1.5d0)) (row (vector 1 2)))
+         (setf (fathom-0 fathom) 6)
+         (incf (fathom-0 (aref row 0)))
+         (all-deeper row)
+         (let ((place 1))
+           (sink (rust:locative place))
+           (vector fathom (deeper fathom) (heading-degrees (turned heading)) row place (of-text 9))))
+       #(6 7 91.5d0 #(13 13) 11 9))
+(check "it has no class, and one that is not marked, or that is dropped, has"
+       (vector (find-class 'fathom nil) (find-class 'heading nil) (fboundp 'fathom-p)
+               (and (typep (flare) 'flare) t) (and (typep (plain) 'plain) t))
+       #(nil nil nil t t))
+(check "but the compiler knows what it is"
+       (vector (hear 4) (as-it-is-shown 7)) #("4 deep" "Fathom(7) Some(Fathom(7))"))
+(rust:rust "
+fn seen(row: &mut [u32]) -> &mut [Fathom] {
+    unsafe { std::slice::from_raw_parts_mut(row.as_mut_ptr().cast::<Fathom>(), row.len()) }
+}")
+(check "a row of them is a row of numbers"
+       (let* ((row (vector 3 4)) (fathoms (seen row)))
+         (setf (fathom-0 (aref fathoms 1)) 9)
+         (sink (rust:locative (aref fathoms 0)))
+         row)
+       #(13 9))
+;; (what was compiled with it as a number would never see that it goes)
+(check "what it does when it is dropped is written where it is"
+       (handler-case (progn (rust:rust "impl Drop for Fathom { fn drop(&mut self) {} }") :taken)
+         (error (e) (and (search "is the number in it" (princ-to-string e)) :refused)))
+       :refused)
+;; one that is marked later, and one that is marked no longer
+(defvar *plains* '())
+(defmacro see-plain ()
+  "What is known of a Plain by now: one that Rust made, and one that Lisp did, set."
+  '(push (vector (plain-0 (plain)) (let ((it (make-plain 4))) (setf (plain-0 it) 5) (plain-0 it))
+                 (and (typep (plain) 'integer) t))
+    *plains*))
+(see-plain)
+(rust:rust "#[derive(Clone, Copy, Debug)] #[repr(transparent)] struct Plain(u32);
+fn plain() -> Plain { let mut p = Plain(6); p.0 += 1; p }")
+(see-plain)
+(rust:rust "#[derive(Clone, Copy, Debug)] struct Plain(u32);
+fn plain() -> Plain { let mut p = Plain(7); p.0 += 1; p }")
+(see-plain)
+(check "a struct becomes a number when it is marked, and the other way round"
+       (coerce (reverse *plains*) 'vector)
+       #(#(4 5 nil) #(7 5 t) #(8 5 nil)))
+(in-package :clrust-interop-test)
+
 (format t "~:[FAIL~;ok  ~] interop (~D checks~@[, ~D failed~])~%"
         (zerop *failures*) *checks* (and (plusp *failures*) *failures*))
 (sb-ext:exit :code (if (zerop *failures*) 0 1))

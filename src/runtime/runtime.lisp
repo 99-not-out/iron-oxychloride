@@ -137,6 +137,21 @@ PAYLOAD is as RUST-PANIC has it."
   (print-unreadable-object (l stream)
     (format stream "&mut ~S" (ignore-errors (funcall (loc-getter l))))))
 
+(defmacro define-same-place (accessor)
+  "Have `(ACCESSOR place)` be the very place that is asked about, for SETF:
+ACCESSOR gets at the number in a struct that is that number."
+  `(progn
+     (define-setf-expander ,accessor (place &environment environment)
+       (get-setf-expansion place environment))
+     (eval-when (:compile-toplevel :load-toplevel :execute)
+       (setf (get ',accessor 'same-place) t))))
+
+(defmacro undefine-same-place (accessor)
+  "ACCESSOR is that of a slot from here on: see DEFINE-SAME-PLACE."
+  `(eval-when (:compile-toplevel :load-toplevel :execute)
+     (remprop ',accessor 'same-place)
+     (sb-int:clear-info :setf :expander ',accessor)))
+
 (defmacro locative (place)
   "A first-class mutable reference to PLACE (any SETF-able form)."
   (let ((v (gensym "V")))

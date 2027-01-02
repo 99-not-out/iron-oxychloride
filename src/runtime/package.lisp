@@ -141,7 +141,7 @@
    #:usize+ #:usize- #:usize* #:usize/ #:usize-rem #:usize-neg #:usize<< #:usize>>
    ;; --- rt-values.lisp: what is known of each struct and enum; iterators; clone, equality and order
    #:as-iter #:lent-one-iter #:assert-eq-failed #:assert-failed #:assign-into #:unfilled #:both-ends #:char-range-iter
-   #:clone-value #:copy-value #:do-iter #:enum-compare #:float-total-cmp #:forward-only #:iter
+   #:clone-value #:copy-option #:copy-result #:copy-row #:copy-row-by #:copy-value #:do-iter #:enum-compare #:float-total-cmp #:forward-only #:iter
    #:iter-all #:iter-any #:iter-chain #:iter-cloned #:iter-cmp #:iter-collect #:iter-collect-ok
    #:iter-collect-some #:iter-collect-string #:iter-shown #:iter-count #:iter-cycle #:iter-enumerate
    #:iter-equal #:iter-exact-len #:iter-filter #:iter-filter-map #:iter-find #:iter-find-map
@@ -173,7 +173,8 @@
    #:make-dyn-box #:dyn-is #:dyn-downcast #:dyn-downcast-box #:dyn-type-id #:type-id-of
    #:panic-any #:resume-unwind #:set-panic-hook #:take-panic-hook #:panic-carried #:panic-with-text
    #:called-from #:calling-from #:location-column #:location-file #:location-line
-   #:option-of #:forget-method #:register-adt #:register-dyn-impl #:register-impl #:register-object-impl
+   #:option-of #:define-same-place #:same-place #:undefine-same-place
+   #:forget-method #:register-adt #:register-dyn-impl #:register-impl #:register-object-impl
    ;; --- rt-path.lisp: std::path and std::ffi
    #:as-fs-path #:component-normal #:component-prefix #:component-text #:component-value
    #:components-left #:fs-path-component-iter #:make-component-normal #:make-component-prefix
